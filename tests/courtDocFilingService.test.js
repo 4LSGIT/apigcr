@@ -216,7 +216,9 @@ function makeWorld(o = {}) {
       const text = buffer.toString();
       if (text.startsWith('BROKEN')) throw new Error('bad XRef entry');
       // one stamp per page in these fixtures, so the stamps are the page count
-      return { text, totalPages: (text.match(/Page \d+ of \d+/g) || []).length || 1 };
+      // (a fixture with two kinds of stamp says its page count itself: "%%PAGES=3")
+      const said = /%%PAGES=(\d+)/.exec(text);
+      return { text, totalPages: said ? Number(said[1]) : (text.match(/Page \d+ of \d+/g) || []).length || 1 };
     },
     resolveCase: async (_db, docket) => (cases[docket] ? { found: true, case_id: cases[docket] } : { found: false, case_id: null }),
     caseFolder: async (_db, caseId) => ({ path: folders[caseId] || null }),
@@ -228,7 +230,14 @@ function makeWorld(o = {}) {
       return { existed: false, path: o.ensuredPath || null, shared_link: 'https://storage.example/s/x' };
     },
     register: async (_db, opts) => { events.push({ t: 'register', opts }); return { ok: true }; },
+    // the AI read: every call is an event; with no `o.nameDoc` it throws
+    nameDoc: async (_db, doc) => {
+      events.push({ t: 'ai', id: Object.keys(texts).find((k) => texts[k] === doc.text) || null, doc });
+      if (!o.nameDoc) throw new Error('no AI read is expected here');
+      return o.nameDoc(doc);
+    },
     settings: { getSetting: async (_db, key) => (settings[key] === undefined ? null : settings[key]) },
+    ...(o.clock ? { clock: o.clock } : {}),
   };
 
   const ops = (t) => events.filter((e) => e.t === t).map((e) => e.op);
@@ -844,7 +853,7 @@ describe('which files a sweep looks at', () => {
       expect((await tryRow({ reason, last_seen_at: hoursAgo(7) })).out.considered).toBe(1);
       expect((await tryRow({ reason, last_seen_at: hoursAgo(5) })).out.considered).toBe(0);
     }
-    expect(svc.RETRYABLE).toEqual(['no_case', 'no_case_folder', 'no_notice', 'parse_failed', 'storage_error', 'move_unconfirmed']);
+    expect(svc.RETRYABLE).toEqual(['no_case', 'no_case_folder', 'no_notice', 'no_creditor', 'parse_failed', 'storage_error', 'move_unconfirmed']);
     expect((await tryRow({ reason: 'no_case', last_seen_at: hoursAgo(6) })).out.considered).toBe(0);            // exactly 6 h is not "more than"
     expect((await tryRow({ reason: 'no_case', last_seen_at: hoursAgo(7), attempts: 11 })).out.considered).toBe(1);
     expect((await tryRow({ reason: 'no_case', last_seen_at: hoursAgo(700), attempts: 12 })).out.considered).toBe(0);
@@ -1042,5 +1051,531 @@ describe('pure helpers', () => {
     expect(svc.utcMs('2026-12-24 04:00:00')).toBe(Date.UTC(2026, 11, 24, 4));
     expect(svc.utcMs(new Date(5))).toBe(5);
     expect(Number.isNaN(svc.utcMs(null))).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// court-docs S3b: proofs of claim, the AI read, paging
+// ─────────────────────────────────────────────────────────────
+
+const claimStamp = (cn, claim, part, page = 1, pages = 1, filed = '12/22/26') =>
+  `Case ${cn} Claim ${claim}${part ? ` Part ${part}` : ''} Filed ${filed} Page ${page} of ${pages}`;
+const form410 = (creditor) => [
+  'Official Form 410', 'Proof of Claim', 'Part 1: Identify the Claim', '1. Who is the current', 'creditor?',
+  creditor, 'Name of the current creditor (the person or entity to be paid for this claim)', 'Other names the creditor used with the debtor',
+].join('\n');
+const CLAIM_TEXT = `${form410('Example Bank')}\n${claimStamp('99-40786-abc', 26)}`;
+const CLAIM_NAME = '99-40786 - Cl026 - Proof of Claim - Example Bank.pdf';
+const aiCalls = (w) => w.events.filter((e) => e.t === 'ai');
+const answer = (o = {}) => ({
+  ok: true,
+  answer: { kind: 'state', court: 'Example County Circuit Court', caseNumber: '2099-012345-CH', date: '2026-11-24',
+    description: 'Order Granting Summary Disposition', creditor: null, parties: 'Roe v Doe', confidence: 'high', ...o },
+});
+const AI_ON = { court_docs_ai_naming: '1' };
+
+describe('a proof of claim', () => {
+  test('the happy path: filed in the Docket folder under the claim key, named from the form — no notice is looked for, no AI read', async () => {
+    const w = makeWorld({ texts: { 'id:F1': CLAIM_TEXT } });
+    const out = await run(w);
+    expect(out.results).toEqual([{
+      name: 'show_temp.pdf', externalId: 'id:F1', action: 'file', docketKey: '99-40786#Cl26', caseId: 'C1',
+      title: 'Proof of Claim - Example Bank', titleSource: 'rule', filedName: CLAIM_NAME, toPath: `${DOCKET_DIR}/${CLAIM_NAME}`, applied: true,
+    }]);
+    expect(out.counts).toEqual({ file: 1, duplicate: 0, review: 0 });
+    // the entry row: doc_no 0 (no docket document), att_no the Part, the stamp's filed date, no notice
+    expect(w.writes()[0]).toEqual({ t: 'db', op: 'upsertEntry', params: ['99-40786#Cl26', '99-40786', 0, null, 'C1', null, null, '2026-12-22'] });
+    expect(w.storageWrites()).toEqual([{ t: 'storage', op: 'move', from: 'id:F1', toPath: `${DOCKET_DIR}/${CLAIM_NAME}`, opts: { autorename: false } }]);
+    expect(w.state.files[0]).toMatchObject({ status: 'filed', docket_key: '99-40786#Cl26', filed_name: CLAIM_NAME, title: 'Proof of Claim - Example Bank', title_source: 'rule' });
+    expect(w.state.entries[0]).toMatchObject({ docket_key: '99-40786#Cl26', doc_no: 0, att_no: null, file_id: w.state.files[0].id });
+    expect(w.state.noticeParams).toEqual([]);
+    expect(aiCalls(w)).toEqual([]);
+  });
+
+  test('a dry run plans the same and writes nothing', async () => {
+    const w = makeWorld({ texts: { 'id:F1': CLAIM_TEXT } });
+    const out = await run(w, { dryRun: true });
+    expect(out.results[0]).toMatchObject({ action: 'file', docketKey: '99-40786#Cl26', filedName: CLAIM_NAME, applied: false });
+    expect(w.writes()).toEqual([]);
+    expect(w.storageWrites()).toEqual([]);
+  });
+
+  test('an attachment takes the court\'s Part number and the name its claim was given in this sweep', async () => {
+    const tree = { [INBOX]: [
+      fileEntry('id:P2', 'part.pdf', { over: { server_modified: '2026-12-24T10:30:00Z', content_hash: HASH_B } }),
+      fileEntry('id:P1', 'claim.pdf', { over: { server_modified: '2026-12-24T10:00:00Z' } }),
+    ] };
+    const w = makeWorld({ tree, texts: { 'id:P1': CLAIM_TEXT, 'id:P2': `An account statement.\n${claimStamp('99-40786-abc', 26, 2)}` } });
+    const out = await run(w);
+    expect(out.results.map((r) => [r.externalId, r.action, r.docketKey, r.filedName, r.titleSource])).toEqual([
+      ['id:P1', 'file', '99-40786#Cl26', CLAIM_NAME, 'rule'],
+      ['id:P2', 'file', '99-40786#Cl26-2', '99-40786 - Cl026-2 - Proof of Claim - Example Bank.pdf', 'rule'],
+    ]);
+    expect(w.writes().filter((e) => e.op === 'upsertEntry')[1].params.slice(0, 4)).toEqual(['99-40786#Cl26-2', '99-40786', 0, 2]);
+    expect(aiCalls(w)).toEqual([]);
+  });
+
+  test('another claim in the same case does not lend its creditor', async () => {
+    const tree = { [INBOX]: [
+      fileEntry('id:P2', 'other.pdf', { over: { server_modified: '2026-12-24T10:30:00Z', content_hash: HASH_B } }),
+      fileEntry('id:P1', 'claim.pdf', { over: { server_modified: '2026-12-24T10:00:00Z' } }),
+    ] };
+    const w = makeWorld({ tree, texts: { 'id:P1': CLAIM_TEXT, 'id:P2': `A statement.\n${claimStamp('99-40786-abc', 27, 2)}` } });
+    const out = await run(w);
+    expect(out.results[1]).toMatchObject({ externalId: 'id:P2', action: 'review', reason: 'no_creditor', docketKey: '99-40786#Cl27-2' });
+  });
+
+  test('no creditor on the form and the AI read off: no_creditor — retryable, nothing moved, no AI read', async () => {
+    const w = makeWorld({ texts: { 'id:F1': claimStamp('99-40786-abc', 26) } });
+    const out = await run(w);
+    expect(out.results).toEqual([{
+      name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'no_creditor', docketKey: '99-40786#Cl26', caseId: 'C1',
+      detail: "the claim form's creditor line was not read", applied: true,
+    }]);
+    expect(w.storageWrites()).toEqual([]);
+    expect(w.state.entries).toEqual([]);
+    expect(w.state.files[0]).toMatchObject({ status: 'review', reason: 'no_creditor', docket_key: '99-40786#Cl26', filed_name: null });
+    expect(aiCalls(w)).toEqual([]);
+    expect(svc.RETRYABLE).toContain('no_creditor');
+  });
+
+  test('no creditor on the form, the AI read on: its creditor names the file — read once, with the text, the bytes and the page count', async () => {
+    const text = claimStamp('99-40786-abc', 26);
+    const w = makeWorld({ texts: { 'id:F1': text }, settings: AI_ON, nameDoc: () => answer({ kind: 'federal', creditor: 'Example Card Services' }) });
+    const out = await run(w);
+    expect(out.results[0]).toMatchObject({
+      action: 'file', docketKey: '99-40786#Cl26', title: 'Proof of Claim - Example Card Services', titleSource: 'ai',
+      filedName: '99-40786 - Cl026 - Proof of Claim - Example Card Services.pdf',
+    });
+    expect(aiCalls(w)).toHaveLength(1);
+    expect(aiCalls(w)[0].doc).toEqual({ text, buffer: Buffer.from(text), totalPages: 1 });
+    expect(w.state.files[0]).toMatchObject({ status: 'filed', title_source: 'ai' });
+  });
+
+  test.each([
+    ['a creditor it is not sure of', () => answer({ creditor: 'Example Card Services', confidence: 'low' }), 'the AI read gave no creditor it was sure of'],
+    ['no creditor', () => answer({ creditor: null }), 'the AI read gave no creditor it was sure of'],
+    ['a creditor with no letters', () => answer({ creditor: '12 / 34' }), 'the AI read gave no creditor it was sure of'],
+    ['a failure it reports', () => ({ ok: false, error: 'timeout' }), 'the AI read failed (timeout)'],
+    ['a throw', () => { throw new Error('socket hang up'); }, 'the AI read failed (error)'],
+    ['nothing', () => undefined, 'the AI read failed (error)'],
+  ])('the AI read gives %s: no_creditor, the sweep goes on', async (_n, nameDoc, detail) => {
+    const w = makeWorld({ texts: { 'id:F1': claimStamp('99-40786-abc', 26) }, settings: AI_ON, nameDoc });
+    const out = await run(w);
+    expect(out.ok).toBe(true);
+    expect(out.results[0]).toMatchObject({ action: 'review', reason: 'no_creditor', docketKey: '99-40786#Cl26', detail });
+    expect(w.storageWrites()).toEqual([]);
+    expect(aiCalls(w)).toHaveLength(1);
+  });
+
+  test('the form is read before the AI, and a claim with no case or already filed is not read at all', async () => {
+    const formed = makeWorld({ texts: { 'id:F1': CLAIM_TEXT }, settings: AI_ON, nameDoc: () => answer({ creditor: 'Somebody Else' }) });
+    expect((await run(formed)).results[0]).toMatchObject({ action: 'file', filedName: CLAIM_NAME, titleSource: 'rule' });
+    expect(aiCalls(formed)).toEqual([]);
+
+    const noCase = makeWorld({ texts: { 'id:F1': claimStamp('99-55555-xyz', 3) }, settings: AI_ON, nameDoc: () => answer({ creditor: 'X Bank' }) });
+    expect((await run(noCase)).results[0]).toMatchObject({ action: 'review', reason: 'no_case', docketKey: '99-55555#Cl3' });
+    expect(aiCalls(noCase)).toEqual([]);
+
+    const taken = makeWorld({
+      texts: { 'id:F1': claimStamp('99-40786-abc', 26) }, settings: AI_ON, nameDoc: () => answer({ creditor: 'X Bank' }),
+      fileRows: [{ id: 7, inbox_external_id: 'id:old', status: 'filed', content_hash: HASH_B }],
+      entryRows: [{ id: 3, docket_key: '99-40786#Cl26', file_id: 7 }],
+    });
+    expect((await run(taken)).results[0]).toMatchObject({ action: 'review', reason: 'key_taken', docketKey: '99-40786#Cl26' });
+    expect(aiCalls(taken)).toEqual([]);
+  });
+
+  test('a claim key is not a docket key: docket entry 26 already filed does not block claim 26', async () => {
+    const w = makeWorld({
+      texts: { 'id:F1': CLAIM_TEXT },
+      fileRows: [{ id: 7, inbox_external_id: 'id:old', status: 'filed', content_hash: HASH_A }],
+      entryRows: [{ id: 3, docket_key: '99-40786#26', file_id: 7 }],
+    });
+    expect((await run(w)).results[0]).toMatchObject({ action: 'file', docketKey: '99-40786#Cl26' });
+  });
+
+  test('the same bytes already filed for that claim: a duplicate', async () => {
+    const w = makeWorld({
+      texts: { 'id:F1': CLAIM_TEXT },
+      fileRows: [{ id: 7, inbox_external_id: 'id:old', status: 'filed', content_hash: HASH_A }],
+      entryRows: [{ id: 3, docket_key: '99-40786#Cl26', file_id: 7 }],
+    });
+    expect((await run(w)).results[0]).toMatchObject({ action: 'duplicate', reason: 'already_filed', docketKey: '99-40786#Cl26' });
+  });
+
+  test('a claim stamp that does not count the file\'s pages never files it: mixed — no name, no creditor read, AI on or off', async () => {
+    const exhibit = [1, 2, 3].map((p) => claimStamp('99-40786-abc', 26, null, p, 3)).join('\nbody\n');
+    const text = `%%PAGES=9\nA nine-page brief with a claim attached.\n${form410('Example Bank')}\n${exhibit}`;
+    for (const settings of [{}, AI_ON]) {
+      const w = makeWorld({ texts: { 'id:F1': text }, settings, nameDoc: () => answer({ creditor: 'Example Bank' }) });
+      const out = await run(w);
+      expect(out.results).toEqual([{
+        name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'mixed', docketKey: '99-40786#Cl26',
+        detail: "the claims-register stamp does not count this file's pages", applied: true,
+      }]);
+      expect(w.storageWrites()).toEqual([]);
+      expect(w.state.entries).toEqual([]);
+      expect(w.state.files[0]).toMatchObject({ status: 'review', reason: 'mixed', filed_name: null, to_path: null, title: null });
+      expect(aiCalls(w)).toEqual([]);
+    }
+    // the same three pages as the whole file ARE the claim
+    const whole = makeWorld({ texts: { 'id:F1': `%%PAGES=3\n${form410('Example Bank')}\n${exhibit}` } });
+    expect((await run(whole)).results[0]).toMatchObject({ action: 'file', docketKey: '99-40786#Cl26', filedName: CLAIM_NAME });
+  });
+
+  test('a district-court copy of a claim: mixed', async () => {
+    const text = `Case 2:99-cv-13930-AB-CD ECF No. 33-2, PageID.412 Filed 12/28/26 Page 1 of 1 ${CLAIM_TEXT}\n%%PAGES=1`;
+    const w = makeWorld({ texts: { 'id:F1': text } });
+    expect((await run(w)).results[0]).toMatchObject({ action: 'review', reason: 'mixed', docketKey: '99-40786#Cl26' });
+    expect(w.storageWrites()).toEqual([]);
+  });
+
+  test('a name read from the form replaces one the AI gave earlier in the sweep: later parts take the form\'s', async () => {
+    const at = (h) => ({ over: { server_modified: `2026-12-24T0${h}:00:00Z`, content_hash: String(h).repeat(64) } });
+    const tree = { [INBOX]: [fileEntry('id:P2', 'part2.pdf', at(1)), fileEntry('id:P1', 'claim.pdf', at(2)), fileEntry('id:P3', 'part3.pdf', at(3))] };
+    const w = makeWorld({
+      tree, settings: AI_ON, nameDoc: () => answer({ creditor: 'Example Card Svcs' }),
+      texts: { 'id:P2': `A statement.\n${claimStamp('99-40786-abc', 26, 2)}`, 'id:P1': CLAIM_TEXT, 'id:P3': `Another statement.\n${claimStamp('99-40786-abc', 26, 3)}` },
+    });
+    const out = await run(w, { dryRun: true });
+    expect(out.results.map((r) => [r.externalId, r.filedName, r.titleSource])).toEqual([
+      ['id:P2', '99-40786 - Cl026-2 - Proof of Claim - Example Card Svcs.pdf', 'ai'],
+      ['id:P1', CLAIM_NAME, 'rule'],
+      ['id:P3', '99-40786 - Cl026-3 - Proof of Claim - Example Bank.pdf', 'rule'],
+    ]);
+    expect(aiCalls(w).map((e) => e.id)).toEqual(['id:P2']);
+  });
+
+  test('an AI-read name does not replace one already remembered, from the form or from the AI', async () => {
+    const at = (h) => ({ over: { server_modified: `2026-12-24T0${h}:00:00Z`, content_hash: String(h).repeat(64) } });
+    const tree = { [INBOX]: [fileEntry('id:P2', 'part2.pdf', at(1)), fileEntry('id:P3', 'part3.pdf', at(2))] };
+    let n = 0;
+    const w = makeWorld({
+      tree, settings: AI_ON, nameDoc: () => answer({ creditor: `Creditor ${++n}` }),
+      texts: { 'id:P2': `A statement.\n${claimStamp('99-40786-abc', 26, 2)}`, 'id:P3': `Another statement.\n${claimStamp('99-40786-abc', 26, 3)}` },
+    });
+    const out = await run(w, { dryRun: true });
+    expect(out.results.map((r) => r.title)).toEqual(['Proof of Claim - Creditor 1', 'Proof of Claim - Creditor 1']);
+    expect(aiCalls(w)).toHaveLength(1);
+  });
+
+  test('two forms of one claim that print different names: each keeps its own, and a part with none takes the first', async () => {
+    const at = (h) => ({ over: { server_modified: `2026-12-24T0${h}:00:00Z`, content_hash: String(h).repeat(64) } });
+    const tree = { [INBOX]: [fileEntry('id:P1', 'claim.pdf', at(1)), fileEntry('id:P2', 'part2.pdf', at(2)), fileEntry('id:P3', 'part3.pdf', at(3))] };
+    const w = makeWorld({ tree, texts: {
+      'id:P1': CLAIM_TEXT,
+      'id:P2': `${form410('Example Servicing')}\n${claimStamp('99-40786-abc', 26, 2)}`,
+      'id:P3': `A statement.\n${claimStamp('99-40786-abc', 26, 3)}`,
+    } });
+    const out = await run(w, { dryRun: true });
+    expect(out.results.map((r) => r.title)).toEqual(['Proof of Claim - Example Bank', 'Proof of Claim - Example Servicing', 'Proof of Claim - Example Bank']);
+  });
+
+  test('a claim and its attachment merged into one PDF: mixed, with the first one\'s key', async () => {
+    const w = makeWorld({ texts: { 'id:F1': `${form410('Example Bank')}\n${claimStamp('99-40786-abc', 26)}\n${claimStamp('99-40786-abc', 26, 2)}` } });
+    expect((await run(w)).results[0]).toMatchObject({ action: 'review', reason: 'mixed', docketKey: '99-40786#Cl26' });
+    expect(w.storageWrites()).toEqual([]);
+  });
+
+  test('a docket filing that attaches a claim is still the docket entry; both stamps counting the file on one day is mixed', async () => {
+    const ecf = [1, 2, 3].map((p) => stamp('99-40786-abc', 54, p, 3)).join('\nbody\n');
+    const inside = `${claimStamp('99-40786-abc', 5, null, 1, 2, '10/01/26')}\n${claimStamp('99-40786-abc', 5, null, 2, 2, '10/01/26')}`;
+    const a = makeWorld({ texts: { 'id:F1': `%%PAGES=3\n${ecf}\n${inside}` }, emails: [NOTICE] });
+    expect((await run(a)).results[0]).toMatchObject({ action: 'file', docketKey: '99-40786#54', filedName: FILED_NAME });
+
+    const sameDay = [1, 2, 3].map((p) => claimStamp('99-40786-abc', 5, null, p, 3, '12/21/26')).join('\n');
+    const b = makeWorld({ texts: { 'id:F1': `%%PAGES=3\n${ecf}\n${sameDay}` }, emails: [NOTICE] });
+    const r = (await run(b)).results[0];
+    expect(r).toEqual({ name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'mixed', detail: "a docket stamp and a claims-register stamp both count this file's pages, filed the same day", applied: true });
+    expect(b.storageWrites()).toEqual([]);
+  });
+
+  test('form410Creditor: one line between the form\'s question and its caption, or nothing', () => {
+    expect(svc.form410Creditor(form410('Example Bank'))).toBe('Example Bank');
+    expect(svc.form410Creditor(form410('  ____Example Bank, N.A.____  '))).toBe('Example Bank, N.A');
+    expect(svc.form410Creditor('Who is the current creditor? Example Bank Name of the current creditor (the person')).toBe('Example Bank');
+    expect(svc.form410Creditor(form410('a/b:c Lending'))).toBe('a b c Lending');
+    expect(svc.form410Creditor('1. Who is the Current\nCreditor?\nExample Bank\nName of the Current Creditor (the person')).toBe('Example Bank');
+    for (const none of [
+      form410(''), form410('______'), form410('Example Bank\nPO Box 1'), form410('12345'),
+      'Who is the current creditor?\nExample Bank\n',                                   // no caption after it
+      'Example Bank\nName of the current creditor',                                     // no question before it
+      `Who is the current creditor?\n${'x'.repeat(400)}\nName of the current creditor`, // the caption is out of reach
+      '', null,
+    ]) expect(svc.form410Creditor(none)).toBe('');
+    expect(svc.form410Creditor(form410(`${'Example '.repeat(12)}Bank`)).length).toBeLessThanOrEqual(60);
+    const t0 = Date.now();
+    svc.form410Creditor(`${'Who is the current creditor? '.repeat(50000)}${'_'.repeat(200000)}`);
+    expect(Date.now() - t0).toBeLessThan(1500);
+  });
+});
+
+describe('the AI read of a file with no court stamp', () => {
+  const NO_STAMP_TEXT = 'STATE OF MICHIGAN — a paper with no federal stamp.';
+  const PROPOSED = '99-012345-CH - 261124 - Order Granting Summary Disposition.pdf';
+
+  test.each([['0'], [null], [''], ['true'], [' 1'], [1], ['on']])('court_docs_ai_naming = %p is off: no_stamp exactly as before, and no read', async (value) => {
+    const w = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: { court_docs_ai_naming: value }, nameDoc: () => answer() });
+    const out = await run(w);
+    expect(out.results).toEqual([{ name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'no_stamp', applied: true }]);
+    expect(aiCalls(w)).toEqual([]);
+    expect(w.state.files[0]).toMatchObject({ status: 'review', reason: 'no_stamp', detail: null, filed_name: null, title: null });
+  });
+
+  test('a state-court paper read with confidence: a proposal — named_unfiled, recorded, NOT renamed and NOT moved', async () => {
+    const w = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer() });
+    const out = await run(w);
+    expect(out.results).toEqual([{
+      name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'named_unfiled',
+      title: 'Order Granting Summary Disposition', titleSource: 'ai', proposedName: PROPOSED,
+      proposal: { kind: 'state', court: 'Example County Circuit Court', parties: 'Roe v Doe', caseNumber: '99-012345-CH', date: '2026-11-24', description: 'Order Granting Summary Disposition' },
+      detail: 'Example County Circuit Court — Roe v Doe', applied: true,
+    }]);
+    expect(out.counts).toEqual({ file: 0, duplicate: 0, review: 1 });
+    expect(aiCalls(w)).toHaveLength(1);
+    expect(aiCalls(w)[0].doc).toEqual({ text: NO_STAMP_TEXT, buffer: Buffer.from(NO_STAMP_TEXT), totalPages: 1 });
+    expect(w.storageWrites()).toEqual([]);
+    expect(w.events.filter((e) => e.t === 'register')).toEqual([]);
+    expect(w.state.entries).toEqual([]);
+    expect(w.writes().map((e) => [e.op, e.status])).toEqual([['upsertFile', 'review']]);
+    expect(w.state.files[0]).toMatchObject({
+      status: 'review', reason: 'named_unfiled', filed_name: PROPOSED, to_path: null, docket_key: null, case_id: null,
+      title: 'Order Granting Summary Disposition', title_source: 'ai', detail: 'Example County Circuit Court — Roe v Doe',
+    });
+    expect(svc.RETRYABLE).not.toContain('named_unfiled');
+    expect(svc.RETRYABLE).not.toContain('no_stamp');
+  });
+
+  test('a dry run proposes the same and records nothing', async () => {
+    const w = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer() });
+    const out = await run(w, { dryRun: true });
+    expect(out.results[0]).toMatchObject({ reason: 'named_unfiled', proposedName: PROPOSED, applied: false });
+    expect(w.writes()).toEqual([]);
+    expect(w.storageWrites()).toEqual([]);
+  });
+
+  test('one spelling per case across the sweep, results in the files\' order; an OCR slip takes its siblings\' suffix', async () => {
+    const at = (h) => ({ over: { server_modified: `2026-12-24T0${h}:00:00Z` } });
+    const tree = { [INBOX]: [fileEntry('id:S1', 'a.pdf', at(1)), fileEntry('id:S2', 'b.pdf', at(2)), fileEntry('id:S3', 'c.pdf', at(3)), fileEntry('id:S4', 'd.pdf', at(4)), fileEntry('id:S5', 'e.pdf', at(5))] };
+    const printed = { 'S1 text': '2099-012345-CH', 'S2 text': '99-12345-CH', 'S4 text': '99-012345-CII', 'S5 text': '99-012345-ch' };
+    const w = makeWorld({
+      tree, settings: AI_ON,
+      texts: { 'id:S1': 'S1 text', 'id:S2': 'S2 text', 'id:S3': stamp('99-55555-xyz', 3), 'id:S4': 'S4 text', 'id:S5': 'S5 text' },
+      nameDoc: (doc) => answer({ caseNumber: printed[doc.text] }),
+    });
+    const out = await run(w);
+    expect(out.results.map((r) => [r.externalId, r.reason, r.proposedName || null])).toEqual([
+      ['id:S1', 'named_unfiled', PROPOSED], ['id:S2', 'named_unfiled', PROPOSED], ['id:S3', 'no_case', null],
+      ['id:S4', 'named_unfiled', PROPOSED], ['id:S5', 'named_unfiled', PROPOSED],
+    ]);
+    expect(out.results.filter((r) => r.proposal).map((r) => r.proposal.caseNumber)).toEqual(['99-012345-CH', '99-012345-CH', '99-012345-CH', '99-012345-CH']);
+    expect(out.counts).toEqual({ file: 0, duplicate: 0, review: 5 });
+    expect(w.state.files.map((f) => [f.inbox_external_id, f.reason, f.filed_name]).sort()).toEqual([
+      ['id:S1', 'named_unfiled', PROPOSED], ['id:S2', 'named_unfiled', PROPOSED], ['id:S3', 'no_case', null],
+      ['id:S4', 'named_unfiled', PROPOSED], ['id:S5', 'named_unfiled', PROPOSED],
+    ]);
+  });
+
+  test('a case number whose only suffix is an OCR slip is no proposal: no_stamp, with what was read', async () => {
+    const w = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer({ caseNumber: '99-012345-CII' }) });
+    const out = await run(w);
+    expect(out.results).toEqual([{ name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'no_stamp', detail: 'looks like: 99-012345-CII - Order Granting Summary Disposition', applied: true }]);
+    expect(w.state.files[0]).toMatchObject({ reason: 'no_stamp', filed_name: null, detail: 'looks like: 99-012345-CII - Order Granting Summary Disposition' });
+  });
+
+  test('a Court of Appeals paper keeps its bare docket number', async () => {
+    const w = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer({ kind: 'state_appeals', court: 'Example Court of Appeals', caseNumber: '365432', description: 'Opinion (qrs)' }) });
+    const r = (await run(w, { dryRun: true })).results[0];
+    expect(r).toMatchObject({ reason: 'named_unfiled', proposedName: '365432 - 261124 - Opinion.pdf', title: 'Opinion' });
+    expect(r.proposal).toMatchObject({ kind: 'state_appeals', caseNumber: '365432', description: 'Opinion' });
+    // …and a trial-court paper does not get one
+    const t = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer({ caseNumber: '365432' }) });
+    expect((await run(t, { dryRun: true })).results[0]).toMatchObject({ reason: 'no_stamp', detail: 'looks like: 365432 - Order Granting Summary Disposition' });
+  });
+
+  test.each([
+    ['a federal paper', { kind: 'federal', caseNumber: '99-40786', description: 'Order of Dismissal' }, 'looks like: 99-40786 - Order of Dismissal'],
+    ['a federal paper whose number has a state shape', { kind: 'federal', caseNumber: '99-012345-CH' }, 'looks like: 99-012345-CH - Order Granting Summary Disposition'],
+    ['not a court paper with every field filled', { kind: 'not_court' }, 'not a court document: Order Granting Summary Disposition'],
+    ['something it cannot tell, with every field filled', { kind: 'unknown' }, 'looks like: 2099-012345-CH - Order Granting Summary Disposition'],
+    ['not a court paper', { kind: 'not_court', caseNumber: null, description: 'Utility Bill' }, 'not a court document: Utility Bill'],
+    ['not a court paper, undescribed', { kind: 'not_court', caseNumber: null, description: null }, 'not a court document'],
+    ['a state paper it is not sure of', { confidence: 'low' }, 'looks like: 2099-012345-CH - Order Granting Summary Disposition'],
+    ['a state paper with no date', { date: null }, 'looks like: 2099-012345-CH - Order Granting Summary Disposition'],
+    ['a state paper with no case number', { caseNumber: null }, 'looks like: Order Granting Summary Disposition'],
+    ['a state paper with no description', { description: null }, 'looks like: 2099-012345-CH'],
+    ['a state paper with a case number of no known shape', { caseNumber: 'File No. 7' }, 'looks like: File No. 7 - Order Granting Summary Disposition'],
+    ['something it cannot tell', { kind: 'unknown', caseNumber: null, description: null }, 'the AI read could not tell what this is'],
+  ])('%s stays no_stamp, with what the read saw', async (_n, over, detail) => {
+    const w = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer(over) });
+    const out = await run(w);
+    expect(out.results).toEqual([{ name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'no_stamp', detail, applied: true }]);
+    expect(w.state.files[0]).toMatchObject({ status: 'review', reason: 'no_stamp', detail, filed_name: null, docket_key: null });
+    expect(w.storageWrites()).toEqual([]);
+  });
+
+  test('nothing in an answer makes a federal name: docket-like fields are not read, and nothing is filed', async () => {
+    const w = makeWorld({
+      texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, emails: [NOTICE],
+      nameDoc: () => ({ ok: true, answer: { ...answer({ kind: 'federal', caseNumber: '99-40786-abc', description: 'Notice of Hearing' }).answer,
+        docNo: 54, docketNumber: 54, docket_number: 54, claimNo: 26, docketKey: '99-40786#54', filedName: FILED_NAME, toPath: FILED_TO } }),
+    });
+    const out = await run(w);
+    expect(out.results).toEqual([{ name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'no_stamp', detail: 'looks like: 99-40786-abc - Notice of Hearing', applied: true }]);
+    expect(w.storageWrites()).toEqual([]);
+    expect(w.state.entries).toEqual([]);
+    expect(w.state.files[0]).toMatchObject({ docket_key: null, filed_name: null, to_path: null, case_id: null });
+  });
+
+  test.each([
+    ['throws', () => { throw new Error('socket hang up'); }, 'the AI read failed (error)'],
+    ['times out', () => ({ ok: false, error: 'timeout' }), 'the AI read failed (timeout)'],
+    ['answers with JSON that is not valid', () => ({ ok: false, error: 'invalid_answer' }), 'the AI read failed (invalid_answer)'],
+    ['answers nothing', () => null, 'the AI read failed (error)'],
+  ])('the read %s: the sweep goes on, the file stays no_stamp and says so', async (_n, nameDoc, detail) => {
+    const tree = { [INBOX]: [fileEntry('id:F1', 'show_temp.pdf', { over: { server_modified: '2026-12-24T09:00:00Z' } }), fileEntry('id:F2', 'next.pdf', { over: { content_hash: HASH_B } })] };
+    const w = makeWorld({ tree, texts: { 'id:F1': NO_STAMP_TEXT, 'id:F2': stamp('99-40786-abc', 54) }, emails: [NOTICE], settings: AI_ON, nameDoc });
+    const out = await run(w);
+    expect(out.ok).toBe(true);
+    expect(out.results[0]).toEqual({ name: 'show_temp.pdf', externalId: 'id:F1', action: 'review', reason: 'no_stamp', detail, applied: true });
+    expect(out.results[1]).toMatchObject({ externalId: 'id:F2', action: 'file', filedName: FILED_NAME });
+    expect(aiCalls(w)).toHaveLength(1);
+  });
+
+  test('a stamped docket filing is never read, switch on or not', async () => {
+    const w = makeWorld({ emails: [NOTICE], settings: AI_ON, nameDoc: () => answer() });
+    expect((await run(w)).results[0]).toMatchObject({ action: 'file', filedName: FILED_NAME, titleSource: 'rule' });
+    expect(aiCalls(w)).toEqual([]);
+  });
+
+  test('live, a file already looked at is not read again: no_stamp and named_unfiled rows are left alone', async () => {
+    for (const reason of ['no_stamp', 'named_unfiled']) {
+      const w = makeWorld({
+        texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer(),
+        fileRows: [{ id: 1, inbox_external_id: 'id:F1', status: 'review', reason, attempts: 1, last_seen_at: hoursAgo(700) }],
+      });
+      const out = await run(w);
+      expect([reason, out.considered, aiCalls(w).length]).toEqual([reason, 0, 0]);
+    }
+    // a claim waiting for its creditor IS read again, after the usual six hours
+    const again = (h) => makeWorld({
+      texts: { 'id:F1': claimStamp('99-40786-abc', 26) }, settings: AI_ON, nameDoc: () => answer({ creditor: 'Example Bank' }),
+      fileRows: [{ id: 1, inbox_external_id: 'id:F1', status: 'review', reason: 'no_creditor', attempts: 1, last_seen_at: hoursAgo(h) }],
+    });
+    const early = again(5);
+    expect([(await run(early)).considered, aiCalls(early).length]).toEqual([0, 0]);
+    const late = again(7);
+    expect((await run(late)).results[0]).toMatchObject({ action: 'file', filedName: CLAIM_NAME });
+    expect(aiCalls(late)).toHaveLength(1);
+  });
+
+  test('a name part is never cut inside a surrogate pair, and carries no invisible characters', async () => {
+    const cat = '\uD83D\uDC08';
+    expect(svc.capAtWord(`${'x'.repeat(79)}${cat}tail`)).toBe('x'.repeat(79));
+    expect(svc.capAtWord(`${'x'.repeat(78)}${cat}tail`)).toBe(`${'x'.repeat(78)}${cat}`);
+    const w = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer({ description: 'Order\u202E Granting\u200B Relief', court: 'Example\u2066 Court', parties: null }) });
+    const r = (await run(w, { dryRun: true })).results[0];
+    expect(r).toMatchObject({ proposedName: '99-012345-CH - 261124 - Order Granting Relief.pdf', title: 'Order Granting Relief', detail: 'Example Court' });
+  });
+
+  test('looksLike and finishProposal are pure', () => {
+    expect(svc.looksLike(null)).toBe('the AI read could not tell what this is');
+    expect(svc.looksLike({ kind: 'state', caseNumber: 'a/b', description: 'x:y' })).toBe('looks like: a b - x y');
+    const plan = { action: 'review', reason: 'named_unfiled', title: 'Order', titleSource: 'ai', proposal: { kind: 'state', court: null, parties: null, caseNumber: null, date: '2026-11-24', description: 'Order' } };
+    expect(svc.finishProposal(plan, { rawCase: 'x', fallback: 'looks like: x' }, new Map([['x', '23-000001-CH']])))
+      .toMatchObject({ reason: 'named_unfiled', proposedName: '23-000001-CH - 261124 - Order.pdf', proposal: { caseNumber: '23-000001-CH' } });
+    expect(svc.finishProposal(plan, { rawCase: 'x', fallback: 'looks like: x' }, new Map())).toEqual({ action: 'review', reason: 'no_stamp', detail: 'looks like: x' });
+  });
+});
+
+describe('paging a backlog', () => {
+  const at = (h) => ({ over: { server_modified: `2026-12-2${h}T09:00:00Z` } });
+  const tree = { [INBOX]: [fileEntry('id:N1', 'a.pdf', at(1)), fileEntry('id:N2', 'b.pdf', at(2)), fileEntry('id:N3', 'c.pdf', at(3))] };
+  const texts = { 'id:N1': 'one', 'id:N2': 'two', 'id:N3': 'three' };
+  const page = async (o) => {
+    const w = makeWorld({ tree, texts });
+    return { w, out: await run(w, { dryRun: true, ...o }) };
+  };
+
+  test('more: true exactly when the limit left a file the sweep would have looked at', async () => {
+    const first = await page({ limit: 2 });
+    expect(first.out.results.map((r) => r.externalId)).toEqual(['id:N1', 'id:N2']);
+    expect(first.out.more).toBe(true);
+    const exact = await page({ limit: 3 });
+    expect(exact.out.considered).toBe(3);
+    expect('more' in exact.out).toBe(false);
+    const over = await page({ limit: 4 });
+    expect('more' in over.out).toBe(false);
+  });
+
+  test('skip passes files over — not downloaded, not counted — so a dry run can be paged to the end', async () => {
+    const second = await page({ limit: 2, skip: ['id:N1', 'id:N2'] });
+    expect(second.out.results.map((r) => r.externalId)).toEqual(['id:N3']);
+    expect(second.out.considered).toBe(1);
+    expect('more' in second.out).toBe(false);
+    expect(second.w.events.filter((e) => e.op === 'download').map((e) => e.from)).toEqual(['id:N3']);
+
+    const mid = await page({ limit: 1, skip: ['id:N1'] });
+    expect([mid.out.results.map((r) => r.externalId), mid.out.more]).toEqual([['id:N2'], true]);
+    const none = await page({ limit: 2, skip: ['id:N1', 'id:N2', 'id:N3'] });
+    expect([none.out.considered, 'more' in none.out]).toEqual([0, false]);
+  });
+
+  test('deadlineMs: no file is started at or after it — the sweep ends with more: true, as at the limit', async () => {
+    let t = 1000;
+    const timed = async (deadlineMs, o = {}) => {
+      t = 1000;
+      const w = makeWorld({ tree, texts, clock: () => { const now = t; t += 100; return now; }, ...o.world });   // each look at the clock costs 100 ms
+      return { w, out: await run(w, { dryRun: true, deadlineMs, ...o.sweep }) };
+    };
+    const two = await timed(1200);                                   // read at 1000, 1100, then 1200: stop
+    expect(two.out.results.map((r) => r.externalId)).toEqual(['id:N1', 'id:N2']);
+    expect([two.out.considered, two.out.more]).toEqual([2, true]);
+    expect(two.w.events.filter((e) => e.op === 'download')).toHaveLength(2);
+    const one = await timed(1099);
+    expect([one.out.considered, one.out.more]).toEqual([1, true]);
+    const none = await timed(1000);                                  // exactly the deadline is past it
+    expect([none.out.considered, none.out.more, none.out.ok]).toEqual([0, true, true]);
+    const all = await timed(5000);
+    expect([all.out.considered, 'more' in all.out]).toEqual([3, false]);
+    // every file read before the deadline: nothing is left, so nothing "more"
+    const done = await timed(1300);
+    expect([done.out.considered, 'more' in done.out]).toEqual([3, false]);
+    // a file the sweep would leave alone anyway does not make it "more"
+    const left = await timed(1200, { world: { fileRows: [{ id: 1, inbox_external_id: 'id:N3', status: 'review', reason: 'no_stamp', attempts: 1, last_seen_at: hoursAgo(48) }] } });
+    expect([left.out.considered, 'more' in left.out]).toEqual([2, false]);
+  });
+
+  test('without deadlineMs nothing is timed: the clock is never read, live or dry; a deadline that is not a number is none', async () => {
+    const clock = jest.fn(() => 9e15);
+    for (const dryRun of [true, false]) {
+      const w = makeWorld({ tree, texts, clock });
+      const out = await run(w, { dryRun });
+      expect([out.considered, 'more' in out]).toEqual([3, false]);
+    }
+    for (const junk of [null, undefined, '1000', NaN, Infinity, {}]) {
+      const w = makeWorld({ tree, texts, clock });
+      expect((await run(w, { dryRun: true, deadlineMs: junk })).considered).toBe(3);
+    }
+    expect(clock).not.toHaveBeenCalled();
+  });
+
+  test('proposals read before the deadline are still finished', async () => {
+    let t = 0;
+    const w = makeWorld({ tree, texts, settings: AI_ON, nameDoc: () => answer(), clock: () => { const now = t; t += 100; return now; } });
+    const out = await run(w, { dryRun: true, deadlineMs: 100 });
+    expect(out.results).toHaveLength(1);
+    expect(out.results[0]).toMatchObject({ reason: 'named_unfiled', proposedName: '99-012345-CH - 261124 - Order Granting Summary Disposition.pdf' });
+    expect(out.more).toBe(true);
+  });
+
+  test('a file the sweep leaves alone is not "more"; a skip that is not a list of ids is ignored', async () => {
+    const w = makeWorld({ tree, texts, fileRows: [{ id: 1, inbox_external_id: 'id:N3', status: 'review', reason: 'no_stamp', attempts: 1, last_seen_at: hoursAgo(48) }] });
+    const out = await run(w, { dryRun: true, limit: 2 });
+    expect([out.considered, 'more' in out]).toEqual([2, false]);
+    for (const junk of ['id:N1', null, 7, { 0: 'id:N1' }, [null, 7, '', ['id:N1']]]) {
+      expect((await page({ skip: junk })).out.considered).toBe(3);
+    }
   });
 });

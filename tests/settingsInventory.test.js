@@ -82,6 +82,9 @@ const ALLOW = {
   // services/followupTriageService.js PROMPT_KEY — the ai prompt key of the
   // follow-ups triage (lib/aiPrompts/followupTriage.js), not an app_settings row.
   followup_triage: 'ai prompt key (followupTriageService PROMPT_KEY), not a setting',
+  // services/courtDocNamingService.js PROMPT_KEY — the ai prompt key of the
+  // court-document naming read (lib/aiPrompts/courtDocName.js).
+  court_doc_name: 'ai prompt key (courtDocNamingService PROMPT_KEY), not a setting',
 };
 
 /** (a) coverage — registered, non-retired keys the forward scan cannot see, and why. */

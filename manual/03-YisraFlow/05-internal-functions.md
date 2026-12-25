@@ -1855,20 +1855,21 @@ Re-run court review-queue rows (case_not_found) whose docket now resolves. No AI
 
 #### `court_docs_sweep`
 
-One sweep of the court documents to-sort folder: each PDF is named from its court stamp and moved to its case folder's Docket subfolder, or left in place with the reason recorded. No AI call. It only reports — moves nothing, records nothing — unless `dry_run` is false **and** the setting `court_docs_filing_enabled` is 1. Not offered to CTA links. See [Filing downloaded court documents](../05-Subsystems/10-court-pipeline.md#filing-downloaded-court-documents).
+One sweep of the court documents to-sort folder: each PDF is named from its court stamp and moved to its case folder's Docket subfolder, or left in place with the reason recorded. A proof of claim is named from the claims-register stamp and its creditor. No AI call unless the setting `court_docs_ai_naming` is 1: then a file with no court stamp is read once and a name is proposed for a person (the file is never renamed or moved on that), and a claim's creditor may come from the same read. It only reports — moves nothing, records nothing — unless `dry_run` is false **and** the setting `court_docs_filing_enabled` is 1. The output carries `more: true` when the limit left files unread. Not offered to CTA links. See [Filing downloaded court documents](../05-Subsystems/10-court-pipeline.md#filing-downloaded-court-documents).
 
 | Param | Type | Required | Description |
 |---|---|---|---|
 | `dry_run` | boolean | optional, default `true` | true = report what the sweep would do. false = file, when `court_docs_filing_enabled` is 1. |
 | `limit` | number | optional, default `25` | Max files evaluated per run (capped at 100), oldest first. |
+| `skip` | array | optional | External ids (`results[].externalId`) to pass over. A report-only run records nothing, so this is how the next page of a backlog is read. |
 
 #### `court_docs_digest`
 
-The daily court-documents review email, to the staff member named by the setting `court_docs_reviewer`: what the filing sweep filed in the last 24 hours and what is waiting for a person. While `court_docs_filing_enabled` is not 1 it reports what a report-only sweep would do instead, and nothing is moved. Sends nothing when there is nothing to show (a success); the run fails when no reviewer or no to-sort folder is set, when a sweep is running at that moment (report mode), or when the mail fails. No AI call. Not offered to CTA links. See [The daily review email](../05-Subsystems/10-court-pipeline.md#the-daily-review-email).
+The daily court-documents review email, to the staff member named by the setting `court_docs_reviewer`: what the filing sweep filed in the last 24 hours and what is waiting for a person. While `court_docs_filing_enabled` is not 1 it reports what a report-only sweep would do instead, and nothing is moved. Sends nothing when there is nothing to show (a success); the run fails when no reviewer or no to-sort folder is set, when a sweep is running at that moment (report mode), or when the mail fails. No AI call of its own; the report-only sweep makes one per unstamped file while the setting `court_docs_ai_naming` is 1. Not offered to CTA links. See [The daily review email](../05-Subsystems/10-court-pipeline.md#the-daily-review-email).
 
 | Param | Type | Required | Description |
 |---|---|---|---|
-| `limit` | number | optional, default `100` | Report mode only: max files the report-only sweep evaluates (capped at 100), oldest first. |
+| `limit` | number | optional, default `100` | Report mode only: max files each report-only sweep evaluates (capped at 100), oldest first; the email reads up to 5 such pages. |
 
 ### Connections and sync jobs
 

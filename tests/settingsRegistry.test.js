@@ -150,6 +150,7 @@ describe('classification snapshot', () => {
     "court_docs_inbox_path": "firm firm storage ui string",
     "court_docs_filing_enabled": "firm firm storage ui bool",
     "court_docs_reviewer": "firm firm storage ui user",
+    "court_docs_ai_naming": "firm firm storage ui bool",
     "dropbox_unsorted_forms_path": "firm firm storage ui string",
     "dropbox_unsorted_generated_path": "firm firm storage ui string",
     "dropbox_unsorted_uploads_path": "firm firm storage ui string",

@@ -30,6 +30,53 @@
  *    that THROWS is settled the same way, at once: a lost answer is not a
  *    failed move, so where the file is decides, never the error.
  *  - No title, no filing: a file whose notice is not found waits (no_notice).
+ *  - A docket number or a claim number comes from the court's stamp and from
+ *    nowhere else: an AI answer never supplies one, and never decides WHICH
+ *    document a file is or WHERE it goes. The one thing an AI answer can
+ *    complete is a stamped proof of claim's NAME — its creditor — and a claim
+ *    so named is then filed like any other (below).
+ *
+ * PROOFS OF CLAIM carry the claims register's stamp, not a docket stamp
+ * ("Case 99-50408-abc Claim 26 [Part 2] Filed … Page 1 of 3"). They are filed
+ * like a docket entry — same case, same Docket folder — under the claim's own
+ * key ("99-50408#Cl26", "…#Cl26-2") and name ("99-50408 - Cl026 - Proof of
+ * Claim - <Creditor>.pdf"). A claim stamp is believed only when its "Page 1 of
+ * N" is the file's own page count; any other claim stamp is `mixed`. The
+ * creditor comes from, in order: the claim form's own "Who is the current
+ * creditor?" line; another document of the same claim named earlier in THIS
+ * sweep (a form-read name replaces an AI-read one there); the AI read below
+ * when it is on.
+ * No creditor = no_creditor, retried like no_notice. In court_docket_entries a
+ * claim's row has doc_no 0 (no docket document is numbered 0) and att_no =
+ * the Part; the key is what identifies it.
+ *
+ * THE AI READ (app_settings court_docs_ai_naming exactly '1'; off = no call,
+ * and everything below is as if it did not exist). One call per file per
+ * sweep (services/courtDocNamingService.js), for two things only:
+ *  - a file with NO court stamp: a state-court paper read with confidence
+ *    gets a PROPOSED name ("99-012345-CH - 261124 - Order ….pdf", lib/
+ *    courtDocName stateFileName; one spelling per case within the sweep) and
+ *    reason named_unfiled. It is not renamed and not moved, dry or live: state
+ *    cases have no destination yet. Anything else stays no_stamp, with what
+ *    the read saw as its detail;
+ *  - a stamped proof of claim whose creditor the form did not give: the
+ *    creditor it reads with confidence goes into the file name, and the claim
+ *    IS then filed (in a live run) — case, claim number and folder still from
+ *    the stamp.
+ *  A failed read never fails the sweep: the file stays no_stamp / no_creditor
+ *  and the detail says so.
+ *  HOW OFTEN: live, the court_doc_files row is the memory — no_stamp and
+ *  named_unfiled are not retried, so such a file is read once, ever (a read
+ *  that FAILED is not repeated either); no_creditor is retried on the usual
+ *  6 h / 12 attempts, one read each. A dry run records nothing, so every dry
+ *  run reads every such file again.
+ *
+ * PAGING: a sweep evaluates at most `limit` (≤ 100) files and says `more: true`
+ * when it stopped with files still to look at. A caller with a time budget
+ * passes `deadlineMs`: no file is started at or after it, and the sweep ends
+ * the same way (`more: true`). Without it nothing is timed. A dry run records nothing, so
+ * the next one would see the same files: pass the external ids already
+ * reported as `skip` to get the next page.
  *
  * ONE RUN AT A TIME: lib/dbLock's per-database name for 'court_docs_sweep',
  * wait 0. GET_LOCK belongs to a CONNECTION, so when `db` is a pool
@@ -38,7 +85,7 @@
  * taken to be a single connection already and holds the lock itself.
  *
  * `deps` (tests): { storage, parsePdf, resolveCase, caseFolder,
- * register, settings } — each defaults to the real module,
+ * register, settings, nameDoc, clock } — each defaults to the real module,
  * required lazily (convention).
  *
  * Provider shapes are Dropbox's own until the seam normalizes them
@@ -56,13 +103,14 @@ const courtDocName = require('../lib/courtDocName');
 
 const KEY_ENABLED = 'court_docs_filing_enabled';
 const KEY_INBOX = 'court_docs_inbox_path';
+const KEY_AI_NAMING = 'court_docs_ai_naming';
 const LOCK_BASE = 'court_docs_sweep';
 
 const MAX_BYTES = 40 * 1024 * 1024;
 const SETTLE_MS = 120 * 1000;                 // younger than this may still be uploading
 const RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
 const MAX_ATTEMPTS = 12;
-const RETRYABLE = Object.freeze(['no_case', 'no_case_folder', 'no_notice', 'parse_failed', 'storage_error', 'move_unconfirmed']);
+const RETRYABLE = Object.freeze(['no_case', 'no_case_folder', 'no_notice', 'no_creditor', 'parse_failed', 'storage_error', 'move_unconfirmed']);
 const ALREADY_FILED = 'Already filed';
 const TITLE_MAX = 80;
 const DEFAULT_LIMIT = 25;
@@ -74,6 +122,14 @@ const DETAIL_MAX = 500;
 const NO_NOTICE = 'no notice matched';
 const LINK_UNREAD = 'the case is linked to a folder whose location has not been read yet';
 const NO_TITLE = 'the notice gives no title for this document';
+const SKIP_MAX = 5000;
+const CREDITOR_MAX = 60;
+const BOTH_STAMPS = 'a docket stamp and a claims-register stamp both count this file\'s pages, filed the same day';
+const CLAIM_NOT_WHOLE = 'the claims-register stamp does not count this file\'s pages';
+const NO_CREDITOR = 'the claim form\'s creditor line was not read';
+const AI_NO_CREDITOR = 'the AI read gave no creditor it was sure of';
+const AI_UNSURE = 'the AI read could not tell what this is';
+const aiFailed = (error) => `the AI read failed (${clip(error || 'error', 60)})`;
 
 // ─────────────────────────────────────────────────────────────
 // Pure helpers
@@ -110,7 +166,7 @@ function capAtWord(s, max = TITLE_MAX) {
   if (v.length <= max) return v;
   const head = v.slice(0, max + 1);
   const sp = head.lastIndexOf(' ');
-  return (sp > 0 ? head.slice(0, sp) : v.slice(0, max)).replace(/[ .,;:\-]+$/, '');
+  return (sp > 0 ? head.slice(0, sp) : courtDocName.cutText(v, max)).replace(/[ .,;:\-]+$/, '');
 }
 
 // Where a docket text stops being the document's title. Every pattern is
@@ -171,6 +227,42 @@ function attachmentTitle(docketText, attNo) {
     return capAtWord(courtDocName.cleanTitle(list.slice(from, to)));
   }
   return '';
+}
+
+/**
+ * The creditor's name from Official Form 410, read off the form itself: what
+ * stands between the printed question "Who is the current creditor?" and the
+ * printed caption under its line, "Name of the current creditor" — when that is
+ * ONE line of text. Anything else (the answer extracted somewhere else on the
+ * page, several lines, no letters) is '' — no guess; the caller has other
+ * sources. Linear: one bounded pattern, then index searches on a 400-character
+ * window.
+ */
+function form410Creditor(text) {
+  const src = String(text == null ? '' : text);
+  const q = /Who is the current\s{1,4}creditor\?/i.exec(src);   // some filers' forms print "Current Creditor"
+  if (!q) return '';
+  const rest = src.slice(q.index + q[0].length, q.index + q[0].length + 400);
+  const end = rest.toLowerCase().indexOf('name of the current creditor');
+  if (end === -1) return '';
+  let between = rest.slice(0, end);
+  let a = 0;
+  let b = between.length;
+  while (a < b && /[\s_]/.test(between[a])) a++;             // the form's own rule is underscores
+  while (b > a && /[\s_]/.test(between[b - 1])) b--;
+  between = between.slice(a, b);
+  if (!between || /[\r\n]/.test(between)) return '';
+  const name = capAtWord(courtDocName.cleanName(between), CREDITOR_MAX);
+  return /[A-Za-z]{2}/.test(name) ? name : '';
+}
+
+/** What an AI read saw in a file it could not name, as one line for the reviewer. */
+function looksLike(answer) {
+  const a = answer || {};
+  const desc = courtDocName.cleanName(a.description || '');
+  if (a.kind === 'not_court') return desc ? `not a court document: ${desc}` : 'not a court document';
+  const parts = [courtDocName.cleanName(a.caseNumber || ''), desc].filter(Boolean);
+  return parts.length ? `looks like: ${parts.join(' - ')}` : AI_UNSURE;
 }
 
 /** The setting as a path: line ends and trailing slashes dropped; LEADING spaces are sort order and stay. */
@@ -257,6 +349,9 @@ function _deps(deps = {}) {
     }),
     register: deps.register || ((db, o) => require('./documentIngestService').registerWrittenSafe(db, o)),   // lazy require (convention)
     settings: deps.settings || require('./settingsService'),   // lazy require (convention): _deps runs inside sweep
+    // the AI read — reached only when court_docs_ai_naming is '1'
+    nameDoc: deps.nameDoc || ((db, o) => require('./courtDocNamingService').nameFromText(db, o)),   // lazy require (convention)
+    clock: deps.clock || (() => Date.now()),   // read only against a caller's deadlineMs
   };
 }
 
@@ -396,7 +491,87 @@ function chooseTitle(stamp, notice) {
   return { title: null, detail: text ? NO_TITLE : NO_NOTICE };
 }
 
-async function evaluate(db, d, file, { inbox, planned, notices }) {
+/** One AI read; a throw is an answer too — { ok:false } — so a read can never fail the sweep. */
+async function readDoc(db, d, doc) {
+  try {
+    const res = await d.nameDoc(db, doc);
+    return res && typeof res === 'object' ? res : { ok: false, error: 'error' };
+  } catch (e) {
+    return { ok: false, error: 'error' };
+  }
+}
+
+/**
+ * A file with no court stamp, read by AI: a plan that is always a review.
+ * named_unfiled when a state-court paper was read with confidence and its case
+ * number has a shape this code knows (work.rawCase — the sweep settles ONE
+ * spelling per case once every file is read: finishProposal); else no_stamp
+ * with what the read saw. Nothing in the answer can make a federal name.
+ */
+async function proposeName(db, d, doc) {
+  const noStamp = (detail) => ({ plan: { action: 'review', reason: 'no_stamp', detail: clip(detail, DETAIL_MAX) }, work: {} });
+  const res = await readDoc(db, d, doc);
+  if (!res.ok) return noStamp(aiFailed(res.error));
+  const a = res.answer || {};
+  const title = capAtWord(courtDocName.cleanTitle(a.description || ''));
+  const state = a.kind === 'state' || a.kind === 'state_appeals';
+  if (state && a.confidence === 'high' && a.caseNumber && courtDocName.yymmdd(a.date) && title) {
+    const appeals = a.kind === 'state_appeals' ? courtDocName.appealsCaseNumber(a.caseNumber) : null;
+    if (appeals || courtDocName.stateCaseParts(a.caseNumber)) {
+      const where = [a.court, a.parties].map((v) => courtDocName.cleanName(v || '')).filter(Boolean).join(' — ');
+      return {
+        plan: {
+          action: 'review', reason: 'named_unfiled', ...(where ? { detail: clip(where, DETAIL_MAX) } : {}),
+          title, titleSource: 'ai',
+          proposal: { kind: a.kind, court: a.court || null, parties: a.parties || null, caseNumber: appeals, date: a.date, description: title },
+        },
+        work: { rawCase: appeals ? null : a.caseNumber, fallback: looksLike(a) },
+      };
+    }
+  }
+  return noStamp(looksLike(a));
+}
+
+/**
+ * A proposal with its case number settled: `unified` is lib/courtDocName
+ * unifyStateCaseNumbers over every proposal of the sweep. A number no spelling
+ * could be settled for (its only suffix an OCR slip) is no proposal: no_stamp.
+ */
+function finishProposal(plan, work, unified) {
+  const caseNumber = plan.proposal.caseNumber || (work.rawCase != null ? unified.get(work.rawCase) : null) || null;
+  const proposedName = caseNumber
+    ? courtDocName.stateFileName({ caseNumberFull: caseNumber, filed: plan.proposal.date, title: plan.proposal.description })
+    : null;
+  if (!proposedName) return { action: 'review', reason: 'no_stamp', detail: clip(work.fallback, DETAIL_MAX) };
+  return { ...plan, proposedName, proposal: { ...plan.proposal, caseNumber } };
+}
+
+/**
+ * A proof of claim's creditor: { creditor, titleSource } or { creditor:null,
+ * detail }. `creditors` remembers, for this sweep, the name each claim was
+ * given, so a claim's attachments are named as the claim is.
+ */
+async function claimCreditor(db, d, stamp, doc, { aiNaming, creditors }) {
+  const ck = `${stamp.caseNumber}#${stamp.claimNo}`;
+  // the form's own line outranks an AI read: it replaces one remembered earlier
+  const took = (creditor, titleSource) => {
+    const had = creditors.get(ck);
+    if (!had || (had.titleSource === 'ai' && titleSource === 'rule')) creditors.set(ck, { creditor, titleSource });
+    return { creditor, titleSource };
+  };
+  const printed = form410Creditor(doc.text);
+  if (printed) return took(printed, 'rule');
+  if (creditors.has(ck)) return creditors.get(ck);
+  if (!aiNaming) return { creditor: null, detail: NO_CREDITOR };
+  const res = await readDoc(db, d, doc);
+  if (!res.ok) return { creditor: null, detail: aiFailed(res.error) };
+  const a = res.answer || {};
+  const name = a.confidence === 'high' ? capAtWord(courtDocName.cleanName(a.creditor || ''), CREDITOR_MAX) : '';
+  if (!/[A-Za-z]{2}/.test(name)) return { creditor: null, detail: AI_NO_CREDITOR };
+  return took(name, 'ai');
+}
+
+async function evaluate(db, d, file, { inbox, planned, notices, aiNaming, creditors }) {
   const review = (reason, detail, more = {}) => ({
     plan: { action: 'review', reason, ...(detail ? { detail: clip(detail, DETAIL_MAX) } : {}), ...more },
     work: {},
@@ -424,10 +599,18 @@ async function evaluate(db, d, file, { inbox, planned, notices }) {
     return review('parse_failed', errText(e));
   }
 
-  // 2. which docket entry it is
-  const stamp = courtDocName.currentEcfStamp(text, { totalPages });
-  if (!stamp) return review('no_stamp');
-  const docketKey = courtDocName.docketKey(stamp);
+  // 2. which docket entry — or which proof of claim — it is
+  const doc = { text, buffer, totalPages };
+  const which = courtDocName.pickStamp(text, { totalPages });
+  if (which.kind === 'both') return review('mixed', BOTH_STAMPS);
+  const isClaim = which.kind === 'claim';
+  const stamp = isClaim ? which.claim : which.ecf;
+  if (!stamp) return aiNaming ? proposeName(db, d, doc) : review('no_stamp');
+  const docketKey = isClaim ? courtDocName.claimKey(stamp) : courtDocName.docketKey(stamp);
+  // A claim stamp that does not count THIS file's pages does not say the file
+  // is that claim: a claim attached to an unstamped paper as an exhibit reads
+  // the same. Never filed, never named, never read for a creditor.
+  if (isClaim && !stamp.whole) return review('mixed', CLAIM_NOT_WHOLE, docketKey ? { docketKey } : {});
   if (stamp.mixed) return review('mixed', null, docketKey ? { docketKey } : {});
   if (!docketKey) return review('no_stamp', 'the stamp gives no docket key');
 
@@ -452,10 +635,20 @@ async function evaluate(db, d, file, { inbox, planned, notices }) {
     return review('key_taken', null, known);
   }
 
-  // 5. its title
-  const notice = await findNotice(db, stamp, notices);
-  const t = chooseTitle(stamp, notice);
-  if (!t.title) return review('no_notice', t.detail, known);
+  // 5. its title — a claim's is its creditor
+  let notice = null;
+  let t;
+  let creditor = null;
+  if (isClaim) {
+    const c = await claimCreditor(db, d, stamp, doc, { aiNaming, creditors });
+    if (!c.creditor) return review('no_creditor', c.detail, known);
+    creditor = c.creditor;
+    t = { title: `Proof of Claim - ${creditor}`, titleSource: c.titleSource };
+  } else {
+    notice = await findNotice(db, stamp, notices);
+    t = chooseTitle(stamp, notice);
+    if (!t.title) return review('no_notice', t.detail, known);
+  }
 
   // 6. where it goes
   const folder = (await d.caseFolder(db, caseId)) || {};
@@ -487,7 +680,9 @@ async function evaluate(db, d, file, { inbox, planned, notices }) {
   }
 
   // 7. its name, and that the name is free
-  const filedName = courtDocName.ecfFileName({ caseNumber: stamp.caseNumber, docNo: stamp.docNo, attNo: stamp.attNo, title: t.title });
+  const filedName = isClaim
+    ? courtDocName.claimFileName({ caseNumber: stamp.caseNumber, claimNo: stamp.claimNo, part: stamp.part, creditor })
+    : courtDocName.ecfFileName({ caseNumber: stamp.caseNumber, docNo: stamp.docNo, attNo: stamp.attNo, title: t.title });
   if (!filedName) return review('no_name', null, known);
   const named = { ...known, title: t.title, titleSource: t.titleSource, filedName };
   if (!createFolder) {
@@ -504,7 +699,13 @@ async function evaluate(db, d, file, { inbox, planned, notices }) {
 
   return {
     plan: { action: 'file', ...named, toPath: joinPath(d.storage, destFolder, filedName) },
-    work: { stamp, hash, notice, destFolder, createFolder },
+    work: {
+      stamp, hash, notice, destFolder, createFolder,
+      // the court_docket_entries row: a claim is no docket document, so doc_no is 0 and the Part is its att_no
+      entry: isClaim
+        ? { caseNumber: stamp.caseNumber, docNo: 0, attNo: stamp.part, filed: stamp.filed }
+        : { caseNumber: stamp.caseNumber, docNo: stamp.docNo, attNo: stamp.attNo, filed: stamp.filed },
+    },
   };
 }
 
@@ -526,7 +727,7 @@ async function writeFileRow(db, file, plan, work, status, nowSql) {
     plan.caseId == null ? null : String(plan.caseId),
     plan.title || null,
     plan.titleSource || null,
-    plan.filedName || null,
+    plan.filedName || plan.proposedName || null,   // a proposal's name is recorded, never given
     plan.toPath || null,
     nowSql,
   ]);
@@ -571,10 +772,10 @@ async function apply(db, d, file, plan, work, { inbox, now }) {
   }
 
   // action 'file': the entry, the `moving` row, the move, then `filed`
-  const { stamp, notice } = work;
+  const { entry, notice } = work;
   await db.query(SQL.upsertEntry, [
-    plan.docketKey, stamp.caseNumber, stamp.docNo, stamp.attNo == null ? null : stamp.attNo,
-    String(plan.caseId), notice ? notice.id : null, notice ? (notice.docketText || null) : null, stamp.filed || null,
+    plan.docketKey, entry.caseNumber, entry.docNo, entry.attNo == null ? null : entry.attNo,
+    String(plan.caseId), notice ? notice.id : null, notice ? (notice.docketText || null) : null, entry.filed || null,
   ]);
   const fileRowId = await writeFileRow(db, file, plan, work, 'moving', nowSql);
   let moved;
@@ -644,7 +845,7 @@ async function reconcileMoving(db, d, now) {
 // The sweep
 // ─────────────────────────────────────────────────────────────
 
-async function runSweep(db, d, { live, forcedDryRun, inbox, limit, now }) {
+async function runSweep(db, d, { live, forcedDryRun, inbox, limit, now, skip, aiNaming, deadlineMs }) {
   const nowMs = new Date(now).getTime();
   const out = {
     ok: true, dryRun: !live, forcedDryRun, inbox, seen: 0, considered: 0,
@@ -663,17 +864,40 @@ async function runSweep(db, d, { live, forcedDryRun, inbox, limit, now }) {
   const rowOf = new Map((rows || []).map((r) => [String(r.inbox_external_id), r]));
   const planned = new Map();   // docket key → { hash } of a file this sweep planned to file
   const notices = new Map();   // one email_log read per (case, window) per sweep
+  const creditors = new Map(); // case#claim → the creditor a document of that claim was named with
+  const proposals = [];        // named_unfiled plans, finished once every file has been read
+  const resultOf = (file, ended) => {
+    const { detail, ...rest } = ended;
+    return { name: file.name, externalId: file.id, ...rest, ...(detail ? { detail } : {}), applied: live };
+  };
 
   for (const file of candidates) {
+    if (skip.has(file.id)) continue;
     if (leaveAlone(rowOf.get(file.id), nowMs)) continue;
-    if (out.considered >= limit) break;
+    if (out.considered >= limit) { out.more = true; break; }   // a file this sweep would have looked at is left
+    if (deadlineMs != null && d.clock() >= deadlineMs) { out.more = true; break; }   // out of time: the same thing
     out.considered++;
-    const { plan, work } = await evaluate(db, d, file, { inbox, planned, notices });
+    const { plan, work } = await evaluate(db, d, file, { inbox, planned, notices, aiNaming, creditors });
+    if (plan.reason === 'named_unfiled') {
+      proposals.push({ file, plan, work, at: out.results.length });
+      out.results.push(null);
+      out.counts.review++;
+      continue;
+    }
     const ended = live ? await apply(db, d, file, plan, work, { inbox, now }) : plan;
     if (ended.action === 'file') planned.set(ended.docketKey, { hash: work.hash || null });
     out.counts[ended.action]++;
-    const { detail, ...rest } = ended;
-    out.results.push({ name: file.name, externalId: file.id, ...rest, ...(detail ? { detail } : {}), applied: live });
+    out.results.push(resultOf(file, ended));
+  }
+
+  // One spelling per state case across the sweep, then the proposals' rows.
+  if (proposals.length) {
+    const unified = courtDocName.unifyStateCaseNumbers(proposals.map((p) => p.work.rawCase).filter((v) => v != null));
+    for (const p of proposals) {
+      const plan = finishProposal(p.plan, p.work, unified);
+      const ended = live ? await apply(db, d, p.file, plan, {}, { inbox, now }) : plan;
+      out.results[p.at] = resultOf(p.file, ended);
+    }
   }
   return out;
 }
@@ -682,23 +906,31 @@ async function runSweep(db, d, { live, forcedDryRun, inbox, limit, now }) {
  * One sweep of the to-sort folder.
  *
  * @param {object} db    the tenant's pool (or one connection)
- * @param {object} [o]   { dryRun = true, limit = 25 (≤ 100), now = new Date() }
+ * @param {object} [o]   { dryRun = true, limit = 25 (≤ 100), now = new Date(),
+ *                         skip = [] — external ids to pass over (paging a dry run),
+ *                         deadlineMs — epoch ms: no file is started at or after it }
  * @param {object} [deps] test seams (header)
  * @returns {Promise<object>}
  *   { ok:false, reason:'no_inbox_path' }                    the folder is not set — nothing touched
  *   { ok:true, skipped:'busy' }                             another sweep holds the lock
  *   { ok:true, dryRun, forcedDryRun, inbox, seen, considered,
  *     results:[{ name, externalId, action, reason?, detail?, docketKey?, caseId?,
- *                title?, titleSource?, filedName?, toPath?, applied }],
- *     counts:{ file, duplicate, review }, reconciled? }     reconciled only in a live run
+ *                title?, titleSource?, filedName?, toPath?,
+ *                proposedName?, proposal?:{ kind, court, parties, caseNumber, date, description },
+ *                applied }],                                 proposedName / proposal: named_unfiled only
+ *     counts:{ file, duplicate, review }, more?, reconciled? }
+ *   more: true — the limit, or deadlineMs, stopped the sweep with files still to look at.
+ *   reconciled: only in a live run.
  *   forcedDryRun: the filing switch is not '1', so this run could only report.
  */
-async function sweep(db, { dryRun = true, limit = DEFAULT_LIMIT, now = new Date() } = {}, deps = {}) {
+async function sweep(db, { dryRun = true, limit = DEFAULT_LIMIT, now = new Date(), skip, deadlineMs } = {}, deps = {}) {
   const d = _deps(deps);
   const inbox = inboxPathOf(await d.settings.getSetting(db, KEY_INBOX));
   if (!inbox) return { ok: false, reason: 'no_inbox_path' };
   const enabled = (await d.settings.getSetting(db, KEY_ENABLED)) === '1';
   const live = enabled && dryRun === false;
+  const aiNaming = (await d.settings.getSetting(db, KEY_AI_NAMING)) === '1';
+  const skipIds = new Set((Array.isArray(skip) ? skip : []).filter((v) => typeof v === 'string' && v).slice(0, SKIP_MAX));
 
   const pinned = typeof db.getConnection === 'function';
   const conn = pinned ? await db.getConnection() : db;
@@ -712,7 +944,8 @@ async function sweep(db, { dryRun = true, limit = DEFAULT_LIMIT, now = new Date(
       throw err;
     }
     if (!lock.granted) return { ok: true, skipped: 'busy' };
-    return await runSweep(db, d, { live, forcedDryRun: !enabled, inbox, limit: normLimit(limit), now });
+    const deadline = typeof deadlineMs === 'number' && Number.isFinite(deadlineMs) ? deadlineMs : null;
+    return await runSweep(db, d, { live, forcedDryRun: !enabled, inbox, limit: normLimit(limit), now, skip: skipIds, aiNaming, deadlineMs: deadline });
   } finally {
     try {
       await dbLock.release(conn, lock);
@@ -732,6 +965,6 @@ module.exports = {
   sweep,
   // pure helpers (tests)
   ruleTitle, attachmentTitle, capAtWord, folderOf, inboxPathOf, subjectLike, writtenCaseNumber,
-  pickCandidates, leaveAlone, utcSql, utcMs, shiftIsoDate,
-  KEY_ENABLED, KEY_INBOX, LOCK_BASE, RETRYABLE, MAX_BYTES, SQL,
+  pickCandidates, leaveAlone, utcSql, utcMs, shiftIsoDate, form410Creditor, looksLike, finishProposal,
+  KEY_ENABLED, KEY_INBOX, KEY_AI_NAMING, LOCK_BASE, RETRYABLE, MAX_BYTES, SQL,
 };

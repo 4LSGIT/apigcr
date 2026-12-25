@@ -10,7 +10,10 @@
  *   REPORT mode  court_docs_filing_enabled is not exactly '1'. Nothing is ever
  *                filed in that state, so the email is a dry-run sweep's own
  *                results: "this is what the sweep would do". court_doc_files is
- *                not read (a dry run writes no row).
+ *                not read (a dry run writes no row). A sweep evaluates at most
+ *                100 files, so the email PAGES through the folder — up to 5
+ *                sweeps, each told to skip what the ones before reported —
+ *                and says so when files are still left after that.
  *   LIVE mode    the switch is '1'. The email is read from court_doc_files —
  *                what was filed in the 24 hours before `now`, and everything
  *                still waiting. No sweep is run here: the sweep is its own job.
@@ -34,6 +37,12 @@ const KEY_INBOX = 'court_docs_inbox_path';
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const SECTION_CAP = 60;
 const DEFAULT_LIMIT = 100;
+const REPORT_PAGES = 5;
+// A page of 100 took ~5 min on the real folder (2026-12-25: a download and a parse per
+// file). No further page starts after this long, so a run ends well inside the 15 min
+// after which routes/process_jobs takes a running job for stuck.
+const REPORT_BUDGET_MS = 4 * 60 * 1000;
+const CUT_SHORT = 'There are more files in the folder than this email covers.';
 const ROW_MAX = 2000;
 const DETAIL_SHOWN = 200;
 
@@ -48,6 +57,7 @@ const OTHER = Object.freeze([
   ['mixed', 'The PDF holds pages of more than one court document.'],
   ['too_large', 'The file is larger than the sweep reads (40 MB).'],
   ['no_notice', 'No notice of electronic filing has been matched to it yet, so it has no title. This is retried automatically.'],
+  ['no_creditor', 'A proof of claim whose creditor could not be read, so it has no name. This is retried automatically.'],
   ['parse_failed', 'The PDF could not be read. This is retried automatically.'],
   ['storage_error', 'The file storage did not answer, or refused. This is retried automatically.'],
   ['move_unconfirmed', 'A move was started and could not be confirmed. This is retried automatically.'],
@@ -128,6 +138,7 @@ function fromSweep(r) {
     kind, reason: kind === 'review' ? String(r.reason || 'unknown') : null,
     name: r.name, docketKey: r.docketKey || null, detail: r.detail || null,
     filedName: r.filedName || null, toPath: r.toPath || null,
+    proposedName: r.proposedName || null,
   };
 }
 
@@ -146,17 +157,20 @@ function fromRow(r, nowMs) {
     kind, reason: kind === 'review' ? (r.status === 'moving' ? 'moving' : String(r.reason || 'unknown')) : null,
     name: r.original_name, docketKey: r.docket_key || null, detail: r.detail || null,
     filedName: r.filed_name || null, toPath: r.to_path || null,
+    // a named_unfiled row keeps the name it was PROPOSED in filed_name (nothing was renamed)
+    proposedName: kind === 'review' && r.reason === 'named_unfiled' ? (r.filed_name || null) : null,
   };
 }
 
-/** Items → the five sections' rows. */
+/** Items → the sections' rows. */
 function route(items) {
-  const s = { escalate: [], other: [], empty: [], noStamp: [], filed: [], duplicates: [] };
+  const s = { escalate: [], other: [], empty: [], named: [], noStamp: [], filed: [], duplicates: [] };
   for (const it of items) {
     if (it.kind === 'file') s.filed.push(it);
     else if (it.kind === 'duplicate') s.duplicates.push(it);
     else if (ESCALATE.includes(it.reason)) s.escalate.push(it);
     else if (it.reason === 'empty_file') s.empty.push(it);
+    else if (it.reason === 'named_unfiled') s.named.push(it);
     else if (it.reason === 'no_stamp') s.noStamp.push(it);
     else s.other.push(it);
   }
@@ -212,11 +226,24 @@ function sectionsOf(s, mode) {
       ...capped(s.empty, (it) => ({ main: label(it) })),
     });
   }
+  if (s.named.length) {
+    out.push({
+      title: 'Named, not filed — no destination yet',
+      note: 'These carry no court filing stamp. Each was read and given the name below; nothing was renamed or moved.',
+      ...capped(s.named, (it) => ({
+        main: `${it.name || '(no name)'} → ${it.proposedName || '(no name)'}`,
+        ...(it.detail ? { sub: clip(it.detail, DETAIL_SHOWN) } : {}),
+      })),
+    });
+  }
   if (s.noStamp.length) {
     out.push({
       title: 'No court stamp',
       note: `${plural(s.noStamp.length, 'file has', 'files have')} no court filing stamp, so the sweep cannot tell what ${s.noStamp.length === 1 ? 'it is' : 'they are'}.`,
-      ...capped(s.noStamp, (it) => ({ main: it.name || '(no name)' })),
+      ...capped(s.noStamp, (it) => ({
+        main: it.name || '(no name)',
+        ...(it.detail ? { sub: clip(it.detail, DETAIL_SHOWN) } : {}),
+      })),
     });
   }
   if (s.filed.length || s.duplicates.length) {
@@ -281,6 +308,7 @@ function renderHtml(first, notes, sections) {
 function _deps(deps = {}) {
   return {
     sweep: deps.sweep || ((db, o) => require('./courtDocFilingService').sweep(db, o)),   // lazy require (convention)
+    clock: deps.clock || (() => Date.now()),
     emailService: deps.emailService || require('./emailService'),   // lazy require (convention): _deps runs inside build
     settings: deps.settings || require('./settingsService'),   // lazy require (convention): _deps runs inside build
     lookupUser: deps.lookupUser || (async (db, id) => {
@@ -320,13 +348,35 @@ async function compose(db, { now = new Date(), limit = DEFAULT_LIMIT } = {}, d) 
   let items;
 
   if (mode === 'report') {
-    const res = await d.sweep(db, { dryRun: true, limit, now });
-    if (!res || res.ok !== true) return no((res && res.reason) || 'sweep_failed');   // no_inbox_path is the sweep's own answer
-    if (res.skipped) return no(`sweep_${res.skipped}`);                              // another sweep holds the lock
-    items = (res.results || []).map(fromSweep);
-    if (res.truncated || Number(res.considered) >= Number(limit)) {
-      notes.push('There are more files in the folder than this email covers.');
+    // A dry run records nothing, so a second one would report the same files:
+    // each further page is told to skip what the pages before it reported.
+    const results = [];
+    const reported = [];
+    let cut = false;
+    const startedMs = d.clock();
+    for (let page = 0; page < REPORT_PAGES; page++) {
+      // the sweep starts no file past the budget either: a page of slow reads ends with more: true
+      const res = await d.sweep(db, { dryRun: true, limit, now, deadlineMs: startedMs + REPORT_BUDGET_MS, ...(page ? { skip: [...reported] } : {}) });
+      if (page === 0) {
+        if (!res || res.ok !== true) return no((res && res.reason) || 'sweep_failed');   // no_inbox_path is the sweep's own answer
+        if (res.skipped) return no(`sweep_${res.skipped}`);                              // another sweep holds the lock
+      } else if (!res || res.ok !== true || res.skipped) {
+        cut = true;                                // a later page that could not run: what was read is still true
+        break;
+      }
+      const got = res.results || [];
+      const before = reported.length;
+      for (const r of got) {
+        results.push(r);
+        if (r && typeof r.externalId === 'string' && r.externalId) reported.push(r.externalId);
+      }
+      if (res.truncated) cut = true;               // the folder listing itself was cut
+      if (res.more !== true) break;
+      // more to read: stop when this was the last page, or when the page gave nothing new to skip
+      if (page === REPORT_PAGES - 1 || reported.length === before || d.clock() - startedMs >= REPORT_BUDGET_MS) { cut = true; break; }
     }
+    items = results.map(fromSweep);
+    if (cut) notes.push(CUT_SHORT);
   } else {
     const since = utcSql(nowMs - WINDOW_MS);
     const until = utcSql(nowMs);
@@ -337,8 +387,8 @@ async function compose(db, { now = new Date(), limit = DEFAULT_LIMIT } = {}, d) 
 
   const s = route(items);
   const counts = {
-    review: s.escalate.length + s.other.length + s.empty.length + s.noStamp.length,
-    escalate: s.escalate.length, other: s.other.length, empty: s.empty.length, noStamp: s.noStamp.length,
+    review: s.escalate.length + s.other.length + s.empty.length + s.named.length + s.noStamp.length,
+    escalate: s.escalate.length, other: s.other.length, empty: s.empty.length, named: s.named.length, noStamp: s.noStamp.length,
     filed: s.filed.length, duplicate: s.duplicates.length,
   };
   const first = mode === 'report'
@@ -364,7 +414,7 @@ async function compose(db, { now = new Date(), limit = DEFAULT_LIMIT } = {}, d) 
  * @returns {Promise<object>}
  *   { ok:false, reason:'no_reviewer' | 'no_inbox_path' | 'sweep_busy' | … }
  *   { ok:true, mode:'report'|'live', subject, html, text,
- *     counts:{ review, escalate, other, empty, noStamp, filed, duplicate },
+ *     counts:{ review, escalate, other, empty, named, noStamp, filed, duplicate },
  *     recipientUserId, empty }          empty: no section has a row
  */
 async function build(db, opts = {}, deps = {}) {
@@ -396,5 +446,5 @@ module.exports = {
   build, send,
   // pure helpers (tests)
   esc, inWindow, destFolder, route, utcSql,
-  KEY_REVIEWER, SECTION_CAP, WINDOW_MS, SQL,
+  KEY_REVIEWER, SECTION_CAP, WINDOW_MS, REPORT_PAGES, REPORT_BUDGET_MS, SQL,
 };

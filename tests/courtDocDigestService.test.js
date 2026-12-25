@@ -19,10 +19,12 @@ const H = 60 * MIN;
 const ago = (ms) => new Date(NOW.getTime() - ms);
 const DOCKET = '/Law/Cases/Roe - 99-40786/Docket - Roe - 99-40786';
 
+const T0 = 5000000;                                   // the fake clock's reading
+const DEADLINE = T0 + svc.REPORT_BUDGET_MS;           // what every report-mode sweep is handed
 const REVIEWER = { user: 7, user_name: 'Pat Reviewer', email: 'pat@firm.example.test' };
 
 /** A fake world: settings, a db for the two statements, a sweep, a mailer. */
-function world({ settings = {}, rows = [], user = REVIEWER, sweepResult } = {}) {
+function world({ settings = {}, rows = [], user = REVIEWER, sweepResult, pages } = {}) {
   const set = { court_docs_reviewer: '7', court_docs_inbox_path: '/To Sort', court_docs_filing_enabled: '0', ...settings };
   const db = {
     query: jest.fn(async (sql, params) => {
@@ -31,9 +33,15 @@ function world({ settings = {}, rows = [], user = REVIEWER, sweepResult } = {}) 
       throw new Error(`the fake db has no answer for: ${sql}`);
     }),
   };
-  const sweep = jest.fn(async () => sweepResult || { ok: true, dryRun: true, considered: 0, results: [], counts: { file: 0, duplicate: 0, review: 0 } });
+  // `pages`: one answer per call, in order (the last repeats); else the one `sweepResult`
+  let call = 0;
+  const sweep = jest.fn(async () => {
+    if (pages) return pages[Math.min(call++, pages.length - 1)];
+    return sweepResult || { ok: true, dryRun: true, considered: 0, results: [], counts: { file: 0, duplicate: 0, review: 0 } };
+  });
   const sendEmail = jest.fn(async () => ({ ok: true }));
   const deps = {
+    clock: () => T0,
     sweep, emailService: { sendEmail },
     settings: { getSetting: async (_db, k) => (k in set ? set[k] : null) },
     fromAddress: () => 'auto@firm.example.test',
@@ -119,14 +127,14 @@ describe('report mode (filing is off)', () => {
     const w = world({ settings: { court_docs_filing_enabled: enabled }, sweepResult: sweepOf(EVERYTHING), rows: [row(1, 'filed', { filed_at: ago(H) })] });
     const out = await svc.build(w.db, { now: NOW, limit: 40 }, w.deps);
     expect(out.mode).toBe('report');
-    expect(w.sweep.mock.calls).toEqual([[w.db, { dryRun: true, limit: 40, now: NOW }]]);
+    expect(w.sweep.mock.calls).toEqual([[w.db, { dryRun: true, limit: 40, now: NOW, deadlineMs: DEADLINE }]]);
     expect(w.liveQueries()).toHaveLength(0);
   });
 
   test('the sweep limit defaults to 100', async () => {
     const w = world();
     await svc.build(w.db, { now: NOW }, w.deps);
-    expect(w.sweep.mock.calls[0][1]).toEqual({ dryRun: true, limit: 100, now: NOW });
+    expect(w.sweep.mock.calls[0][1]).toEqual({ dryRun: true, limit: 100, now: NOW, deadlineMs: DEADLINE });
   });
 
   test('every section, in order, with what applies to each row', async () => {
@@ -134,7 +142,7 @@ describe('report mode (filing is off)', () => {
     const out = await svc.build(w.db, { now: NOW }, w.deps);
     expect(out.ok).toBe(true);
     expect(out.subject).toBe('Court documents — 7 to review, 1 would be filed (report only)');
-    expect(out.counts).toEqual({ review: 7, escalate: 2, other: 3, empty: 1, noStamp: 1, filed: 1, duplicate: 1 });
+    expect(out.counts).toEqual({ review: 7, escalate: 2, other: 3, empty: 1, named: 0, noStamp: 1, filed: 1, duplicate: 1 });
     expect(out.empty).toBe(false);
     expect(out.text).toBe([
       'Nothing has been moved. This is what the filing sweep would do.',
@@ -233,14 +241,204 @@ describe('report mode (filing is off)', () => {
     expect(out.counts).toMatchObject({ noStamp: 61, empty: 60, filed: 59, duplicate: 3, review: 121 });
   });
 
-  test('a sweep that stopped at its limit, or a folder listing cut short, is said', async () => {
-    const note = 'There are more files in the folder than this email covers.';
+  const NOTE = 'There are more files in the folder than this email covers.';
+  const idd = (name, reason, more = {}) => rev(name, reason, { externalId: `id:${name}`, ...more });
+
+  test('a sweep that read everything says nothing more; a folder listing cut short is said', async () => {
     const full = world({ sweepResult: sweepOf([rev('a.pdf', 'no_stamp'), rev('b.pdf', 'no_stamp')]) });
-    expect((await svc.build(full.db, { now: NOW, limit: 2 }, full.deps)).text).toContain(note);
-    const under = world({ sweepResult: sweepOf([rev('a.pdf', 'no_stamp')]) });
-    expect((await svc.build(under.db, { now: NOW, limit: 2 }, under.deps)).text).not.toContain(note);
+    const out = await svc.build(full.db, { now: NOW, limit: 2 }, full.deps);   // exactly the limit, and nothing left
+    expect(out.text).not.toContain(NOTE);
+    expect(full.sweep).toHaveBeenCalledTimes(1);
     const cut = world({ sweepResult: sweepOf([rev('a.pdf', 'no_stamp')], { truncated: true }) });
-    expect((await svc.build(cut.db, { now: NOW }, cut.deps)).html).toContain(note);
+    expect((await svc.build(cut.db, { now: NOW }, cut.deps)).html).toContain(NOTE);
+  });
+
+  test('a backlog is paged: each further sweep is told to skip what was already reported, and every page is in the email', async () => {
+    const w = world({ pages: [
+      sweepOf([idd('a.pdf', 'no_stamp'), idd('b.pdf', 'empty_file')], { more: true }),
+      sweepOf([idd('c.pdf', 'no_stamp')], { more: true }),
+      sweepOf([{ ...filed('d.pdf', 54, 'Notice of Hearing'), externalId: 'id:d.pdf' }]),
+    ] });
+    const out = await svc.build(w.db, { now: NOW, limit: 2 }, w.deps);
+    expect(w.sweep.mock.calls.map((c) => c[1])).toEqual([
+      { dryRun: true, limit: 2, now: NOW, deadlineMs: DEADLINE },
+      { dryRun: true, limit: 2, now: NOW, deadlineMs: DEADLINE, skip: ['id:a.pdf', 'id:b.pdf'] },
+      { dryRun: true, limit: 2, now: NOW, deadlineMs: DEADLINE, skip: ['id:a.pdf', 'id:b.pdf', 'id:c.pdf'] },
+    ]);
+    expect(out.counts).toMatchObject({ review: 3, noStamp: 2, empty: 1, filed: 1 });
+    expect(out.subject).toBe('Court documents — 3 to review, 1 would be filed (report only)');
+    for (const name of ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf']) expect(out.text).toContain(name);
+    expect(out.text).not.toContain(NOTE);
+  });
+
+  test('at most 5 pages: with files still left after that, the counts are of what was read and the email says it was cut short', async () => {
+    let n = 0;
+    const w = world();
+    w.sweep.mockImplementation(async () => sweepOf([idd(`f${n++}.pdf`, 'no_stamp')], { more: true }));
+    const out = await svc.build(w.db, { now: NOW, limit: 1 }, w.deps);
+    expect(svc.REPORT_PAGES).toBe(5);
+    expect(w.sweep).toHaveBeenCalledTimes(5);
+    expect(w.sweep.mock.calls[4][1].skip).toEqual(['id:f0.pdf', 'id:f1.pdf', 'id:f2.pdf', 'id:f3.pdf']);
+    expect(out.counts).toMatchObject({ review: 5, noStamp: 5 });
+    expect(out.subject).toBe('Court documents — 5 to review, 0 would be filed (report only)');
+    expect(out.text.split('\n')[1]).toBe(NOTE);
+    expect(out.html).toContain(NOTE);
+  });
+
+  test('no further page starts once the run has taken its time budget: what was read is sent, marked cut short', async () => {
+    let n = 0;
+    let t = 0;
+    const w = world();
+    w.sweep.mockImplementation(async () => { t += svc.REPORT_BUDGET_MS / 2; return sweepOf([idd(`f${n++}.pdf`, 'no_stamp')], { more: true }); });
+    const out = await svc.build(w.db, { now: NOW, limit: 1 }, { ...w.deps, clock: () => t });
+    expect(w.sweep).toHaveBeenCalledTimes(2);   // the second page ended at the budget
+    expect(out.counts).toMatchObject({ review: 2, noStamp: 2 });
+    expect(out.text.split('\n')[1]).toBe(NOTE);
+  });
+
+  test.each([
+    ['is busy', { ok: true, skipped: 'busy' }],
+    ['fails', { ok: false, reason: 'no_inbox_path' }],
+    ['answers nothing', null],
+  ])('a later page that %s: what was read is still sent, marked cut short', async (_n, second) => {
+    const w = world({ pages: [sweepOf([idd('a.pdf', 'no_stamp')], { more: true }), second] });
+    const out = await svc.build(w.db, { now: NOW, limit: 1 }, w.deps);
+    expect(out.ok).toBe(true);
+    expect(w.sweep).toHaveBeenCalledTimes(2);
+    expect(out.counts).toMatchObject({ review: 1, noStamp: 1 });
+    expect(out.text).toContain(NOTE);
+  });
+
+  test('every page is handed ONE deadline — the run\'s start plus the budget — and a page the sweep cut at it ends the email, marked cut short', async () => {
+    let t = 7000;
+    const w = world();
+    // the first page runs past the budget inside the sweep, which stops itself and says more
+    w.sweep.mockImplementation(async () => { t += svc.REPORT_BUDGET_MS + 1; return sweepOf([idd('a.pdf', 'no_stamp')], { more: true }); });
+    const out = await svc.build(w.db, { now: NOW, limit: 100 }, { ...w.deps, clock: () => t });
+    expect(w.sweep.mock.calls.map((c) => c[1].deadlineMs)).toEqual([7000 + svc.REPORT_BUDGET_MS]);
+    expect(out.counts).toMatchObject({ review: 1, noStamp: 1 });
+    expect(out.text.split('\n')[1]).toBe(NOTE);
+
+    let u = 7000;
+    const paged = world();
+    paged.sweep.mockImplementation(async () => { u += 1000; return sweepOf([idd(`f${u}.pdf`, 'no_stamp')], { more: u < 9000 }); });
+    await svc.build(paged.db, { now: NOW, limit: 1 }, { ...paged.deps, clock: () => u });
+    expect(paged.sweep.mock.calls.map((c) => c[1].deadlineMs)).toEqual([7000 + svc.REPORT_BUDGET_MS, 7000 + svc.REPORT_BUDGET_MS]);
+  });
+
+  test('live mode runs no sweep, so no deadline is handed to anything', async () => {
+    const w = world({ settings: { court_docs_filing_enabled: '1' }, rows: [row(1, 'review', { reason: 'no_stamp' })] });
+    await svc.build(w.db, { now: NOW }, w.deps);
+    expect(w.sweep).not.toHaveBeenCalled();
+  });
+
+  test('a page that says more but reports nothing to skip does not loop', async () => {
+    const w = world({ pages: [sweepOf([rev('a.pdf', 'no_stamp')], { more: true })] });   // no externalId
+    const out = await svc.build(w.db, { now: NOW, limit: 1 }, w.deps);
+    expect(w.sweep).toHaveBeenCalledTimes(1);
+    expect(out.text).toContain(NOTE);
+  });
+
+  test('the first page\'s truncated listing is still said when later pages finish', async () => {
+    const w = world({ pages: [sweepOf([idd('a.pdf', 'no_stamp')], { more: true, truncated: true }), sweepOf([idd('b.pdf', 'no_stamp')])] });
+    expect((await svc.build(w.db, { now: NOW, limit: 1 }, w.deps)).text).toContain(NOTE);
+  });
+});
+
+describe('proposals and what the AI read saw', () => {
+  const PROPOSED = '99-012345-CH - 261124 - Order Granting Summary Disposition.pdf';
+  const named = (name, more = {}) => rev(name, 'named_unfiled', {
+    title: 'Order Granting Summary Disposition', titleSource: 'ai', proposedName: PROPOSED,
+    proposal: { kind: 'state', court: 'Example County Circuit Court', parties: 'Roe v Doe', caseNumber: '99-012345-CH', date: '2026-11-24', description: 'Order Granting Summary Disposition' },
+    detail: 'Example County Circuit Court — Roe v Doe', ...more,
+  });
+
+  test('report mode: its own section — old name → proposed name, court and parties — between Empty downloads and No court stamp', async () => {
+    const w = world({ sweepResult: sweepOf([
+      rev('nostamp.pdf', 'no_stamp', { detail: 'looks like: 99-40786 - Order of Dismissal' }),
+      rev('plain.pdf', 'no_stamp'),
+      named('scan 12.pdf'),
+      named('bare.pdf', { detail: undefined }),
+      rev('empty.pdf', 'empty_file'),
+      rev('claim.pdf', 'no_creditor', { docketKey: '99-40786#Cl26', detail: "the claim form's creditor line was not read" }),
+    ]) });
+    const out = await svc.build(w.db, { now: NOW }, w.deps);
+    expect(out.counts).toEqual({ review: 6, escalate: 0, other: 1, empty: 1, named: 2, noStamp: 2, filed: 0, duplicate: 0 });
+    expect(out.subject).toBe('Court documents — 6 to review, 0 would be filed (report only)');
+    expect(out.text).toBe([
+      'Nothing has been moved. This is what the filing sweep would do.',
+      '',
+      'NEEDS A PERSON — OTHER',
+      '',
+      'no_creditor: A proof of claim whose creditor could not be read, so it has no name. This is retried automatically.',
+      "- claim.pdf — 99-40786#Cl26\n    the claim form's creditor line was not read",
+      '',
+      'EMPTY DOWNLOADS',
+      'These files hold nothing. Download these again.',
+      '- empty.pdf — no docket number read',
+      '',
+      'NAMED, NOT FILED — NO DESTINATION YET',
+      'These carry no court filing stamp. Each was read and given the name below; nothing was renamed or moved.',
+      `- scan 12.pdf → ${PROPOSED}\n    Example County Circuit Court — Roe v Doe`,
+      `- bare.pdf → ${PROPOSED}`,
+      '',
+      'NO COURT STAMP',
+      '2 files have no court filing stamp, so the sweep cannot tell what they are.',
+      '- nostamp.pdf\n    looks like: 99-40786 - Order of Dismissal',
+      '- plain.pdf',
+    ].join('\n'));
+    expect(out.html).toContain(`<li style="margin:3px 0;">scan 12.pdf → ${PROPOSED}<br><span style="color:#6b7280;">Example County Circuit Court — Roe v Doe</span></li>`);
+    expect(out.html).toContain('<li style="margin:3px 0;">nostamp.pdf<br><span style="color:#6b7280;">looks like: 99-40786 - Order of Dismissal</span></li>');
+    expect(out.html).toContain('<li style="margin:3px 0;">plain.pdf</li>');
+  });
+
+  test('every value a document or the AI supplied is escaped', async () => {
+    const bad = '<img src=x onerror=alert(1)>';
+    const w = world({ sweepResult: sweepOf([
+      named(`${bad}.pdf`, { proposedName: `23-1-CH - 261124 - ${bad}.pdf`, detail: `${bad} — "Roe" & 'Doe'` }),
+      rev('n.pdf', 'no_stamp', { detail: `looks like: ${bad}` }),
+    ]) });
+    const out = await svc.build(w.db, { now: NOW }, w.deps);
+    expect(out.html).not.toContain('<img');
+    expect(out.html.match(/&lt;img src=x onerror=alert\(1\)&gt;/g)).toHaveLength(4);
+    expect(out.html).toContain('&quot;Roe&quot; &amp; &#39;Doe&#39;');
+  });
+
+  test('live mode: a named_unfiled row shows the name recorded in filed_name; a no_stamp row its detail', async () => {
+    const w = world({ settings: { court_docs_filing_enabled: '1' }, rows: [
+      row(1, 'review', { reason: 'named_unfiled', filed_name: PROPOSED, detail: 'Example County Circuit Court — Roe v Doe' }),
+      row(2, 'review', { reason: 'no_stamp', detail: 'not a court document: Utility Bill' }),
+      row(3, 'review', { reason: 'named_unfiled' }),
+    ] });
+    const out = await svc.build(w.db, { now: NOW }, w.deps);
+    expect(out.counts).toEqual({ review: 3, escalate: 0, other: 0, empty: 0, named: 2, noStamp: 1, filed: 0, duplicate: 0 });
+    expect(out.text).toBe([
+      '0 documents were filed in the last 24 hours.',
+      '',
+      'NAMED, NOT FILED — NO DESTINATION YET',
+      'These carry no court filing stamp. Each was read and given the name below; nothing was renamed or moved.',
+      `- file-1.pdf → ${PROPOSED}\n    Example County Circuit Court — Roe v Doe`,
+      '- file-3.pdf → (no name)',
+      '',
+      'NO COURT STAMP',
+      '1 file has no court filing stamp, so the sweep cannot tell what it is.',
+      '- file-2.pdf\n    not a court document: Utility Bill',
+    ].join('\n'));
+    expect(w.sweep).not.toHaveBeenCalled();
+  });
+
+  test('the section is capped like the others, and a long detail is clipped', async () => {
+    const w = world({ sweepResult: sweepOf([named('wordy.pdf', { detail: 'y'.repeat(400) }), ...Array.from({ length: 61 }, (_v, i) => named(`n${i}.pdf`)), rev('long.pdf', 'no_stamp', { detail: 'x'.repeat(400) })]) });
+    const out = await svc.build(w.db, { now: NOW }, w.deps);
+    const lines = out.text.split('\n');
+    const from = lines.indexOf('NAMED, NOT FILED — NO DESTINATION YET');
+    const to = lines.indexOf('NO COURT STAMP');
+    expect(lines.slice(from, to).filter((l) => l.startsWith('- '))).toHaveLength(60);
+    expect(lines.slice(from, to)).toContain('…and 2 more');
+    expect(out.text).toContain(`    ${'x'.repeat(199)}…`);
+    expect(out.text).not.toContain('x'.repeat(200));
+    expect(out.text).toContain(`    ${'y'.repeat(199)}…`);
+    expect(out.text).not.toContain('y'.repeat(200));
   });
 });
 
@@ -343,7 +541,7 @@ describe('live mode (filing is on)', () => {
     ]);
     const out = await svc.build(w.db, { now: NOW }, w.deps);
     expect(out.subject).toBe('Court documents — 5 to review, 0 filed');
-    expect(out.counts).toEqual({ review: 5, escalate: 1, other: 2, empty: 1, noStamp: 1, filed: 0, duplicate: 0 });
+    expect(out.counts).toEqual({ review: 5, escalate: 1, other: 2, empty: 1, named: 0, noStamp: 1, filed: 0, duplicate: 0 });
     expect(out.text).toBe([
       '0 documents were filed in the last 24 hours.',
       '',

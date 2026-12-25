@@ -19,6 +19,7 @@ lib/accountMailScrub.js
 lib/actionDispatchers.js
 lib/actionShell.js
 lib/aiPrompts/commsSummary.js
+lib/aiPrompts/courtDocName.js
 lib/aiPrompts/courtExtract.js
 lib/aiPrompts/echo.js
 lib/aiPrompts/followupTriage.js
@@ -1404,6 +1405,7 @@ services/contactRoleService.js
 services/contactService.js
 services/courtDocDigestService.js
 services/courtDocFilingService.js
+services/courtDocNamingService.js
 services/courtExecutor.js
 services/courtRerun.js
 services/credentialService.js
@@ -1831,6 +1833,7 @@ tests/courtDocDigestService.test.js
 tests/courtDocFiling.mysql.test.js
 tests/courtDocFilingService.test.js
 tests/courtDocName.test.js
+tests/courtDocNamingService.test.js
 tests/courtDocsDigestFn.test.js
 tests/courtDocsSweepFn.test.js
 tests/courtExtract.dedupe.mysql.test.js

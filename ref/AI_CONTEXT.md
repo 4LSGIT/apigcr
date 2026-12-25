@@ -35,7 +35,7 @@ body. Governing migrations in `ref/migrations/`.*
   SMS/MMS shims — `legacy_route_log` never recorded a hit) and the never-mounted
   `routes/renaReminder.jsx`. `lib/legacyTrap.js` and `legacy_route_log` STAY: `routes/cal.js`
   `/isWorkday` still wears the trap and an outside curl hits it daily.
-- **Court document filing (12-24; court-docs arc S1–S2 — manual 05-Subsystems/10
+- **Court document filing (12-25; court-docs arc S1–S3b — manual 05-Subsystems/10
   "Filing downloaded court documents" is the operator view):** `services/courtDocFilingService.js`
   `sweep()` (internal function `court_docs_sweep`, CTA-denied) reads the PDFs directly in
   `court_docs_inbox_path`, identifies each by `lib/courtDocName.js` and moves it to its case
@@ -54,14 +54,45 @@ body. Governing migrations in `ref/migrations/`.*
   later than the winner, or district-court `PageID.` text, makes it `mixed`; the same key comes from a
   notice email (`parseNef`) and `court_docket_entries.docket_key` is UNIQUE, which is the
   dedup between the email pipeline and the files; (5) one run at a time, `lib/dbLock`
-  base `court_docs_sweep` on one pinned connection. Titles are rule-made from the notice's
+  base `court_docs_sweep` on one pinned connection; (6) a docket number or a claim number comes
+  from the court's stamp and nowhere else — no AI answer supplies one, or decides which
+  document a file is or where it goes; the one thing an AI answer completes is a stamped
+  claim's NAME (its creditor), and that claim is then filed.
+  Titles are rule-made from the notice's
   docket text (no AI); no notice or no title = `no_notice`, retried, never a made-up name. The
   notice lookup reads all of `email_log` (no usable index, ~0.1 s at 55k rows), once per case
-  and window per sweep. Tests: `tests/courtDocName.test.js`, `tests/courtDocFilingService.test.js`
+  and window per sweep. PROOFS OF CLAIM carry the claims register's stamp (`currentClaimStamp`;
+  `pickStamp` settles a file with both kinds): key `case#Cl<claim>[-<part>]` in the same
+  `docket_key` columns (never equal to a docket key), entry row `doc_no` 0 / `att_no` = Part,
+  same Docket folder, name `claimFileName`; a claim stamp is believed only when `whole`
+  (its "Page 1 of N" = the file's page count), else `mixed` — a claim attached to another
+  paper reads the same; the creditor is the form's own line
+  (`form410Creditor`), else the same claim's creditor from THIS sweep (a form-read name
+  replaces an AI-read one), else the AI read —
+  none = `no_creditor`, retryable. No stored-creditor lookup exists: a Part swept after its
+  claim was filed in an earlier sweep does not inherit. THE AI READ
+  (`services/courtDocNamingService.js`, prompt `court_doc_name`, `logContent:false`) runs only
+  when `court_docs_ai_naming` is exactly `'1'`, once per file per sweep, for a file with no
+  stamp and for a claim's missing creditor; its answer is validated strictly and fields
+  outside its eight are dropped. A state paper read with confidence becomes
+  `named_unfiled` — `proposedName` (`stateFileName` on `normalizeStateCaseNumber` /
+  `unifyStateCaseNumbers`, one spelling per case WITHIN a sweep) recorded in
+  `court_doc_files.filed_name`, the file neither renamed nor moved, dry or live; everything
+  else stays `no_stamp` with a `detail`. Neither reason is retryable, so live a file is read
+  once (a failed read too); a dry run records nothing and reads again every time.
+  A thin-text scan is attached only up to 15 MB and 30 pages; longer = no call.
+  `unifyStateCaseNumbers` never changes a printed two-letter suffix (only an OCR slip takes
+  its case's). `sweep()` takes `skip` (external ids) and `deadlineMs` (no file started at or
+  after it; the digest passes its 4 min budget) and returns `more: true` when either left files.
+  `cleanTitle` drops a trailing clerk-initials tail (`(qrs)`, `(ADI xyz)` — capitals then
+  lower-case only); `cleanName` (creditors, case numbers) does not; both remove zero-width
+  and bidi characters and never cut a surrogate pair. Tests: `tests/courtDocName.test.js`, `tests/courtDocFilingService.test.js`,
+  `tests/courtDocNamingService.test.js`
   (fakes), `tests/courtDocFiling.mysql.test.js` (the SQL on a real engine, gated).
   The daily review email (S3a) is `services/courtDocDigestService.js` (internal function
   `court_docs_digest`, CTA-denied, no job seeded), to the one user in `court_docs_reviewer`:
-  REPORT mode (switch not `'1'`) renders a `dryRun:true` sweep's results and never reads
+  REPORT mode (switch not `'1'`) renders `dryRun:true` sweeps' results — up to 5 pages (none started after 4 min), each
+  skipping what the earlier ones reported, saying so when files remain — and never reads
   `court_doc_files`; LIVE mode reads `court_doc_files` (filings with `filed_at` in the 24 h
   before `now`, plus every `review` / `moving` row) and never runs a sweep. Every value is
   escaped once (`esc`) before the HTML; nothing to show = nothing sent. Tests:

@@ -41,6 +41,16 @@ describe('court_docs_sweep', () => {
     }
   });
 
+  test('skip is handed on only when it is a list', async () => {
+    await court.court_docs_sweep({ skip: ['id:A', 'id:B'] }, DB);
+    expect(mockSweep.mock.calls[0]).toEqual([DB, { dryRun: true, limit: 25, skip: ['id:A', 'id:B'] }]);
+    for (const junk of ['id:A', null, 7, { 0: 'id:A' }]) {
+      mockSweep.mockClear();
+      await court.court_docs_sweep({ skip: junk }, DB);
+      expect(mockSweep.mock.calls[0]).toEqual([DB, { dryRun: true, limit: 25 }]);
+    }
+  });
+
   test('success mirrors the sweep: a missing folder setting is not a success', async () => {
     mockSweep.mockResolvedValue({ ok: false, reason: 'no_inbox_path' });
     expect(await court.court_docs_sweep({}, DB)).toEqual({ success: false, output: { ok: false, reason: 'no_inbox_path' } });
@@ -49,7 +59,7 @@ describe('court_docs_sweep', () => {
   test('it carries system metadata with both params, and is denied to CTA plans', () => {
     const meta = court.court_docs_sweep.__meta;
     expect(meta.category).toBe('system');
-    expect(meta.params.map((p) => [p.name, p.default])).toEqual([['dry_run', true], ['limit', 25]]);
+    expect(meta.params.map((p) => [p.name, p.default])).toEqual([['dry_run', true], ['limit', 25], ['skip', undefined]]);
     expect(require('../services/ctaService').CTA_FN_DENYLIST).toContain('court_docs_sweep');
   });
 });

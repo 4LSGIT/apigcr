@@ -197,45 +197,87 @@ Normal `jwtOrApiKey` auth. Default page size 200, max 1000.
 
 The notices above are email. The documents themselves are PDFs somebody
 downloads from the court and saves into one folder. A sweep reads that folder,
-works out which docket entry each PDF is, gives it the firm's file name and
-moves it into the case folder's Docket subfolder.
+works out which docket entry or proof of claim each PDF is, gives it the firm's
+file name and moves it into the case folder's Docket subfolder.
 
 ### For operators
 
-Three settings, all under **Firm settings → Storage**:
+Four settings, all under **Firm settings → Storage**:
 
 | Setting | What it does |
 |---|---|
 | **Court documents to-sort folder** | The folder people save downloads into. Blank: the sweep does nothing. Only PDFs directly in it are read, not its subfolders. |
 | **File court documents automatically** | Off: the sweep only reports what it would do. On: it moves files. |
 | **Court documents reviewer** | The person who gets the daily review email (below). Unset: no email. |
+| **Court documents: AI names unstamped files** | Off: no AI is used. On: a file with no court stamp is read by AI once and a name is proposed for a person to review (the file is not renamed or moved). The same read can supply the creditor on a stamped proof of claim, and that claim is then filed under that name. See "Files with no court stamp" below. |
 
 What happens to a file:
 
 | Outcome | When | Where the file ends up |
 |---|---|---|
 | Filed | It carries a court stamp, the case is in YisraCase, and the case has a folder | `<case folder>/<Docket folder>/<case no> - <doc no> - <title>.pdf` |
+| Filed (proof of claim) | It carries the claims register's stamp, the case and its folder exist, and the creditor is known | `<case folder>/<Docket folder>/<case no> - Cl<claim no> - Proof of Claim - <creditor>.pdf`; an attachment is `Cl<claim no>-<part>` |
 | Duplicate | The same bytes were already filed for that docket entry | `<to-sort folder>/Already filed/` |
 | Left for a person | Anything else | Stays where it is; the reason is recorded |
 
-Reasons a file is left: `no_stamp` (a scan, a state-court paper), `empty_file`
+Reasons a file is left: `no_stamp` (a scan, a state-court paper),
+`named_unfiled` (no stamp, but the AI read named it — see below), `empty_file`
 (a download that saved nothing — download it again), `no_case` (no case with
 that number yet), `no_case_folder` (the case has no folder on record),
 `no_notice` (the court's notice email for that entry is not in yet, or gives
-this document no title), `docket_folder_ambiguous` (more than one Docket folder
+this document no title), `no_creditor` (a proof of claim whose creditor could
+not be read), `docket_folder_ambiguous` (more than one Docket folder
 could be the one),
 `name_taken`, `key_taken` (a different file is already filed as that entry),
-`mixed` (several documents in one PDF, or a district-court copy), `too_large`,
+`mixed` (several documents in one PDF, a district-court copy, or a docket stamp
+and a claim stamp that cannot be told apart), `too_large`,
 `parse_failed`, `storage_error`. A file waiting on `no_case`, `no_case_folder`,
-`no_notice`, `parse_failed` or `storage_error` is tried again after six hours,
-up to twelve times; the others wait for a person.
+`no_notice`, `no_creditor`, `parse_failed` or `storage_error` is tried again
+after six hours, up to twelve times; the others wait for a person.
 
 The sweep never deletes anything, never replaces a file that is already there,
 and never creates a case folder — only the Docket subfolder inside one. An
 adversary proceeding is filed once its case is linked to its own folder.
 
 The title comes from the court's notice email for that entry. A file is never
-filed under a made-up title: with no notice it waits (`no_notice`).
+filed under a made-up title: with no notice it waits (`no_notice`). The clerk's
+initials the court puts at the end of a title — `(qrs)`, `(ADI xyz)` — are
+left out of the file name.
+
+**Proofs of claim.** A proof of claim carries the claims register's stamp
+(`Case 99-50408-abc Claim 26 … Page 1 of 3`), not a docket stamp. It is filed
+in the same Docket folder as `99-50408 - Cl026 - Proof of Claim - <creditor>.pdf`;
+an attachment keeps the court's own Part number (`Cl026-2`). No notice email is
+needed. The creditor is read from the claim form's "Who is the current
+creditor?" line; an attachment swept together with its claim takes the claim's
+creditor; failing both, the AI read supplies it when that setting is on, and
+the claim is then filed under the creditor the AI read — the case, the claim
+number and the folder still come from the stamp. Otherwise the file waits as
+`no_creditor`. A claim stamp is believed only when its "Page 1 of N" is the
+file's own page count: a paper that merely has a claim attached to it is
+`mixed` and waits for a person.
+
+**Files with no court stamp.** With **Court documents: AI names unstamped
+files** off, these are `no_stamp` and wait for a person. With it on, each is
+read by AI once:
+
+| The read finds | The file becomes |
+|---|---|
+| A state-court paper (district, circuit, Court of Appeals) with its case number, date and title plainly printed | `named_unfiled`: a proposed name, `<case no> - <YYMMDD> - <title>.pdf` with the date of the document. **The file is not renamed and not moved** — state cases have no filing destination yet. The proposal is in the review email. |
+| Anything else — a federal paper with no stamp, not a court paper, or a read it is not sure of | `no_stamp`, with a line saying what the read saw ("looks like: …", "not a court document: …") |
+| Nothing (the read failed) | `no_stamp`, and the line says the read failed |
+
+One state case is given one spelling within a sweep: `2099-012345-CH`,
+`99-012345-CH` and `99-12345-CH` all become `99-012345-CH`; a two-letter case
+type that is plainly printed is never changed. The AI never supplies a case, a
+docket number or a claim number, and never decides where a file goes — those
+come only from the court's stamp. An unstamped file is never renamed or moved
+on an AI read. The one thing an AI read can complete is the name of a stamped
+proof of claim (its creditor, above), and that claim is filed. A scan of more
+than 30 pages is not sent to the AI at all. Once filing is on, a file is read
+once: a `no_stamp` or `named_unfiled` file is not read again, even when the
+read failed. While filing is off nothing is recorded, so every report-only
+sweep — the daily email's included — reads each unstamped file again.
 
 ### The daily review email
 
@@ -258,22 +300,50 @@ The sections, in order. One with nothing in it is left out:
 | **Needs a person — no case or no case folder** | `no_case`, `no_case_folder` | Create the case, or link the case to its folder. Neither is ever created automatically; once it exists the sweep files the document by itself. |
 | **Needs a person — other** | Everything else that is waiting, grouped by reason with a line saying what the reason means. A move that was started and not confirmed is listed here. | Depends on the reason. `no_notice`, `parse_failed`, `storage_error` and an unconfirmed move are retried without anybody doing anything. |
 | **Empty downloads** | `empty_file` | Download these again. |
-| **No court stamp** | `no_stamp` — a count and the file names | File these by hand; the sweep cannot tell what they are. |
+| **Named, not filed — no destination yet** | `named_unfiled` — the file's name, the name proposed for it, and the court and parties | Check the proposed name; rename and file by hand. Nothing was renamed or moved. |
+| **No court stamp** | `no_stamp` — a count and the file names, each with what the AI read saw when that setting is on | File these by hand; the sweep cannot tell what they are. |
 | **Filed** (or **Would be filed**) | Each document's new name and the folder it went to (the folder and the one above it). Copies of something already filed are listed under it. | Nothing — this is the record. |
 
-Each section lists at most 60 files and then says how many more there are. If
+Each section lists at most 60 files and then says how many more there are.
+While filing is off, the email reads the folder 100 files at a time, up to 500,
+and starts no further hundred once it has been reading for four minutes;
+with more than that waiting it says "There are more files in the folder than
+this email covers", and the counts in the subject are of the files it read. If
 nothing is filed and nothing is waiting, no email is sent that day. If no
 reviewer is set, the reviewer is not an active user with an email address, or
 no to-sort folder is set, no email is sent and the job's run shows as failed.
 
 ### Technical reference — the sweep
 
-`services/courtDocFilingService.js` `sweep(db, { dryRun, limit })`, run by the
-internal function `court_docs_sweep`. Identity and names are
+`services/courtDocFilingService.js` `sweep(db, { dryRun, limit, skip })`, run by
+the internal function `court_docs_sweep`. Identity and names are
 `lib/courtDocName.js`: the docket key is `<case no>#<doc no>[-<attachment>]`,
 read from the footer stamp whose "Page 1 of N" equals the PDF's own page count
 (a re-filed document carries older stamps too). The same key is built from a
-notice email (`parseNef`), which is how a file finds its notice.
+notice email (`parseNef`), which is how a file finds its notice. A proof of
+claim's key is `<case no>#Cl<claim no>[-<part>]`, from the claims-register
+stamp by the same page-count rule; it lives in the same `docket_key` columns
+and can never equal a docket key. Its `court_docket_entries` row has `doc_no`
+0 and `att_no` = the Part. When a file carries both kinds of stamp
+(`pickStamp`), the one that counts the file's pages wins, then the one filed
+later; the same day is `mixed`.
+
+A sweep evaluates at most `limit` files (100 at most) and returns `more: true`
+when it stopped with files left. A report-only sweep records nothing, so the
+next page is asked for with `skip` — the `externalId`s already reported. A
+caller with a time budget passes `deadlineMs`: no file is started at or after
+it and the sweep ends with `more: true` (the review email does, 4 minutes
+from its start).
+
+The AI read is `services/courtDocNamingService.js` `nameFromText()` (prompt
+`court_doc_name`, `lib/aiPrompts/courtDocName.js`), reached only when
+`court_docs_ai_naming` is exactly `1`. It sends the first 9,000 characters of
+the PDF's text — or, for a scan with almost no text, the PDF itself up to
+15 MB and 30 pages (a longer scan: no call) — logs no content, and validates the answer strictly: anything off is no
+answer. The answer carries a kind, court, case number, date, description,
+creditor, parties and confidence; any other field is dropped. A
+`named_unfiled` row keeps its proposed name in `court_doc_files.filed_name`,
+with `to_path` empty.
 
 Tables: `court_docket_entries` (one row per docket key, `file_id` = the filed
 copy) and `court_doc_files` (one row per file seen, keyed on the storage
@@ -288,7 +358,8 @@ cannot say yet). One sweep runs at a time (`lib/dbLock`, `court_docs_sweep`).
 
 The review email is `services/courtDocDigestService.js` `build()` / `send()`
 (internal function `court_docs_digest`). In report mode it calls `sweep()` with
-`dryRun: true`, so it takes the sweep's lock: a digest that meets a running
+`dryRun: true` — up to 5 times, each call skipping what the ones before
+reported — so it takes the sweep's lock: a digest that meets a running
 sweep sends nothing and its run fails (`sweep_busy`). In live mode it reads
 `court_doc_files` and runs no sweep. Every value is HTML-escaped before it
 reaches the email.
