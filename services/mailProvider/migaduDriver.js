@@ -67,7 +67,10 @@ function urlFor(segments) {
 async function authHeaders(db, url) {
   const { buildHeadersForCredential } = require('../../lib/credentialInjection'); // lazy require (convention)
   const id = await credentialId(db);
-  const headers = await buildHeadersForCredential(db, id, url);
+  // { system: true }: this driver IS the integration a system-only credential is
+  // reserved for (AI_CONTEXT "System-only credentials"). Written here, never
+  // taken from a request, a step or a setting.
+  const headers = await buildHeadersForCredential(db, id, url, { system: true });
   if (!headers || !Object.keys(headers).some((k) => k.toLowerCase() === 'authorization' && headers[k])) {
     throw providerError('PROVIDER_NOT_AUTHORIZED', `the ${LABEL} credential is missing, or not allowed for ${new URL(url).host}`);
   }

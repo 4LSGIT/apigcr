@@ -4403,10 +4403,10 @@ citation check" tool; a DB-held, versioned prompt belongs there.
 - **The provider credential is not yet marked system only.** The marker exists
   (`credentials.system_only`, the System only checkbox on Connections;
   AI_CONTEXT "System-only credentials"), and until it is set any webhook step
-  can name the credential the `mail_provider_credential_id` setting names. Two
-  steps, in this order: `services/mailProvider/migaduDriver.js` passes
-  `{ system: true }` to `buildHeadersForCredential`; then tick the box on that
-  credential. Ticked first, the provider features stop.
+  can name the credential the `mail_provider_credential_id` setting names. The
+  driver passes `{ system: true }` (`services/mailProvider/migaduDriver.js`), so
+  what is left is one act: tick the box on that credential, after the driver's
+  change is live. Delete this bullet then.
 - **A slow press behind a proxy.** `POST /api/mailboxes/:id/provider-login` holds
   its request open through the sign-in checks and a 15-second pause (minutes at
   worst). The app's host answers from Google directly today; behind a proxy with

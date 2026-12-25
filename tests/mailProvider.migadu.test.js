@@ -175,6 +175,20 @@ describe('refusals', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  test('a credential marked system only still serves the driver, and stays held to its allowed addresses', async () => {
+    cred = { ...cred, system_only: 1 };
+    script(answer(200, { address: 'x', identities: [] }));
+    await expect(driver.getMailbox(db, BOX)).resolves.toEqual({ address: 'shoshana@firm.test', logins: [] });
+    expect(global.fetch.mock.calls[0][1].headers.Authorization).toMatch(/^Basic /);
+    // the loader refuses the same row to a caller that does not say it is the integration
+    const ci = require('../lib/credentialInjection');
+    expect(await ci.buildHeadersForCredential(db, 7, BOX_URL)).toEqual({});
+    script();
+    cred = { ...cred, allowed_urls: JSON.stringify(['https://other.test/*']) };
+    await expect(driver.getMailbox(db, BOX)).rejects.toMatchObject({ code: 'PROVIDER_NOT_AUTHORIZED' });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   test.each([
     [400, 'PROVIDER_REFUSED', false], [401, 'PROVIDER_UNAUTHORIZED', false], [404, 'PROVIDER_NOT_FOUND', false], [503, 'PROVIDER_FAILED', true],
   ])('%i → %s, carrying the status and the error string only', async (status, code, ambiguous) => {
