@@ -1,6 +1,6 @@
 # INFRA_GCP.md — Google Cloud setup for svpcac (app.4lsg.com)
 
-Captured from live state 2026-09-20; `mailbox-ingest` scheduler job added 2026-10-09; maintenance mode + the `yc-hook-spool` queue (§9) added 2026-10-12; the database moved to Cloud SQL 2026-10-13 (§1, §2, §5–§7; local development §10) and the VPC connector / NAT / static-address chain was removed in 2026-10 (§1); the comms archive bucket, its grants and `COMMS_ARCHIVE_BUCKET` added 2026-10 (§2, §5, §6 step 10a, §7); the 1-year Cloud SQL commitment bought 2026-10-27 (§2); the uptime check's route and create command added 2026-12-21 (§2; the check and its alert policy created in the console 2026-12-21). No open TODOs. Project `lsg-api-425223` (number `618099140949`), region `us-east1`.
+Captured from live state 2026-09-20; `mailbox-ingest` scheduler job added 2026-10-09; maintenance mode + the `yc-hook-spool` queue (§9) added 2026-10-12; the database moved to Cloud SQL 2026-10-13 (§1, §2, §5–§7; local development §10) and the VPC connector / NAT / static-address chain was removed in 2026-10 (§1); the comms archive bucket, its grants and `COMMS_ARCHIVE_BUCKET` added 2026-10 (§2, §5, §6 step 10a, §7); the 1-year Cloud SQL commitment bought 2026-10-27 (§2); the uptime check's route and create command added 2026-12-21 (§2; the check and its alert policy created in the console 2026-12-21); the runbook for a tenant's document bucket added 2026-12-25 (§6 step 10b — a runbook only: no such bucket has been created). No open TODOs. Project `lsg-api-425223` (number `618099140949`), region `us-east1`.
 
 **Why this file exists.** The deploy pipeline (`cloudbuild.yaml`) only ever runs
 `gcloud run services update --image=...` — every other piece of the system (env vars,
@@ -400,6 +400,37 @@ Assumes fresh project or region. `P=lsg-api-425223 R=us-east1` (adjust if new pr
     plus `COMMS_ARCHIVE_BUCKET` on the service (a `--no-traffic --tag` revision, proven, then
     `update-traffic --to-latest`). The `--soft-delete-duration` is not optional: a new bucket
     gets 7 days by default.
+10b. **A tenant's document bucket (the app-owned storage provider, `ref/DOCUMENTS_V3_DESIGN.md`):**
+    `scripts/storageSeam/d5_bucket.sh` is the runbook. **No such bucket exists yet**: nothing
+    below has been run on production, and §2 gains a row the day one is created. One bucket
+    per tenant (firm), named `lsg-yc-docs-<tenant>`; the script takes the name on every
+    command, touches no other bucket and refuses any name without that prefix. Upload it to
+    Cloud Shell and run `precheck <bucket>`, `bucket <bucket>`, `iam <bucket>`,
+    `cors <bucket> <origin> [<origin>…]`, `verify <bucket>` in turn (each ends with one GO /
+    NO-GO line naming the next command, bucket included; reruns are safe; `status <bucket>`
+    is read-only; `rollback <bucket> [cors|iam|bucket]` refuses once the bucket holds anything
+    but the probe object `_d5/probe.txt`). It changes nothing on Cloud Run and does not tell
+    the app about the bucket: the name is recorded for the tenant separately. What it does, if
+    done by hand:
+    ```
+    gcloud storage buckets create gs://<bucket> --location=$R --default-storage-class=STANDARD \
+      --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
+    gcloud storage buckets add-iam-policy-binding gs://<bucket> \
+      --member=serviceAccount:<PROJECT_NUMBER>-compute@developer.gserviceaccount.com --role=roles/storage.objectUser
+    gcloud storage buckets update gs://<bucket> --cors-file=cors.json
+    ```
+    with `cors.json` one rule: `origin` = the https origins the firm's pages are served on
+    (the app's, and the firm's own domain if it has one), `method` PUT, GET, HEAD,
+    `responseHeader` Content-Type, x-goog-if-generation-match, x-goog-meta-yc-path,
+    x-goog-meta-yc-name, x-goog-content-length-range, ETag, `maxAgeSeconds` 3600 — the
+    browser PUTs a file's bytes straight to a V4 signed URL
+    (`services/gcsDocumentProvider.js` `directUpload`), so the bucket must allow the page's
+    origin and every header that PUT carries; `tests/storageD5BucketCors.test.js` fails when
+    the provider sends a header the script's rule lacks. Versioning is off: the 30-day soft delete is
+    the grace period. The runtime SA's right to sign as itself and the IAM Credentials API
+    are step 10a's and shared by every bucket; the `iam` stage adds them only where they
+    are missing, and `rollback` never removes them. The dry-run harness (the real gcloud
+    CLI against a stub API) is `scripts/storageSeam/d5_harness/`.
 11. **Domain mapping + DNS:**
     `gcloud beta run domain-mappings create --service=svpcac --domain=app.4lsg.com --region=$R`,
     then at the DNS host: CNAME `app` → `ghs.googlehosted.com.` (DNS-only), CNAME

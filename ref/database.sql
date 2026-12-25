@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-25T06:42:06.173Z
+-- Generated: 2026-12-25T13:05:51.538Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:7e1243e9994015ba92656f09f57e49e8
+-- Fingerprint: sha256:6b1bde29cfc447922e6c8ce2e81d104c
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4333,6 +4333,7 @@ CREATE TABLE `tasks` (
   `task_notification` tinyint(1) NOT NULL DEFAULT '0' COMMENT 'notify task assigner upon completion?',
   `task_source` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `task_session_key_id` int DEFAULT NULL COMMENT 'Session-key tasks (access-control D3): NULL = not created by a session key; else readonly_api_keys.id of the tasks.own key that created it and alone may manage it via /api/key-tasks. Ownership lives HERE, never in task_source (free text). No FK: hot table; key ids are never reused.',
+  `task_mcp_grant_id` int DEFAULT NULL COMMENT 'AI-connection tasks (MCP OAuth P1d): NULL = not created through an AI connection; else mcp_grants.id of the connection it was created through. The person that connection acts as (mcp_grants.user_id) alone may manage it through the task tools of a connection. Ownership lives HERE, never in task_source (free text). Written once, at the INSERT; no route changes it. No FK: hot table; grant ids are never reused.',
   `task_dedupe_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `task_last_update` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `task_due_job_id` bigint DEFAULT NULL,
@@ -6297,7 +6298,8 @@ ALTER TABLE `tasks`
   ADD KEY `task_to` (`task_to`),
   ADD KEY `idx_task_link_type_id` (`task_link_type`,`task_link_id`),
   ADD KEY `idx_task_source_dedupe` (`task_source`,`task_dedupe_key`,`task_status`),
-  ADD KEY `idx_tasks_session_key` (`task_session_key_id`,`task_date`);
+  ADD KEY `idx_tasks_session_key` (`task_session_key_id`,`task_date`),
+  ADD KEY `idx_tasks_mcp_grant` (`task_mcp_grant_id`,`task_date`);
 
 --
 -- Indexes for table `temp_contacts`

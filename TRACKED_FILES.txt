@@ -1294,6 +1294,15 @@ scripts/sharedValuesHistoryMigrate.js
 scripts/sharedValuesMigrate.js
 scripts/staffNameMigrate.js
 scripts/storageConfigDump.js
+scripts/storageSeam/d5_bucket.sh
+scripts/storageSeam/d5_harness/README.md
+scripts/storageSeam/d5_harness/h.sh
+scripts/storageSeam/d5_harness/mutate.sh
+scripts/storageSeam/d5_harness/run.sh
+scripts/storageSeam/d5_harness/suite_interrupts.sh
+scripts/storageSeam/d5_harness/suite_names.sh
+scripts/storageSeam/d5_harness/suite_readonly.sh
+scripts/storageSeam/d5_harness/suite_stages.sh
 scripts/storageSeamD1fStorageFunctions.js
 scripts/storageSeamD3aEntityFolders.js
 scripts/storageSeamD3c3Contract.js
@@ -2591,6 +2600,7 @@ tests/staffName.test.js
 tests/startupInit.maintenance.test.js
 tests/startupInit.tenants.test.js
 tests/storageConfigDump.test.js
+tests/storageD5BucketCors.test.js
 tests/storageDefaults.test.js
 tests/storageFolderCheck.test.js
 tests/storageReaders.test.js

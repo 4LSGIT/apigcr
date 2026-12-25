@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Stub Google APIs for the S0 infra harness (scripts/commsArchive/s0_infra.sh).
+"""Stub Google APIs for the S0 infra harness (scripts/commsArchive/s0_infra.sh), also used by
+the document-bucket harness (scripts/storageSeam/d5_harness, for d5_bucket.sh).
 
 The REAL gcloud CLI is pointed here with api_endpoint_overrides/* (see lib.sh), so
 gcloud's own client-side logic (read-modify-write, waits, refusals) runs for real
@@ -8,7 +9,8 @@ and only the server side is modelled. One process, routed by Host header:
   api.localhost             Storage JSON, IAM, IAM Credentials, Resource Manager,
                             Service Usage, Logging, Cloud Build
   us-east1-api.localhost    Cloud Run v1 (gcloud derives "<region>-" + override host)
-  gcs.localhost             the public storage host: anonymous GETs and signed URLs
+  gcs.localhost             the public storage host: anonymous GETs, signed URLs and a
+                            browser's CORS preflight (OPTIONS)
   *.run.localhost           the app: the service URL and its tag URLs
   any host, /__ctl/*        harness control (state, faults, call log)
 
@@ -226,6 +228,8 @@ class H(http.server.BaseHTTPRequestHandler):
             with open(CALLS, 'a') as f:
                 f.write('%s %s %s?%s\n' % (time.strftime('%H:%M:%S'), self.command, host + path, u.query))
                 if body and self.command != 'GET' and 'upload' not in path: f.write('    body: %s\n' % body[:3000].decode('utf8', 'replace'))
+                if self.command == 'OPTIONS':   # what the preflight asked for
+                    f.write('    preflight: origin=%s method=%s headers=%s\n' % tuple(self.headers.get(k, '') for k in ('origin', 'access-control-request-method', 'access-control-request-headers')))
             fault_hit(key, before=True)
             try:
                 route(self, host, path, q, body)
@@ -244,7 +248,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 if self.command != 'HEAD': self.wfile.write(out)
             except (BrokenPipeError, ConnectionResetError):
                 pass
-    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = handle_any
 
 # ── faults ───────────────────────────────────────────────────────────────────
 # {"match": "<regex over 'METHOD host/path'>", "mode": "error"|"hang"|"after"|"after_hang", "code": 503, "count": 1,
@@ -512,9 +516,13 @@ def storage(h, path, q, body):
             if h.command == 'DELETE':
                 if any(not o.get('soft') for o in b['objects'].values()): raise gerr(409, 'The bucket you tried to delete is not empty.', reason='conflict')
                 del s['buckets'][name]; save(s); finish(204, None)
-            if h.command == 'PATCH':  # the script never updates a bucket; modelled for the mutation suite
+            if h.command == 'PATCH':  # s0_infra.sh never updates a bucket (modelled for its mutation suite); d5_bucket.sh sets CORS
                 for k, v in j(body).items():
                     if k == 'name': continue   # gcloud sends the bucket's own name along
+                    if k == 'cors':            # --cors-file sends the rules; --clear-cors sends [] and the field goes
+                        if v: b['res']['cors'] = v
+                        else: b['res'].pop('cors', None)
+                        continue
                     if k in ('versioning', 'lifecycle', 'retentionPolicy', 'storageClass', 'labels'): b['res'][k] = v
                     else: raise gerr(400, 'stub: unmodelled bucket PATCH field ' + k)
                 save(s); finish(200, bucket_view(b))
@@ -606,6 +614,25 @@ def public_gcs(h, path, q):
         parts = path.lstrip('/').split('/', 1)
         bname = parts[0]; oname = up.unquote(parts[1]) if len(parts) > 1 else None
         b = s['buckets'].get(bname)
+        if h.command == 'OPTIONS':
+            # A browser's CORS preflight: never authenticated, answered 200 either way; the Access-Control
+            # headers are there only when a rule of the bucket matches the origin, the method and every
+            # requested header. flags.cors_public models storage misbehaving: 'off' ignores the rules,
+            # 'any' allows every origin, 'first' always names the rule's first origin, 'lax' answers for the
+            # origin alone (whatever the method and headers asked for) with the rule's own method list.
+            mode = s['flags'].get('cors_public'); hd = {}
+            origin = h.headers.get('origin', ''); meth = h.headers.get('access-control-request-method', '')
+            want = [x.strip().lower() for x in (h.headers.get('access-control-request-headers') or '').split(',') if x.strip()]
+            for r in ((b or {}).get('res', {}).get('cors', []) if mode != 'off' else []):
+                allowed = [x.lower() for x in r.get('responseHeader', [])]
+                if (origin in r.get('origin', []) or '*' in r.get('origin', []) or mode in ('any', 'first')) \
+                   and (mode == 'lax' or ((meth in r.get('method', []) or '*' in r.get('method', [])) and all(w in allowed or '*' in allowed for w in want))):
+                    hd = {'access-control-allow-origin': r['origin'][0] if mode == 'first' else origin,
+                          'access-control-allow-methods': ','.join(r.get('method', [])),
+                          'access-control-allow-headers': ','.join(r.get('responseHeader', [])),
+                          'access-control-max-age': str(r.get('maxAgeSeconds', 0)), 'vary': 'Origin'}
+                    break
+            raise Reply(200, raw=b'', ctype='text/html; charset=UTF-8', headers=hd)
         if not b: raise xml_err(404, 'NoSuchBucket', 'The specified bucket does not exist.')
         q = {k.lower(): v for k, v in q.items()}
         if 'x-goog-signature' in q:
