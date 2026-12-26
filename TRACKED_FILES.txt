@@ -2354,6 +2354,9 @@ tests/mailProviderView.pane.test.js
 tests/mailProviderView.test.js
 tests/mailProviderWatch.mysql.test.js
 tests/mailProviderWatch.test.js
+tests/mailboxAdd.mysql.test.js
+tests/mailboxAdd.pane.test.js
+tests/mailboxAdd.test.js
 tests/mailboxContentKey.mysql.test.js
 tests/mailboxFetchMerge.test.js
 tests/mailboxGmailParity.console.test.js

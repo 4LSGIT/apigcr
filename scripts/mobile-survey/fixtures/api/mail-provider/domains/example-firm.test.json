@@ -1,6 +1,8 @@
 {
   "status": "success",
   "domain": "example-firm.test",
+  "first_on_domain": true,
+  "firm_domain": false,
   "checks": {
     "ok": false,
     "failing": [
@@ -18,20 +20,23 @@
         { "address": "owner@elsewhere.test", "state": "confirmed", "askedAt": null }
       ],
       "logins": [{ "address": "yc-billing@example-firm.test", "local": "yc-billing" }], "whole": true,
-      "yc": { "id": 1, "label": "Billing", "own_login": true, "active": true, "reads": true }
+      "yc": { "id": 1, "label": "Billing", "own_login": true, "active": true, "reads": true },
+      "sender_id": null, "is_contact_email": null
     },
     {
       "address": "a-very-long-mailbox-name-nobody-told-yisracase-about-yet@example-firm.test",
       "local": "a-very-long-mailbox-name-nobody-told-yisracase-about-yet",
       "name": "A long display name for the wrapping check",
       "active": false, "maySend": false, "mayReceive": true, "mayReadImap": false,
-      "forwards": [], "logins": [], "whole": true, "yc": null
+      "forwards": [], "logins": [], "whole": true, "yc": null,
+      "sender_id": 9, "is_contact_email": true
     },
     {
       "address": "switched-off@example-firm.test", "local": "switched-off", "name": "",
       "active": true, "maySend": true, "mayReceive": true, "mayReadImap": true,
       "forwards": [], "logins": [], "whole": true,
-      "yc": { "id": 5, "label": "A long label on a mailbox that is not read here", "own_login": false, "active": true, "reads": false }
+      "yc": { "id": 5, "label": "A long label on a mailbox that is not read here", "own_login": false, "active": true, "reads": false },
+      "sender_id": null, "is_contact_email": null
     }
   ],
   "aliases": [

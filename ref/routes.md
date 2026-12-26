@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-25T11:33:30.220Z_  
-_916 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 356, PUT: 44, _ALL: 2_
+_Generated 2026-12-26T19:12:24.550Z_  
+_917 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_
 
 ## Global middleware chain
 
@@ -511,6 +511,7 @@ _916 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 356, PUT: 44, _ALL:
 | GET | `/api/m/:token/slots` | — | — |
 | GET | `/api/mail-provider` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mail-provider/domains/:domain` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/mail-provider/domains/:domain/mailboxes/:local/add` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mail/attachments/folders` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mail/attachments/notice` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mail/attachments/preview` | `jwtOrApiKey`, `requireJwt` | — |
@@ -1176,4 +1177,4 @@ _916 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 356, PUT: 44, _ALL:
 
 ---
 
-_916 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 356, PUT: 44, _ALL: 2_
+_917 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_

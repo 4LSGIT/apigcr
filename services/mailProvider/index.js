@@ -11,10 +11,14 @@
  *
  * DRIVER CONTRACT (provider-neutral names)
  *   name, label                 'migadu', 'Migadu' (label = what staff read)
- *   imapHosts                   the IMAP hosts it serves — how a row finds it
+ *   imapHosts                   the IMAP hosts it serves — how a row finds it; the
+ *                               first is the one a new row is given
+ *   imapPort                    the port there (TLS), for a new row
  *   smtp {host, port, secure}   where its logins send
  *   loginLocalFor(local, tail?) the local part of YisraCase's login for a mailbox;
  *                               `tail` = a few characters that make another one
+ *   canHold({domain, local})    could a mailbox there have this address? Shape only:
+ *                               no request, never throws
  *   listDomains(db)
  *        → [{name, active, canSend, canReceive, catchAll: [address…]}]
  *   listMailboxes(db, {domain})
@@ -51,7 +55,8 @@
  *
  * REACH. The drivers are called by three services: services/mailboxLoginService.js
  * (what changes something), behind two signed-in routes of
- * routes/api.mailboxes.js; services/mailProviderViewService.js (the three
+ * routes/api.mailboxes.js and the superuser's "Add to YisraCase" in
+ * routes/api.mailProvider.js; services/mailProviderViewService.js (the three
  * lists and the DNS checks, nothing else), behind the superuser's reads in
  * routes/api.mailProvider.js; and services/mailProviderWatchService.js (the
  * same reads, and getMailbox to make sure one is really gone), from the error sweep

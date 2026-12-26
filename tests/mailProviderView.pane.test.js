@@ -194,7 +194,7 @@ describe('the domains', () => {
         'bookkeeper-with-a-long-forwarding-address@an-outside-accounting-company.test (waiting for confirmation)owner@elsewhere.test (confirmed)',
         '#1 Billingsigns in with a login of its own'],
       ['a-very-long-mailbox-name-nobody-told-yisracase-about-yet@example-firm.test', 'A long display name for the wrapping check',
-        'Not active · cannot send · cannot be read over IMAPExtra logins: 0', '—', 'Not in YisraCase'],
+        'Not active · cannot send · cannot be read over IMAPExtra logins: 0', '—', 'Not in YisraCaseAdd to YisraCase'],
       ['switched-off@example-firm.test', '—', 'ActiveExtra logins: 0', '—', '#5 A long label on a mailbox that is not read herenot read here (reading is switched off)'],
     ]);
     expect(p.cells(aliases).map((r) => [r[0], r[2]])).toEqual([
@@ -292,13 +292,13 @@ test('markup in anything the provider sent is text', async () => {
   expect(p.window.pwned).toBeUndefined();
 });
 
-test('nothing on the panel writes; no inline style on it', async () => {
+test('showing the panel writes nothing; no inline style on it', async () => {
   const p = await boot();
   p.button().click();
   await p.tick();
   expect(p.calls.every((c) => c.startsWith('GET '))).toBe(true);
   expect(p.E('mp-section').outerHTML).not.toMatch(/style=/);
-  expect([...p.E('mp-section').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Hide', 'Show', 'Show']);
+  expect([...p.E('mp-section').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Hide', 'Add to YisraCase', 'Show', 'Show']);
 });
 
 test('the answers used here (the survey\'s fixtures) have the shape the real service gives', async () => {

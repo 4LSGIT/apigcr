@@ -4427,11 +4427,25 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   worst). The app's host answers from Google directly today; behind a proxy with
   a shorter response limit the browser would show an error for a press that
   saved. If the host moves, answer at the commit and retire the old login in the
-  background. `POST /api/mailboxes/:id/provider-password` holds its request too:
+  background. `POST /api/mail-provider/domains/:domain/mailboxes/:local/add` holds its request through
+  the same checks, without the pause (the page says the outcome is unknown when no
+  answer comes). `POST /api/mailboxes/:id/provider-password` holds its request too:
   about 95 s at worst (two provider calls of 15 s, two sign-ins of 30 s, a 3 s
   pause). There is no early commit to answer at; it would need a background check.
-- **Later slices of the arc** (state: scratch `fred/migadu_native_state`): creating
-  and retiring mailboxes; aliases, forwards and catch-all; domain
+- **A mailbox added from the panel has no sender.** "Add to YisraCase" proves that
+  its login can send and stores no `email_credentials` row; making one is a separate
+  step, not built. Why: any staff login can send as any ordinary sender address
+  (`/internal/email/send` and the From pickers check no `can_send`), so a sender made
+  for a personal mailbox would let everyone write as that person. Texts and MMS have
+  had that check since 2026-10-12 (`staffSendGate`); email has none. The options:
+  A, add without a sender (built); B, make an ordinary sender and say that all staff can pick it;
+  C, check `can_send` on staff email first, as for texts; D, a "Comms only" mark on the sender row (a migration).
+- **Next slices of the arc** (state: scratch `fred/migadu_native_state`). M5b,
+  create a new mailbox at the provider: it gets a generated password nobody sees,
+  unless the superuser chooses to type one while creating it. M5c, retire one: it is
+  switched off in YisraCase, and the provider's mailbox and its mail are left
+  untouched, with an optional second step that stops it receiving there; never a
+  delete (both ruled 2026-12-26). Then aliases, forwards and catch-all; domain
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).
@@ -4461,6 +4475,13 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   about 3 minutes, since a call already started runs to its own time limit. If either
   is ever seen: start each look where the last one stopped, or take the watch out of
   the sweep's job.
+
+- **The watch's own row has no cap on its unread map.** `mail_provider_watch_state`
+  keeps one entry per unread domain; from about 800 domains unread at once it would
+  overflow its column, and the watch would then look on every sweep until one
+  normal read. Far from today's numbers; cap the map if an account ever holds that many.
+- **One closing rule of the watch has no test of its own:** a blocked-forward alert
+  may close when the forward goes back to waiting.
 
 ## Casey reads contact SSN and date of birth through api_get (found 2026-12-24)
 

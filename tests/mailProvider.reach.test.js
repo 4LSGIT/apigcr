@@ -44,7 +44,9 @@ test('the view service calls the driver\'s three lists and its DNS checks, nothi
   expect([...new Set([...code.matchAll(/\bdriver\.(\w+)/g)].map((m) => m[1]))].sort()).toEqual(['domainChecks', 'label', 'listAliases', 'listDomains', 'listMailboxes']);
   expect(code).not.toMatch(/ensureLogin|removeLogin|listLogins|setMailboxPassword|getMailbox|driver\[|\b(INSERT|UPDATE|DELETE|REPLACE)\b/);
   expect(requirers(/require\([^)]*mailProviderViewService['"]\)/)).toEqual(['routes/api.mailProvider.js', 'services/mailProviderWatchService.js']);
-  expect(FILES.filter((f) => /\.(listMailboxes|listAliases)\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/mailProviderViewService.js']);
+  expect(FILES.filter((f) => /\.listAliases\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/mailProviderViewService.js']);
+  // The login service asks once, before it adds a mailbox.
+  expect(FILES.filter((f) => /\.listMailboxes\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/mailProviderViewService.js', 'services/mailboxLoginService.js']);
   expect(FILES.filter((f) => /\.(listDomains|domainChecks)\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/mailProviderViewService.js', 'services/mailProviderWatchService.js']);
 });
 
@@ -60,8 +62,11 @@ test('the watch only reads the provider: three of the driver\'s reads and the vi
   expect(FILES.filter((f) => /mail_provider_watch_state/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['lib/settingsRegistry.js', 'services/mailProviderWatchService.js']);
 });
 
-test('the login service is required by its routes\' file alone', () => {
-  expect(requirers(/require\([^)]*mailboxLoginService['"]\)/)).toEqual(['routes/api.mailboxes.js']);
+test('the login service is required by its two routes files alone; each act has one route', () => {
+  expect(requirers(/require\([^)]*mailboxLoginService['"]\)/).sort()).toEqual(['routes/api.mailProvider.js', 'routes/api.mailboxes.js']);
+  const named = (re) => FILES.filter((f) => re.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))).sort();
+  expect(named(/addProviderMailbox/)).toEqual(['routes/api.mailProvider.js', 'services/mailboxLoginService.js']);
+  expect(named(/adoptProviderLogin/)).toEqual(['routes/api.mailboxes.js', 'services/mailboxLoginService.js']);
 });
 
 test('the password method is called once, by the login service; its act by one route', () => {
@@ -74,5 +79,5 @@ test('the password method is called once, by the login service; its act by one r
 test('nothing an automation, CTA link or Casey runs names the provider', () => {
   const near = FILES.filter((f) => /^(lib\/internal_functions|services\/casey|services\/mcp)\//.test(f));
   expect(near.length).toBeGreaterThan(20);
-  expect(near.filter((f) => /mailProvider|mail-provider|mailboxLoginService|adoptProviderLogin|changeProviderPassword|setMailboxPassword|provider-password|api\.migadu/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual([]);
+  expect(near.filter((f) => /mailProvider|mail-provider|mailboxLoginService|adoptProviderLogin|addProviderMailbox|changeProviderPassword|setMailboxPassword|provider-password|api\.migadu/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual([]);
 });

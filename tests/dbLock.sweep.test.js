@@ -258,9 +258,11 @@ describe('3. who uses lib/dbLock, and no bare name anywhere', () => {
       ['routes/booking.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
       ['routes/manage.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
       ['services/courtDocFilingService.js', "conn, LOCK_BASE, 0, { alias: 'got' }"],
-      ['services/mailboxLoginService.js', 'conn, `mailbox-login:${id}`, 0'],
+      ['services/mailboxLoginService.js', 'conn, name, 0'],   // locked(): the two names are pinned below
       ['services/oauthService.js', "lockConn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
       ['services/pipelineService.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
     ]);
+    expect([...CODE['services/mailboxLoginService.js'].matchAll(/\blocked\(db, ([^,]+),/g)].map((m) => m[1]))
+      .toEqual(['`mailbox-login:${id}`', 'name', '`mailbox-add:${address}`']);   // a row's lock, the function, an address's
   });
 });

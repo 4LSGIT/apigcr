@@ -2,14 +2,15 @@
 //
 /**
  * What exists at the mail provider, lined up with YisraCase's mailboxes: the
- * superuser's read-only panel in Admin → Mailboxes (ref/MAILBOX_SYSTEM_DESIGN.md S5).
+ * superuser's panel (its reads) in Admin → Mailboxes (ref/MAILBOX_SYSTEM_DESIGN.md S5).
  *
  *   overview(db)            null when no provider credential is chosen, else
  *        {provider: label, domains: [listDomains…]}               one provider call
- *   domainView(db, domain)  three provider calls together, then one read of ours:
- *        {domain,
+ *   domainView(db, domain)  three provider calls together, then our own rows:
+ *        {domain, first_on_domain, firm_domain,
  *         checks:    domainChecks's, or null (that one read failed or said nothing; the rest stands)
- *         mailboxes: [{…listMailboxes, yc: null | {id, label, own_login, active, reads}}],
+ *         mailboxes: [{…listMailboxes, yc: null | {id, label, own_login, active, reads},
+ *                      sender_id, is_contact_email}],
  *         aliases:   [{…listAliases, yc: null | {id, alias_of, own_login, reads}}],
  *         missing:   [{id, address, alias, active, reads}]}
  *   lineUp(db, driver, domain)   domainView without `checks`, its failures the
@@ -26,6 +27,19 @@
  *     driver serves and which the provider lists neither as a mailbox, nor as an
  *     alias, nor as an extra login (a send-as address there IS an extra login).
  *
+ *   WHAT ADDING A MAILBOX WOULD CHANGE (said before "Add to YisraCase" is confirmed;
+ *   nothing here refuses). A mailboxes row counts whatever its state, and is never deleted.
+ *     first_on_domain   no row of ours is on the domain: with the first one, every
+ *       address there is firm mail to lib/resetAddress.js landsInside (its own
+ *       statement), so a recovery address there is refused.
+ *     firm_domain       the email_domains setting covers the domain: its addresses are
+ *       the firm's own already, and adding one changes neither of these two.
+ *     sender_id         for a mailbox with yc null: the email_credentials row with that
+ *       address that staff can send through (a marketing row is not one), else null.
+ *     is_contact_email  for the same: a contact's address today (senderContact's
+ *       rule); once it is a mailbox, isFirmSender leaves the contact out. No contact is
+ *       named. Both are null where yc is not.
+ *
  * Calls the driver's three lists and its DNS checks, nothing else; writes
  * nothing, keeps nothing between calls. Callable from routes/api.mailProvider.js
  * and the watch only (services/mailProvider REACH rule). Failures are httpErrors with a message
@@ -36,6 +50,7 @@
 const { DRIVERS, driverForMailbox, loginState } = require('./mailProvider');
 const { credentialId } = require('./mailProvider/providerCommon');
 const { httpError } = require('./mailboxService');
+const { isFirmDomain } = require('./emailCaseMatchService');
 
 // One credential setting, so one provider: the seam's one driver.
 const configured = () => DRIVERS[0] || null;
@@ -87,10 +102,27 @@ async function domainView(db, rawDomain) {
       lineUp(db, driver, domain),
       driver.domainChecks(db, domain).catch((err) => { if (err && err.provider) return null; throw err; }),
     ]);
-    return { domain: name, checks, ...lists };
+    return { domain: name, ...(await ifAdded(db, name, lists.mailboxes)), checks, ...lists };
   } catch (err) {
     throw asAnswer(err, driver, domain);
   }
+}
+
+/** What adding a mailbox would change (header). Marks each of `mailboxes`; → the domain's two answers. */
+async function ifAdded(db, domain, mailboxes) {
+  const [onDomain] = await db.query('SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1', [domain]);
+  const absent = mailboxes.filter((m) => !m.yc && m.address).map((m) => m.address);
+  const [senders] = absent.length
+    ? await db.query('SELECT id, email FROM email_credentials WHERE email IN (?) AND bulk_ok = 0', [absent]) : [[]];
+  const [contacts] = absent.length
+    ? await db.query('SELECT email FROM contact_emails WHERE email IN (?) AND end_date IS NULL', [absent]) : [[]];
+  const senderOf = new Map(senders.map((s) => [lower(s.email), s.id]));
+  const contactMail = new Set(contacts.map((c) => lower(c.email)));
+  for (const m of mailboxes) {
+    m.sender_id = m.yc ? null : senderOf.get(m.address) ?? null;
+    m.is_contact_email = m.yc ? null : contactMail.has(m.address);
+  }
+  return { first_on_domain: !onDomain.length, firm_domain: isFirmDomain(domain) };
 }
 
 async function lineUp(db, driver, domain) {

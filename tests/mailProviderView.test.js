@@ -26,14 +26,17 @@ const CAPTURE = { ...require('./fixtures/mailProviderPanel.capture.json'), ...DN
 const API = 'https://api.migadu.com/v1/';
 const row = (id, address, over = {}) => ({ id, address, display_name: null, alias_of: null, imap_host: 'imap.migadu.com', imap_user: address, active: 1, ingest_enabled: 1, ...over });
 
-let setting; let allowed; let broken; let rows; let users; let queries; let answers;
+let senders; let contacts; let setting; let allowed; let broken; let rows; let users; let queries; let answers;
 const db = {
   query: async (sql, params) => {
     queries.push([sql, params]);
     if (broken && broken.test(sql)) throw new Error('the database went away');
     if (/FROM app_settings/.test(sql)) return [setting === undefined ? [] : [{ value: setting }]];
     if (/FROM credentials/.test(sql)) return [[{ id: 7, type: 'basic', name: 'mail host', config: JSON.stringify({ username: 'u', password: 'api-key-value' }), allowed_urls: JSON.stringify(allowed) }]];
+    if (/^SELECT 1 FROM mailboxes WHERE domain = \? LIMIT 1$/.test(sql)) return [rows.filter((r) => r.address.toLowerCase().endsWith(`@${params[0]}`)).slice(0, 1)];
     if (/FROM mailboxes/.test(sql)) return [rows];
+    if (/^SELECT id, email FROM email_credentials WHERE email IN \(\?\) AND bulk_ok = 0$/.test(sql)) return [senders];
+    if (/^SELECT email FROM contact_emails WHERE email IN \(\?\) AND end_date IS NULL$/.test(sql)) return [contacts];
     if (/FROM users/.test(sql)) return [users.filter((u) => u.user === Number(params[0]))];
     if (/jwt_api_audit_log/.test(sql)) return [{}];
     throw new Error(`unexpected SQL: ${sql}`);
@@ -44,7 +47,7 @@ db.execute = db.query;
 const realFetch = global.fetch;
 let provider;
 beforeEach(() => {
-  setting = '7'; allowed = [`${API}*`]; broken = null; rows = []; queries = []; answers = { ...CAPTURE };
+  senders = []; contacts = []; setting = '7'; allowed = [`${API}*`]; broken = null; rows = []; queries = []; answers = { ...CAPTURE };
   users = [{ user: 6, roles: 'su', user_auth: 'authorized' }, { user: 9, roles: '', user_auth: 'authorized' }];
   provider = [];
   global.fetch = jest.fn(async (url, o) => {
@@ -77,16 +80,15 @@ describe('overview', () => {
 });
 
 describe('domainView', () => {
-  test('three provider calls, one read of ours with the domain bound; the domain lower-cased', async () => {
+  test('three provider calls, two reads of our mailboxes with the domain bound; the domain lower-cased', async () => {
     const got = await domainView(db, ' Firm1.TEST ');
-    expect(Object.keys(got)).toEqual(['domain', 'checks', 'mailboxes', 'aliases', 'missing']);
+    expect(Object.keys(got)).toEqual(['domain', 'first_on_domain', 'firm_domain', 'checks', 'mailboxes', 'aliases', 'missing']);
     expect(got.checks).toEqual({ ok: true, failing: [], passing: ['verify', 'nameservers', 'spf', 'mx', 'dkim'] });
     expect(got.domain).toBe('firm1.test');
     expect(provider.sort()).toEqual(['GET domains/firm1.test/aliases', 'GET domains/firm1.test/diagnostics', 'GET domains/firm1.test/mailboxes']);
     const ours = queries.filter(([sql]) => /FROM mailboxes/.test(sql));
-    expect(ours).toHaveLength(1);
-    expect(ours[0][1]).toEqual(['firm1.test']);
-    expect(ours[0][0]).not.toMatch(/firm1|imap_secret/);
+    expect(ours).toHaveLength(2);
+    for (const [sql, params] of ours) { expect(params).toEqual(['firm1.test']); expect(sql).not.toMatch(/firm1|imap_secret/); }
   });
 
   test('each mailbox there with the row here: its own login, the mailbox\'s, a send-as row, another host, none', async () => {
@@ -180,6 +182,64 @@ describe('domainView', () => {
   });
 });
 
+describe('what adding a mailbox would change', () => {
+  const { isFirmDomain } = require('../services/emailCaseMatchService');
+  const marks = async () => Object.fromEntries((await domainView(db, 'firm1.test')).mailboxes.map((m) => [m.address, [m.sender_id, m.is_contact_email]]));
+  test('a sender and a contact with the address, in any case; one of ours is not asked about', async () => {
+    rows = [row(1, 'box3@firm1.test')];
+    senders = [{ id: 8, email: 'Box1@Firm1.test' }];
+    contacts = [{ email: 'BOX4@firm1.test' }];
+    expect(await marks()).toEqual({ 'box3@firm1.test': [null, null], 'box1@firm1.test': [8, false], 'box4@firm1.test': [null, true], 'box5@firm1.test': [null, false] });
+    for (const t of ['email_credentials', 'contact_emails']) {
+      const [[sql, params], ...more] = queries.filter(([s]) => s.includes(t));
+      expect(more).toEqual([]);
+      expect([params[0].length, params[0].includes('box3@firm1.test'), /firm1/.test(sql)]).toEqual([3, false, false]);
+    }
+  });
+  test('nothing of the sender but its number, nothing of the contact', async () => {
+    senders = [{ id: 8, email: 'box1@firm1.test', smtp_host: 'HOST-X', smtp_user: 'USER-X', smtp_pass: 'PASS-X' }];
+    contacts = [{ email: 'box1@firm1.test', contact_id: 4242, contact_name: 'NAME-X' }];
+    expect(JSON.stringify(await domainView(db, 'firm1.test'))).not.toMatch(/-X"|4242/);
+    expect(queries.filter(([s]) => /smtp|contact_id|contact_name/.test(s))).toEqual([]);
+  });
+  test('no mailbox to ask about (all here, or no address sent): neither table is read', async () => {
+    rows = ['box1', 'box3', 'box4', 'box5'].map((b, i) => row(i + 1, `${b}@firm1.test`));
+    await domainView(db, 'firm1.test');
+    answers['domains/firm1.test/mailboxes'] = { status: 200, body: { mailboxes: [null] } };
+    await domainView(db, 'firm1.test');
+    expect(queries.filter(([s]) => /email_credentials|contact_emails/.test(s))).toEqual([]);
+  });
+  test('first on the domain: no row of any kind there', async () => {
+    const first = async () => (await domainView(db, 'firm1.test')).first_on_domain;
+    expect(await first()).toBe(true);
+    rows = [row(1, 'gone@firm1.test', { active: 0, ingest_enabled: 0, alias_of: 4, imap_host: 'elsewhere' })];
+    expect(await first()).toBe(false);
+    // The same question the recovery-address rule asks: if that one changes, so must this.
+    const rule = require('fs').readFileSync(require.resolve('../lib/resetAddress'), 'utf8');
+    const mine = require('fs').readFileSync(require.resolve('../services/mailProviderViewService'), 'utf8');
+    for (const src of [rule, mine]) expect(src).toContain("'SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1'");
+  });
+  test('a firm domain: the email_domains setting\'s, its subdomains, not one it is the tail of', async () => {
+    const ingest = require('../services/emailIngestService');
+    const firm = jest.spyOn(ingest, 'firmDomains').mockReturnValue(new Set(['Firm1.test']));
+    expect((await domainView(db, 'firm1.test')).firm_domain).toBe(true);
+    expect(['firm1.test', 'a.firm1.test', 'xfirm1.test', 'test'].map(isFirmDomain)).toEqual([true, true, false, false]);
+    // isFirmSender goes by the same rule, before it asks for a mailbox.
+    const { isFirmSender } = require('../services/emailCaseMatchService');
+    const none = { query: jest.fn(async () => [[]]) };
+    expect([await isFirmSender(none, 'X@Firm1.test'), await isFirmSender(none, 'x@a.firm1.test'), none.query.mock.calls.length]).toEqual([true, true, 0]);
+    expect([await isFirmSender(none, 'x@xfirm1.test'), none.query.mock.calls.length]).toEqual([false, 1]);
+    expect(await isFirmSender({ query: async () => [[{ 1: 1 }]] }, 'x@xfirm1.test')).toBe(true);
+    firm.mockReturnValue(new Set(['other.test']));
+    expect((await domainView(db, 'firm1.test')).firm_domain).toBe(false);
+  });
+  test('the watch\'s line-up asks none of it', async () => {
+    const { lineUp } = require('../services/mailProviderViewService');
+    await lineUp(db, require('../services/mailProvider').DRIVERS[0], 'firm1.test');
+    expect(queries.filter(([s]) => /SELECT 1 FROM mailboxes|email_credentials|contact_emails/.test(s))).toEqual([]);
+  });
+});
+
 describe('the routes', () => {
   let server; let base;
   beforeAll(async () => {
@@ -204,7 +264,7 @@ describe('the routes', () => {
     expect(Object.keys(all.json)).toEqual(['status', 'provider', 'domains']);
     const one = await call(PATHS[1]);
     expect(one.status).toBe(200);
-    expect(Object.keys(one.json)).toEqual(['status', 'domain', 'checks', 'mailboxes', 'aliases', 'missing']);
+    expect(Object.keys(one.json)).toEqual(['status', 'domain', 'first_on_domain', 'firm_domain', 'checks', 'mailboxes', 'aliases', 'missing']);
     expect(JSON.stringify([all.json, one.json])).not.toContain('api-key-value');
   });
 

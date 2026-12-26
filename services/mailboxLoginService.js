@@ -11,9 +11,12 @@
  *       in the caller's transaction.
  *   changeProviderPassword(db, mailboxId, password, actor)  a person's new
  *       password for the mailbox itself (CHANGING THE MAILBOX'S PASSWORD).
+ *   addProviderMailbox(db, {domain, local}, actor)  a mailbox that exists at the
+ *       provider and not here becomes a row (ADDING A MAILBOX).
  *
- * Callable from routes/api.mailboxes.js only (services/mailProvider REACH rule):
- * the login by a superuser, the password by the mailbox's managers too.
+ * Callable from routes/api.mailboxes.js and routes/api.mailProvider.js only
+ * (services/mailProvider REACH rule): the login and the adding by a superuser,
+ * the password by the mailbox's managers too.
  *
  * THE RULES (YisraCase's own login)
  *   Never set the password of a login that exists. Every press makes a NEW one
@@ -50,6 +53,17 @@
  * outcome that cannot be told is said so, audited as 'unknown' and alerted as a
  * warning (YisraCase's own login is untouched); the change is never sent twice.
  *
+ * ADDING A MAILBOX. The same login, made and proven the same way (makeLogin,
+ * saveLogin), for a mailbox that has no row yet; the lock is on its ADDRESS.
+ * What is known beforehand refuses before anything is made. The row is one
+ * INSERT: active, reading OFF (the transaction checks that the poller would not
+ * take it), no sender, no grants. SMTP is proven too, so that a sender can be
+ * made later without a new login; none is made here, because an ordinary sender
+ * is open to every staff login (ref/plans.md, "From the Migadu-native arc").
+ * Pressed again after a failure it starts over, and once a press works the logins
+ * failed presses left are retired. Every press that gets here is audited, refusals
+ * too; what the route or providerAddress turns away is not.
+ *
  * SECRETS. A generated password lives in this call's memory and, encrypted, in the two
  * rows; one a person chose lives in its call's memory alone. No log line,
  * alert, audit row, error or result carries either, or its length.
@@ -59,7 +73,7 @@
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const mailboxService = require('./mailboxService');
-const { driverForMailbox, loginState } = require('./mailProvider');
+const { driverForMailbox, loginState, DRIVERS } = require('./mailProvider');
 const imapTransport = require('./mailbox/imapTransport');
 const { missingSmtpField, smtpPassProblem, validateBulkState } = require('./emailCredentialRules');
 const { withTransaction } = require('../lib/withTransaction');
@@ -81,6 +95,7 @@ const NAME_TRIES = 6;              // yc-<mailbox>, then five with a random tail
 const NOT_CHANGED = 'The mailbox settings were not changed.';
 const PASSWORD_KEPT = 'The password was not changed.';
 
+const sentences = (...parts) => parts.filter(Boolean).join(' ');
 const lower = (v) => String(v == null ? '' : v).trim().toLowerCase();
 const codeOf = (err) => (err && err.code) || (err && err.status) || 'error';
 
@@ -188,7 +203,7 @@ function isGeneratedLogin(driver, local, loginLocal) {
  * The name for the new login: yc-<mailbox>, or yc-<mailbox>-<tail> when that is
  * at the provider already or a row signs in with it. `plain: false` = skip the first.
  */
-async function chooseLogin(db, { driver, local, domain, held, address, plain = true }) {
+async function chooseLogin(db, { driver, local, domain, held, address, kept, plain = true }) {
   for (let i = plain ? 0 : 1; i < NAME_TRIES; i++) {
     const loginLocal = driver.loginLocalFor(local, i === 0 ? null : randomTail());
     const login = `${loginLocal}@${domain}`;
@@ -197,7 +212,7 @@ async function chooseLogin(db, { driver, local, domain, held, address, plain = t
     if (await signedInBy(db, login)) continue;
     return { loginLocal, login };
   }
-  throw httpError(409, `YisraCase found no free name for a new login on ${address}. ${NOT_CHANGED}`);
+  throw httpError(409, sentences(`YisraCase found no free name for a new login on ${address}.`, kept));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -242,14 +257,14 @@ async function smtpSignIn(driver, login, password, timeoutMs) {
 }
 
 /** The new login reads the box, and signs in to send when `smtp`. Else 502. */
-async function verifyLogin({ box, driver, login, password, smtp, pauseMs, timeoutMs }) {
+async function verifyLogin({ box, driver, login, password, smtp, kept, pauseMs, timeoutMs }) {
   const step = async (what, check) => {
     try {
       await twice(check, { pauseMs, timeoutMs });
     } catch (err) {
       const why = imapTransport.scrub(err && err.message, password, login).slice(0, 200);
-      console.warn(`[mailboxLogin] mailbox ${box.id}: new login failed the ${what} check: ${codeOf(err)} ${why}`);
-      throw httpError(502, `The new login could not ${what} at ${driver.label}. ${NOT_CHANGED}`);
+      console.warn(`[mailboxLogin] mailbox ${box.id ?? box.address}: new login failed the ${what} check: ${codeOf(err)} ${why}`);
+      throw httpError(502, sentences(`The new login could not ${what} at ${driver.label}.`, kept));
     }
   };
   const row = {
@@ -317,15 +332,16 @@ async function assertUnchanged(conn, { box, driver, login, sender }) {
 
 /**
  * The commit's answer was lost: did it land? true | false | null (cannot tell,
- * asked twice). A LOCKING read, so a commit still being applied is waited for.
+ * asked twice). `find` reads the mailbox's row, LOCKING, so a commit still being
+ * applied is waited for.
  * The new name was in no row before, so the mailbox showing it means it landed.
  * A row other than the mailbox showing it = landed and edited since: cannot tell.
  */
-async function didItLand(db, mailboxId, login, pauseMs) {
+async function didItLand(db, find, login, pauseMs) {
   for (let i = 0; i < 2; i++) {
     if (i) await sleep(pauseMs);
     try {
-      const now = await loadMailbox(db, mailboxId, { lock: true });
+      const now = await find();
       if (now && lower(now.imap_user) === login) return true;
       if (!(await signedInBy(db, login))) return false;
     } catch (_) { /* asked once more */ }
@@ -350,13 +366,13 @@ function providerRefusal(err, driver, address, kept = NOT_CHANGED) {
     case 'PROVIDER_NOT_FOUND':
       return httpError(409, `${driver.label} has no mailbox ${address}.`);
     case 'PROVIDER_UNAUTHORIZED':
-      return httpError(502, `${driver.label} did not accept YisraCase's credential. ${kept} Check it in Connections.`);
+      return httpError(502, sentences(`${driver.label} did not accept YisraCase's credential.`, kept, 'Check it in Connections.'));
     case 'PROVIDER_UNREACHABLE':
-      return httpError(502, `${driver.label} did not answer. ${kept}`);
+      return httpError(502, sentences(`${driver.label} did not answer.`, kept));
     case 'PROVIDER_LOGIN_EXISTS':
-      return httpError(409, `${err.message}. ${NOT_CHANGED} Try again.`);
+      return httpError(409, sentences(`${err.message}.`, kept, 'Try again.'));
     default:
-      return httpError(502, `${driver.label} refused to set up the login (${err.message}). ${NOT_CHANGED}`);
+      return httpError(502, sentences(`${driver.label} refused to set up the login (${err.message}).`, kept));
   }
 }
 
@@ -368,14 +384,14 @@ function splitAddress(address) {
 }
 
 /** Remove one login, once more after a short pause when it failed. → is it gone? */
-async function removeLogin(db, { driver, target, boxId, pauseMs }) {
+async function removeLogin(db, { driver, target, box, pauseMs }) {
   for (let i = 0; i < 2; i++) {
     if (i) await sleep(pauseMs);
     try {
       await driver.removeLogin(db, target);
       return true;
     } catch (err) {
-      console.warn(`[mailboxLogin] mailbox ${boxId}: could not remove ${target.loginLocal}@${target.domain} at ${driver.label}: ${codeOf(err)}`);
+      console.warn(`[mailboxLogin] mailbox ${box.id ?? box.address}: could not remove ${target.loginLocal}@${target.domain} at ${driver.label}: ${codeOf(err)}`);
     }
   }
   return false;
@@ -416,29 +432,43 @@ async function retire(db, { ours, remove }) {
 const nameRefused = (err) => !!err && !err.created
   && (err.code === 'PROVIDER_LOGIN_EXISTS' || (err.code === 'PROVIDER_REFUSED' && err.httpStatus === 400));
 
-async function adopt(db, mailboxId, actor, { pauseMs, timeoutMs, retireDelayMs }) {
-  const box = await loadMailbox(db, mailboxId);
-  const driver = assertAdoptable(box);
-  const { local, domain } = splitAddress(box.address);
-  const refusal = (err) => providerRefusal(err, driver, box.address);
-
-  const held = await driver.getMailbox(db, { domain, local }).catch((err) => { throw refusal(err); });
-  const naming = { driver, local, domain, held, address: box.address };
+/**
+ * Make a login on a mailbox at the provider and prove that it signs in; when it
+ * does not, take it back. What every act here that needs a new login shares:
+ * nothing is written here, and saveLogin() goes on from what it returns.
+ *   box    the mailbox: its row, or for one that has none yet the same fields, id null
+ *   held   {logins} it has at the provider now
+ *   smtp   prove that it signs in to send too
+ *   words  {kept: what a failure says was left alone,
+ *           before: the same for the alert about a login left there, unsaved: for the one
+ *           about a login that was not saved, tell: say in the message what is left at the provider}
+ * → {login, password, remove, takeBack, say, leftover, ending, …}
+ * An error it throws, or that ending() makes, carries `left_login` when the
+ * login may still be there.
+ */
+async function makeLogin(db, { box, driver, local, domain, held, smtp, words, pauseMs, timeoutMs }) {
+  const { kept } = words;
+  const refusal = (err) => providerRefusal(err, driver, box.address, kept);
+  const naming = { driver, local, domain, held, address: box.address, kept };
   let { loginLocal, login } = await chooseLogin(db, naming);
-  const { sender, reason } = await senderPlan(db, box, driver);
 
   const password = generateToken(PASSWORD_LEN);
-  const remove = (l) => removeLogin(db, { driver, target: { domain, local, loginLocal: l }, boxId: box.id, pauseMs });
+  const remove = (l) => removeLogin(db, { driver, target: { domain, local, loginLocal: l }, box, pauseMs });
+  const known = box.id != null;
   const say = (severity, title, message, context = {}) => sendAlert(db, {
-    kind: 'mailbox_login', group_key: `app:mailbox_login:${box.id}`, severity, title,
-    message: `Mailbox ${box.id} (${box.address}): ${message}`,
-    context: { mailbox_id: box.id, login, ...context },
-    ref_table: 'mailboxes', ref_id: box.id,
+    kind: 'mailbox_login', group_key: `app:mailbox_login:${known ? box.id : box.address}`.slice(0, 200), severity, title,
+    message: `Mailbox ${known ? `${box.id} (${box.address})` : box.address}: ${message}`,
+    context: { ...(known ? { mailbox_id: box.id } : { address: box.address }), login, ...context },
+    ...(known ? { ref_table: 'mailboxes', ref_id: box.id } : {}),
   });
   const leftover = () => `The login ${login}, made for this, may still be at ${driver.label}.`;
   /** `err` as the caller reads it, with what is left at the provider. */
-  const ending = (err, clean) => (clean ? err
-    : httpError(Number.isInteger(err.status) ? err.status : 500, `${Number.isInteger(err.status) ? err.message : `Something went wrong. ${NOT_CHANGED}`} ${leftover()}`));
+  const ending = (err, clean) => {
+    if (clean) return err;
+    const known4xx = Number.isInteger(err.status);
+    return Object.assign(httpError(known4xx ? err.status : 500,
+      sentences(known4xx ? err.message : sentences('Something went wrong.', kept), words.tell && leftover())), { left_login: login });
+  };
   /**
    * Take back the login this call made. → is nothing left of it? A row that
    * took its name meanwhile keeps it; a database that cannot say does not hold
@@ -450,7 +480,7 @@ async function adopt(db, mailboxId, actor, { pauseMs, timeoutMs, retireDelayMs }
     const clean = !made || await takeBack();
     if (!clean) {
       await say('warning', 'An unused mailbox login was left at the provider',
-        `a new login for YisraCase failed, and could not be removed again. ${leftover()} The mailbox signs in as before.`);
+        `a new login for YisraCase failed, and could not be removed again. ${leftover()} ${words.before}`);
     }
     return ending(err, clean);
   };
@@ -468,46 +498,86 @@ async function adopt(db, mailboxId, actor, { pauseMs, timeoutMs, retireDelayMs }
       await create();
     } catch (again) {
       if (!nameRefused(again)) throw await failed(again);
-      throw httpError(502, `${driver.label} refused to make the login under either name tried, ${first} and ${login} (${again.message}). ${NOT_CHANGED}`);
+      throw httpError(502, sentences(`${driver.label} refused to make the login under either name tried, ${first} and ${login} (${again.message}).`, kept));
     }
   }
 
   try {
-    await verifyLogin({ box, driver, login, password, smtp: !!sender, pauseMs, timeoutMs });
+    await verifyLogin({ box, driver, login, password, smtp, kept, pauseMs, timeoutMs });
   } catch (err) {
     throw await giveUp(err, true);
   }
+  return { box, driver, login, password, kept, unsaved: words.unsaved, pauseMs, remove, takeBack, say, leftover, ending };
+}
 
-  let mailbox = null;
+/**
+ * Save a login makeLogin() made: `write(conn)` in ONE transaction. When it did
+ * not land the login is taken back; when that cannot be told, nothing at the
+ * provider is touched and `doubt(code)` words it.
+ *   find()        the mailbox's row, by a locking read (didItLand)
+ *   unsaved       what an unforeseen failure is called
+ *   doubt(code)   {alert, context, message}
+ * → what write() returned, or null when the commit landed and its answer was lost.
+ */
+async function saveLogin(db, made, { write, find, unsaved, doubt }) {
+  const { box, driver, login, kept } = made;
   let written = false;      // every statement ran: only the commit can still be in doubt
   try {
-    ({ mailbox } = await withTransaction(db, async (conn) => {
+    return await withTransaction(db, async (conn) => {
       written = false;
-      await assertUnchanged(conn, { box, driver, login, sender });
-      const out = await writeLogin(conn, { mailboxId: box.id, login, password, senderId: sender && sender.id });
+      const out = await write(conn);
       written = true;
       return out;
-    }));
+    });
   } catch (err) {
-    const landed = written ? await didItLand(db, box.id, login, pauseMs) : false;
+    const landed = written ? await didItLand(db, find, login, made.pauseMs) : false;
     if (landed === null) {
-      await say('error', 'A mailbox login may or may not have been saved',
-        `YisraCase could not confirm whether its new login was saved (${codeOf(err)}). It signs in either as ${login} (new) or as ${box.imap_user} (before). `
-        + `Both were left at ${driver.label}. Open the mailbox in Admin → Mailboxes to see which one it shows; the other may be unused.`,
-        { previous: box.imap_user, code: codeOf(err) });
-      throw httpError(500, 'YisraCase could not confirm whether the new login was saved. Reload the page and open this mailbox again '
-        + `to see which login it shows: ${login} is the new one, ${box.imap_user} the one before.`);
+      const d = doubt(codeOf(err));
+      await made.say('error', 'A mailbox login may or may not have been saved', d.alert, { ...d.context, code: codeOf(err) });
+      throw Object.assign(httpError(500, d.message), { unknown: true, left_login: login });
     }
     if (!landed) {
       // Never the driver's own error: mysql2 puts the statement on it.
-      console.warn(`[mailboxLogin] mailbox ${box.id}: the new login was not saved: ${codeOf(err)}`);
-      const clean = await takeBack();
-      await say('warning', 'A new mailbox login was not saved',
-        `${driver.label} accepted ${login}, but YisraCase did not save it (${codeOf(err)}). It still signs in as before. ${clean ? '' : leftover()}`.trim(),
+      console.warn(`[mailboxLogin] mailbox ${box.id ?? box.address}: the new login was not saved: ${codeOf(err)}`);
+      const clean = await made.takeBack();
+      await made.say('warning', 'A new mailbox login was not saved',
+        sentences(`${driver.label} accepted ${login}, but YisraCase did not save it (${codeOf(err)}). ${made.unsaved}`, !clean && made.leftover()),
         { code: codeOf(err) });
-      throw ending(Number.isInteger(err && err.status) ? err : httpError(500, `The new login could not be saved. ${NOT_CHANGED}`), clean);
+      throw made.ending(Number.isInteger(err && err.status) ? err : httpError(500, sentences(unsaved, kept)), clean);
     }
+    return null;
   }
+}
+
+async function adopt(db, mailboxId, actor, { pauseMs, timeoutMs, retireDelayMs }) {
+  const box = await loadMailbox(db, mailboxId);
+  const driver = assertAdoptable(box);
+  const { local, domain } = splitAddress(box.address);
+
+  const held = await driver.getMailbox(db, { domain, local }).catch((err) => { throw providerRefusal(err, driver, box.address); });
+  const { sender, reason } = await senderPlan(db, box, driver);
+  const made = await makeLogin(db, {
+    box, driver, local, domain, held, smtp: !!sender, pauseMs, timeoutMs,
+    words: { kept: NOT_CHANGED, before: 'The mailbox signs in as before.', unsaved: 'It still signs in as before.', tell: true },
+  });
+  const { login, password, remove, say } = made;
+
+  const saved = await saveLogin(db, made, {
+    write: async (conn) => {
+      await assertUnchanged(conn, { box, driver, login, sender });
+      return writeLogin(conn, { mailboxId: box.id, login, password, senderId: sender && sender.id });
+    },
+    find: () => loadMailbox(db, box.id, { lock: true }),
+    unsaved: 'The new login could not be saved.',
+    doubt: (code) => ({
+      alert: `YisraCase could not confirm whether its new login was saved (${code}). It signs in either as ${login} (new) or as ${box.imap_user} (before). `
+        + `Both were left at ${driver.label}. Open the mailbox in Admin → Mailboxes to see which one it shows; the other may be unused.`,
+      context: { previous: box.imap_user },
+      message: 'YisraCase could not confirm whether the new login was saved. Reload the page and open this mailbox again '
+        + `to see which login it shows: ${login} is the new one, ${box.imap_user} the one before.`,
+    }),
+  });
+  let mailbox = saved && saved.mailbox;
 
   // Saved. From here on nothing may turn it into a failure. The audit row is
   // first: a process that ends in the pause below must leave it behind.
@@ -581,33 +651,193 @@ async function adoptProviderLogin(db, mailboxId, actor, {
  * lock, so neither checks rows or logins the other is changing. `busy` = the 409
  * when it is held; `kept` = what an unforeseen error says was left alone.
  */
-async function oneAtATime(db, mailboxId, { busy, kept }, act) {
+async function oneAtATime(db, mailboxId, words, act) {
   // An array would reach SQL as a list (CLAUDE.md, "A request value is TEXT").
   if (!['string', 'number'].includes(typeof mailboxId) || !/^[1-9]\d{0,9}$/.test(String(mailboxId))) {
     throw httpError(400, 'mailbox id must be a positive integer');
   }
   const id = Number(mailboxId);
+  return locked(db, `mailbox-login:${id}`, `mailbox ${id}`, words, () => act(id));
+}
+
+/** Run `act()` holding the lock `name`, on a connection of its own; 409 `busy` when someone has it. `who` = the log's word. */
+async function locked(db, name, who, { busy, kept }, act) {
   const conn = await db.getConnection();
   let lock = null;
   let discard = false;
   try {
-    lock = await dbLock.acquire(conn, `mailbox-login:${id}`, 0);
+    lock = await dbLock.acquire(conn, name, 0);
     if (!lock.granted) throw httpError(409, busy);
-    return await act(id);
+    return await act();
   } catch (err) {
     if (err && err.dbLockMayBeHeld) discard = true;
     if (err && Number.isInteger(err.status)) throw err;
-    // Only an error from before anything changed gets here (both acts word the later ones).
-    console.error(`[mailboxLogin] mailbox ${id}: ${codeOf(err)}`);
-    throw httpError(500, `Something went wrong. ${kept}`);
+    // Only an error from before anything changed gets here (every act words the later ones).
+    console.error(`[mailboxLogin] ${who}: ${codeOf(err)}`);
+    throw httpError(500, sentences('Something went wrong.', kept));
   } finally {
     if (lock && lock.held.length) {
       try { await dbLock.release(conn, lock); } catch (err) {
         discard = true;
-        console.warn(`[mailboxLogin] mailbox ${id}: lock release failed, dropping the connection: ${codeOf(err)}`);
+        console.warn(`[mailboxLogin] ${who}: lock release failed, dropping the connection: ${codeOf(err)}`);
       }
     }
     if (discard) conn.destroy(); else conn.release();
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A mailbox of the provider's that is not here yet
+// ─────────────────────────────────────────────────────────────────────────────
+
+const DOMAIN_MAX = 128;            // mailboxes.domain
+const NAME_MAX = 128;              // mailboxes.display_name
+
+/**
+ * {address, local, domain} of a request's two texts, trimmed and lower-cased, or
+ * a 400. No query and no provider call: the route asks before anything else.
+ */
+function providerAddress({ domain, local } = {}) {
+  const driver = DRIVERS[0];       // one credential setting, so one provider
+  if (!driver) throw httpError(404, 'No mail provider is set up.');
+  const at = typeof domain === 'string' && typeof local === 'string' ? { domain: lower(domain), local: lower(local) } : null;
+  if (!at || at.domain.length > DOMAIN_MAX || !driver.canHold(at)) throw httpError(400, 'That is not a mailbox address YisraCase can add.');
+  return { ...at, address: `${at.local}@${at.domain}` };
+}
+
+/** The provider's name for the mailbox as mailboxes.display_name takes it: cut here, between characters, since the server would cut silently. '' → null: the address is shown. */
+function displayName(name) {
+  let out = '';
+  for (const ch of String(name == null ? '' : name).replace(/\s+/g, ' ').trim()) {
+    if (out.length + ch.length > NAME_MAX) break;
+    out += ch;
+  }
+  return out.trim() || null;
+}
+
+/** 409 when any row has the address: a mailbox or a send-as address, switched off or not. */
+async function assertNotHere(db, address) {
+  const [[row]] = await db.query('SELECT id, alias_of, active FROM mailboxes WHERE address = ? LIMIT 1', [address]);
+  if (!row) return;
+  throw httpError(409, `${address} is already in YisraCase, as ${row.alias_of == null ? 'mailbox' : 'send-as address'} #${row.id}${Number(row.active) ? '' : ' (switched off)'}.`);
+}
+
+/** The mailbox as the provider lists it now, fit to be added; else an error that says what is in the way. */
+async function addable(db, driver, { address, domain }) {
+  const unread = () => httpError(502, `What ${driver.label} says about ${address} could not be read. Try again.`);
+  const all = await driver.listMailboxes(db, { domain }).catch((err) => {
+    // Only a list was asked for: providerRefusal's words for these two are about making a login.
+    if (err && err.code === 'PROVIDER_NOT_FOUND') throw httpError(409, `${driver.label} does not list the domain ${domain} any more.`);
+    if (err && ['PROVIDER_REFUSED', 'PROVIDER_FAILED'].includes(err.code)) throw unread();
+    throw providerRefusal(err, driver, address, '');
+  });
+  const box = all.find((m) => m.address === address);
+  // An entry without an address may be this one: "not there" would be a guess.
+  if (!box && all.every((m) => m.address)) throw httpError(409, `${driver.label} does not list a mailbox ${address} any more.`);
+  if (!box || !box.whole) throw unread();
+  const wrong = [[box.active, 'it is not active'], [box.mayReadImap, 'it may not be read over IMAP'], [box.maySend, 'it may not send']]
+    .filter(([fine]) => !fine).map(([, words]) => words);
+  if (wrong.length) throw httpError(409, `${address} cannot be added as it is set up at ${driver.label}: ${wrong.join(', ')}. Change that at ${driver.label}, then try again.`);
+  return box;
+}
+
+/** The row: reading off, no sender. In the caller's transaction, which ends with the poller's own question about it. */
+async function insertMailbox(conn, { box, login, password }) {
+  await assertNotHere(conn, box.address);
+  if (await signedInBy(conn, login)) throw httpError(409, `Something else in YisraCase took the login ${login} meanwhile. Try again.`);
+  const { id } = await mailboxService.createMailbox(conn, {
+    address: box.address, display_name: box.display_name, imap_host: box.imap_host, imap_port: box.imap_port,
+    imap_user: login, imap_secret: password, send_credential_id: null, ingest_enabled: false, active: true,
+  });
+  const [polled] = await conn.query('SELECT id FROM mailboxes WHERE id = ? AND active = 1 AND ingest_enabled = 1', [id]);
+  if (polled.length) throw new Error('the new mailbox would be read');
+  return { id };
+}
+
+const auditAdd = (db, actor, status, address, details, errorMessage) => auditAdminAction(db, {
+  tool: 'mailboxes', ...actor, status, errorMessage, details: { action: 'mailbox_provider_add', address, outcome: status, ...details },
+}).catch((err) => console.error('[mailboxLogin] audit log failed:', codeOf(err)));
+
+async function add(db, { address, local, domain }, actor, { pauseMs, timeoutMs }) {
+  const driver = DRIVERS[0];
+  await assertNotHere(db, address);
+  const there = await addable(db, driver, { address, domain });
+  const box = {
+    id: null, address, display_name: displayName(there.name), imap_host: driver.imapHosts[0], imap_port: driver.imapPort,
+  };
+  const made = await makeLogin(db, {
+    box, driver, local, domain, held: there, smtp: true, pauseMs, timeoutMs,
+    words: { kept: '', before: 'The mailbox was not added to YisraCase.', unsaved: 'The mailbox was not added to YisraCase.', tell: false },
+  });
+  const { login } = made;
+  const find = async () => {
+    const [[row]] = await db.query('SELECT id, imap_user FROM mailboxes WHERE address = ? LIMIT 1 FOR UPDATE', [address]);
+    return row || null;
+  };
+  const saved = await saveLogin(db, made, {
+    write: (conn) => insertMailbox(conn, made),
+    find,
+    unsaved: 'The mailbox could not be saved in YisraCase.',
+    doubt: (code) => ({
+      alert: `YisraCase could not confirm whether it was added (${code}). If it is in Admin → Mailboxes, it was, and signs in as ${login}. `
+        + `If it is not, that login at ${driver.label} is unused: YisraCase tries to remove it when the mailbox is added.`,
+      context: {},
+      message: `YisraCase could not confirm whether ${address} was added. Reload the page: if it is in the list of mailboxes, it was added; if not, press the button again.`,
+    }),
+  });
+
+  // Saved. From here on nothing may turn it into a failure; the audit row first.
+  const row = saved || await find().catch(() => null);
+  const id = row ? Number(row.id) : null;
+  await auditAdd(db, actor, 'success', address, { mailbox_id: id, imap_user: login });
+
+  // What failed presses left. No row signed in with them, so nothing is under way on one: no pause.
+  const ours = there.logins.filter((l) => l.address !== address && isGeneratedLogin(driver, local, l.local));
+  const { left } = await retire(db, { ours, remove: made.remove });
+  if (left.length) {
+    await made.say('warning', 'An old mailbox login was left at the provider',
+      `it was added and signs in as ${login}, but YisraCase could not remove what it made earlier at ${driver.label}: ${left.join(', ')}. "Renew the login" on the mailbox tries again.`,
+      { mailbox_id: id, leftover: left });
+  }
+  // A marketing sender is not one staff can send through. undefined = could not be asked.
+  const sender = await db.query('SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1', [address]).then(([[r]]) => r || null, () => undefined);
+
+  const label = box.display_name || address;
+  return {
+    mailbox: { id, address, label },
+    did: [
+      `A separate login for YisraCase, ${login}, was made at ${driver.label}. It was tested: it can read the mailbox and sign in to send.`,
+      `The mailbox is in YisraCase${id == null ? '' : ` as #${id}`}${label === address ? '' : `, named ${label}`}. Reading is switched off, so no mail is read.`,
+      sender === null ? 'It cannot send from YisraCase yet: no sender is set up for it.'
+        : `The mailbox is not linked to a sender, so it cannot send from Comms${sender ? `; Connections → Email Senders already has a sender for this address (#${sender.id}), which was left as it is, and staff can already send from the address through it` : ''}.`,
+      ...(left.length ? [`YisraCase could not remove what it made earlier at ${driver.label}: ${left.join(', ')}. Nothing uses it.`] : []),
+    ],
+  };
+}
+
+/**
+ * Bring a mailbox that exists at the provider into YisraCase, with a login of
+ * YisraCase's own and reading switched off (header, ADDING A MAILBOX). `actor`
+ * as in adoptProviderLogin. → {mailbox: {id, address, label}, did: [sentence…]}
+ * Throws httpError with `done` / `not_done` ([sentence…]); every text is fit for
+ * the superuser. Pressing again is always safe.
+ */
+async function addProviderMailbox(db, at, actor, { pauseMs = RETRY_PAUSE_MS, timeoutMs = VERIFY_TIMEOUT_MS } = {}) {
+  const where = providerAddress(at);
+  const { address } = where;
+  try {
+    return await locked(db, `mailbox-add:${address}`, `mailbox ${address}`, {
+      busy: `${address} is being added right now. Wait a minute, then reload the page.`, kept: '',
+    }, () => add(db, where, actor, { pauseMs, timeoutMs }));
+  } catch (err) {
+    const e = Number.isInteger(err && err.status) ? err : httpError(500, 'Something went wrong.');
+    const { label } = DRIVERS[0];
+    const outcome = e.unknown ? 'unknown' : (e.status < 500 ? 'refused' : 'failed');
+    e.done = !e.left_login ? [] : [e.unknown ? `A login for YisraCase, ${e.left_login}, was made at ${label} and left there.`
+      : `A login made for YisraCase, ${e.left_login}, may still be at ${label}. Nothing uses it. YisraCase tries to remove it when the mailbox is added, and raises an alert if it cannot.`];
+    e.not_done = e.unknown ? [] : [`${address} was not added to YisraCase by this press.`];
+    await auditAdd(db, actor, outcome, address, { mailbox_id: null, ...(e.left_login ? { left_login: e.left_login } : {}) }, e.message);
+    throw e;
   }
 }
 
@@ -731,4 +961,6 @@ async function changeProviderPassword(db, mailboxId, password, actor, {
     (id) => changePassword(db, id, password, actor, { su, pauseMs, timeoutMs }));
 }
 
-module.exports = { adoptProviderLogin, changeProviderPassword, writeLogin, isGeneratedLogin, PASSWORD_LEN };
+module.exports = {
+  adoptProviderLogin, changeProviderPassword, addProviderMailbox, providerAddress, writeLogin, isGeneratedLogin, PASSWORD_LEN,
+};

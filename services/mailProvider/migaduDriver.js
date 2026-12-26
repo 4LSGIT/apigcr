@@ -72,6 +72,15 @@ function loginPath({ domain, local, loginLocal }) {
   return [...mailboxPath({ domain, local }), 'identities', loginLocal];
 }
 
+/** May this driver be asked about the mailbox {domain, local}? No request, no throw. */
+function canHold(at) {
+  try {
+    return !!urlFor(mailboxPath(at));
+  } catch (_) {
+    return false;
+  }
+}
+
 function urlFor(segments) {
   const url = API + segments.map(encodeURIComponent).join('/');
   if (/activate/i.test(url)) throw providerError('PROVIDER_BAD_ADDRESS', 'refused: the provider changes state on that address');
@@ -328,8 +337,10 @@ module.exports = Object.freeze({
   name: 'migadu',
   label: LABEL,
   imapHosts: Object.freeze(['imap.migadu.com']),
+  imapPort: 993,
   smtp: Object.freeze({ host: 'smtp.migadu.com', port: 465, secure: true }),
   loginLocalFor,
+  canHold,
   listDomains,
   listMailboxes,
   listAliases,

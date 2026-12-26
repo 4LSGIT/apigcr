@@ -304,6 +304,15 @@ async function senderContact(db, email) {
   return r ? { contact_id: Number(r.contact_id), name: r.contact_name || null, lfm_name: r.contact_lfm_name || null } : null;
 }
 
+/** Is `domain` one of the firm's own (the email_domains setting), or a subdomain of one? */
+function isFirmDomain(domain) {
+  for (const d of require('./emailIngestService').firmDomains()) {   // lazy (convention)
+    const fd = String(d).toLowerCase();
+    if (domain === fd || domain.endsWith(`.${fd}`)) return true;
+  }
+  return false;
+}
+
 /**
  * Is this a firm address — a firm domain (or a subdomain of one) or a
  * YisraCase mailbox's own address? (Header: A FIRM SENDER IS NOBODY'S CLIENT.)
@@ -311,12 +320,7 @@ async function senderContact(db, email) {
 async function isFirmSender(db, email) {
   const addr = String(email == null ? '' : email).trim().toLowerCase();
   if (!EMAIL_RE.test(addr)) return false;
-  const domain = addr.slice(addr.lastIndexOf('@') + 1);
-  const firm = require('./emailIngestService').firmDomains();   // lazy (convention)
-  for (const d of firm) {
-    const fd = String(d).toLowerCase();
-    if (domain === fd || domain.endsWith(`.${fd}`)) return true;
-  }
+  if (isFirmDomain(addr.slice(addr.lastIndexOf('@') + 1))) return true;
   const [rows] = await db.query('SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1', [addr]);
   return rows.length > 0;
 }
@@ -442,6 +446,7 @@ module.exports = {
   matchCase,
   senderContact,
   isFirmSender,
+  isFirmDomain,
   extractCaseIds,
   extractCaseNumbers,
   ownText,

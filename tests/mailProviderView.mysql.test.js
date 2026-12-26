@@ -28,7 +28,7 @@ if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
 const maybe = TWIN.ok ? describe : describe.skip;
 
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['mailboxes', 'app_settings', 'credentials'];
+const TABLES = ['mailboxes', 'email_credentials', 'contact_emails', 'app_settings', 'credentials'];
 
 maybe('the mailboxes of a domain on real MySQL', () => {
   const fs = require('fs');
@@ -102,6 +102,22 @@ maybe('the mailboxes of a domain on real MySQL', () => {
     expect((await domainView(pool, 'firm1.test')).missing).toEqual([{ id: 1, address: 'a@firm1.test', alias: false, active: false, reads: false }, { id: 2, address: 'b@firm1.test', alias: true, active: true, reads: false }]);
     there = [{ address: 'A@firm1.test' }, { address: 'b@firm1.test' }];
     expect((await domainView(pool, 'firm1.test')).mailboxes.map((m) => m.yc)).toEqual([{ id: 1, label: 'Old desk', own_login: false, active: false, reads: false }, { id: 2, label: 'b@firm1.test', own_login: null, active: true, reads: false }]);
+  });
+
+  test('what adding would change: the first row on a domain, a sender staff can use, a contact\'s address today', async () => {
+    const sender = (id, email, bulk_ok) => q('INSERT INTO email_credentials SET ?', [{ id, email, bulk_ok, smtp_host: 'h', smtp_port: 465, smtp_user: 'u', smtp_pass: 'p', from_name: 'X' }]);
+    await sender(8, 'A@Firm1.test', 0);
+    await sender(9, 'b@firm1.test', 1);
+    for (const [contact_id, email, end_date] of [[1, 'B@firm1.test', null], [2, 'a@firm1.test', '2026-01-01'], [3, 'xc@firm1.test', null]]) await q('INSERT INTO contact_emails SET ?', [{ contact_id, email, end_date }]);
+    there = ['a', 'b', 'c'].map((l) => ({ local_part: l, address: `${l}@firm1.test` }));
+    const view = async () => { const v = await domainView(pool, 'firm1.test'); return [v.first_on_domain, ...v.mailboxes.map((m) => [m.sender_id, m.is_contact_email])]; };
+    await addBox(5, 'x@sub.firm1.test');
+    expect(await view()).toEqual([true, [8, false], [null, true], [null, false]]);
+    await addBox(6, 'c@FIRM1.test', { active: 0, alias_of: 5 });
+    expect(await view()).toEqual([false, [8, false], [null, true], [null, null]]);
+    // The rule it speaks of agrees, on the same rows.
+    const { landsInside } = require('../lib/resetAddress');
+    expect([await landsInside(pool, 'anyone@firm1.test'), await landsInside(pool, 'anyone@firm2.test')]).toEqual([true, false]);
   });
 
   test('the setting: none, then one', async () => {

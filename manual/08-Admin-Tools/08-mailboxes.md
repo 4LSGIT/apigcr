@@ -172,7 +172,8 @@ yourself.
 Under the list, a superuser sees what exists at **Migadu** without opening its
 own site. The section is there only when a **Mail provider credential** is
 chosen (the one-time setup above), and not while viewing as someone else.
-**It only reads**: nothing in it changes anything, here or at Migadu.
+Looking changes nothing, here or at Migadu. One button in it does something:
+[Add to YisraCase](#add-to-yisracase).
 
 Each domain has a line: active or not, whether it cannot send or receive, and
 where mail to an address that does not exist goes. **Show** asks Migadu again
@@ -193,10 +194,68 @@ reads it, the line says whether it signs in with [its own login](#yisracases-own
 or with the mailbox's. Otherwise it says **not active here**, or **not read here**
 when Ingest enabled is off. **Not in YisraCase** means the address exists at Migadu and no
 mailbox here has it: YisraCase does not read it. That is fine for an address
-nobody needs in Comms; otherwise add it.
+nobody needs in Comms; otherwise press **Add to YisraCase** beside it.
 
 "Could not read from Migadu" says why; the rest of the page is not affected. A person
 can look 30 times in five minutes.
+
+### Add to YisraCase
+
+For a mailbox that exists at Migadu and not here. It asks first and says what
+will happen; then it takes up to a minute or two. YisraCase makes a separate
+login for itself on the mailbox, tests that the login can read and sign in to
+send, and adds the mailbox to the list. The person's own password is not changed,
+and you do not need to know it.
+
+**What you get:** a mailbox in the list, active, with **Ingest enabled** off. No
+mail is read, nobody is given access, and the mailbox is not linked to a sender, so
+it cannot send from Comms. If Connections → Email Senders already has a sender for
+the address, it is left as it is, and staff can already send from the address
+through it; the question says so before you confirm.
+
+**Two things that switching the mailbox off does not undo.** A mailbox in the list
+is never deleted, and these hold from the moment it is added, read or not. The
+question names each one when it applies:
+
+- **It is the first mailbox at its domain in YisraCase.** From then on every address
+  at that domain counts as firm mail for
+  [password recovery](../05-Subsystems/15-firm-and-system-settings.md): a staff
+  member's recovery address there is no longer accepted. One already saved keeps
+  working, but a superuser needs another one before connecting an AI app.
+- **The address is also a contact's email.** YisraCase counts mail from it as the
+  firm's own: it is no longer matched to that contact's cases by its address (only when it names a case), the **Client mail** filter in
+  Comms leaves it out, and follow-ups ignore it. The contact's log still shows it.
+
+Neither changes anything at a domain the firm's settings already name as its own.
+
+**What to do next**
+
+1. To read its mail: **Edit** on its row, tick **Ingest enabled**. The Inbox
+   starts with **Emit to rules** on, like every new mailbox; untick it there first
+   if its mail should not go through the email rules.
+2. To give people access: **Access** on its row. Staff with the `attorney` role
+   need none: they see the mailbox as soon as it is added, and its mail once
+   reading is on.
+
+If it does not work, the message says what was done and what was not. Pressing
+again is safe: it starts over, never adds the mailbox twice, and tries to remove a
+login that an earlier press left at Migadu (a system alert says so if it cannot).
+
+| It says | What it means | What to do |
+|---|---|---|
+| **is already in YisraCase, as mailbox #…** | A mailbox or send-as address here has that address, maybe switched off | Use that row; reload the page if the panel still says otherwise |
+| **does not list a mailbox … any more**, **does not list the domain … any more** | It was removed or renamed at Migadu since you opened the panel | Press **Refresh** at the top, then **Show** |
+| **cannot be added as it is set up at Migadu** | It is not active there, may not be read over IMAP, or may not send. The message says which | Change it at Migadu, then try again |
+| **could not be read. Try again** | Migadu answered with an error, or its answer had something left out, so YisraCase did not go on | Try again later |
+| **is being added right now** | Somebody pressed it a moment ago | Wait a minute, then reload |
+| **The new login could not read mail / sign in to send** | The login was made but failed its test. It was removed again, or the message says it may still be there | Try again; if it goes on, look at the mailbox at Migadu |
+| **may or may not have been added** | The answer was lost on the way | Look for it in the list. If it is not there, press again |
+
+Only a superuser can do it, with the password step, as themselves (not while
+viewing as someone else), ten times in five minutes at most. Every try that gets
+that far is in the admin audit log, refused ones too. One turned away before that
+(not a superuser, viewing as someone else, an address that is not one, too many
+tries) is not; a missing password step is logged as it is everywhere.
 
 ### When something goes wrong there
 

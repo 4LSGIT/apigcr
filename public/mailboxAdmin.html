@@ -186,7 +186,7 @@
   .color-row input[type="color"] { width: 42px; height: 30px; padding: 2px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); cursor: pointer; }
   .color-prev { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-muted); min-width: 0; }
 
-  /* ── At the mail provider (read-only) ──────────────────────── */
+  /* ── At the mail provider ──────────────────────────────────── */
   .mp-domain { border-top: 1px solid var(--border); padding: 8px 0; }
   .mp-head { display: flex; align-items: flex-start; gap: 8px; }
   .mp-what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
@@ -194,6 +194,12 @@
   .mp-view h4 { margin: 10px 0 6px; font-size: var(--fs-sm); font-weight: 700; }
   .mp-view ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
   .mp-view .mp-addr { overflow-wrap: anywhere; }
+  .mp-view .mp-add { display: block; margin-top: 5px; }
+  #mpa-body { line-height: 1.5; overflow-wrap: anywhere; outline: none; }
+  #mpa-body p { margin: 0 0 8px; }
+  #mpa-body h4 { margin: 10px 0 4px; font-size: var(--fs-sm); font-weight: 700; }
+  #mpa-body ul { margin: 0 0 8px; padding-left: 18px; }
+  #mpa-body li { margin-bottom: 4px; }
 
   /* ── Phone (≤768px, the shell's one breakpoint) ────────────── */
   @media (max-width: 768px) {
@@ -307,13 +313,26 @@
     <span class="yc-hint">Changes save as you tick. A grant keeps at least one box ticked — use Remove to take access away.</span>
   </div>
 
-  <!-- ── What exists at the mail provider (SU, read-only). Shown by loadProvider(). ── -->
+  <!-- ── What exists at the mail provider (SU). Shown by loadProvider(). ── -->
   <div class="section" id="mp-section" hidden>
     <div class="section-head"><h3 id="mp-title">At the mail provider</h3></div>
-    <span class="yc-hint">What the provider's own site lists, lined up with the mailboxes above. Nothing here changes anything.</span>
+    <span class="yc-hint">What the provider's own site lists, lined up with the mailboxes above. Nothing changes unless you press Add to YisraCase and confirm it.</span>
     <div id="mp-body"></div>
   </div>
 
+</div>
+
+<!-- ── Add a mailbox that exists at the mail provider (openAdd() fills it) ── -->
+<div class="modal-backdrop" id="mpa-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mpa-title">
+    <h3 id="mpa-title"></h3>
+    <div class="modal-err" id="mpa-msg" role="alert"></div>
+    <div id="mpa-body" role="status" tabindex="-1"></div>
+    <div class="modal-actions">
+      <button class="btn" type="button" id="mpa-close">Cancel</button>
+      <button class="btn primary" type="button" id="mpa-go">Add to YisraCase</button>
+    </div>
+  </div>
 </div>
 
 <!-- ── Create / edit mailbox ── -->
@@ -468,6 +487,7 @@ const state = {
   grants: [],
   providerLabel: '', // the mail provider's name once it has answered
   providerLoad: 0,   // counts loadProvider() calls: only the last one draws
+  adding: null,      // the open "Add to YisraCase" dialog: {address, domain, senderId, firstOnDomain, contactEmail, url, reload, focus, busy}
 };
 
 function esc(s) {
@@ -703,7 +723,9 @@ function providerDomain(d) {
       view.replaceChildren(mk('p', 'muted', 'Loading…'));
       let drawn;
       try {
-        drawn = providerView(await api(`/api/mail-provider/domains/${encodeURIComponent(d.name)}`, 'GET'));
+        drawn = providerView(await api(`/api/mail-provider/domains/${encodeURIComponent(d.name)}`, 'GET'), d.name, {
+          reload: () => (view.hidden ? null : show()), focus: () => btn.focus(),
+        });
       } catch (err) {
         drawn = [providerFailure(err, show)];
       }
@@ -749,7 +771,28 @@ function providerChecks(checks) {
     ...shown.map((f) => mk('span', 'sub', `${f.check}: ${f.value}`)));
 }
 
-function providerView(v) {
+/**
+ * "Not in YisraCase" and, for a mailbox the provider names in full, the button
+ * that brings it in. `domain` is the panel's own name for it, never the row's.
+ */
+function providerAbsent(m, domain, panel, v) {
+  const td = mk('td', '', 'Not in YisraCase');
+  if (!m.local || m.address !== `${m.local}@${domain}`) return td;
+  const btn = providerButton('Add to YisraCase', () => openAdd({
+    address: m.address, domain, senderId: m.sender_id,
+    // On a domain the firm's settings already name, adding a mailbox changes neither.
+    firstOnDomain: v.first_on_domain === true && v.firm_domain !== true,
+    contactEmail: m.is_contact_email === true && v.firm_domain !== true,
+    reload: panel.reload, focus: () => (btn.isConnected ? btn.focus() : panel.focus()),
+    url: `/api/mail-provider/domains/${encodeURIComponent(domain)}/mailboxes/${encodeURIComponent(m.local)}/add`,
+  }));
+  btn.classList.add('mp-add');
+  btn.setAttribute('aria-label', `Add ${m.address} to YisraCase`);
+  td.append(btn);
+  return td;
+}
+
+function providerView(v, domain, panel) {
   const lines = (list) => (list.length ? list.map((t) => mk('div', '', t)) : ['—']);
   const out = [
     providerChecks(v.checks),
@@ -762,7 +805,7 @@ function providerView(v) {
       mk('td', 'mp-addr', ...lines(m.forwards.map((f) => `${f.address || NO_ADDRESS} (${FORWARD_WORDS[f.state] || f.state})`))),
       m.yc ? mk('td', 'mp-addr', `#${m.yc.id} ${m.yc.label}`, mk('span', 'sub',
         providerReading(m.yc)))
-        : mk('td', '', 'Not in YisraCase'),
+        : providerAbsent(m, domain, panel, v),
     ]), 'No mailboxes.'),
     mk('h4', '', 'Aliases'),
     providerTable(['Address', 'Delivers to', 'In YisraCase'], v.aliases.map((a) => [
@@ -776,6 +819,100 @@ function providerView(v) {
       mk('ul', '', ...v.missing.map((r) => mk('li', '', `${r.address} (#${r.id}${r.alias ? ', a send-as address' : ''}${r.active ? '' : ', not active here'})`))));
   }
   return out;
+}
+
+// ── "Add to YisraCase" (POST /api/mail-provider/domains/:domain/mailboxes/:local/add) ──
+// One dialog, three faces: what will happen, "in progress", what was done and
+// what was not. The server words the outcome; every string goes in as text.
+const bullets = (list) => mk('ul', '', ...list.map((t) => mk('li', '', t)));
+
+function drawAdd({ title, error = '', body, go = false, close = 'Close' }) {
+  const a = state.adding;
+  E('mpa-title').textContent = title;
+  E('mpa-msg').textContent = error;
+  E('mpa-msg').classList.toggle('show', !!error);
+  E('mpa-body').replaceChildren(...body);
+  E('mpa-go').hidden = !go;
+  E('mpa-close').textContent = close;
+  E('mpa-go').disabled = E('mpa-close').disabled = a.busy;
+}
+
+function openAdd(target) {
+  if (state.adding) return;
+  state.adding = { ...target, busy: false };
+  drawAdd({
+    title: `Add ${target.address} to YisraCase?`, go: true, close: 'Cancel',
+    body: [bullets([
+      `YisraCase makes a separate login for itself on this mailbox at ${providerName()}, and tests it.`,
+      "The person's own password is not changed, and you do not need to know it.",
+      'No mail is read until you switch reading on.',
+      target.senderId == null ? 'It cannot send from YisraCase yet: no sender is set up for it.'
+        : `The mailbox is not linked to a sender, so it cannot send from Comms; Connections → Email Senders already has a sender for this address (#${target.senderId}), which is left as it is, and staff can already send from the address through it.`,
+      'You give people access on the mailbox\'s own row in the list. Staff with the attorney role need no access given: they see the mailbox as soon as it is added, and its mail once reading is on.',
+      ...(target.firstOnDomain ? [`This is the first mailbox at ${target.domain} in YisraCase. From then on every address at ${target.domain} counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.`] : []),
+      ...(target.contactEmail ? ["This address is also a contact's email. Once it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this."] : []),
+    ])],
+  });
+  E('mpa-backdrop').classList.add('open');
+  E('mpa-close').focus();
+}
+
+function closeAdd() {
+  const a = state.adding;
+  if (!a || a.busy) return;          // the answer would have nowhere to go
+  state.adding = null;
+  E('mpa-backdrop').classList.remove('open');
+  a.focus();
+}
+
+/** What a failed press did and did not do. Without the server's word, only a refusal (4xx) is known to have done nothing. */
+function addOutcome(err, address) {
+  const said = err.body && Array.isArray(err.body.done) && Array.isArray(err.body.not_done) ? err.body : null;
+  if (said) return { done: said.done, notDone: said.not_done, unknown: !said.not_done.length, message: err.message };
+  if (err.status >= 400 && err.status < 500) return { done: [], notDone: [`${address} was not added to YisraCase by this press.`], unknown: false, message: err.message };
+  return { done: [], notDone: [], unknown: true, message: `YisraCase did not say whether ${address} was added. Look for it in the list of mailboxes: if it is there, it was added; if not, press the button again.` };
+}
+
+async function sendAdd() {
+  const a = state.adding;
+  if (!a || a.busy) return;
+  a.busy = true;
+  drawAdd({
+    title: `Adding ${a.address}`, go: true, close: 'Close',
+    body: [mk('p', '', `Making the login at ${providerName()} and testing it. This can take a minute or two…`)],
+  });
+  E('mpa-body').focus();             // both buttons are disabled now: keep focus in here
+  let face;
+  try {
+    const out = await api(a.url, 'POST', {});
+    const { id, label } = out.mailbox;
+    face = {
+      title: `${a.address} was added to YisraCase`,
+      body: [
+        mk('h4', '', 'What was done'), bullets(out.did),
+        mk('h4', '', 'What to do next'), bullets([
+          `To read its mail: find ${id == null ? label : `#${id} ${label}`} in the list of mailboxes, press Edit and tick "Ingest enabled".`,
+          'To give people access: press Access on the same row.',
+        ]),
+      ],
+    };
+  } catch (err) {
+    const o = addOutcome(err, a.address);
+    face = {
+      title: o.unknown ? `${a.address} may or may not have been added` : `${a.address} was not added`,
+      error: o.message, go: true,
+      body: [
+        ...(o.done.length || !o.unknown ? [mk('h4', '', 'Done'), bullets(o.done.length ? o.done : ['Nothing.'])] : []),
+        ...(o.notDone.length ? [mk('h4', '', 'Not done'), bullets(o.notDone)] : []),
+        mk('p', '', 'Pressing Add to YisraCase again is safe: it starts over and never adds the mailbox twice.'),
+      ],
+    };
+  }
+  a.busy = false;
+  drawAdd(face);
+  E('mpa-close').focus();
+  loadList({ silent: true });        // the row, or whatever is there now
+  a.reload();
 }
 
 // ── Create / edit ───────────────────────────────────────────
@@ -1355,7 +1492,11 @@ function init() {
   E('mb-backdrop').addEventListener('click', (e) => { if (e.target === E('mb-backdrop')) closeForm(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && E('mb-backdrop').classList.contains('open')) closeForm();
+    if (e.key === 'Escape') closeAdd();
   });
+  E('mpa-go').addEventListener('click', sendAdd);
+  E('mpa-close').addEventListener('click', closeAdd);
+  E('mpa-backdrop').addEventListener('click', (e) => { if (e.target === E('mpa-backdrop')) closeAdd(); });
 
   loadList();
 }

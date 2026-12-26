@@ -750,6 +750,29 @@ async function walk(page, W, record) {
         if (!drawn || drawn.tables !== 2 || drawn.missing !== 1 || drawn.dns !== 2) throw new Error(`mailboxesDiv: the shown domain did not draw its failing DNS checks, its two tables and its missing row (${JSON.stringify(drawn)})`);
         await sleep(300);
         await record('panel:mailboxesDiv:provider', await measure(page, fr), await shot('panel_mailboxes_provider'));
+        // "Add to YisraCase", pressed on the row the fixture has no YisraCase mailbox for: the question in its
+        // longest form (an existing sender, the first mailbox on the domain, a contact's email),
+        // then the longest outcome (a refusal with both lists), drawn by the page's own function. Never sent.
+        const asking = await fr.evaluate(() => {
+          const btn = document.querySelector('#mp-section .mp-add');
+          if (!btn || !(btn.getBoundingClientRect().height > 0)) return false;
+          btn.click();
+          return document.getElementById('mpa-backdrop').getBoundingClientRect().height > 0 && document.querySelectorAll('#mpa-body li').length === 7 && /\(#9\)/.test(document.getElementById('mpa-body').textContent);
+        });
+        if (!asking) throw new Error('mailboxesDiv: "Add to YisraCase" is not showing, or its question did not open');
+        await sleep(300);
+        await record('panel:mailboxesDiv:provider-add', await measure(page, fr), await shot('panel_mailboxes_provider_add'));
+        await fr.evaluate(() => {
+          const address = state.adding.address;
+          drawAdd({
+            title: `${address} was not added`, error: 'The new login could not read mail at Migadu.', go: true,
+            body: [mk('h4', '', 'Done'), bullets([`A login made for YisraCase, yc-${address}, may still be at Migadu. Nothing uses it. YisraCase tries to remove it when the mailbox is added, and raises an alert if it cannot.`]),
+              mk('h4', '', 'Not done'), bullets([`${address} was not added to YisraCase by this press.`])],
+          });
+        });
+        await sleep(300);
+        await record('panel:mailboxesDiv:provider-add-failed', await measure(page, fr), await shot('panel_mailboxes_provider_add_failed'));
+        await fr.evaluate(() => closeAdd());
       }
       // Manuals (manuals-ui S1): the real routes/manuals.js serves the repo's
       // manual/ (server.js), so these are real chapters. The pane's whole body

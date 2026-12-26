@@ -95,7 +95,7 @@ const STATE = {
   'routes/api.alertIt.js': { hits: 'T' },
   'routes/api.commsArchive.js': { purgeLimited: 'T', mintLimited: 'T', searchLimited: 'T', resummarizeLimited: 'T', redoLimited: 'T', failedPw: 'T' },
   'routes/api.mail.js': { sendLimited: 'T' },
-  'routes/api.mailProvider.js': { readLimited: 'T' },
+  'routes/api.mailProvider.js': { readLimited: 'T', addLimited: 'T' },
   'routes/api.mailboxes.js': { passwordLimited: 'T' },
   'routes/api.phoneComms.js': { sendLimited: 'T' },
   'routes/badge-ask-route.js': { lastWav: 'O' },

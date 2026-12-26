@@ -788,6 +788,6 @@ router.post('/api/mailboxes/:id/provider-password', jwtOrApiKey, requireJwt, asy
 router._resetPasswordRateLimit = () => { passwordLimited = makeLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX); };
 
 // The gates routes/api.mailProvider.js shares: one rule and one answer shape; it words its own View-as refusal.
-router.gates = Object.freeze({ requireJwt, refusedViewAs, sendError });
+router.gates = Object.freeze({ requireJwt, refusedViewAs, sendError, isElevated, rejectNoElevation, reqMeta });
 
 module.exports = router;

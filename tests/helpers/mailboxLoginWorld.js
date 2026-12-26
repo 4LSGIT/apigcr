@@ -1,8 +1,8 @@
 // tests/helpers/mailboxLoginWorld.js
 //
 /**
- * Fake MySQL for tests/mailboxLogin.test.js and tests/mailboxPassword.test.js: the statements
- * services/mailboxLoginService.js, mailboxService.updateMailbox and
+ * Fake MySQL for tests/mailboxLogin.test.js, mailboxPassword.test.js and mailboxAdd.test.js: the statements
+ * services/mailboxLoginService.js, mailboxService.updateMailbox / createMailbox and
  * emailCredentialRules issue, over stored rows. An unknown statement THROWS.
  * Transactions snapshot at BEGIN and restore on ROLLBACK; pool and connections
  * see one store (the real predicates are tests/mailboxLogin.mysql.test.js's).
@@ -80,6 +80,24 @@ function makeWorld() {
     }
     if (/^SELECT id FROM email_credentials WHERE provider = 'smtp' AND bulk_ok = 1/.test(sql)) {
       return [T.email_credentials.filter((c) => Number(c.bulk_ok) && lc(c.smtp_host) === lc(p[0]) && lc(c.smtp_user) === lc(p[1]) && c.id !== p[2]).map(clone)];
+    }
+    // Adding a mailbox (tests/mailboxAdd.test.js); `address` is UNIQUE, whatever the case.
+    if (/^SELECT id, (alias_of, active|imap_user) FROM mailboxes WHERE address = \? LIMIT 1( FOR UPDATE)?$/.test(sql)) {
+      return [T.mailboxes.filter((x) => lc(x.address) === lc(p[0])).map(clone)];
+    }
+    if (sql === 'SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1') return [T.email_credentials.filter((c) => lc(c.email) === lc(p[0]) && !Number(c.bulk_ok)).map(clone)];
+    if (sql === 'SELECT id FROM mailboxes WHERE id = ? AND active = 1 AND ingest_enabled = 1') {
+      return [byId('mailboxes', p[0]).filter((x) => Number(x.active) && Number(x.ingest_enabled))];
+    }
+    if (sql === 'SELECT color FROM mailboxes WHERE color IS NOT NULL') return [T.mailboxes.filter((x) => x.color).map(clone)];
+    const ins = /^INSERT INTO mailboxes \((.+)\) VALUES \([?, ]+\)$/.exec(sql);
+    if (ins) {
+      const row = { id: Math.max(0, ...T.mailboxes.map((x) => x.id)) + 1, send_credential_id: null, alias_of: null, ingest_enabled: 1, active: 1 };
+      ins[1].split(', ').forEach((c, i) => { row[c] = p[i]; });
+      if (T.mailboxes.some((x) => lc(x.address) === lc(row.address))) throw Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY' });
+      T.mailboxes.push(row);
+      events.push('INSERT mailboxes');
+      return [{ insertId: row.id }];
     }
     let m = /^UPDATE (mailboxes|email_credentials) SET (.+) WHERE id = \?$/.exec(sql);
     if (m) {

@@ -1758,6 +1758,27 @@ body. Governing migrations in `ref/migrations/`.*
     `public/js/mailboxPassword.js`. `provider_password` on `GET
     /api/mailboxes` (SU, and managers) only says whether to offer it; host and
     login name never reach a non-SU.
+  - **Adding a mailbox that exists there** (`addProviderMailbox`, `POST
+    /api/mail-provider/domains/:domain/mailboxes/:local/add`, empty body, SU +
+    step-up, not under View-as, 10 per 5 min; `NEVER_PROPOSABLE`; audit action
+    `mailbox_provider_add` for every press that reaches the service, refusals
+    included; a malformed address, View-as, a non-superuser, a body and the limiter write
+    no such row, a missing step-up the usual `rejected_no_elevation`). The same login code (`makeLogin`,
+    `saveLogin`), locked on the address. One INSERT: active, `ingest_enabled` 0
+    (the poller's predicate is asked inside the transaction), no grants,
+    `send_credential_id` NULL. **It makes no sender**, and says so: an ordinary
+    `email_credentials` row is open to every staff login (`ref/plans.md`). An answer
+    of the provider with a part missing refuses. **A `mailboxes` row of any state
+    changes what counts as the firm's own, for good** (rows are never deleted): its
+    DOMAIN is inside for `lib/resetAddress.js landsInside` (recovery addresses, a
+    superuser's reset address, the AI-app consent), and its ADDRESS is a firm sender
+    (`isFirmSender`, `followupSweepService.readFirm`, `mailReadService`'s client filter and
+    `related()`), so a contact who has it stops matching their cases by sender address — an email that names a case id or number still matches (the ingest log
+    still files it by address), and an allowed recipient for connected AI email
+    (`recipientsFor`). The domain view says so before the press (`first_on_domain`,
+    `firm_domain`, per mailbox `is_contact_email` and `sender_id`); the server refuses on
+    none of them. A failure answers `{message, done,
+    not_done}`; an empty `not_done` = the outcome is unknown.
   - **What exists at the provider** (`services/mailProviderViewService.js` behind
     `GET /api/mail-provider` and `…/domains/:domain`): the driver's three lists,
     lined up with the `mailboxes` rows, and its DNS checks (`checks`, null when that

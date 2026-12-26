@@ -182,7 +182,10 @@ card (`:mailbox-password`; its twin in Admin → Mailboxes is
 `panel:mailboxesDiv:password-<i>` — no button is a failure); the mail provider's
 section of that page with one domain shown (`panel:mailboxesDiv:provider`, from
 `mail-provider.json` and `mail-provider/domains/example-firm.test.json` — a section, DNS line,
-table or "not at the provider" row that is not showing is a failure); the Firm tab's setting History
+table or "not at the provider" row that is not showing is a failure) and the "Add to
+YisraCase" question opened from its row there in its longest form (the fixture says `first_on_domain`
+though it has mailboxes there, on purpose) (`:provider-add`, and `:provider-add-failed` with a
+refusal's done / not done, drawn by the page, nothing sent); the Firm tab's setting History
 (`panel:caseConfigDiv:firm-setting-history`); every other Config sub-tab as
 the holder (`panel:caseConfigDiv:<id>` — Contact Roles, Lists, System and the
 vocabulary tabs; a tab that does not open is a failure); the vocabulary tabs

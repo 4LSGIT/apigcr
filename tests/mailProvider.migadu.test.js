@@ -306,9 +306,17 @@ describe('the mailbox\'s own password', () => {
     }
     expect(global.fetch).not.toHaveBeenCalled();
   });
+  test('canHold: the shape of an address, with nothing asked; a new row\'s host and port', () => {
+    script();
+    expect(driver.canHold(BOX)).toBe(true);
+    for (const at of [{ ...BOX, local: '..' }, { ...BOX, local: 'a/b' }, { ...BOX, local: '%41' }, { ...BOX, local: 'a'.repeat(300) }, { ...BOX, local: '' }, { ...BOX, local: 'activate' },
+      { ...BOX, domain: 'nodot' }, { ...BOX, domain: '..' }, { ...BOX, domain: 'a/b.test' }, { ...BOX, domain: `${'a.'.repeat(200)}test` }, {}, undefined]) expect(driver.canHold(at)).toBe(false);
+    expect([global.fetch.mock.calls.length, db.query.mock.calls.length]).toEqual([0, 0]);
+    expect([driver.imapHosts[0], driver.imapPort]).toEqual(['imap.migadu.com', 993]);
+  });
   test('the driver can do these things and no others: nothing deletes a mailbox', () => {
     expect(Object.keys(driver).filter((k) => typeof driver[k] === 'function').sort())
-      .toEqual(['domainChecks', 'ensureLogin', 'getMailbox', 'listAliases', 'listDomains', 'listLogins', 'listMailboxes', 'loginLocalFor', 'removeLogin', 'setMailboxPassword']);
+      .toEqual(['canHold', 'domainChecks', 'ensureLogin', 'getMailbox', 'listAliases', 'listDomains', 'listLogins', 'listMailboxes', 'loginLocalFor', 'removeLogin', 'setMailboxPassword']);
     const src = require('fs').readFileSync(require.resolve('../services/mailProvider/migaduDriver'), 'utf8');
     expect([...src.matchAll(/call\(db, '(\w+)', ([^,)]+)/g)].map((m) => `${m[1]} ${m[2]}`).sort()).toEqual([
       'DELETE loginPath({ domain', 'GET [...domainPath(domain', 'GET [...mailboxPath({ domain', 'GET mailboxPath({ domain', 'GET path', 'GET path', 'POST path.slice(0', 'PUT mailboxPath({ domain', 'PUT path',
