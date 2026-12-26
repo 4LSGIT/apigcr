@@ -55,7 +55,8 @@ users 2,3,4,5,22,23 = `staff`; user 0 (automations pseudo-user) = `automation`.
 ### 1c. `channel_grants` — object-scoped ACL (the precedent)
 `(user, channel_type, channel_id, can_read, can_send, can_manage,
 granted_by)` over mailboxes + phone lines; 10 live rows; grant APIs are
-SU-or-can_manage; `attorney` role = documented read-only bypass. This is a
+SU-or-can_manage; `attorney` role = documented read-only bypass; `user` -1 =
+Everyone (all staff), read / send only (MAILBOX_SYSTEM_DESIGN §4.2). This is a
 **per-resource rights** axis, orthogonal to roles.
 
 ### 1d. Keys (Phase B subject matter, inventoried for completeness)

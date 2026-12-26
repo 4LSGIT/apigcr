@@ -53,6 +53,7 @@ const router = require('../routes/api.mailboxes');
 // ─────────────────────────────────────────────────────────────────────────────
 
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
+const { EG, effectiveGrants } = require('./helpers/effectiveGrants');
 
 /** Positional `?` binder — one per statement evaluation (a cursor, not a script). */
 function binder(list) {
@@ -342,7 +343,13 @@ function makeWorld() {
     if (/^SELECT /i.test(sql)) {
       selects.push(sql);
       // JSON columns come back parsed from mysql2 — mirror that.
-      const rows = runSelect(sql, params).map(r => {
+      // The one derived table (EFFECTIVE_GRANTS): computed as a table of its own; its three parameters come first.
+      let [text, bound] = [sql, params];
+      if (sql.includes(EG)) {
+        T.effective_grants = effectiveGrants(T, params.slice(0, 3));
+        [text, bound] = [sql.replace(EG, 'effective_grants'), params.slice(3)];
+      }
+      const rows = runSelect(text, bound).map(r => {
         for (const k of ['ingest_folders', 'ingest_state']) {
           if (typeof r[k] === 'string') r[k] = JSON.parse(r[k]);
         }
@@ -761,6 +768,34 @@ describe('validation', () => {
     expect(ok.status).toBe(200);
     expect(ok.json.grant).toMatchObject({ can_read: true, can_send: true, can_manage: true, granted_by: 6 });
   });
+});
+
+require('./helpers/everyoneWrites')({
+  noun: 'mailbox', call, t: tok, su: SU, elev: ELEV,
+  url: (id) => `/api/mailboxes/${id}/grants`,
+  setup: async () => {
+    const id = await seedMailbox();
+    await seedGrant(id, { user: 5, can_read: true, can_manage: true });
+    await seedGrant(id, { user: 22, can_read: true });
+    return { id, manager: 5, reader: 22, nobody: 7 };
+  },
+  rows: async () => W.T.channel_grants.filter((g) => g.channel_type === 'mailbox').map((g) => ({ ...g })),
+  alien: async (id) => { W.T.channel_grants.push({ id: 900, user: 77, channel_type: 'phone_line', channel_id: id, can_read: 1, can_send: 0, can_manage: 0, granted_by: 6 }); return 900; },
+  alienRow: async (gid) => ({ ...W.T.channel_grants.find((g) => g.id === gid) }),
+  audits: async () => W.T.admin_audit_log.map((a) => (typeof a.details === 'string' ? JSON.parse(a.details) : a.details)).filter((d) => /^grant_/.test(d.action)),
+});
+
+test('the list counts people in grant_count and says grant_everyone apart; a reader sees neither, but whose access it is', async () => {
+  const id = await seedMailbox();
+  await seedGrant(id, { user: 5, can_read: true, can_manage: true });
+  const list = async (t) => (await call('GET', '/api/mailboxes', { t })).json.mailboxes.find((m) => m.id === id);
+  expect(await list(SU())).toMatchObject({ grant_count: 1, grant_everyone: false });
+  await seedGrant(id, { everyone: true, can_read: true, can_send: true });
+  for (const t of [SU(), tok(5)]) expect(await list(t)).toMatchObject({ grant_count: 1, grant_everyone: true });
+  expect((await list(tok(5))).access).toEqual({ can_read: true, can_send: true, can_manage: true, su: false, through_everyone: ['can_send'] });
+  const reader = await list(tok(22));
+  expect(reader.access).toEqual({ can_read: true, can_send: true, can_manage: false, su: false, through_everyone: ['can_read', 'can_send'] });
+  expect(Object.keys(reader).filter((k) => /^(grant_|own_)/.test(k))).toEqual([]);
 });
 
 describe('resolution service', () => {

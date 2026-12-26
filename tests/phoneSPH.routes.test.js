@@ -913,6 +913,36 @@ describe('grants on phone lines', () => {
   });
 });
 
+require('./helpers/everyoneWrites')({
+  noun: 'phone line', call, t: tok, su: T.su, elev: ELEV,
+  url: (id) => `/api/phone-lines/${id}/grants`,
+  setup: async () => {
+    W.grant(RENA, 3, { can_read: true, can_manage: true });
+    W.grant(SB, 3, { can_read: true });
+    return { id: 3, manager: RENA, reader: SB, nobody: NOBODY };
+  },
+  rows: async () => W.T.channel_grants.filter((g) => g.channel_type === 'phone_line').map((g) => ({ ...g })),
+  alien: async (id) => { W.T.channel_grants.push({ id: 900, user: 77, channel_type: 'mailbox', channel_id: id, can_read: 1, can_send: 0, can_manage: 0, granted_by: 6 }); return 900; },
+  alienRow: async (gid) => ({ ...W.T.channel_grants.find((g) => g.id === gid) }),
+  audits: async () => W.T.admin_audit_log.map((a) => a.details).filter((d) => /^grant_/.test(d.action)),
+});
+
+test('a line opened to Everyone: the next read, the next text and the From picker of a person with no grant', async () => {
+  SPH_SEED(W);
+  const sms = () => call('POST', '/api/phone-lines/1/sms', { t: T.nobody(), body: { to: '3135550001', message: 'x' } });
+  const line = async () => (await call('GET', '/api/phone-lines/readable', { t: T.nobody() })).json.lines;
+  expect((await sms()).status).toBe(404);
+  const g = (await call('POST', '/api/phone-lines/1/grants', { t: T.su(), elev: ELEV(), body: { everyone: true, can_read: true } })).json.grant;
+  expect((await line()).map((l) => [l.id, l.can_read, l.can_send, l.through_everyone])).toEqual([[1, true, false, ['can_read']]]);
+  expect((await call('GET', '/api/phone-lines/1/conversations', { t: T.nobody() })).status).toBe(200);
+  expect((await sms()).status).toBe(403);
+  expect((await call('PATCH', `/api/phone-lines/1/grants/${g.id}`, { t: T.su(), elev: ELEV(), body: { can_send: true } })).status).toBe(200);
+  expect((await sms()).status).toBe(200);
+  expect(ids((await call('GET', '/api/phone-lines/sendable', { t: T.nobody() })).json.lines)).toEqual([1]);
+  // the contact-tab route (staff JWT) asks the same gate
+  expect((await call('POST', '/internal/sms/send', { t: T.nobody(), body: { from: '2485592400', to: '3135550001', message: 'x' } })).status).toBe(200);
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 describe('jwt_api_audit_log redaction (ruling 5)', () => {
   test('a credential in the Referer or the route query is redacted at write time; the rest is kept', async () => {

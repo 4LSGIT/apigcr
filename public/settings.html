@@ -127,6 +127,9 @@
   .mg-msg:empty { display: none; }
   .mg-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .mg-pw { margin-top: 10px; }
+  .mg-all { margin-bottom: 8px; }
+  .mg-all .yc-flabel { margin: 0; }
+  .mg-all .yc-hint { margin: 4px 0 0; }
   .mg-pw .yc-hint { margin: 4px 0 0; }
   /* Phone: a Manage access grant row stacks — the person on its own line, the
      three ticks (labelled, the header is hidden) and Remove on the next — so
@@ -685,6 +688,8 @@ async function saveFreebusyCals() {
    superuser gets one line instead (every channel, no grant needed).
    /readable lists a non-attorney's lines by can_read grant only, so a line
    granted Send or Manage WITHOUT Read does not show here (or below).
+   `through_everyone` names the flags the caller has only because the channel
+   is open to Everyone (all staff): those ticks say so.
 
    Manage access: for a NON-superuser holding can_manage on at least one
    channel. The role bypass never grants manage, so that flag always means a
@@ -693,9 +698,10 @@ async function saveFreebusyCals() {
    routes/api.phoneComms.js — SU or can_manage; a manager writes through the
    grant, no step-up). The routes PIN the channel from the URL, so no body
    carries channel_type; bodies are what mailboxService.validateGrantBody
-   takes: POST {user, can_read, can_send, can_manage} (booleans), PATCH
-   {<flag>: boolean}. The server is the authority: its error text is shown
-   verbatim. A superuser manages grants in Admin, never here.
+   takes: POST {user, can_read, can_send, can_manage} (booleans), or
+   {everyone: true, can_read, can_send} for the Everyone entry above the
+   people (it has no Manage), PATCH {<flag>: boolean}. The server is the authority: its error text is shown,
+   and after a refused tick the card reads what is stored again. A superuser manages grants in Admin, never here.
 
    A mailbox card also offers "Change password…" when the read says
    provider_password (the box is at a mail host YisraCase can drive and has a
@@ -739,7 +745,7 @@ function accMailboxRow(m) {
     title: m.display_name || m.address, sub: m.display_name ? m.address : '',
     active: !!m.active,
     can_read: a.can_read === true, can_send: a.can_send === true, can_manage: a.can_manage === true,
-    role: a.role || null,
+    role: a.role || null, through: a.through_everyone || [],
     address: m.address, provider_password: m.provider_password === true,
   };
 }
@@ -750,12 +756,18 @@ function accLineRow(l) {
     title: l.display_name || pn, sub: l.display_name ? pn : '',
     active: !!l.active,
     can_read: l.can_read === true, can_send: l.can_send === true, can_manage: l.can_manage === true,
-    role: l.role || null,
+    role: l.role || null, through: l.through_everyone || [],
   };
 }
 
 function accYesNo(on) {
   return on ? '<span class="acc-yes">✓</span>' : '<span class="acc-no">—</span>';
+}
+
+/** One My access cell; a tick that comes from Everyone alone says so. */
+function maCell(r, flag) {
+  const through = r[flag] && r.through.includes(flag);
+  return `<td class="flag${through ? ' role' : ''}">${accYesNo(r[flag])}${through ? '<span class="acc-sub">through Everyone</span>' : ''}</td>`;
 }
 
 function accPlural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
@@ -765,15 +777,16 @@ function maTableHtml(heading, rows, empty) {
   if (!rows.length) return head + `<p class="note">${esc(empty)}</p>`;
   const body = rows.map(r => `<tr data-ma="${esc(r.kind + ':' + r.id)}">
       <td class="name">${esc(r.title)}${r.active ? '' : ' <span class="badge off">inactive</span>'}${r.sub ? `<span class="acc-sub">${esc(r.sub)}</span>` : ''}</td>
-      <td class="flag${r.role ? ' role' : ''}">${r.role ? `<span class="acc-role">via role (${esc(r.role)})</span>` : accYesNo(r.can_read)}</td>
-      <td class="flag">${accYesNo(r.can_send)}</td>
-      <td class="flag">${accYesNo(r.can_manage)}</td>
+      ${r.role ? `<td class="flag role"><span class="acc-role">via role (${esc(r.role)})</span></td>` : maCell(r, 'can_read')}
+      ${maCell(r, 'can_send')}
+      ${maCell(r, 'can_manage')}
     </tr>`).join('');
   const role = rows.find(r => r.role);
   return head + `<div class="acc-table-box"><table class="acc">
       <thead><tr><th>Name</th><th class="flag">Read</th><th class="flag">Send</th><th class="flag">Manage</th></tr></thead>
       <tbody>${body}</tbody></table></div>` +
-    (role ? `<p class="yc-hint">“via role”: your <b>${esc(role.role)}</b> role reads every one of these without a grant — it is not a grant; sending and managing still need one.</p>` : '');
+    (role ? `<p class="yc-hint">“via role”: your <b>${esc(role.role)}</b> role reads every one of these without a grant — it is not a grant; sending and managing still need one.</p>` : '') +
+    (rows.some(r => r.through.length) ? '<p class="yc-hint">“through Everyone”: it is open to all staff; it was not given to you by name.</p>' : '');
 }
 
 async function loadMyAccess() {
@@ -802,7 +815,7 @@ async function loadMyAccess() {
 function mgSetChannels(rows) {
   _mgChannels = rows.map(r => ({
     ...r, key: r.kind + ':' + r.id, ...ACC_KINDS[r.kind],
-    grants: null, loadError: false, msg: '', msgOk: false,
+    grants: null, everyone: undefined, loadError: false, msg: '', msgOk: false,
   }));
   E('manageAccessSection').hidden = !_mgChannels.length;
   E('mgHint').textContent = _mgChannels.length ? accPlural(_mgChannels.length, 'channel', 'channels') : '';
@@ -827,7 +840,8 @@ function mgCardHtml(ch) {
           ${ACC_FLAGS.map(f => `<td class="flag" data-label="${ACC_FLAG_LABEL[f]}"><input type="checkbox" data-mg-flag="${f}"${g[f] ? ' checked' : ''} aria-label="${ACC_FLAG_LABEL[f]} for ${esc(mgWho(g))}"></td>`).join('')}
           <td class="flag"><button class="btn tiny danger" type="button" data-mg-act="remove">Remove</button></td>
         </tr>`).join('')
-      : `<tr><td colspan="5" class="acc-empty">No one has a grant on this ${esc(ch.noun)}.</td></tr>`;
+      : `<tr><td colspan="5" class="acc-empty">${ch.everyone ? 'No one has access by name.' : `No one has a grant on this ${esc(ch.noun)}.`}</td></tr>`;
+  const allBox = (f) => `<label><input type="checkbox" data-mg-all="${f}"${ch.everyone && ch.everyone[f] ? ' checked' : ''}${ch.everyone === undefined ? ' disabled' : ''} aria-label="${ACC_FLAG_LABEL[f]} for Everyone (all staff)"> ${ACC_FLAG_LABEL[f]}</label>`;
   const taken = new Set(grants.map(g => Number(g.user)));
   const choices = accStaff().filter(u => !taken.has(Number(u.user)));
   const canAdd = ch.grants !== null && choices.length > 0;
@@ -837,6 +851,10 @@ function mgCardHtml(ch) {
   return `<div class="mg-card" data-mg="${esc(ch.key)}">
     <h3>${esc(ch.title)}${ch.active ? '' : ' <span class="badge off">inactive</span>'}<span class="acc-sub">${esc(ch.label)}${ch.sub ? ' · ' + esc(ch.sub) : ''}</span></h3>
     <div class="status mg-msg ${ch.msgOk ? 'ok' : 'err'}" data-mg-msg>${esc(ch.msg)}</div>
+    <div class="mg-all">
+      <div class="mg-add"><span class="yc-flabel">Everyone (all staff)</span>${allBox('can_read')}${allBox('can_send')}</div>
+      <span class="yc-hint">Every staff member, now and in future, gets what is ticked here; untick both to take it away. Manage is always given by name.</span>
+    </div>
     <div class="acc-table-box"><table class="acc">
       <thead><tr><th>Person</th><th class="flag">Read</th><th class="flag">Send</th><th class="flag">Manage</th><th class="flag"></th></tr></thead>
       <tbody>${rows}</tbody></table></div>
@@ -877,17 +895,28 @@ function mgMsg(ch, msg, ok = false) {
   if (ok) setTimeout(() => { if (ch.msg === msg) mgMsg(ch, ''); }, 3000);
 }
 
-async function mgLoadGrants(ch) {
+/** A refused change in words, for mgLoadGrants to show once it has read what is stored. */
+function refusedWords(err) {
+  const words = String(err.message || 'Update failed').replace(/[.\s]+$/, '');
+  return (err.status === 409 || err.status === 404 ? 'Someone else changed this meanwhile. ' : '') + words + '.';
+}
+
+/** Reads and draws what is stored; `refused` = why a change was turned down (or its answer lost), kept on screen. */
+async function mgLoadGrants(ch, refused = '') {
   try {
     const data = await api(mgGrantUrl(ch));
     if (!_mgChannels.includes(ch)) return; // superseded by a newer loadMyAccess()
-    ch.grants = Array.isArray(data?.grants) ? data.grants : [];
+    const all = Array.isArray(data?.grants) ? data.grants : [];
+    ch.grants = all.filter(g => g.everyone !== true);
+    ch.everyone = all.find(g => g.everyone === true) || null; // undefined = not loaded: its ticks are off limits
     ch.loadError = false;
+    if (refused) { ch.msg = `${refused} What is shown now is what is stored.`; ch.msgOk = false; }
   } catch (err) {
     if (!_mgChannels.includes(ch)) return;
     ch.grants = null;
+    ch.everyone = undefined;
     ch.loadError = true;
-    ch.msg = "Couldn't load access: " + (err.message || err);
+    ch.msg = `${refused ? refused + ' ' : ''}Couldn't load access: ${err.message || err}`;
     ch.msgOk = false;
   }
   mgRenderCard(ch);
@@ -913,13 +942,32 @@ async function mgToggleFlag(ch, g, input) {
     const data = await api(mgGrantUrl(ch, g.id), 'PATCH', { [flag]: on });
     Object.assign(g, data?.grant || next);
     if (self) { loadMyAccess(); return; } // my own access changed: redraw both sections
-    mgMsg(ch, 'Access updated', true);
+    if (!input.isConnected) await mgLoadGrants(ch); // redrawn while this was on its way
+    if (ch.grants !== null) mgMsg(ch, 'Access updated', true);
   } catch (err) {
-    input.checked = !on;
-    mgMsg(ch, err.message || 'Update failed');
+    await mgLoadGrants(ch, refusedWords(err)); // what the card held may be old
   } finally {
     input.disabled = false;
   }
+}
+
+/** The first tick makes the Everyone grant, a later one changes it, unticking the last removes it. */
+async function mgToggleEveryone(ch, input) {
+  const g = ch.everyone;
+  if (g === undefined) return;
+  const boxes = [...mgCardEl(ch).querySelectorAll('[data-mg-all]')];
+  const next = Object.fromEntries(boxes.map(b => [b.dataset.mgAll, b.checked]));
+  mgMsg(ch, '');
+  boxes.forEach(b => { b.disabled = true; });
+  try {
+    if (!g) await api(mgGrantUrl(ch), 'POST', { everyone: true, ...next });
+    else if (!boxes.some(b => b.checked)) await api(mgGrantUrl(ch, g.id), 'DELETE');
+    else await api(mgGrantUrl(ch, g.id), 'PATCH', { [input.dataset.mgAll]: input.checked });
+  } catch (err) {
+    await mgLoadGrants(ch, refusedWords(err)); // what the card held may be old
+    return;
+  }
+  loadMyAccess(); // everyone includes me: redraw both sections
 }
 
 async function mgAddGrant(ch, btn) {
@@ -970,6 +1018,12 @@ function mgFind(el) {
 // Delegated, bound once: the cards are re-rendered in place.
 function mgBind() {
   E('mgCards').addEventListener('change', e => {
+    const all = e.target.closest('input[data-mg-all]');
+    if (all) {
+      const { ch } = mgFind(all);
+      if (ch) mgToggleEveryone(ch, all);
+      return;
+    }
     const input = e.target.closest('input[data-mg-flag]');
     if (!input) return;
     const { ch, g } = mgFind(input);

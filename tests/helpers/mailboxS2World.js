@@ -47,6 +47,8 @@
 
 'use strict';
 
+const { EG, effectiveGrants, effectiveFor, answerGrantRead } = require('./effectiveGrants');
+
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const ci = (a, b) => a != null && b != null && String(a).toLowerCase() === String(b).toLowerCase();
 const clone = (v) => structuredClone(v);
@@ -529,39 +531,38 @@ function makeWorld() {
     if (sql === 'SELECT roles FROM users WHERE user = ? LIMIT 1') {
       const u = userRow(p[0]); return [u ? [{ roles: u.roles == null ? '' : String(u.roles) }] : []];
     }
-    if (sql === 'SELECT can_read, can_send, can_manage FROM channel_grants WHERE user = ? AND channel_type = ? AND channel_id = ? LIMIT 1') {
-      const g = T.channel_grants.find(x => x.user === Number(p[0]) && x.channel_type === p[1] && x.channel_id === Number(p[2]));
-      return [g ? [{ can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage }] : []];
-    }
+    const access = answerGrantRead(sql, p, T);
+    if (access) return access;
     const byAddr = (a, b) => String(a.address).localeCompare(String(b.address));
     const aliasCols = (b) => ({ alias_of: b.alias_of ?? null, alias_label: b.alias_label ?? null });
     if (sql === 'SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, m.alias_of, m.alias_label FROM mailboxes m ORDER BY m.address ASC') {
       return [[...T.mailboxes].sort(byAddr).map(b => ({ id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, ...aliasCols(b) }))];
     }
-    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, m.alias_of, m.alias_label, g.can_send, g.can_manage FROM mailboxes m LEFT JOIN channel_grants g ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ? ORDER BY m.address ASC") {
+    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, m.alias_of, m.alias_label, g.can_send, g.can_manage, g.own_send FROM mailboxes m LEFT JOIN " + EG + " g ON g.channel_id = m.id ORDER BY m.address ASC") {
       return [[...T.mailboxes].sort(byAddr).map(b => {
-        const g = T.channel_grants.find(x => x.channel_type === 'mailbox' && x.channel_id === b.id && x.user === Number(p[0]));
-        return { id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, ...aliasCols(b), can_send: g ? g.can_send : null, can_manage: g ? g.can_manage : null };
+        const g = effectiveFor(T, p, b.id);
+        return { id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, ...aliasCols(b), can_send: g.can_send, can_manage: g.can_manage, own_send: g.own_send };
       })];
     }
     // listMailboxesFor (GET /api/mailboxes), the READ-bypass branch: public projection.
-    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count, m.imap_host, m.imap_user, m.alias_of, g.can_send, g.can_manage FROM mailboxes m LEFT JOIN channel_grants g ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ? ORDER BY m.address ASC") {
+    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = -1) AS grant_everyone, m.imap_host, m.imap_user, m.alias_of, g.can_send, g.can_manage, g.own_send FROM mailboxes m LEFT JOIN " + EG + " g ON g.channel_id = m.id ORDER BY m.address ASC") {
       return [[...T.mailboxes].sort(byAddr).map(b => {
-        const g = T.channel_grants.find(x => x.channel_type === 'mailbox' && x.channel_id === b.id && x.user === Number(p[0]));
+        const g = effectiveFor(T, p, b.id);
         return {
           id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active,
-          grant_count: T.channel_grants.filter(x => x.channel_type === 'mailbox' && x.channel_id === b.id).length,
+          grant_count: T.channel_grants.filter(x => x.channel_type === 'mailbox' && x.channel_id === b.id && x.user !== -1).length,
+          grant_everyone: T.channel_grants.filter(x => x.channel_type === 'mailbox' && x.channel_id === b.id && x.user === -1).length,
           imap_host: b.imap_host, imap_user: b.imap_user, alias_of: b.alias_of ?? null,
-          can_send: g ? g.can_send : null, can_manage: g ? g.can_manage : null,
+          can_send: g.can_send, can_manage: g.can_manage, own_send: g.own_send,
         };
       })];
     }
-    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, m.alias_of, m.alias_label, g.can_read, g.can_send, g.can_manage FROM channel_grants g JOIN mailboxes m ON m.id = g.channel_id WHERE g.user = ? AND g.channel_type = 'mailbox' AND g.can_read = 1 ORDER BY m.address ASC") {
+    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, m.alias_of, m.alias_label, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send FROM " + EG + " g JOIN mailboxes m ON m.id = g.channel_id WHERE g.can_read = 1 ORDER BY m.address ASC") {
       const rows = [];
-      for (const g of T.channel_grants) {
-        if (g.user !== Number(p[0]) || g.channel_type !== 'mailbox' || Number(g.can_read) !== 1) continue;
+      for (const g of effectiveGrants(T, p)) {
+        if (g.can_read !== 1) continue;
         const b = mailboxRow(g.channel_id);
-        if (b) rows.push({ id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, ...aliasCols(b), can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage });
+        if (b) rows.push({ id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, ...aliasCols(b), can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage, own_read: g.own_read, own_send: g.own_send });
       }
       return [rows.sort(byAddr)];
     }
@@ -570,9 +571,6 @@ function makeWorld() {
     if (sql === 'SELECT id FROM mailboxes WHERE id IN (?) AND alias_of IS NOT NULL') {
       const ids = new Set(p[0].map(Number));
       return [T.mailboxes.filter(b => ids.has(Number(b.id)) && b.alias_of != null).map(b => ({ id: b.id }))];
-    }
-    if (sql === "SELECT COUNT(*) AS n FROM channel_grants WHERE user = ? AND channel_type = 'mailbox' AND can_send = 1") {
-      return [[{ n: T.channel_grants.filter(g => g.user === Number(p[0]) && g.channel_type === 'mailbox' && Number(g.can_send) === 1).length }]];
     }
 
     // ── mailReadService: summary ──

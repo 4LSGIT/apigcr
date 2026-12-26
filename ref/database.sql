@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-25T13:05:51.538Z
+-- Generated: 2026-12-26T22:49:33.998Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:6b1bde29cfc447922e6c8ce2e81d104c
+-- Fingerprint: sha256:4562e610b77f4ec1b1e444ebc5e501ef
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -889,7 +889,7 @@ CREATE TABLE `casey_notes` (
 DROP TABLE IF EXISTS `channel_grants`;
 CREATE TABLE `channel_grants` (
   `id` int unsigned NOT NULL,
-  `user` tinyint NOT NULL COMMENT 'users.user (FK by convention); never 0 - automation bypasses grants (D6)',
+  `user` tinyint NOT NULL COMMENT 'users.user (FK by convention), or -1 = the grantee Everyone (all staff): at most one such row per channel, can_read / can_send only, never can_manage (app-validated; services/mailboxService.js EVERYONE). Never 0 - automation bypasses grants (D6)',
   `channel_type` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'mailbox | phone_line - app-validated vocabulary, VARCHAR not ENUM so a new channel needs no ALTER',
   `channel_id` int unsigned NOT NULL COMMENT 'mailboxes.id when mailbox; phone_lines.id when phone_line (FK by convention)',
   `can_read` tinyint(1) NOT NULL DEFAULT '0',

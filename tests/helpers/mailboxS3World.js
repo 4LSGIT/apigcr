@@ -28,6 +28,7 @@
 
 const { makeWorld: makeS2World } = require('./mailboxS2World');
 const { answerOptout } = require('./optoutFake');
+const { EG, effectiveGrants } = require('./effectiveGrants');
 
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const ci = (a, b) => a != null && b != null && String(a).toLowerCase() === String(b).toLowerCase();
@@ -116,22 +117,15 @@ function makeWorld() {
     if (sql === `SELECT ${SENDABLE_COLS} FROM mailboxes m ORDER BY m.address ASC`) {
       rec(); return [[...T.mailboxes].sort(byAddr).map(sendable)];
     }
-    if (sql === `SELECT ${SENDABLE_COLS} FROM channel_grants g JOIN mailboxes m ON m.id = g.channel_id WHERE g.user = ? AND g.channel_type = 'mailbox' AND g.can_send = 1 ORDER BY m.address ASC`) {
+    if (sql === `SELECT ${SENDABLE_COLS} FROM ${EG} g JOIN mailboxes m ON m.id = g.channel_id WHERE g.can_send = 1 ORDER BY m.address ASC`) {
       rec();
       const rows = [];
-      for (const g of T.channel_grants) {
-        if (g.user !== Number(p[0]) || g.channel_type !== 'mailbox' || Number(g.can_send) !== 1) continue;
+      for (const g of effectiveGrants(T, p)) {
+        if (g.can_send !== 1) continue;
         const b = mailboxRow(g.channel_id);
         if (b) rows.push(sendable(b));
       }
       return [rows.sort(byAddr)];
-    }
-
-    // ── mailboxSendService.grantedIdentities (S3.2): an SU's explicit send grant rows ──
-    if (sql === "SELECT channel_id FROM channel_grants WHERE user = ? AND channel_type = 'mailbox' AND can_send = 1") {
-      rec();
-      return [T.channel_grants.filter(g => g.user === Number(p[0]) && g.channel_type === 'mailbox' && Number(g.can_send) === 1)
-        .map(g => ({ channel_id: g.channel_id }))];
     }
 
     // ── mailboxSendService: identity, credential, parent ──

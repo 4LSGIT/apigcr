@@ -854,6 +854,7 @@ ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql
 ref/migrations/2026-12-25_credentials_system_only.sql
 ref/migrations/2026-12-25_readonly_query_log_grant.sql
 ref/migrations/2026-12-25_tasks_mcp_grant_column.sql
+ref/migrations/2026-12-26_channel_grants_everyone_comment.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1079,6 +1080,7 @@ scripts/caseyV2S3cMigrate.js
 scripts/caseyV2S4aMigrate.js
 scripts/caseyV2S4bMigrate.js
 scripts/cfCourtBackfill.js
+scripts/channelEveryoneComment.js
 scripts/checkThemePresets.js
 scripts/cleanup_court_event_dupes_2026_07.js
 scripts/clioBackfill.js
@@ -1783,6 +1785,9 @@ tests/caseyToolsRoute.test.js
 tests/caseyTurnRoute.test.js
 tests/caseyWebLookup.test.js
 tests/cfCourtBackfill.test.js
+tests/channelEveryone.mysql.test.js
+tests/channelEveryone.pane.test.js
+tests/channelEveryoneComment.mysql.test.js
 tests/checklistView.autoGrow.test.js
 tests/checklistView.sync.test.js
 tests/checklists.s1notes.test.js
@@ -2189,7 +2194,9 @@ tests/helpers/commsArchiveSchema.js
 tests/helpers/consentSchema.js
 tests/helpers/contactConsentWorld.js
 tests/helpers/ctaWorld.js
+tests/helpers/effectiveGrants.js
 tests/helpers/emailDesignFixture.js
+tests/helpers/everyoneWrites.js
 tests/helpers/fakeGcs.js
 tests/helpers/firmTimeCapture2b.js
 tests/helpers/firmTimeCapture2d.js

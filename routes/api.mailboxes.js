@@ -12,6 +12,7 @@
  *   PATCH  /api/mailboxes/:id                  SU, or can_manage (display_name + color only)
  *   GET    /api/mailboxes/:id/grants           SU or can_manage
  *   POST   /api/mailboxes/:id/grants           SU or can_manage   {user, can_read, can_send, can_manage}
+ *                                              or {everyone: true, can_read, can_send} — all staff
  *   PATCH  /api/mailboxes/:id/grants/:grantId  SU or can_manage   ownership-scoped
  *   DELETE /api/mailboxes/:id/grants/:grantId  SU or can_manage   ownership-scoped
  *   GET    /api/mailboxes/:id/messages/:mid/parts/:part
@@ -360,7 +361,7 @@ router.post('/api/mailboxes/:id/grants', jwtOrApiKey, requireJwt, async (req, re
       via: ctx.via,
       mailbox_id: ctx.id,
       grant_id: grant.id,
-      user: grant.user,
+      user: svc.granteeOf(grant),
       flags: grantFlags(grant),
     });
     res.status(201).json({ status: 'success', grant });
@@ -386,7 +387,7 @@ router.patch('/api/mailboxes/:id/grants/:grantId', jwtOrApiKey, requireJwt, asyn
       via: ctx.via,
       mailbox_id: ctx.id,
       grant_id: grant.id,
-      user: grant.user,
+      user: svc.granteeOf(grant),
       from: grantFlags(before),
       to: grantFlags(grant),
     });
@@ -411,7 +412,7 @@ router.delete('/api/mailboxes/:id/grants/:grantId', jwtOrApiKey, requireJwt, asy
       via: ctx.via,
       mailbox_id: ctx.id,
       grant_id: before.id,
-      user: before.user,
+      user: svc.granteeOf(before),
       flags: grantFlags(before),
     });
     res.json({ status: 'success', removed: 1, grant_id: before.id });

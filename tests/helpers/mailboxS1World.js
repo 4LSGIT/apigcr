@@ -41,6 +41,8 @@
 
 'use strict';
 
+const { answerGrantRead } = require('./effectiveGrants');
+
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const ci = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
@@ -148,9 +150,8 @@ function makeWorld() {
     if (sql === 'SELECT roles FROM users WHERE user = ? LIMIT 1') {
       return [T.users.filter(u => u.user === Number(p[0])).map(u => ({ roles: u.roles == null ? '' : u.roles }))];
     }
-    if (sql === 'SELECT can_read, can_send, can_manage FROM channel_grants WHERE user = ? AND channel_type = ? AND channel_id = ? LIMIT 1') {
-      return [T.channel_grants.filter(g => g.user === Number(p[0]) && g.channel_type === p[1] && g.channel_id === Number(p[2])).map(clone)];
-    }
+    const access = answerGrantRead(sql, p, T);
+    if (access) return access;
 
     // ── mail_messages ──
     if (sql === 'SELECT id, uid, log_id FROM mail_messages WHERE mailbox_id = ? AND folder = ? AND uid IN (?)') {

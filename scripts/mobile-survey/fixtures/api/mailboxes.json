@@ -21,6 +21,7 @@
       "ingest_state": null,
       "active": true,
       "grant_count": 2,
+      "grant_everyone": true,
       "access": { "can_read": true, "can_send": true, "can_manage": true, "su": true }
     },
     {

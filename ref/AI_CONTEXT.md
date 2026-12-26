@@ -1595,7 +1595,14 @@ body. Governing migrations in `ref/migrations/`.*
     the thread / single-message routes, never the list.
   - **`users.roles` 'attorney' = READ on every mailbox** (`mailboxService.roleBypass`,
     DB-sourced). READ only: `getAccess` keeps `su:false` and send/manage from
-    the grant row — routes that test `access.su` still mean SU.
+    the grants — routes that test `access.su` still mean SU.
+  - **A mailbox or phone line can be open to Everyone (all staff)**: a
+    `channel_grants` row with the reserved `user` **-1**
+    (`mailboxService.EVERYONE`, its one definition). A person's read / send is
+    their own row OR that one; manage is by name only; automations still bypass
+    grants (D6). Resolve access through `mailboxService` — a query on
+    `channel_grants.user = ?` of your own misses it, and a join from it to
+    `users` finds no such user. Design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.2.
   - **`logService.createLogEntry` takes an optional `date`** (UTC instant →
     the firm's zone, like NOW()); omitted = NOW(), unchanged for every other caller.
     The case-link route uses it for store-only mail logged after the fact.

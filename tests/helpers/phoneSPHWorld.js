@@ -38,6 +38,8 @@
 'use strict';
 
 const { answerOptout } = require('./optoutFake');
+const { EG, effectiveGrants, effectiveFor, answerGrantRead } = require('./effectiveGrants');
+
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const clone = (v) => structuredClone(v);
 
@@ -387,34 +389,32 @@ function makeWorld() {
       const u = userRow(p[0]);
       return [u ? [{ user: u.user }] : []];
     }
-    if (sql === 'SELECT can_read, can_send, can_manage FROM channel_grants WHERE user = ? AND channel_type = ? AND channel_id = ? LIMIT 1') {
-      const g = grantFor(p[0], p[1], p[2]);
-      return [g ? [{ can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage }] : []];
-    }
+    const access = answerGrantRead(sql, p, T);
+    if (access) return access;
 
     // ── mailboxService phone_line projections ──
     if (sql === `SELECT ${LINE_COLS} FROM phone_lines pl ORDER BY pl.id ASC`) {
       return [[...T.phone_lines].sort(byLineId).map(lineCols)];
     }
-    if (sql === `SELECT ${LINE_COLS}, g.can_send, g.can_manage FROM phone_lines pl LEFT JOIN channel_grants g ON g.channel_type = 'phone_line' AND g.channel_id = pl.id AND g.user = ? ORDER BY pl.id ASC`) {
+    if (sql === `SELECT ${LINE_COLS}, g.can_send, g.can_manage, g.own_send FROM phone_lines pl LEFT JOIN ${EG} g ON g.channel_id = pl.id ORDER BY pl.id ASC`) {
       return [[...T.phone_lines].sort(byLineId).map((l) => {
-        const g = grantFor(p[0], 'phone_line', l.id);
-        return { ...lineCols(l), can_send: g ? g.can_send : null, can_manage: g ? g.can_manage : null };
+        const g = effectiveFor(T, p, l.id);
+        return { ...lineCols(l), can_send: g.can_send, can_manage: g.can_manage, own_send: g.own_send };
       })];
     }
-    if (sql === `SELECT ${LINE_COLS}, g.can_read, g.can_send, g.can_manage FROM channel_grants g JOIN phone_lines pl ON pl.id = g.channel_id WHERE g.user = ? AND g.channel_type = 'phone_line' AND g.can_read = 1 ORDER BY pl.id ASC`) {
+    if (sql === `SELECT ${LINE_COLS}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send FROM ${EG} g JOIN phone_lines pl ON pl.id = g.channel_id WHERE g.can_read = 1 ORDER BY pl.id ASC`) {
       const rows = [];
-      for (const g of T.channel_grants) {
-        if (g.user !== Number(p[0]) || g.channel_type !== 'phone_line' || Number(g.can_read) !== 1) continue;
+      for (const g of effectiveGrants(T, p)) {
+        if (g.can_read !== 1) continue;
         const l = lineById(g.channel_id);
-        if (l) rows.push({ ...lineCols(l), can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage });
+        if (l) rows.push({ ...lineCols(l), can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage, own_read: g.own_read, own_send: g.own_send });
       }
       return [rows.sort(byLineId)];
     }
-    if (sql === `SELECT ${LINE_COLS} FROM channel_grants g JOIN phone_lines pl ON pl.id = g.channel_id WHERE g.user = ? AND g.channel_type = 'phone_line' AND g.can_send = 1 ORDER BY pl.id ASC`) {
+    if (sql === `SELECT ${LINE_COLS} FROM ${EG} g JOIN phone_lines pl ON pl.id = g.channel_id WHERE g.can_send = 1 ORDER BY pl.id ASC`) {
       const rows = [];
-      for (const g of T.channel_grants) {
-        if (g.user !== Number(p[0]) || g.channel_type !== 'phone_line' || Number(g.can_send) !== 1) continue;
+      for (const g of effectiveGrants(T, p)) {
+        if (g.can_send !== 1) continue;
         const l = lineById(g.channel_id);
         if (l) rows.push(lineCols(l));
       }

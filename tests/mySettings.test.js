@@ -49,6 +49,7 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const mailboxesRouter = require('../routes/api.mailboxes');
 const phoneRouter = require('../routes/api.phoneComms');
 const { makeWorld } = require('./helpers/phoneSPHWorld');
+const { EG, EVERYONE, effectiveFor } = require('./helpers/effectiveGrants');
 
 const ROOT = path.join(__dirname, '..');
 const PW_JS = fs.readFileSync(path.join(ROOT, 'public/js/mailboxPassword.js'), 'utf8');
@@ -61,11 +62,11 @@ const SS = 1; const SB = 5; const SU = 6; const NOBODY = 9; const RENA = 22;
 
 // ── the world: phoneSPHWorld + mailboxes + GET /api/mailboxes ────────────────
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
-const PUB = "m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count";
-const MB_SU = "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.imap_host, m.imap_port, m.imap_user, (m.imap_secret IS NOT NULL AND m.imap_secret <> '') AS has_secret, m.send_credential_id, ec.email AS send_credential_email, m.alias_of, m.alias_label, al.address AS alias_of_address, m.ingest_enabled, m.ingest_folders, m.ingest_state, m.active, m.emit_source_name, m.emit_id_kind, m.created_at, m.updated_at, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count FROM mailboxes m LEFT JOIN email_credentials ec ON ec.id = m.send_credential_id LEFT JOIN mailboxes al ON al.id = m.alias_of ORDER BY m.address ASC";
+const PUB = "m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = -1) AS grant_everyone";
+const MB_SU = "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.imap_host, m.imap_port, m.imap_user, (m.imap_secret IS NOT NULL AND m.imap_secret <> '') AS has_secret, m.send_credential_id, ec.email AS send_credential_email, m.alias_of, m.alias_label, al.address AS alias_of_address, m.ingest_enabled, m.ingest_folders, m.ingest_state, m.active, m.emit_source_name, m.emit_id_kind, m.created_at, m.updated_at, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = -1) AS grant_everyone FROM mailboxes m LEFT JOIN email_credentials ec ON ec.id = m.send_credential_id LEFT JOIN mailboxes al ON al.id = m.alias_of ORDER BY m.address ASC";
 const PLUMBING = 'm.imap_host, m.imap_user, m.alias_of';   // read to compute provider_password, never returned
-const MB_ROLE = `SELECT ${PUB}, ${PLUMBING}, g.can_send, g.can_manage FROM mailboxes m LEFT JOIN channel_grants g ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ? ORDER BY m.address ASC`;
-const MB_GRANTEE = `SELECT ${PUB}, ${PLUMBING}, g.can_read, g.can_send, g.can_manage FROM channel_grants g JOIN mailboxes m ON m.id = g.channel_id WHERE g.user = ? AND g.channel_type = 'mailbox' AND (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1) ORDER BY m.address ASC`;
+const MB_ROLE = `SELECT ${PUB}, ${PLUMBING}, g.can_send, g.can_manage, g.own_send FROM mailboxes m LEFT JOIN ${EG} g ON g.channel_id = m.id ORDER BY m.address ASC`;
+const MB_GRANTEE = `SELECT ${PUB}, ${PLUMBING}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send FROM ${EG} g JOIN mailboxes m ON m.id = g.channel_id WHERE (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1) ORDER BY m.address ASC`;
 
 const MAILBOXES = [
   { id: 1, address: 'billing@4lsg.com', domain: '4lsg.com', display_name: 'Billing', color: '#1c7ed6', active: 1 },
@@ -86,11 +87,10 @@ function world() {
   };
   W.grantRow = (id) => W.T.channel_grants.find((g) => g.id === id) || null;
   const inner = W.db.query;
-  const count = (b) => W.T.channel_grants.filter((g) => g.channel_type === 'mailbox' && g.channel_id === b.id).length;
-  const pub = (b) => ({ id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, grant_count: count(b) });
+  const count = (b, all) => W.T.channel_grants.filter((g) => g.channel_type === 'mailbox' && g.channel_id === b.id && (g.user === -1) === all).length;
+  const pub = (b) => ({ id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, grant_count: count(b, false), grant_everyone: count(b, true) });
   const plumbing = (b) => ({ imap_host: b.imap_host || 'imap.example', imap_user: b.imap_user || b.address, alias_of: b.alias_of ?? null });
   const byAddr = (a, b) => a.address.localeCompare(b.address);
-  const grantOf = (user, b) => W.T.channel_grants.find((g) => g.channel_type === 'mailbox' && g.channel_id === b.id && g.user === Number(user));
   W.db = {
     async query(sqlIn, params = []) {
       const sql = norm(sqlIn);
@@ -106,12 +106,12 @@ function world() {
             created_at: null, updated_at: null }))];
         }
         if (sql === MB_ROLE) {
-          return [boxes.map((b) => { const g = grantOf(p[0], b); return { ...pub(b), ...plumbing(b), can_send: g ? g.can_send : null, can_manage: g ? g.can_manage : null }; })];
+          return [boxes.map((b) => { const g = effectiveFor(W.T, p, b.id); return { ...pub(b), ...plumbing(b), can_send: g.can_send, can_manage: g.can_manage, own_send: g.own_send }; })];
         }
         return [boxes.flatMap((b) => {
-          const g = grantOf(p[0], b);
-          if (!g || !(Number(g.can_read) || Number(g.can_send) || Number(g.can_manage))) return [];
-          return [{ ...pub(b), ...plumbing(b), can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage }];
+          const { channel_id, ...g } = effectiveFor(W.T, p, b.id);
+          if (!channel_id || !(Number(g.can_read) || Number(g.can_send) || Number(g.can_manage))) return [];
+          return [{ ...pub(b), ...plumbing(b), ...g }];
         })];
       }
       return inner(sqlIn, params);
@@ -823,6 +823,26 @@ describe('My access', () => {
     expect(t.calls.filter((c) => /\/grants/.test(c.endpoint))).toEqual([]);
   });
 
+  test('open to Everyone: those ticks say "through Everyone", one note says what that means; a grant by name does not', async () => {
+    W.mbGrant(EVERYONE, 1, { can_read: true, can_send: true });
+    W.mbGrant(RENA, 1, { can_read: true });          // read by name, send through Everyone
+    W.mbGrant(EVERYONE, 4, { can_read: true });
+    W.mbGrant(RENA, 4, { can_read: true });          // both: hers by name
+    W.grant(EVERYONE, 3, { can_read: true });
+    const t = await boot(RENA);
+    expect(t.maRows('Mailboxes')).toEqual([
+      ['Billing billing@4lsg.com', '✓', '✓ through Everyone', '—'],
+      ['Shoshana shoshana@mdbl.com', '✓', '—', '—'],
+    ]);
+    expect(t.maRows('Phone lines')).toEqual([['Rena (248) 965-5355', '✓ through Everyone', '—', '—']]);
+    expect(t.$$('#maBody .yc-hint').map((h) => h.textContent)).toEqual(Array(2).fill('“through Everyone”: it is open to all staff; it was not given to you by name.'));
+    expect(t.$('#manageAccessSection').hidden).toBe(true);
+    // an attorney reads by role; only the Send is through Everyone
+    const a = await boot(SS);
+    expect(a.maRows('Mailboxes')[0]).toEqual(['Billing billing@4lsg.com', 'via role (attorney)', '✓ through Everyone', '—']);
+    expect(a.maRows('Phone lines').some((r) => /Everyone/.test(r.join()))).toBe(false);
+  });
+
   test('nothing shared: says so for both', async () => {
     const t = await boot(NOBODY);
     expect(t.maRows('Mailboxes')).toBe(null);
@@ -913,6 +933,141 @@ describe('Manage access', () => {
     expect([...t.card('mailbox:4').querySelectorAll('select[data-mg-user] option')].map((o) => o.value)).toEqual(['6', '31', '1']);
   });
 
+  test('Everyone (all staff): one entry above the people, Read and Send only; the ticks POST, PATCH and DELETE; My access follows', async () => {
+    box4();
+    const t = await boot(SB);
+    const all = () => t.card('mailbox:4').querySelector('.mg-all');
+    const tickAll = async (flag) => { const n = t.calls.length; all().querySelector(`[data-mg-all="${flag}"]`).click(); await t.idle(); return t.calls.slice(n).filter((c) => c.method !== 'GET').map((c) => [c.method, c.endpoint, c.payload]); };
+    const state = () => [...all().querySelectorAll('input')].map((i) => [i.dataset.mgAll, i.checked, i.disabled]);
+    expect(t.words(all())).toBe('Everyone (all staff) Read Send Every staff member, now and in future, gets what is ticked here; untick both to take it away. Manage is always given by name.');
+    expect([all().querySelector('.yc-flabel').textContent, all().querySelectorAll('.yc-hint').length]).toEqual(['Everyone (all staff)', 1]);
+    expect(state()).toEqual([['can_read', false, false], ['can_send', false, false]]);
+    // eslint-disable-next-line no-bitwise
+    expect(all().compareDocumentPosition(t.card('mailbox:4').querySelector('table')) & t.w.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const url = '/api/mailboxes/4/grants';
+    expect(await tickAll('can_send')).toEqual([['POST', url, { everyone: true, can_read: false, can_send: true }]]);
+    const row = W.T.channel_grants.find((g) => g.user === EVERYONE);
+    expect(row).toMatchObject({ channel_type: 'mailbox', channel_id: 4, can_read: 0, can_send: 1, can_manage: 0, granted_by: SB });
+    expect(state()).toEqual([['can_read', false, false], ['can_send', true, false]]);
+    expect([...t.card('mailbox:4').querySelectorAll('tbody tr .name')].map((x) => t.words(x))).toEqual(['Rena granted by IT', 'Shoshana you granted by IT']);
+    expect([...t.card('mailbox:4').querySelectorAll('select[data-mg-user] option')].map((o) => o.value)).toEqual(['6', '9', '31', '1']);
+    expect(await tickAll('can_read')).toEqual([['PATCH', `${url}/${row.id}`, { can_read: true }]]);
+    expect(await tickAll('can_send')).toEqual([['PATCH', `${url}/${row.id}`, { can_send: false }]]);
+    expect(await tickAll('can_read')).toEqual([['DELETE', `${url}/${row.id}`, null]]);
+    expect(W.T.channel_grants.some((g) => g.user === EVERYONE)).toBe(false);
+    expect(state()).toEqual([['can_read', false, false], ['can_send', false, false]]);
+    expect(t.confirms).toEqual([]);
+  });
+
+  test('Everyone, on a line held by Manage alone: ticking it shows in My access at once; a refusal is shown, and with Manage gone nothing is left to tick', async () => {
+    const mine = W.grant(SB, 3, { can_manage: true });
+    const t = await boot(SB);                          // no Read: /readable does not list the line, so no card
+    expect(t.card('phone_line:3')).toBe(null);
+    W.grantRow(mine).can_send = 1;
+    W.grant(EVERYONE, 3, { can_read: true });          // someone opens it to all staff
+    const u = await boot(SB);
+    expect(u.maRows('Phone lines')).toEqual([['Rena (248) 965-5355', '✓ through Everyone', '✓', '✓']]);
+    const tick = (flag) => u.card('phone_line:3').querySelector(`[data-mg-all="${flag}"]`);
+    expect([tick('can_read').checked, u.text('.mg-card tbody')]).toEqual([true, expect.stringMatching(/^Shoshana/)]);
+    W.grantRow(mine).can_manage = 0;                   // Manage taken away behind the page
+    tick('can_send').click();
+    await u.idle();
+    expect(['can_read', 'can_send'].map((f) => [tick(f).checked, tick(f).disabled])).toEqual([[false, true], [false, true]]);
+    expect(u.text('.mg-card[data-mg="phone_line:3"] [data-mg-msg]')).toBe("Manage permission required on this phone line. Couldn't load access: Manage permission required on this phone line");
+    W.grantRow(mine).can_manage = 1;
+    const v = await boot(SB);
+    v.card('phone_line:3').querySelector('[data-mg-all="can_read"]').click(); // the last tick: removed, and with it SB's own Read
+    await v.idle();
+    expect(W.T.channel_grants.map((g) => g.user)).toEqual([SB]);
+    expect(v.maRows('Phone lines')).toBe(null);
+  });
+
+  describe('a change refused, or its answer lost: the card reads what is stored again and says why', () => {
+    const KEY = 'mailbox:4'; const url = '/api/mailboxes/4/grants';
+    const start = async () => {
+      const g = box4();
+      const t = await boot(SB);
+      const all = (f) => t.card(KEY).querySelector(`[data-mg-all="${f}"]`);
+      return {
+        t, g, all,
+        ticks: () => ['can_read', 'can_send'].map((f) => [all(f).checked, all(f).disabled]),
+        rena: () => ['can_read', 'can_send', 'can_manage'].map((f) => t.flagBox(KEY, g.rena, f).checked),
+        msg: () => t.text(`.mg-card[data-mg="${KEY}"] [data-mg-msg]`),
+        press: async (el) => { const n = t.calls.length; el.click(); await t.idle(); return t.calls.slice(n).filter((c) => c.method !== 'GET').map((c) => [c.method, c.endpoint, c.payload]); },
+        loseNext: () => { const real = t.w.apiSend; t.w.apiSend = async (e, m = 'GET', p = null) => { const r = await real(e, m, p); if (m === 'GET') return r; t.w.apiSend = real; throw new TypeError('Failed to fetch'); }; },
+      };
+    };
+    const stored = () => W.T.channel_grants.filter((x) => x.user === EVERYONE).map((x) => [x.can_read, x.can_send]);
+
+    test('Everyone, opened by someone else meanwhile (409): theirs is shown, the next tick is a PATCH', async () => {
+      const c = await start();
+      const id = W.mbGrant(EVERYONE, 4, { can_read: true, can_send: true });
+      expect(await c.press(c.all('can_read'))).toEqual([['POST', url, { everyone: true, can_read: true, can_send: false }]]);
+      expect(c.ticks()).toEqual([[true, false], [true, false]]);
+      expect(c.msg()).toBe('Someone else changed this meanwhile. Everyone (all staff) already has a grant on this mailbox — edit it instead. What is shown now is what is stored.');
+      expect(await c.press(c.all('can_read'))).toEqual([['PATCH', `${url}/${id}`, { can_read: false }]]);
+      expect([c.ticks(), stored(), c.msg()]).toEqual([[[false, false], [true, false]], [[0, 1]], '']);
+    });
+
+    test('Everyone, taken away by someone else meanwhile (404): shown gone, the next tick is a POST', async () => {
+      const id = W.mbGrant(EVERYONE, 4, { can_read: true });
+      const c = await start();
+      W.T.channel_grants = W.T.channel_grants.filter((x) => x.id !== id);
+      expect(await c.press(c.all('can_read'))).toEqual([['DELETE', `${url}/${id}`, null]]);
+      expect(c.ticks()).toEqual([[false, false], [false, false]]);
+      expect(c.msg()).toBe('Someone else changed this meanwhile. Grant not found on this mailbox. What is shown now is what is stored.');
+      expect(await c.press(c.all('can_send'))).toEqual([['POST', url, { everyone: true, can_read: false, can_send: true }]]);
+      expect([c.ticks(), stored()]).toEqual([[[false, false], [true, false]], [[0, 1]]]);
+    });
+
+    test('Everyone, the answer lost on the way back: shown as it landed, the next tick is a DELETE', async () => {
+      const c = await start();
+      c.loseNext();
+      await c.press(c.all('can_read'));
+      expect([c.ticks(), c.msg()]).toEqual([[[true, false], [false, false]], 'Failed to fetch. What is shown now is what is stored.']);
+      expect((await c.press(c.all('can_read'))).map((w) => w[0])).toEqual(['DELETE']);
+      expect([c.ticks(), stored()]).toEqual([[[false, false], [false, false]], []]);
+    });
+
+    test('a person\'s boxes: the answer lost, and the grant gone meanwhile', async () => {
+      const c = await start();
+      W.grantRow(c.g.rena).can_send = 1; // someone else, meanwhile
+      c.loseNext();
+      await c.press(c.t.flagBox(KEY, c.g.rena, 'can_manage'));
+      expect([c.rena(), c.msg()]).toEqual([[true, true, true], 'Failed to fetch. What is shown now is what is stored.']);
+      W.T.channel_grants = W.T.channel_grants.filter((x) => x.id !== c.g.rena);
+      await c.press(c.t.flagBox(KEY, c.g.rena, 'can_send'));
+      expect(c.t.grantTr(KEY, c.g.rena)).toBe(null);
+      expect(c.msg()).toBe('Someone else changed this meanwhile. Grant not found on this mailbox. What is shown now is what is stored.');
+    });
+
+    test('a person\'s tick still on its way when the card is redrawn: it shows once it has landed', async () => {
+      const c = await start();
+      let go; const gate = new Promise((r) => { go = r; });
+      const real = c.t.w.apiSend;
+      c.t.w.apiSend = async (e, m = 'GET', p = null) => { if (m === 'PATCH') await gate; if (m === 'POST') throw Object.assign(new Error('No.'), { status: 400 }); return real(e, m, p); };
+      c.t.flagBox(KEY, c.g.rena, 'can_send').click();
+      await c.press(c.all('can_read')); // refused: the card is drawn again, before the first write is stored
+      expect([c.rena(), c.msg()]).toEqual([[true, false, false], 'No. What is shown now is what is stored.']);
+      go();
+      await c.t.idle();
+      expect([c.rena(), c.msg()]).toEqual([[true, true, false], 'Access updated']);
+    });
+
+    test('… and when it cannot be read again, the card says that, not "Access updated"', async () => {
+      const c = await start();
+      const real = c.t.w.apiSend; let go; const gate = new Promise((r) => { go = r; });
+      c.t.w.apiSend = async (e, m = 'GET', p = null) => { if (m === 'PATCH') await gate; if (m === 'POST' || (m === 'GET' && /\/grants$/.test(e))) throw new Error('down'); return real(e, m, p); };
+      c.t.flagBox(KEY, c.g.rena, 'can_send').click();
+      await c.press(c.all('can_read'));
+      go();
+      await c.t.idle();
+      expect(c.msg()).toBe("Couldn't load access: down");
+      expect(W.grantRow(c.g.rena).can_send).toBe(1);
+    });
+  });
+
   test('add: no box ticked stays local; a refusal shows the server\'s words', async () => {
     box4();
     const t = await boot(SB);
@@ -958,17 +1113,16 @@ describe('Manage access', () => {
     expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('A grant keeps at least one box ticked — use Remove to take access away.');
   });
 
-  test('toggle: a refusal is shown verbatim and the box goes back (manage revoked behind the page)', async () => {
+  test('toggle: a refusal is shown in the server\'s words; with Manage revoked behind the page no box is left', async () => {
     const g = box4();
     const t = await boot(SB);
     W.grantRow(g.mine).can_manage = 0; // another manager / an SU took it away meanwhile
     const box = t.flagBox('mailbox:4', g.rena, 'can_manage');
     t.tick(box);
     await t.idle();
-    expect(t.since(t.calls.length - 1)).toEqual([`PATCH /api/mailboxes/4/grants/${g.rena}`]);
-    expect(box.checked).toBe(false);
-    expect(box.disabled).toBe(false);
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('Manage permission required on this mailbox');
+    expect(t.since(t.calls.length - 2)).toEqual([`PATCH /api/mailboxes/4/grants/${g.rena}`, 'GET /api/mailboxes/4/grants']);
+    expect(t.grantTr('mailbox:4', g.rena)).toBe(null);
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe("Manage permission required on this mailbox. Couldn't load access: Manage permission required on this mailbox");
     expect(W.grantRow(g.rena).can_manage).toBe(0);
   });
 

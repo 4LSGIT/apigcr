@@ -790,7 +790,6 @@ function syncOf(mb, { su = false, now = Date.now() } = {}) {
  * carry can_send.
  */
 const SEND_ONLY_SQL = 'SELECT id FROM mailboxes WHERE id IN (?) AND alias_of IS NOT NULL';
-const CAN_SEND_SQL = "SELECT COUNT(*) AS n FROM channel_grants WHERE user = ? AND channel_type = 'mailbox' AND can_send = 1";
 
 /**
  * Which of these mailbox ids are SEND-ONLY (above) — the ONE place the rule
@@ -843,10 +842,7 @@ async function summary(db, userId) {
   }
   const viewer = { su: await mbx.isSuperuser(db, userId), role: null, can_send: false };
   if (viewer.su) viewer.can_send = true;
-  else {
-    const [[g]] = await db.query(CAN_SEND_SQL, [Number(userId)]);
-    viewer.can_send = Number(g && g.n) > 0;
-  }
+  else viewer.can_send = (await mbx.grantedSendIds(db, userId)).size > 0;
 
   // S2P §B: the badge counts EMAILS, not copies — distinct over the merge key.
   // The alias rule is unreadOf's: an alias whose parent is in the same set

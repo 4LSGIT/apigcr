@@ -35,6 +35,16 @@
  *     grant. Only the SU bypass sends without a grant row.
  *     listSendable is the set the comms hub's identity picker (mail) and the
  *     staff From pickers (phone: communicate / sending forms) offer.
+ *   - EVERYONE (E1a): the reserved grantee id -1 in channel_grants.user — one
+ *     row per channel at most, whose can_read / can_send every member of staff
+ *     has: a users row above 0 whose user_auth starts 'authorized' (what the
+ *     staff sign-in gate asks for). Effective access is the UNION, flag by
+ *     flag, of a person's own row and that one; a narrower own row takes
+ *     nothing away. can_manage comes from the person's OWN row only, whatever
+ *     the Everyone row says (and the write path never stores it there). User 0
+ *     and a disabled person get nothing through it. It is no superuser bypass:
+ *     it applies under a connected AI app like a grant by name. Every reader
+ *     goes through EFFECTIVE_GRANTS below.
  *   - Enforcement seat (D6): grant checks run on INTERACTIVE routes only —
  *     never inside emailService / phoneService — so workflow and automation
  *     sends are untouched. Nothing in this file is called from those services.
@@ -155,6 +165,31 @@ const MANAGER_EDITABLE_FIELDS = new Set(['display_name', 'color']);
 
 const GRANT_FLAGS = ['can_read', 'can_send', 'can_manage'];
 
+// The grantee "Everyone (all staff)" (header, EVERYONE). The ONE place the
+// reserved id is written: anything else that needs it imports this. It never
+// leaves the service — a shaped grant says `everyone: true`.
+const EVERYONE = -1;
+const EVERYONE_NAME = 'Everyone (all staff)';
+
+/**
+ * A person's effective grants on one channel type, one row per channel: join
+ * it as a table, `FROM ${EFFECTIVE_GRANTS} g`, its parameters first
+ * (effectiveParams). own_read / own_send are what their row by name gives, so
+ * a caller can say which flag is there through Everyone alone.
+ */
+const EFFECTIVE_GRANTS = `(
+    SELECT channel_id,
+           MAX(can_read) AS can_read, MAX(can_send) AS can_send,
+           MAX(IF(user = ${EVERYONE}, 0, can_manage)) AS can_manage,
+           MAX(IF(user = ${EVERYONE}, 0, can_read)) AS own_read,
+           MAX(IF(user = ${EVERYONE}, 0, can_send)) AS own_send
+      FROM channel_grants
+     WHERE channel_type = ?
+       AND (user = ? OR (user = ${EVERYONE} AND EXISTS (
+             SELECT 1 FROM users WHERE users.user = ? AND users.user > 0 AND users.user_auth LIKE 'authorized%')))
+     GROUP BY channel_id)`;
+const effectiveParams = (channelType, uid) => [channelType, uid, uid];
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Hostname or IPv4 literal. No scheme, port, path or whitespace — host and
 // port are separate columns.
@@ -163,6 +198,12 @@ const HOST_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/;
 const FOLDER_RE = /^[^\u0000-\u001f\u007f]{1,128}$/;
 
 // ── Read projections. NEVER add imap_secret to either list. ──────────────────
+// grant_count = the PEOPLE holding a grant; grant_everyone = is there an Everyone row.
+const GRANT_COUNTS = `(SELECT COUNT(*) FROM channel_grants cg
+    WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> ${EVERYONE}) AS grant_count,
+  (SELECT COUNT(*) FROM channel_grants cg
+    WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = ${EVERYONE}) AS grant_everyone`;
+
 const SU_MAILBOX_SELECT = `
   m.id, m.address, m.domain, m.display_name, m.color, m.imap_host, m.imap_port, m.imap_user,
   (m.imap_secret IS NOT NULL AND m.imap_secret <> '') AS has_secret,
@@ -171,8 +212,7 @@ const SU_MAILBOX_SELECT = `
   m.ingest_enabled, m.ingest_folders, m.ingest_state, m.active,
   m.emit_source_name, m.emit_id_kind,
   m.created_at, m.updated_at,
-  (SELECT COUNT(*) FROM channel_grants cg
-    WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count`;
+  ${GRANT_COUNTS}`;
 
 // Read by listMailboxesFor to compute `provider_password` for a manager;
 // shapePublicMailbox drops them: a login name or a host is never a non-SU's.
@@ -181,8 +221,7 @@ const PLUMBING_SELECT = PLUMBING.map((f) => `m.${f}`).join(', ');
 
 const PUBLIC_MAILBOX_SELECT = `
   m.id, m.address, m.domain, m.display_name, m.color, m.active,
-  (SELECT COUNT(*) FROM channel_grants cg
-    WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count`;
+  ${GRANT_COUNTS}`;
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -286,11 +325,13 @@ async function roleBypass(db, userId) {
 
 /**
  * Effective access of one user on one channel.
- * @returns {{can_read:boolean, can_send:boolean, can_manage:boolean, su:boolean, role?:string}}
+ * @returns {{can_read:boolean, can_send:boolean, can_manage:boolean, su:boolean, role?:string, through_everyone?:string[]}}
  *   `su` is true when the SU bypass (not a grant row) produced the access.
  *   `role` is present when the READ bypass applied (every channel — S-PH
  *   ruled phone lines in, 2026-10-12): can_read is then true whatever the
  *   grant says; send/manage are the grant's.
+ *   `through_everyone` names the flags the person has only because the channel
+ *   is open to Everyone; absent when there is none.
  * Does NOT check that the channel exists: the bypasses answer for any id, so
  * a route checks existence itself (mailboxExists / channelExists).
  */
@@ -302,15 +343,12 @@ async function getAccess(db, userId, channelType, channelId) {
   if (!Number.isInteger(uid) || uid < 0) return noAccess();
   const role = await roleBypass(db, uid);
   const [[g]] = await db.query(
-    `SELECT can_read, can_send, can_manage FROM channel_grants
-      WHERE user = ? AND channel_type = ? AND channel_id = ? LIMIT 1`,
-    [uid, channelType, cid]
+    `SELECT g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send
+       FROM ${EFFECTIVE_GRANTS} g
+      WHERE g.channel_id = ? LIMIT 1`,
+    [...effectiveParams(channelType, uid), cid]
   );
-  const access = g
-    ? { can_read: !!g.can_read, can_send: !!g.can_send, can_manage: !!g.can_manage, su: false }
-    : noAccess();
-  if (role) { access.can_read = true; access.role = role; }
-  return access;
+  return { ...shapeAccess(g || {}, role), su: false };
 }
 
 /**
@@ -344,25 +382,24 @@ async function listReadable(db, userId, channelType = 'mailbox') {
     if (role) {
       const [rows] = await db.query(
         `SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, m.alias_of, m.alias_label,
-                g.can_send, g.can_manage
+                g.can_send, g.can_manage, g.own_send
            FROM mailboxes m
-           LEFT JOIN channel_grants g
-             ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ?
+           LEFT JOIN ${EFFECTIVE_GRANTS} g ON g.channel_id = m.id
           ORDER BY m.address ASC`,
-        [uid]
+        effectiveParams('mailbox', uid)
       );
-      return rows.map(r => ({ ...shapeFlags(r), ...shapeGrantFlags(r), can_read: true, role }));
+      return rows.map(r => ({ ...shapeFlags(r), ...shapeAccess(r, role) }));
     }
     const [rows] = await db.query(
       `SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, m.alias_of, m.alias_label,
-              g.can_read, g.can_send, g.can_manage
-         FROM channel_grants g
+              g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send
+         FROM ${EFFECTIVE_GRANTS} g
          JOIN mailboxes m ON m.id = g.channel_id
-        WHERE g.user = ? AND g.channel_type = 'mailbox' AND g.can_read = 1
+        WHERE g.can_read = 1
         ORDER BY m.address ASC`,
-      [uid]
+      effectiveParams('mailbox', uid)
     );
-    return rows.map(r => ({ ...shapeFlags(r), ...shapeGrantFlags(r) }));
+    return rows.map(r => ({ ...shapeFlags(r), ...shapeAccess(r) }));
   }
 
   // 'phone_line' (S-PH) — the mailbox branches, line-shaped.
@@ -374,24 +411,23 @@ async function listReadable(db, userId, channelType = 'mailbox') {
   const role = await roleBypass(db, uid);
   if (role) {
     const [rows] = await db.query(
-      `SELECT ${LINE_COLS}, g.can_send, g.can_manage
+      `SELECT ${LINE_COLS}, g.can_send, g.can_manage, g.own_send
          FROM phone_lines pl
-         LEFT JOIN channel_grants g
-           ON g.channel_type = 'phone_line' AND g.channel_id = pl.id AND g.user = ?
+         LEFT JOIN ${EFFECTIVE_GRANTS} g ON g.channel_id = pl.id
         ORDER BY pl.id ASC`,
-      [uid]
+      effectiveParams('phone_line', uid)
     );
-    return rows.map(r => ({ ...shapeLine(r), ...shapeGrantFlags(r), can_read: true, role }));
+    return rows.map(r => ({ ...shapeLine(r), ...shapeAccess(r, role) }));
   }
   const [rows] = await db.query(
-    `SELECT ${LINE_COLS}, g.can_read, g.can_send, g.can_manage
-       FROM channel_grants g
+    `SELECT ${LINE_COLS}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send
+       FROM ${EFFECTIVE_GRANTS} g
        JOIN phone_lines pl ON pl.id = g.channel_id
-      WHERE g.user = ? AND g.channel_type = 'phone_line' AND g.can_read = 1
+      WHERE g.can_read = 1
       ORDER BY pl.id ASC`,
-    [uid]
+    effectiveParams('phone_line', uid)
   );
-  return rows.map(r => ({ ...shapeLine(r), ...shapeGrantFlags(r) }));
+  return rows.map(r => ({ ...shapeLine(r), ...shapeAccess(r) }));
 }
 
 /**
@@ -419,11 +455,11 @@ async function listSendable(db, userId, channelType = 'mailbox') {
     if (!Number.isInteger(uid) || uid < 0) return [];
     const [rows] = await db.query(
       `SELECT ${LINE_COLS}
-         FROM channel_grants g
+         FROM ${EFFECTIVE_GRANTS} g
          JOIN phone_lines pl ON pl.id = g.channel_id
-        WHERE g.user = ? AND g.channel_type = 'phone_line' AND g.can_send = 1
+        WHERE g.can_send = 1
         ORDER BY pl.id ASC`,
-      [uid]
+      effectiveParams('phone_line', uid)
     );
     return rows.map(shapeLine);
   }
@@ -438,13 +474,29 @@ async function listSendable(db, userId, channelType = 'mailbox') {
   if (!Number.isInteger(uid) || uid < 0) return [];
   const [rows] = await db.query(
     `SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, m.send_credential_id
-       FROM channel_grants g
+       FROM ${EFFECTIVE_GRANTS} g
        JOIN mailboxes m ON m.id = g.channel_id
-      WHERE g.user = ? AND g.channel_type = 'mailbox' AND g.can_send = 1
+      WHERE g.can_send = 1
       ORDER BY m.address ASC`,
-    [uid]
+    effectiveParams('mailbox', uid)
   );
   return rows.map(shapeFlags);
+}
+
+/**
+ * Ids of the mailboxes this person may send as by a GRANT — by name or through
+ * Everyone — with no superuser bypass: the reply pick's "who they are" for a
+ * superuser, and the hub's viewer.can_send.
+ * @returns {Promise<Set<number>>}
+ */
+async function grantedSendIds(db, userId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid < 0) return new Set();
+  const [rows] = await db.query(
+    `SELECT g.channel_id FROM ${EFFECTIVE_GRANTS} g WHERE g.can_send = 1`,
+    effectiveParams('mailbox', uid)
+  );
+  return new Set(rows.map(r => Number(r.channel_id)));
 }
 
 
@@ -458,6 +510,9 @@ function shapeFlags(r) {
   if (has(out, 'ingest_enabled')) out.ingest_enabled = !!out.ingest_enabled;
   if (has(out, 'has_secret')) out.has_secret = !!Number(out.has_secret);
   if (has(out, 'grant_count')) out.grant_count = Number(out.grant_count);
+  if (has(out, 'grant_everyone')) out.grant_everyone = !!Number(out.grant_everyone);
+  delete out.own_read; // EFFECTIVE_GRANTS columns: read by shapeAccess, never returned
+  delete out.own_send;
   if (has(out, 'alias_of')) out.alias_of = out.alias_of == null ? null : Number(out.alias_of);
   if (has(out, 'ingest_folders')) out.ingest_folders = parseJson(out.ingest_folders);
   if (has(out, 'ingest_state')) out.ingest_state = parseJson(out.ingest_state);
@@ -466,6 +521,20 @@ function shapeFlags(r) {
 
 function shapeGrantFlags(r) {
   return { can_read: !!r.can_read, can_send: !!r.can_send, can_manage: !!r.can_manage };
+}
+
+/**
+ * The caller's access from an EFFECTIVE_GRANTS row (a LEFT JOIN miss = none).
+ * `role` = the READ bypass applied: read is the role's, whoever else gives it.
+ */
+function shapeAccess(r, role = null) {
+  const out = shapeGrantFlags(r);
+  if (role) { out.can_read = true; out.role = role; }
+  const through = [];
+  if (!role && out.can_read && Number(r.own_read) === 0) through.push('can_read');
+  if (out.can_send && Number(r.own_send) === 0) through.push('can_send');
+  if (through.length) out.through_everyone = through;
+  return out;
 }
 
 /** A phone_lines row in the LINE_COLS projection (S-PH). */
@@ -511,7 +580,7 @@ function shapePublicMailbox(r, access) {
   const out = shapeFlags(r);
   for (const f of [...GRANT_FLAGS, ...PLUMBING]) delete out[f];
   if (access.can_manage) out.provider_password = offersPassword(loginState(r));
-  else delete out.grant_count;
+  else { delete out.grant_count; delete out.grant_everyone; }
   out.access = access;
   return stripSecret(out);
 }
@@ -524,10 +593,10 @@ function shapePublicMailbox(r, access) {
  *   role   → (READ bypass, S2) every mailbox, PUBLIC projection — a role
  *            reader is not an SU — with can_read true and send/manage from
  *            their grant rows.
- *   others → mailboxes they hold ANY grant on (read, send or manage), public
- *            projection (id, address, domain, display_name, color, active) plus
- *            their access flags; grant_count and provider_password only
- *            where they can_manage.
+ *   others → mailboxes they hold ANY grant on (read, send or manage; by name
+ *            or through Everyone), public projection (id, address, domain,
+ *            display_name, color, active) plus their access flags; grant_count,
+ *            grant_everyone and provider_password only where they can_manage.
  * Every row carries `access` = the caller's flags.
  */
 async function listMailboxesFor(db, userId) {
@@ -546,31 +615,29 @@ async function listMailboxesFor(db, userId) {
   const role = await roleBypass(db, uid);
   if (role) {
     const [all] = await db.query(
-      `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, g.can_send, g.can_manage
+      `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, g.can_send, g.can_manage, g.own_send
          FROM mailboxes m
-         LEFT JOIN channel_grants g
-           ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ?
+         LEFT JOIN ${EFFECTIVE_GRANTS} g ON g.channel_id = m.id
         ORDER BY m.address ASC`,
-      [uid]
+      effectiveParams('mailbox', uid)
     );
     return {
       su: false,
       role,
-      mailboxes: all.map(r => shapePublicMailbox(r, { ...shapeGrantFlags(r), can_read: true, su: false, role })),
+      mailboxes: all.map(r => shapePublicMailbox(r, { ...shapeAccess(r, role), su: false })),
     };
   }
   const [rows] = await db.query(
-    `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, g.can_read, g.can_send, g.can_manage
-       FROM channel_grants g
+    `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send
+       FROM ${EFFECTIVE_GRANTS} g
        JOIN mailboxes m ON m.id = g.channel_id
-      WHERE g.user = ? AND g.channel_type = 'mailbox'
-        AND (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1)
+      WHERE (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1)
       ORDER BY m.address ASC`,
-    [uid]
+    effectiveParams('mailbox', uid)
   );
   return {
     su: false,
-    mailboxes: rows.map(r => shapePublicMailbox(r, { ...shapeGrantFlags(r), su: false })),
+    mailboxes: rows.map(r => shapePublicMailbox(r, { ...shapeAccess(r), su: false })),
   };
 }
 
@@ -1084,11 +1151,13 @@ async function updateMailbox(db, mailboxId, body, { su = false } = {}) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function shapeGrant(r) {
+  const everyone = Number(r.user) === EVERYONE;
   return {
     id: r.id,
-    user: r.user,
+    ...(everyone ? { everyone: true } : {}),
+    user: everyone ? null : r.user, // the reserved id is storage, never a person
     username: r.username ?? null,
-    user_name: r.user_name ?? null,
+    user_name: everyone ? EVERYONE_NAME : r.user_name ?? null,
     user_auth: r.user_auth ?? null,
     channel_type: r.channel_type,
     channel_id: r.channel_id,
@@ -1107,7 +1176,12 @@ const GRANT_SELECT = `
   LEFT JOIN users u  ON u.user  = g.user
   LEFT JOIN users gb ON gb.user = g.granted_by`;
 
-/** All grants on one channel (any channel type may be READ). */
+/** Whose grant a shaped row is, for an audit row: the user id, or the words. */
+function granteeOf(grant) {
+  return grant.everyone ? EVERYONE_NAME : grant.user;
+}
+
+/** All grants on one channel (any channel type may be READ). The Everyone row carries `everyone: true`. */
 async function listGrants(db, { channelType = 'mailbox', channelId }) {
   assertReadChannel(channelType);
   const cid = toId(channelId, 'channel_id');
@@ -1145,6 +1219,10 @@ function validateGrantBody(body, { partial }) {
       if (partial) throw httpError(400, 'user is immutable on a grant — delete it and create a new one');
       continue;
     }
+    if (k === 'everyone') {
+      if (partial) throw httpError(400, 'everyone is immutable on a grant — delete it and create a new one');
+      continue;
+    }
     if (k === 'channel_id') throw httpError(400, 'channel_id comes from the URL');
     if (!GRANT_FLAGS.includes(k)) throw httpError(400, `unknown field "${k}"`);
   }
@@ -1156,10 +1234,17 @@ function validateGrantBody(body, { partial }) {
   return flags;
 }
 
+/** Manage is given by name, never to Everyone. */
+function assertEveryoneFlags(flags) {
+  if (flags.can_manage) throw httpError(400, `${EVERYONE_NAME} cannot be given Manage — Manage is given by name`);
+}
+
 /**
  * Create a grant on a mailbox or (S-PH) a phone line. The channel row must
- * exist (channelExists — inactive counts). The target user must exist and
- * must not be user 0 (automations bypass grants, D6). At least one flag must
+ * exist (channelExists — inactive counts). The grantee is a person ({user}: an
+ * existing user, not 0 — automations bypass grants, D6) or all staff
+ * ({everyone: true}, exactly; never with `user`, and never by the reserved id,
+ * which toUserId refuses). At least one flag must
  * be true. A written grant is effective on the next request: getAccess /
  * listReadable read channel_grants directly (no cache).
  */
@@ -1167,13 +1252,17 @@ async function createGrant(db, { channelType = 'mailbox', channelId, body, grant
   assertWritableChannel(channelType);
   const cid = toId(channelId, 'channel_id');
   const flags = validateGrantBody(body, { partial: false });
-  if (!has(body, 'user')) throw httpError(400, 'user is required');
-  const uid = toUserId(body.user);
+  const everyone = has(body, 'everyone');
+  if (everyone && body.everyone !== true) throw httpError(400, 'everyone must be true, or left out');
+  if (everyone && has(body, 'user')) throw httpError(400, 'send either user or everyone, not both');
+  if (!everyone && !has(body, 'user')) throw httpError(400, 'user is required');
+  const uid = everyone ? EVERYONE : toUserId(body.user);
+  if (everyone) assertEveryoneFlags(flags);
   if (uid === 0) {
     throw httpError(400, 'user 0 (automations) cannot hold grants — automation bypasses grants (D6)');
   }
   if (!GRANT_FLAGS.some(f => flags[f])) {
-    throw httpError(400, 'a grant needs at least one of can_read, can_send, can_manage');
+    throw httpError(400, `a grant needs at least one of ${everyone ? 'can_read, can_send' : 'can_read, can_send, can_manage'}`);
   }
   const granter = toUserId(grantedBy, 'granted_by');
 
@@ -1181,8 +1270,10 @@ async function createGrant(db, { channelType = 'mailbox', channelId, body, grant
   if (!(await channelExists(db, channelType, cid))) {
     throw httpError(404, `${noun.charAt(0).toUpperCase()}${noun.slice(1)} not found`);
   }
-  const [[u]] = await db.query('SELECT user FROM users WHERE user = ? LIMIT 1', [uid]);
-  if (!u) throw httpError(400, `user ${uid} does not exist`);
+  if (!everyone) {
+    const [[u]] = await db.query('SELECT user FROM users WHERE user = ? LIMIT 1', [uid]);
+    if (!u) throw httpError(400, `user ${uid} does not exist`);
+  }
 
   let result;
   try {
@@ -1194,7 +1285,7 @@ async function createGrant(db, { channelType = 'mailbox', channelId, body, grant
     );
   } catch (err) {
     if (err && err.code === 'ER_DUP_ENTRY') {
-      throw httpError(409, `user ${uid} already has a grant on this ${noun} — edit it instead`);
+      throw httpError(409, `${everyone ? EVERYONE_NAME : `user ${uid}`} already has a grant on this ${noun} — edit it instead`);
     }
     throw err;
   }
@@ -1210,9 +1301,10 @@ async function updateGrant(db, { channelType = 'mailbox', channelId, grantId, bo
     throw httpError(400, 'nothing to update — send can_read, can_send and/or can_manage');
   }
   const before = await ownedGrant(db, grantId, channelType, cid);
+  if (before.everyone) assertEveryoneFlags(flags);
   const merged = { ...shapeGrantFlags(before), ...flags };
   if (!GRANT_FLAGS.some(f => merged[f])) {
-    throw httpError(400, 'a grant must keep at least one of can_read, can_send, can_manage — DELETE it instead');
+    throw httpError(400, `a grant must keep at least one of ${before.everyone ? 'can_read, can_send' : 'can_read, can_send, can_manage'} — DELETE it instead`);
   }
   const cols = Object.keys(flags);
   await db.query(
@@ -1244,6 +1336,7 @@ module.exports = {
   getAccess,
   listReadable,
   listSendable,
+  grantedSendIds,
   // mailboxes
   listMailboxesFor,
   getMailbox,
@@ -1253,6 +1346,7 @@ module.exports = {
   updateMailbox,
   // grants
   listGrants,
+  granteeOf,
   getGrant,
   createGrant,
   updateGrant,
@@ -1269,4 +1363,6 @@ module.exports = {
   DEFAULT_EMIT_SOURCE,
   EMIT_ID_KINDS,
   READ_BYPASS_ROLES,
+  EVERYONE,
+  EVERYONE_NAME,
 };

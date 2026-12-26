@@ -43,9 +43,13 @@
    "active": false,
    "access": {
     "can_read": true,
-    "can_send": false,
+    "can_send": true,
     "can_manage": false,
-    "su": false
+    "su": false,
+    "through_everyone": [
+     "can_read",
+     "can_send"
+    ]
    }
   }
  ]

@@ -439,7 +439,7 @@ describe('who is offered it: provider_password in GET /api/mailboxes', () => {
   const PUBLIC = { address: 'a@firm.test', domain: 'firm.test', display_name: 'A', color: null, active: 1, grant_count: 4 };
   const db = (user, list) => ({
     query: async (sql) => {
-      if (/FROM users/.test(sql)) return [[user]];
+      if (/^SELECT [\w, ]+ FROM users/.test(sql)) return [[user]];
       if (/^\s*SELECT[\s\S]*FROM (mailboxes|channel_grants)/.test(sql)) return [list.map((r) => ({ ...r }))];
       throw new Error(`unexpected SQL ${sql}`);
     },

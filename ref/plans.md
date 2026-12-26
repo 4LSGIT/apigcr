@@ -4440,7 +4440,29 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   had that check since 2026-10-12 (`staffSendGate`); email has none. The options:
   A, add without a sender (built); B, make an ordinary sender and say that all staff can pick it;
   C, check `can_send` on staff email first, as for texts; D, a "Comms only" mark on the sender row (a migration).
-- **Next slices of the arc** (state: scratch `fred/migadu_native_state`). M5b,
+- **Order of the next slices** (Fred, 2026-12-26; state: scratch `fred/migadu_native_state`).
+  1. E1a, built: the grantee Everyone (all staff) on a mailbox or phone line
+     (`ref/MAILBOX_SYSTEM_DESIGN.md` §4.2).
+  2. E1b: `can_send` checked on staff email sends and in the From lists, as texts are.
+     A sender whose address is not a mailbox stays a shared sender, open to all staff.
+  3. E2: one Channels page — mailboxes with their senders, and phone lines, with one
+     Access screen.
+  4. M5b and M5c, below.
+  5. E3: shared read state for mail and phone. One read state per message for everyone;
+     each reader's own row is kept as history, with a "Read by" line. No guard for
+     readers who see a mailbox only through the attorney role or superuser override —
+     Fred weighed it and chose not to add it. Then personal tags and tasks.
+- **Known effects of Everyone, left as they are** (ruled with E1a).
+  A mailbox opened to Everyone for Send joins every staff member's From list in Comms,
+  and a new Compose starts from the first box they can send as (real boxes before
+  aliases, then by address), so an office box can become the starting From of someone
+  whose own address sorts after it, or who has none.
+  A phone line someone may only send from (by name or through Everyone) is offered when
+  they text but shows neither in Comms → Phone nor in My access, because both list the
+  lines a person reads; the gap is older than Everyone.
+  Everyone means every authorised staff login, whatever its roles, so a login made for an outside form developer would get it too.
+  When two managers edit the same Everyone entry from stale pages, an untick of the last box deletes the whole entry (fails closed).
+- **M5b and M5c.** M5b,
   create a new mailbox at the provider: it gets a generated password nobody sees,
   unless the superuser chooses to type one while creating it. M5c, retire one: it is
   switched off in YisraCase, and the provider's mailbox and its mail are left

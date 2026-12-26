@@ -29,6 +29,21 @@
    "can_manage": false,
    "granted_by": 1,
    "granted_by_username": "Alex Admin (an overlong granter name to wrap)"
+  },
+  {
+   "id": 29,
+   "everyone": true,
+   "user": null,
+   "username": null,
+   "user_name": "Everyone (all staff)",
+   "user_auth": null,
+   "channel_type": "mailbox",
+   "channel_id": 1,
+   "can_read": true,
+   "can_send": false,
+   "can_manage": false,
+   "granted_by": 1,
+   "granted_by_username": "Alex Admin"
   }
  ]
 }

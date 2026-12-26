@@ -36,6 +36,7 @@
  *                                                    — the staff From pickers' filter
  *   GET    /api/phone-lines/:id/grants               SU or can_manage
  *   POST   /api/phone-lines/:id/grants               SU or can_manage   {user, can_read, can_send, can_manage}
+ *                                                    or {everyone: true, can_read, can_send} — all staff
  *   PATCH  /api/phone-lines/:id/grants/:grantId      SU or can_manage   ownership-scoped
  *   DELETE /api/phone-lines/:id/grants/:grantId      SU or can_manage   ownership-scoped
  *   GET    /api/phone-lines/:id/conversations        can_read — conversations (texts AND calls) per
@@ -373,7 +374,7 @@ router.post('/api/phone-lines/:id/grants', jwtOrApiKey, requireJwt, async (req, 
       via: ctx.via,
       line_id: ctx.id,
       grant_id: grant.id,
-      user: grant.user,
+      user: mbx.granteeOf(grant),
       flags: grantFlags(grant),
     });
     res.status(201).json({ status: 'success', grant });
@@ -399,7 +400,7 @@ router.patch('/api/phone-lines/:id/grants/:grantId', jwtOrApiKey, requireJwt, as
       via: ctx.via,
       line_id: ctx.id,
       grant_id: grant.id,
-      user: grant.user,
+      user: mbx.granteeOf(grant),
       from: grantFlags(before),
       to: grantFlags(grant),
     });
@@ -424,7 +425,7 @@ router.delete('/api/phone-lines/:id/grants/:grantId', jwtOrApiKey, requireJwt, a
       via: ctx.via,
       line_id: ctx.id,
       grant_id: before.id,
-      user: before.user,
+      user: mbx.granteeOf(before),
       flags: grantFlags(before),
     });
     res.json({ status: 'success', removed: 1, grant_id: before.id });

@@ -728,6 +728,32 @@ async function walk(page, W, record) {
           await fr.evaluate(() => closeForm());
         }
         if (!dialogs) throw new Error('mailboxesDiv: no fixture mailbox offers "Change password…"');
+        // Access on the mailbox open to Everyone (grant_everyone in fixtures/api/mailboxes.json; its grants,
+        // a 55-character name among them, in fixtures/api/mailboxes/1/grants.json). Pressed on the rendered button;
+        // the Everyone entry, its hint or the long-named person not showing is a failure.
+        const pressedAccess = await fr.evaluate(() => {
+          const r = state.rows.find((x) => x.grant_everyone === true);
+          const b = r && document.querySelector(`#mb-tbody tr[data-id="${r.id}"] [data-act="grants"]`);
+          if (b) b.click();
+          return !!b;
+        });
+        if (!pressedAccess) throw new Error('mailboxesDiv: no listed fixture mailbox is open to Everyone, or it has no Access button');
+        await sleep(1000);
+        const access = await fr.evaluate(() => {
+          const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
+          const all = document.getElementById('gr-everyone');
+          all.scrollIntoView({ block: 'center' });
+          return {
+            entry: tall(all) && tall(document.getElementById('gr-all-name')),
+            ticked: ['gr-all-read', 'gr-all-send'].some((id) => tall(document.getElementById(id)) && document.getElementById(id).checked),
+            hint: tall(all.querySelector('.yc-hint')) && all.querySelector('.yc-hint').textContent.trim().length > 0,
+            longName: [...document.querySelectorAll('#gr-tbody .name-cell')].some((n) => tall(n) && n.textContent.trim().length > 40),
+          };
+        });
+        if (!Object.values(access).every(Boolean)) throw new Error(`mailboxesDiv: Access did not draw the Everyone entry with its tick and hint, and a long-named person (${JSON.stringify(access)})`);
+        await sleep(300);
+        await record('panel:mailboxesDiv:access', await measure(page, fr), await shot('panel_mailboxes_access'));
+        await fr.evaluate(() => document.getElementById('grants-close').click());
         // "At the mail provider" (fixtures/api/mail-provider.json) with one domain shown
         // (fixtures/api/mail-provider/domains/example-firm.test.json): the failing DNS checks, both tables and the
         // "not at the provider" list. Pressed on the rendered button; not showing is a failure.

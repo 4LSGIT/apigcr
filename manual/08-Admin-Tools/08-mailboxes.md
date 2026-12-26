@@ -534,8 +534,19 @@ Click **Access** on a row. Each person gets any mix of:
 | **Send** | can write and reply as the box in Comms |
 | **Manage** | can grant and revoke access on this box, rename it, change its colour and change its password |
 
-- Ticks **save immediately**. A grant keeps at least one tick — use **Remove**
-  to take access away entirely.
+- Ticks **save immediately**. A person's grant keeps at least one tick — use
+  **Remove** to take access away entirely.
+- **Everyone (all staff)**, above the list of people, opens the box to the whole
+  office: every staff member, now and in future, gets what is ticked there. Use it
+  for a shared office mailbox, so a new person needs no setting up; leave it
+  unticked on a personal one. It has **Read** and **Send** only — Manage is always
+  given by name. Untick both to take it away.
+  - It adds to what people have by name and never takes from it: someone with only
+    Read by name can also send while Everyone has Send. To keep one person out,
+    untick Everyone and give the others access by name.
+  - A disabled login gets nothing through it.
+  - In the mailbox list, **Grants** counts the people; *+ everyone* beside the
+    number says the box is open to all staff.
 - **Superusers need no grant** — they see every mailbox.
 - **Attorneys read every mailbox without a grant** (the `attorney` role in
   Users — Stuart). Read only: sending or managing a box still needs the tick
@@ -548,7 +559,7 @@ Click **Access** on a row. Each person gets any mix of:
   [the mailbox's password](#changing-a-mailboxs-password) — nothing else; host,
   login, secret, send credential, folders and Active stay superuser-only. Their
   screen for the grants and the password is **Settings → Manage access** (More → Settings): one card per box
-  or line they manage, with the same ticks, **Remove** and an **Add** row
+  or line they manage, with the same ticks (Everyone included), **Remove** and an **Add** row
   (active staff not already on it). It needs no elevation — a Manage grant is
   the authority, not a superuser bypass. Unticking your own Manage asks first
   and the card then disappears. The display name and colour have no screen for
@@ -556,7 +567,8 @@ Click **Access** on a row. Each person gets any mix of:
   superuser-only.
 - Everyone sees what they hold in **Settings → My access**: each mailbox and
   line with Read / Send / Manage, *via role (attorney)* where the attorney
-  role — not a grant — gives the read.
+  role — not a grant — gives the read, and *through Everyone* where they have it
+  because it is open to all staff.
 
 Every change — mailbox or grant — is recorded in `admin_audit_log` under the
 tool `mailboxes`.
@@ -806,7 +818,8 @@ Comms](#phone-lines--comms), below).
 
 ## Sending mail — Comms
 
-**Who:** people with **Send** on a box (Access, above), and superusers — who
+**Who:** people with **Send** on a box (Access, above; by name or through
+Everyone), and superusers — who
 confirm their password first ([elevation](README.md)), as for the other
 superuser changes. Comms shows **Compose** and the **Reply** buttons to
 anyone who may send from at least one box.
@@ -1169,7 +1182,12 @@ Phone-line access works like mailbox access: click **Access** on a line in
 | **Send** | can text from the line — in Comms, on a contact's **Communicate** tab, and in the case **Sending Form** |
 | **Manage** | can grant and revoke access on this line |
 
-- Ticks save immediately; a grant keeps at least one tick — **Remove** takes
+- **Everyone (all staff)**, above the list of people, opens the line to the whole
+  office — for a shared office line. Read and Send only, exactly as for a
+  [mailbox](#access). Tick **Read** along with Send: a line someone may only send
+  from is offered when they text, but does not show in Comms → Phone or in their
+  My access.
+- Ticks save immediately; a person's grant keeps at least one tick — **Remove** takes
   access away. Every change is recorded in `admin_audit_log` under the tool
   `phone_lines`; texts sent from Comms under `phone_send`.
 - **Superusers need no grant.** **Attorneys read every line without one** —

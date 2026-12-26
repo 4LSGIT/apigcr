@@ -663,16 +663,14 @@ async function listIdentities(db, userId) {
 }
 
 /**
- * The caller's EXPLICIT send grants among `sendable` (S3.2). An SU's bypass
- * sends as every box, so the grant rows they hold say who they are; anyone
- * else's sendable set IS their grant rows (listSendable), returned as is.
+ * The caller's send GRANTS among `sendable` (S3.2) — by name or through
+ * Everyone. An SU's bypass sends as every box, so the grants they hold say who
+ * they are; anyone else's sendable set IS their grants (listSendable),
+ * returned as is.
  */
-const GRANTED_SEND_SQL = "SELECT channel_id FROM channel_grants WHERE user = ? AND channel_type = 'mailbox' AND can_send = 1";
-
 async function grantedIdentities(db, userId, sendable) {
   if (!(await mbx.isSuperuser(db, userId))) return sendable;
-  const [rows] = await db.query(GRANTED_SEND_SQL, [Number(userId)]);
-  const ids = new Set(rows.map(r => Number(r.channel_id)));
+  const ids = await mbx.grantedSendIds(db, userId);
   return sendable.filter(i => ids.has(i.id));
 }
 
@@ -721,9 +719,9 @@ async function loadCase(db, caseId) {
  *             then its Cc (header order) — the address the mail was sent to
  *             (Fred, 2026-10-12; Gmail's "reply from the same address") —
  *             else the box the message sits in. The pick runs first over the
- *             caller's EXPLICIT send grants, then over everything they may
- *             send as (S3.2: an SU's bypass sends as every box; the grant rows
- *             they hold say who they are — for everyone else the two sets are
+ *             caller's send GRANTS (by name or through Everyone), then over
+ *             everything they may send as (S3.2: an SU's bypass sends as every
+ *             box; the grants they hold say who they are — for everyone else the two sets are
  *             one). First hit wins; else the first granted, else the first
  *             sendable one (real boxes come first — listIdentities); else null
  *             (cannot reply). This is what makes a SEND-ONLY identity (a
