@@ -2226,6 +2226,7 @@ tests/helpers/projectedRow.js
 tests/helpers/publicHostsSeed.js
 tests/helpers/recordingDropbox.js
 tests/helpers/renderSmoke.js
+tests/helpers/safeCodeMemoryProbe.js
 tests/helpers/scriptGuard.js
 tests/helpers/sealedBoxBrowser.js
 tests/helpers/secretsFake.js
@@ -2567,6 +2568,7 @@ tests/resolverPseudoTables.test.js
 tests/roGrants.mysql.test.js
 tests/roGrants.test.js
 tests/routeCatalog.test.js
+tests/safeCodeMemory.test.js
 tests/safeCodeMode.test.js
 tests/scheduleResume.accel.test.js
 tests/scheduledJobs.codeGate.test.js

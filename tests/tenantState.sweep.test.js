@@ -80,6 +80,7 @@ const STATE = {
   // looks — when each tenant's read-only pool was last looked at and what was alerted: a WeakMap keyed by that pool
   'lib/roGrants.js': { looks: 'T' },
   'lib/routeCatalog.js': { cache: 'P' },
+  'lib/safeCodeRunner.js': { modulePromise: 'P' },   // the engine module on its capped memory, one per throwaway child; each run gets its own runtime (tests/safeCodeMemory.test.js)
   'lib/taskQueue.js': { client: 'P', projectIdPromise: 'P', warnedOff: 'T', warnedNoTenant: 'P' },
   // T8c: hostOwners — whose name is it, of the one registry
   'lib/tenant.js': { made: 'P', byIdMap: 'P', records: 'P', hostOwners: 'P', registryClaimed: 'P', counting: 'P' },

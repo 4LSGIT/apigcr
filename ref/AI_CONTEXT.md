@@ -3906,7 +3906,10 @@ engine. Invariants: every site function is async and every caller awaits — an
 un-awaited promise is truthy, so match results compare `=== true`
 (`tests/codeBodySites.guest.test.js` pins the awaits); no fallback — an
 engine failure is the site's own failure. Limits: 15 s wall, 64 MB guest heap
-(`lib/safeCodeRunner.js`), ≤ 4 children at once (`GUEST_CODE_MAX_CHILDREN`,
+(`lib/safeCodeRunner.js` — the ceiling is the `maximum` of the WebAssembly
+memory the engine is built on, since the engine's own `setMemoryLimit` does
+not bound every allocation; never load the engine with `getQuickJS()`;
+`tests/safeCodeMemory.test.js`), ≤ 4 children at once (`GUEST_CODE_MAX_CHILDREN`,
 ~85 MB each), one fork per call (~40 ms). The children are split into LANES
 and every call names one: `events` (triggers, ingest rules, suppressions — 2
 reserved), `hooks` (live / replayed hook code — 1 reserved), `preview`
