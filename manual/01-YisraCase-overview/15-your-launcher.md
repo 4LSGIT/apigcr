@@ -523,6 +523,78 @@ developer tools: handy when IT sends you a line to run, or for a quick
   same as in the console. Pop-up messages the code opens (alerts,
   confirmations, toasts) appear on top of the box.
 
+### Sealed (superusers)
+
+A superuser sees one more control in the box: a **Sealed** switch, off every
+time you start an empty draft. Everything above is how Code works with the
+switch off, and nothing about that has changed.
+
+With **Sealed** on, the same text does not run as page code. It runs in a
+locked box that cannot see the page, your login or the browser's storage, and
+has no network of its own. Whatever it asks for through `api` is done as you,
+and that can include sending an email, a text or a stored automation. The code
+is given three things and nothing else:
+
+- `api(method, path, body)` makes one request to YisraCase as you and returns
+  the answer, for example `await api('GET', '/api/contacts/123')` or
+  `await api('POST', '/api/tasks', { … })`. The method is `GET`, `POST`,
+  `PUT`, `PATCH` or `DELETE`; the path starts with `/`; the body, if any, is
+  plain data. A refused request throws an error that carries the `status`
+  and the answer's `body`, so `try` / `catch` works as usual. Files cannot be
+  uploaded from a sealed run.
+- `ask(question)` shows you the question and returns what you typed, or
+  `null` if you gave no answer. The prompt says that the running code is
+  asking, not YisraCase. Never type a password into it. A question never
+  appears on top of another pop-up: while one is open, YisraCase's own
+  password prompt included, the question waits. If one of YisraCase's prompts
+  opens while a question is showing, it takes the question's place and the
+  code is told you gave no answer.
+- `console.log`, `info`, `warn`, `error` and `debug` print above the result,
+  as they do with the switch off. They do not also appear in developer tools.
+
+Things to know about a sealed run:
+
+- **It still runs as you.** A request made with `api` can do whatever your
+  login can do. Sealing keeps the code from reading your login and gives it
+  no network of its own; it does not make a request you would regret any
+  safer. A request can send an email or a text, or start an automation, and
+  those reach people outside YisraCase. Read the code first, as always.
+- **Your superuser password is asked for again in each sealed run.** A route
+  that needs it asks even if you confirmed your password a minute ago, and
+  the prompt adds: "The sealed code you are running asked for this." Once you
+  confirm, that confirmation serves the rest of the run, and the rest of the
+  tab, for the usual 15 minutes. Cancel the prompt and the request fails.
+- **Some requests are always refused** from a sealed run, whoever you are,
+  among them: signing in and out, your own password and account settings, the superuser
+  password step itself, View as, connecting an AI app, opening or closing
+  code runs, API keys and session keys, staff logins and roles, revealing a
+  stored credential or a mailbox password, making an action link, testing a
+  workflow step, the API tester, and the few requests that have YisraCase
+  fetch a web address named in the request (a file attached by address to a
+  direct email or picture message, a campaign test send, reading a PDF from
+  an address, saving an address to Dropbox). So is
+  any address that is not an ordinary staff screen's request (a public page,
+  a client-portal request, a request meant for an API key). The error says
+  the run may not call that route.
+- **Every request is recorded** under the run. The run itself is recorded
+  first, with its code, as any Code run is, marked as sealed; each request
+  the code makes, allowed or refused, is then written to the request log
+  with the run's number. What a request answered is not recorded.
+- **Stop works.** A **Stop** button appears while sealed code runs, and ends
+  it at once, even in an endless loop. A request already sent when you press
+  Stop is not unsent. A run is also ended for you after 10 minutes, after 200
+  requests, after 5 questions, or when it prints far too much.
+- **Nothing carries over.** Each run starts in a new box; a value stored in
+  one run is not there in the next.
+- **A mistake in the code** is reported with the line it is on.
+- **Not while viewing as someone else.** The switch is not offered during
+  View as. A draft you marked Sealed before View as began is not run as page
+  code instead: Run says "Sealed is no longer available here. Clear the draft
+  to run it as page code." until you press Clear.
+- **One limit.** The box shares the browser tab with YisraCase, so code
+  written to use up the computer's memory can freeze or crash the tab. No
+  data leaves when that happens; reload the page.
+
 ## What your firm controls
 
 Your firm's launcher settings (More → YisraCase Config → Firm, see

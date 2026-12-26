@@ -296,7 +296,7 @@ describe('every function that takes a tenant is handed one by its callers', () =
     const at = allCalls('elevationPasswordVersion').filter((c) => !/^elevationPasswordVersion\(token, userId, tenant\)$/.test(c.text));
     expect(at.map((c) => [c.file, c.text.replace(/\s+/g, ' ').split(',').pop().trim()])).toEqual([['routes/api.mcpOauthConsent.js', 'req.tenant)']]);
     const su = SRC.get('lib/auth.superuser.js');
-    expect(su.match(/elevationPayload\(token, userId, tenant\)/g)).toHaveLength(3);   // its definition, and the two that ask it
+    expect(su.match(/elevationPayload\(token, userId, tenant\)/g)).toHaveLength(4);   // its definition, and the three that ask it
   });
 
   test('Casey\'s ctx carries the request\'s tenant from both builders, and the turn hands it to the context block', () => {

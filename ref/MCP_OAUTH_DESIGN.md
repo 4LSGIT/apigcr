@@ -2182,3 +2182,216 @@ account mail is (`ref/plans.md`).
   bypass `mailReadService`) to the reset itself, with the stores as a second
   layer; the same carried into P1c, R2 and R6; and live findings about
   credential storage kept out of this document.
+
+## 13. Saved snippets
+
+The aim: a connected AI app files a piece of JavaScript, the person follows a
+link, reads what it would do and runs it as themselves. What makes that
+tolerable is a place to run the code where it holds none of the person's
+session and reaches nothing but this app's API, one call at a time, each call
+judged and recorded. This section records what is built of it.
+
+### 13.1 S1 — the sealed box (built)
+
+S1 is the box, its one door, and the server's judgement of what comes through
+the door. It is offered in the Code window to superusers as a **Sealed**
+switch, off by default; page mode is unchanged. No snippet is filed, linked
+or reviewed by anyone in S1: the person pastes the code themselves.
+
+**The box** (`public/js/ycSealedBox.js`, `lib/codeBoxFrame.js`,
+`views/codeBoxFrame/`). Per run the shell makes a hidden
+`<iframe sandbox="allow-scripts">` from `GET /code-box/frame`. That response
+carries `Content-Security-Policy: default-src 'none'; script-src
+'sha256-…'; worker-src blob:; sandbox allow-scripts; frame-ancestors 'self'`,
+with `nosniff` and `no-store`. The hash is computed at load from the exact
+bytes of the one inline script, the trusted bootstrap; the frame runs nothing
+else and fetches nothing. The bootstrap never runs the snippet in the frame:
+it starts a dedicated worker from a blob and the snippet runs there. The
+frame's origin is opaque, so the worker has no document, no storage of the
+app's origin, no cookie and no session token; the policy leaves it no network
+and no code from strings. The document is fixed bytes with no user data and
+needs no login. Ending a run — Stop, the time limit, a cap, or completion —
+terminates the worker and removes the frame; every run gets a new frame.
+
+**The bridge.** The shell posts `{t:'run', code}` and one `MessageChannel`
+port to the frame; the bootstrap accepts it only from its parent, once. No run
+id travels in any message. The shell treats everything arriving on the port as
+hostile: known message types only, a finite numeric id, a method out of five,
+a root-relative path of this origin in one spelling, a body that survives JSON
+under a size cap, and caps of 200 calls, 5 questions and 3000 messages per
+run, with a 10-minute wall clock. The port is closed when the run is done.
+
+**The door.** The snippet has `api(method, path, body)`, `ask(question)` and
+`console`. An accepted `api` call is sent by the shell's own `apiSend` with
+the header `X-YC-Code-Run: <run id>`, so re-login behaves as for any call.
+JSON only: a sealed run has no upload path. `ask` opens a shell prompt that
+shows the question as text and says the running code is asking. SweetAlert
+shows one popup at a time, so an `ask` never fires over an open one: it waits
+until that popup has closed, and gets no answer if its run ends first. A
+prompt of the shell's that arrives while an `ask` is open takes its place; the
+code reads that as no answer.
+
+**The superuser step-up is per run.** The shell keeps one elevation token per
+tab for 15 minutes and sends it with every call. On a tagged call the server
+honours it only when it was issued in a later second than the one the run's
+row was written in (`dropStaleElevation` in `lib/codeRunGate.js`: the token's
+`iat` against `UNIX_TIMESTAMP(created_at)`, read with the run row in the one
+lookup). An older token, one from the same second, and one that cannot be read
+are taken off the request before any route sees it, so the route answers
+`elevation_required` exactly as when none is held. The shell then asks for the
+password again — it prompts whenever the token it sent was refused — and the
+prompt carries one more line when the call was a sealed run's: "The sealed
+code you are running asked for this." The prompt's own request carries no tag.
+The new token is the tab's, as any step-up is: it serves the rest of that run
+and the page for its 15 minutes. An untagged call is not touched by any of
+this.
+
+**Opening a run** (`POST /api/code-box/runs` with `mode: 'sealed'`). The same
+`admin_audit_log` row as a page-mode run (tool `code_box`, the code in
+`details.code`), with `details.mode = 'sealed'`. The route allows it only for
+a superuser by the stored `users` row as read at that moment, never under
+View-as and never for a connection's token. The answer repeats
+`mode: 'sealed'`; the Code window runs nothing sealed unless it reads that
+back.
+
+**Judging the run's calls** (`lib/codeRunGate.js`, `lib/codeRunRules.js`). A
+request carrying the header is judged on the server whoever sent it; the
+header only ever narrows what a request may do. In order: the header is one
+string of digits; no API-key header rides beside it; the path Express
+dispatches on is in one spelling and on no never-allowed rule; the matched
+route is of a staff class in the route catalog (not public, portal or key)
+and its chain holds a gate that says it judges the run (the property
+`judgesCodeRun` on the two staff gates, or one of the route-local gates named
+in `DYNAMIC_GATES`, which only pick one of those per request) — a staff route
+behind any other gate is refused;
+then, inside the staff gate that verified the token (both
+`lib/auth.jwtOrApiKey.js` and `lib/auth.requireAuth.js` call the same
+function), the token is a plain staff session — not View-as, not a
+connection's — and the id names a live sealed run of that same user: the
+row's `tool`, `user_id`, `status = 'run'`, `details.mode`, no View-as target,
+opened less than 30 minutes ago by the database clock. A refusal is
+`403 {code: 'code_run_refused', rule}`. A request that passes then meets the
+route's own checks unchanged; the superuser step-up is met with this run's
+own confirmation only (above).
+
+Two designs were set aside. Verifying the token in the middleware itself
+would have added a fifth place that reads a session token, against
+`tests/tokenTenant.sweep.test.js`. Judging only inside the staff gates would
+have left public and key routes reachable with the tag ignored. The built
+split — shape, key, path and route class before routing; identity and the run
+inside the gate — keeps one place that verifies a token per gate and leaves no
+route outside the judgement.
+
+**Never allowed** from a sealed run (`RULES`, each with a name the refusal
+carries; the table is `tests/codeRunRules.test.js`): sign-in and sign-out
+(`/auth/*`, `/login`), the person's own password and account (`/api/auth/*`),
+the step-up itself (`/admin/elevate`), View-as (`/api/impersonation/*`), the
+connector (`/oauth/*`, `/api/mcp-oauth/*`, `/.well-known/*`), code runs
+(`/api/code-box/*`, `/code-box/*`), keys (`/api/readonly-keys/*`,
+`/api/api-keys/*`), staff logins and roles (`/api/admin/users/*`), the
+reveal, authorize and refresh of a stored credential, a mailbox's provider
+login or password and the making of a mailbox login at the mail host,
+`/clio-code`, minting an action link
+(`POST /api/cta`), and the routes whose request names an address that the
+server, or a service it calls, then fetches (rule `outside-call`: the
+workflow step test, the API tester, the three `/internal/*/send` routes that
+take an attachment address, the campaign test send, the PDF reader, the
+e-sign image inliner, Dropbox save-from-address, the AI file upload and the
+court free look; and Casey, `/api/casey/*`, whose own reads of this app carry
+no run tag and who can look things up on the web). A
+path that can be read two ways (an encoded separator, a dot segment, a
+doubled slash, a backslash) is refused rather than interpreted.
+
+**The record.** The run is the `admin_audit_log` row. Each call of the run is
+its ordinary `jwt_api_audit_log` row: the header is not a credential header,
+so the logger keeps it, and a refusal is logged with `auth_status`
+`code_run_refused`. No table or column was added, and S1 adds no status
+column: the log keeps how a call was authorised, not what it answered. A
+run's calls:
+
+```sql
+SELECT id, created_at, method, route, username, auth_status
+  FROM jwt_api_audit_log
+ WHERE JSON_UNQUOTE(JSON_EXTRACT(headers, '$."x-yc-code-run"')) = '<run id>'
+ ORDER BY id;
+```
+
+(`jwt_api_audit_log` is a sensitive table: the superuser console, or a key
+holding `sql.ro.sensitive`.)
+
+**Tests.** `tests/codeRunRules.test.js` (the list and the path spellings),
+`tests/codeRunGate.test.js` (every route file mounted, real gates, real
+tokens; a walk of the mounted routers asking each staff-class route's chain
+the middleware's own question; a staff route behind an unmarked gate; the
+per-run step-up), `tests/codeBoxFrame.test.js` (headers; the hash against the
+served bytes; the bootstrap's two guards), `tests/codeBoxSealed.test.js` (the
+sealed open, the shell-side validators, the host on stand-in channels — the
+header it sends, the caps, the clock, `ask` and the shell's prompts in both
+orders — the shell's step-up for a sealed call, the Code window),
+`tests/codeBox.mysql.test.js` (the run row's
+predicates and the log query on a real engine), and
+`tests/codeBoxSealed.browser.test.js` (real Chrome: escape attempts and
+ordinary snippets against the served frame and the real host, with two
+negative controls — the policy dropped, the frame given the app's origin —
+that must fail).
+
+**What S1 does not do.**
+
+- A sealed run acts with the person's whole login. The box has no network of
+  its own and cannot read the session; whatever it asks for through `api` is
+  done as the person, and that can include sending an email, a text or a
+  stored automation.
+- The never-allowed list covers credentials, sessions and the routes that
+  fetch an address named in the request. Hooks, workflows, triggers,
+  scheduled jobs and tools can still be written and started from a run, so
+  what a run sets up can act after the run has ended.
+- A path the person's login can reach that hands back a link or a file meant
+  for someone outside is still reachable from a run, and so is client-portal
+  access administration.
+- A step-up confirmed during a run, for any reason, serves that run for the
+  token's 15 minutes; the prompt names the sealed code only when the call
+  that opened it was the run's.
+- The step-up comparison sets this process's clock against the database's, in
+  whole seconds: a confirmation is refused while the two disagree about which
+  came first, and the shell does not ask a second time for the same call.
+- The frame is served from the app's own origin, so it shares the tab's
+  process, and code written to exhaust memory can crash the tab; no data
+  leaves when it does. `FRAME_URL` in `public/js/ycSealedBox.js` is the one
+  constant that names where the frame comes from, for the day it is served
+  from a separate site.
+- The request log records that a call was made and how it was authorised,
+  not what it answered: `jwt_api_audit_log` has no response status.
+- A run is live for 30 minutes or until its outcome is reported, whichever
+  comes first; the header of a live run sent from page code by the same
+  person is judged like any call of that run, which narrows that request and
+  widens nothing.
+- A request already sent when a run is stopped is not unsent.
+- A static file or shell page requested with the header is served as for
+  anyone: those are answered before the gate and carry no one's authority.
+- A new staff gate that verifies a token calls `codeRunGate.judge` and
+  carries the `judgesCodeRun` mark. Without the mark its routes are closed to
+  tagged calls; a gate that carried the mark and did not call `judge` would
+  let them through unjudged, which the middleware reports in the server log
+  and does not stop.
+- A Sealed draft is never run as page code: when the switch is withdrawn (View
+  as begins), Run refuses until the draft is cleared.
+
+### 13.2 Not built
+
+Filing a snippet from a connection, the link that opens it, the plain-words
+summary of each call, and Casey's review of the code before the person runs
+it. The Sealed switch reaching staff who are not superusers is a ruling for
+that slice, as is the question of which routes join the never-allowed list
+beyond credentials, sessions and named addresses.
+
+Deferred to those slices, and needed before sealed mode is offered beyond
+code a superuser pasted themselves:
+
+- The send-class routes (mail, SMS, the campaign test send) and the routes
+  that hand back a link for someone outside need a confirmation per call, or
+  a flag on the run, rather than passing as ordinary calls.
+- Portal-access administration needs the same treatment.
+- Routes that start a stored automation with values from the request, and a
+  scheduled job created from a run, can reach an address the stored
+  definition or the job names; whether a run may start or create them is a
+  ruling for that slice.

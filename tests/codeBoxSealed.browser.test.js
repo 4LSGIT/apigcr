@@ -1,0 +1,69 @@
+/**
+ * INTEGRATION: the sealed code box (snippet box S1) in real Chrome — the frame
+ * document as lib/codeBoxFrame.js serves it, the host public/js/ycSealedBox.js
+ * as the shell loads it, and a page around them with a fake apiSend, a
+ * sentinel standing in for the session token, and a second "outside" server
+ * that must never hear anything. Hostile snippets try every way out (network,
+ * storage, navigation, code from strings, forged bridge messages, floods, an
+ * endless loop) and ordinary snippets do ordinary work (loops, try/catch, ask,
+ * 150 calls in sequence). The scenarios, and what the driver asserts for every
+ * one of them whatever the snippet says, are in the header of
+ * tests/helpers/sealedBoxBrowser.js.
+ *
+ * The two negative controls prove the suite can fail: with the frame's
+ * policy dropped, and with the frame given this origin, the same run must end
+ * non-zero on observed escapes.
+ *
+ * ── GATED ON PUPPETEER_EXECUTABLE_PATH — SKIPPED OTHERWISE ──────────────────
+ *   PUPPETEER_EXECUTABLE_PATH=/path/to/chrome npx jest --runTestsByPath tests/codeBoxSealed.browser.test.js
+ * Same opt-in and the same clean-subprocess reason as
+ * tests/launcherS6b.browser.test.js. On a shared machine, run it through the
+ * browser slot of local/heavy-gate.sh. Three browser launches, one at a time.
+ */
+
+'use strict';
+
+const { spawnSync } = require('child_process');
+const path = require('path');
+
+const exe = process.env.PUPPETEER_EXECUTABLE_PATH;
+const maybe = exe ? describe : describe.skip;
+const SCRIPT = path.join(__dirname, 'helpers', 'sealedBoxBrowser.js');
+
+function drive(args) {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { env: process.env, encoding: 'utf8', timeout: 280000 });
+  const out = String(r.stdout || '');
+  if (!out.trim()) throw new Error('sealedBoxBrowser printed nothing: ' + (r.stderr || (r.error && r.error.message) || 'exit ' + r.status));
+  let verdict;
+  try { verdict = JSON.parse(out.trim().split('\n').pop()); } catch (_) { throw new Error('no verdict line:\n' + out.slice(-2000)); }
+  return { status: r.status, verdict, out };
+}
+
+maybe('the sealed code box (real Chrome, subprocess)', () => {
+  test('every escape attempt is contained and every ordinary snippet works', () => {
+    const r = drive([]);
+    expect(r.verdict.failures).toEqual([]);
+    expect(r.verdict.ok).toBe(true);
+    expect(r.verdict.tests).toBeGreaterThanOrEqual(40);
+    expect(r.status).toBe(0);
+  }, 300000);
+
+  test('negative control: without the frame\'s Content-Security-Policy the suite FAILS on observed escapes', () => {
+    const r = drive(['--suite', 'escape', '--mut', 'nocsp']);
+    expect(r.status).toBe(1);
+    expect(r.verdict.ok).toBe(false);
+    const f = r.verdict.failures.join('\n');
+    expect(f).toMatch(/fetch: ESCAPE/);                               // the network is reachable
+    expect(f).toMatch(/ESCAPE: outside received/);                    // and the outside server heard it
+    expect(f).toMatch(/eval-and-constructor-walk: ESCAPE/);           // code from a string runs
+  }, 300000);
+
+  test('negative control: a frame given this origin FAILS the suite on observed escapes', () => {
+    const r = drive(['--suite', 'escape', '--mut', 'sameorigin']);
+    expect(r.status).toBe(1);
+    expect(r.verdict.ok).toBe(false);
+    const f = r.verdict.failures.join('\n');
+    expect(f).toMatch(/origin-is-opaque: ESCAPE/);
+    expect(f).toMatch(/storage: ESCAPE.*indexedDB read the host value/);
+  }, 300000);
+});

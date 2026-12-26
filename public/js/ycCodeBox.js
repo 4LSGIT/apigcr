@@ -45,6 +45,25 @@
  * the result. The server row is finished with browser-reported success/error
  * and duration (never output); a failed finish leaves the original run row.
  *
+ * SEALED MODE (snippet box S1; a superuser sees the Sealed switch, off on
+ * every fresh draft — the server, not this switch, decides who may open a
+ * sealed run). With it on, rules 1–3 hold unchanged and the same text runs
+ * NOT as page code but in a locked frame + worker (public/js/ycSealedBox.js):
+ * it has api(method, path, body), ask(question) and console, and nothing of
+ * the page — no apiSend, no window, no session token, no network of its own.
+ * Each api call is sent for it by the shell's apiSend, tagged with the run id,
+ * and judged by the server before the route runs (lib/codeRunGate.js). The
+ * run is posted with mode 'sealed' and runs only when the answer says
+ * 'sealed' back. A sealed run CAN be stopped (the Stop button, or its time
+ * limit); a request already sent is not unsent. A single expression shows its
+ * value as in page mode; a syntax error is reported by the box with the line
+ * of the code. Console lines appear here only (not in DevTools).
+ * What a sealed run asks for through api is done as the user, sends included.
+ * A draft ticked Sealed is never run as page code: when the switch is
+ * withdrawn under it (View-as began), Run refuses until Clear.
+ * Page mode — the switch off, and everyone who is not shown it — is exactly
+ * what it was.
+ *
  * Draws in the shell document. z-index 1052: above the palette (1050), the
  * layout editor (1045) and the tool dialog (1040); below the icon picker
  * (1055) and SweetAlert2 (1060) — a snippet's own dialogs and toasts appear
@@ -64,6 +83,8 @@
   var AUDIT_URL = '/api/code-box/runs';
   var AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   var MAC = /Mac|iPhone|iPad/.test((navigator && navigator.platform) || '');
+  var PLACEHOLDER_PAGE = "await apiSend('/api/…')";
+  var PLACEHOLDER_SEALED = "await api('GET', '/api/…')";
 
   var D = null;                    // the DOM, built on first open
   var S = null;                    // draft/run retained until Clear or page reload
@@ -76,7 +97,7 @@
     while (end > 0 && /[\s;]/.test(expr.charAt(end - 1))) end--;   // a loop: the regex form is quadratic on long runs
     expr = expr.slice(0, end);
     try {
-      return { fn: new AsyncFunction('console', 'return (async function(){ return (' + expr + '\n); }).call(this);'), expr: true };
+      return { fn: new AsyncFunction('console', 'return (async function(){ return (' + expr + '\n); }).call(this);'), expr: true, text: expr };
     } catch (e) {
       if (!(e instanceof SyntaxError)) throw e;
     }
@@ -177,6 +198,13 @@
     '  background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }',
     '#ycCodeBox .ycb-btn[hidden] { display: none; }',
     '#ycCodeBox .ycb-btn:disabled { opacity: .55; cursor: default; }',
+    '#ycCodeBox .ycb-mode { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }',
+    '#ycCodeBox .ycb-mode[hidden] { display: none; }',
+    '#ycCodeBox .ycb-mode label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer;',
+    '  font-size: var(--fs-sm); font-weight: 600; color: var(--text); }',
+    '#ycCodeBox .ycb-mode input.ycb-sealed { width: auto; margin: 0; }',
+    '#ycCodeBox .ycb-mode-note { flex: 1 1 200px; min-width: 0; font-size: var(--fs-sm); color: var(--text-muted); overflow-wrap: anywhere; }',
+    '#ycCodeBox .ycb-mode-note[hidden] { display: none; }',
     '#ycCodeBox .ycb-run { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }',
     '#ycCodeBox .ycb-x:hover, #ycCodeBox .ycb-btn:not(.ycb-run):not(:disabled):hover { background: var(--hover); color: var(--text); }',
     '#ycCodeBox .ycb-x:focus-visible, #ycCodeBox .ycb-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }',
@@ -245,13 +273,28 @@
     ta.setAttribute('autocapitalize', 'off');
     ta.setAttribute('autocorrect', 'off');
     ta.setAttribute('wrap', 'off');
-    ta.placeholder = "await apiSend('/api/…')";
+    ta.placeholder = PLACEHOLDER_PAGE;
+    // Sealed mode: shown to a superuser only (open() decides), off on a fresh draft.
+    var mode = el('div', 'ycb-mode');
+    mode.hidden = true;
+    var modeLabel = el('label');
+    var sealed = el('input', 'ycb-sealed');
+    sealed.type = 'checkbox';
+    modeLabel.appendChild(sealed);
+    modeLabel.appendChild(el('span', null, 'Sealed'));
+    var modeNote = el('span', 'ycb-mode-note',
+      'Runs in a locked box, not as page code. It has api(method, path, body), ask(question) and console — nothing else.');
+    modeNote.hidden = true;
+    mode.appendChild(modeLabel);
+    mode.appendChild(modeNote);
+    sealed.addEventListener('change', syncMode);
     var status = el('div', 'ycb-status');
     status.setAttribute('aria-live', 'polite');
     var out = el('pre', 'ycb-out');
     out.hidden = true;
     out.tabIndex = 0;
     out.setAttribute('aria-label', 'Result');
+    body.appendChild(mode);
     body.appendChild(ta);
     body.appendChild(status);
     body.appendChild(out);
@@ -262,10 +305,13 @@
     var clear = button('ycb-btn ycb-clear', 'Clear', 'clear');
     var close = button('ycb-btn ycb-close', 'Close', 'close');
     var run = button('ycb-btn ycb-run', 'Run', 'run');
+    var stop = button('ycb-btn ycb-stop', 'Stop', 'stop');
+    stop.hidden = true;
     foot.appendChild(hint);
     foot.appendChild(copy);
     foot.appendChild(clear);
     foot.appendChild(close);
+    foot.appendChild(stop);
     foot.appendChild(run);
     box.appendChild(head);
     box.appendChild(warn);
@@ -280,9 +326,37 @@
     // a press on the backdrop never blurs the editor, and never closes the
     // dialog: a stray click must not throw away pasted code
     back.addEventListener('mousedown', function (e) { e.preventDefault(); });
-    D = { root: root, box: box, ta: ta, status: status, out: out, copy: copy, clear: clear, run: run };
+    D = { root: root, box: box, ta: ta, status: status, out: out, copy: copy, clear: clear, run: run,
+      stop: stop, mode: mode, sealed: sealed, modeNote: modeNote };
     return D;
   }
+
+  // ── sealed mode ──────────────────────────────────────────────────────
+  /** Is the Sealed switch offered? A superuser's own session, with the box
+   *  loaded. Only what the dialog shows: the server refuses anyone else. */
+  function sealedOffered() {
+    try {
+      var u = window.firmData && window.firmData.currentUser;
+      if (!u || !window.ycSealedBox) return false;
+      if (document.body.classList.contains('view-as-active')) return false;
+      return String(u.roles || '').split(',').map(function (r) { return r.trim(); }).indexOf('su') >= 0;
+    } catch (_) { return false; }
+  }
+  function sealedOn() { return !!D && !D.mode.hidden && D.sealed.checked; }
+  function syncMode() {
+    var on = sealedOn();
+    D.modeNote.hidden = !on;
+    D.ta.placeholder = on ? PLACEHOLDER_SEALED : PLACEHOLDER_PAGE;
+  }
+  var SEALED_GONE = 'Sealed is no longer available here. Clear the draft to run it as page code.';
+  var STOP_TEXT = {
+    'stopped': 'Stopped.',
+    'time limit': 'Stopped: the time limit was reached.',
+    'call cap': 'Stopped: too many api calls in one run.',
+    'ask cap': 'Stopped: too many questions in one run.',
+    'message cap': 'Stopped: too much output in one run.',
+    'no frame': 'Not run: the sealed box did not start.',
+  };
 
   // ── the session ──────────────────────────────────────────────────────
   // No parameters, on purpose (rule 1 above): whatever a caller passes is
@@ -291,6 +365,9 @@
     ensureDom();
     if (S) {
       if (D.root.hidden) S.from = document.activeElement;
+      // The switch may be withdrawn (View-as began); its tick is KEPT, so run() can
+      // refuse a draft written for the box instead of running it as page code.
+      if (!S.running) { D.mode.hidden = !sealedOffered(); syncMode(); }
       D.root.hidden = false;
       document.addEventListener('keydown', onGuardKey, true);
       D.ta.focus();
@@ -305,6 +382,11 @@
     D.copy.hidden = true;
     D.run.disabled = false;
     D.clear.disabled = false;
+    D.stop.hidden = true;
+    D.sealed.checked = false;
+    D.sealed.disabled = false;
+    D.mode.hidden = !sealedOffered();
+    syncMode();
     D.root.hidden = false;
     document.addEventListener('keydown', onGuardKey, true);
     D.ta.focus();
@@ -334,10 +416,8 @@
   // unrelated app logs must not appear here or be attributed to this run.
   // Snapshots are bounded; callbacks from a previous run cannot change a new
   // run's output. Messages still go to the browser's original console too.
-  function runConsole(mine, run) {
-    var native = window.console;
-    var local = Object.create(native);
-    function emit(level, args) {
+  function runEmitter(mine, run) {
+    return function emit(level, args) {
       if (S !== mine || mine.run !== run || run.truncated) return;
       var line = '[' + level + '] ' + Array.from(args).map(format).join(' ') + '\n';
       var notice = '\n… console output limit reached; further messages are omitted.\n';
@@ -348,7 +428,13 @@
         run.truncated = true;
       }
       renderRun(run);
-    }
+    };
+  }
+
+  function runConsole(mine, run) {
+    var native = window.console;
+    var local = Object.create(native);
+    var emit = runEmitter(mine, run);
     ['log', 'info', 'warn', 'error', 'debug', 'dir', 'dirxml', 'table', 'trace'].forEach(function (name) {
       local[name] = function () {
         if (typeof native[name] === 'function') native[name].apply(native, arguments);
@@ -389,13 +475,20 @@
     if (!code.trim()) { setStatus('Type or paste some code first.'); return; }
     if (code.length > CODE_MAX) { setStatus('Too long: ' + code.length + ' characters (the limit is ' + CODE_MAX + ').'); return; }
     mine.run = null;                       // retire prior callbacks, even on a syntax error
-    var compiled;
+    // A draft marked Sealed never runs as page code: once the switch is gone, only Clear unmarks it.
+    if (D.sealed.checked && (D.mode.hidden || !sealedOffered())) { setStatus(SEALED_GONE); return; }
+    var sealed = sealedOn();
+    if (sealed && !window.ycSealedBox) { setStatus('Not run: sealed mode is not available.'); return; }
+    var compiled = null;
     try {
-      compiled = compile(code);
+      compiled = compile(code);            // compiled only; in sealed mode it is never called
     } catch (e) {
-      setStatus(e && e.name === 'SyntaxError' ? 'Not run: the code has a syntax error.' : 'Not run: the code could not be compiled.');
-      show(formatError(e), true);
-      return;
+      // Sealed: the box compiles it for itself and reports the error with its line.
+      if (!sealed) {
+        setStatus(e && e.name === 'SyntaxError' ? 'Not run: the code has a syntax error.' : 'Not run: the code could not be compiled.');
+        show(formatError(e), true);
+        return;
+      }
     }
     mine.running = true;
     var run = mine.run = { logs: '', result: null, error: false, truncated: false };
@@ -404,16 +497,22 @@
     mine.text = '';
     D.run.disabled = true;
     D.clear.disabled = true;
+    D.sealed.disabled = true;
     setStatus('Recording the run…');
     var r;
     try {
-      r = await window.apiSend(AUDIT_URL, 'POST', { code: code });
+      r = await window.apiSend(AUDIT_URL, 'POST', sealed ? { code: code, mode: 'sealed' } : { code: code });
       if (!r || r.status !== 'success') throw new Error('unexpected answer from ' + AUDIT_URL);
+      // A server that did not open a SEALED run does not judge the run's calls: run nothing.
+      if (sealed && (r.mode !== 'sealed' || !Number.isSafeInteger(r.run_id) || r.run_id < 1)) {
+        throw new Error('the server did not open a sealed run');
+      }
     } catch (e) {
       if (S === mine) {
         mine.running = false;
         D.run.disabled = false;
         D.clear.disabled = false;
+        D.sealed.disabled = false;
         setStatus('Not run: the run could not be recorded.');
         show(formatError(e), true);
       }
@@ -422,21 +521,54 @@
     if (S !== mine) return;
     setStatus('Running…');
     var t0 = Date.now();
-    var ok = true, value;
-    try {
-      value = await compiled.fn.call(window, runConsole(mine, run));
-    } catch (e) {
-      ok = false;
-      value = e;
+    var ok = true, value, message;
+    if (sealed) {
+      var outcome;
+      try {
+        // one expression shows its value, as in page mode
+        var handle = window.ycSealedBox.run(compiled && compiled.expr ? 'return (' + compiled.text + '\n);' : code,
+          { runId: r.run_id, onLog: runEmitter(mine, run) });
+        mine.stop = handle.stop;
+        D.stop.hidden = false;
+        outcome = await handle.done;
+      } catch (e) {
+        outcome = { ok: false, error: formatError(e), killed: null, line: null };
+      }
+      mine.stop = null;
+      D.stop.hidden = true;
+      ok = outcome.ok === true;
+      var took = Math.min(2147483647, Math.max(0, Date.now() - t0));
+      if (ok) {
+        run.result = format(outcome.value);
+        message = 'Done in ' + took + ' ms.';
+      } else if (outcome.killed && outcome.killed !== 'error') {
+        run.result = STOP_TEXT[outcome.killed] || 'Stopped.';
+        message = run.result + ' (' + took + ' ms)';
+      } else {
+        run.result = String(outcome.error || 'Error')
+          + (outcome.line ? '\n(line ' + outcome.line + ' of the code' + (compiled && compiled.expr ? ', run as one expression' : '') + ')' : '');
+        message = 'Threw an error in ' + took + ' ms.';
+      }
+      run.error = !ok;
+    } else {
+      try {
+        value = await compiled.fn.call(window, runConsole(mine, run));
+      } catch (e) {
+        ok = false;
+        value = e;
+      }
     }
     var duration = Math.min(2147483647, Math.max(0, Date.now() - t0));
-    run.error = !ok;
-    run.result = ok ? format(value) : formatError(value);
+    if (!sealed) {
+      run.error = !ok;
+      run.result = ok ? format(value) : formatError(value);
+      message = (ok ? 'Done' : 'Threw an error') + ' in ' + duration + ' ms.';
+    }
     renderRun(run);
-    var message = (ok ? 'Done' : 'Threw an error') + ' in ' + duration + ' ms.';
     mine.running = false;
     D.run.disabled = false;
     D.clear.disabled = false;
+    D.sealed.disabled = false;
     setStatus(message + ' Recording outcome…');
     // Outcome is best-effort AFTER execution: failure must never run the
     // snippet again or hide its result. Old servers have no run_id yet.
@@ -467,11 +599,14 @@
 
   // ── events ───────────────────────────────────────────────────────────
   function focusables() {
-    var list = [D.root.querySelector('.ycb-x'), D.ta];
+    var list = [D.root.querySelector('.ycb-x')];
+    if (!D.mode.hidden && !D.sealed.disabled) list.push(D.sealed);
+    list.push(D.ta);
     if (!D.out.hidden) list.push(D.out);
     if (!D.copy.hidden) list.push(D.copy);
     if (!D.clear.disabled) list.push(D.clear);
     list.push(D.root.querySelector('.ycb-close'));
+    if (!D.stop.hidden) list.push(D.stop);
     if (!D.run.disabled) list.push(D.run);
     return list;
   }
@@ -520,6 +655,7 @@
     else if (act === 'run') run();
     else if (act === 'copy') copyOutput();
     else if (act === 'clear') clear();
+    else if (act === 'stop' && S.stop) S.stop('stopped');
   }
 
   window.ycCodeBox = Object.freeze({

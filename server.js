@@ -238,6 +238,12 @@ app.use((req, res, next) => {
 // the route self-handled or called next(err). See lib/responseObserver.js.
 app.use(require("./lib/responseObserver")());
 
+// A sealed code run's requests (lib/codeRunGate.js): inert unless the request
+// carries X-YC-Code-Run. Position is load-bearing: after req.db (it reads the
+// run row) and BEFORE the route loop — a tagged request is judged here, so no
+// route can be reached around it (tests/codeRunGate.test.js pins the order).
+app.use(require("./lib/codeRunGate").middleware());
+
 // Process-level guards — registered once. unhandledRejection is the ONLY
 // thing that catches async route handlers without try/catch (Express 4
 // never routes those rejections to error middleware).

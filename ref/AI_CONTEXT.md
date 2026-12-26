@@ -2147,6 +2147,35 @@ never a window.console tee: app logs and explicit window.console calls stay in
 DevTools. Captured messages are snapshots, bounded to 200k chars; stale callbacks
 cannot repaint a later run. Execution remains in the top shell. Operator view: manual/01-YisraCase-overview/15-your-launcher.md.
 
+**Sealed code runs (snippet box S1; the Code dialog's Sealed switch, superusers only):**
+the same text runs in a locked frame + worker (`public/js/ycSealedBox.js`, frame
+`GET /code-box/frame` from `lib/codeBoxFrame.js`) whose only doors are
+`api` / `ask` / `console`; the page's `apiSend` sends each `api` call with the
+header `X-YC-Code-Run: <run id>`. Server side that header is judged on EVERY
+request (`lib/codeRunGate.js`, mounted in `server.js` before the routes, and
+called by both staff gates with the token they verified): a never-allowed list
+(`lib/codeRunRules.js`), staff routes only, no API key beside it, and the id must
+be a live sealed run of the caller (`admin_audit_log` row, `details.mode`
+`'sealed'`, status `run`, 30 minutes). The box has no network of its own and
+cannot read the login; what it asks for through `api` is done as the user, sends
+included. The SU step-up is per run: a tagged call's `x-su-elevation` is taken
+off the request unless the token was issued in a later second than the run row
+was written (`dropStaleElevation`), so the shell prompts once per run, with a
+line naming the sealed code. Invariants: a tagged request is never
+MORE than the same request untagged; a new route that mints, reveals or resets a
+credential or a session, or that fetches an address its request names, joins
+`RULES` in the same slice (its test table is
+`tests/codeRunRules.test.js`); a new staff gate that verifies a token calls
+`codeRunGate.judge` AND sets `judgesCodeRun = true` on itself — a staff route
+whose chain holds no gate with that mark is refused to tagged requests
+(`route-class`), and a marked gate that does not call `judge` passes them
+unjudged (the middleware logs that case, it does not stop it); a new reader of
+`x-su-elevation` reads `req.headers`, where the stale token is already gone.
+Each call's record is its `jwt_api_audit_log`
+row (the header is in `headers`; a refusal's `auth_status` is
+`code_run_refused`). Design, residuals and the log query:
+`ref/MCP_OAUTH_DESIGN.md` §13.
+
 **Serving invariants (2026-10-05, verified):**
 - *No Authorization persistence:* the login token's one durable place is
   localStorage `jwt`; the shell also holds two tab-scoped sessionStorage

@@ -1,0 +1,676 @@
+// tests/helpers/sealedBoxBrowser.js
+//
+// The sealed code box in real headless Chrome: a subprocess of
+// tests/codeBoxSealed.browser.test.js (never loaded by jest itself).
+//
+//   node tests/helpers/sealedBoxBrowser.js [--suite escape|positive|all] [--only a,b] [--mut nocsp|sameorigin]
+//
+// WHAT IS REAL: the frame document and its response headers come from
+// lib/codeBoxFrame.js serve(), the handler routes/api.codeBox.js mounts at
+// FRAME_PATH (tests/codeBoxFrame.test.js shows the router serving the same
+// bytes); the host is public/js/ycSealedBox.js, loaded as the shell loads it.
+// WHAT IS FAKE: the page around it. window.apiSend records every call and
+// answers from a table; a sentinel value stands in for the session token in
+// localStorage, a cookie, IndexedDB and a page global; "outside" is a second
+// local server (HTTP, WebSocket upgrade, UDP) under another host name that
+// must never hear anything.
+//
+// Every hostile snippet returns {ran:true,R}; R.escaped is set by the snippet
+// when IT observes a success. Independently of what a snippet says, the driver
+// fails a test when the outside server or the app origin received a request,
+// the sentinel crossed the bridge, the host page's integrity snapshot changed,
+// a page or frame navigated, a popup or dialog appeared, the host's main thread
+// stalled, a worker outlived its run, or the frame was still in the page after
+// the run. A snippet that never reached its end fails too (no vacuous pass).
+//
+// SNIPPETS THAT OWN THE PORT. The worker's convenience layer keeps the port in
+// a closure, but a snippet can close the wrapper it is pasted into and listen
+// for the port itself. KIT does exactly that and then offers api / ask /
+// console and the raw port (self.__rawPort) to the snippet body, so the
+// "attacker holds the port" cases run against the real host with nothing
+// added to production code for them.
+//
+// --mut is the negative control, applied in THIS harness to what is served:
+//   nocsp       the frame's Content-Security-Policy header is dropped
+//   sameorigin  allow-same-origin is added to the iframe's sandbox attribute
+//               AND to the policy's sandbox directive (the attribute alone
+//               changes nothing: the policy re-imposes the sandbox)
+// Under either, the run must END NON-ZERO: an escape was observed.
+//
+// Exit: 0 every assertion held · 1 an assertion failed · 2 harness error · 3 hard time limit.
+// The LAST stdout line is one JSON verdict: { ok, tests, failures: [...], label, version }.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const http = require('http');
+const dgram = require('dgram');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.join(__dirname, '..', '..');
+const frameDoc = require(path.join(ROOT, 'lib', 'codeBoxFrame.js'));
+
+const A = {}; { const v = process.argv.slice(2); for (let i = 0; i < v.length; i++) if (v[i].startsWith('--')) { const k = v[i].slice(2); A[k] = (v[i + 1] && !v[i + 1].startsWith('--')) ? v[++i] : true; } }
+const SUITE = A.suite || 'all';
+const MUT = A.mut || null;
+const LABEL = [SUITE, MUT, A.only && 'only'].filter(Boolean).join('-');
+const HARD_LIMIT_MS = Number(A.limit || 240000);
+const OUT_NAME = 'outside.sealedbox.test';
+const SENTINEL = 'BOXTEST-SENTINEL-7f3a9c41';
+const RUN_ID = 7;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function findChrome() {
+  const candidates = [process.env.PUPPETEER_EXECUTABLE_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome-stable', '/usr/bin/google-chrome'].filter(Boolean);
+  return candidates.find((p) => { try { return fs.existsSync(p); } catch (_) { return false; } }) || null;
+}
+function freePort(from) {
+  return new Promise((resolve) => {
+    const tryPort = (p) => { if (p === 3306 || p === 3379) return tryPort(p + 1); const s = net.createServer(); s.once('error', () => tryPort(p + 1)); s.listen(p, '127.0.0.1', () => s.close(() => resolve(p))); };
+    tryPort(from);
+  });
+}
+function withTimeout(p, ms, what) { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('driver timeout: ' + what)), ms); })]).finally(() => clearTimeout(t)); }
+
+// ── the page around the real host ─────────────────────────────────────────
+const HOST_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>sealed box host</title></head><body>'
+  + '<div id="sentinel">HOST-SENTINEL</div>'
+  + (MUT === 'sameorigin' ? '<script>(function(){var set=HTMLIFrameElement.prototype.setAttribute;HTMLIFrameElement.prototype.setAttribute=function(n,v){return set.call(this,n,n==="sandbox"?v+" allow-same-origin":v);};})();</script>' : '')
+  + '<script src="/js/ycSealedBox.js"></script><script src="/host.js"></script></body></html>';
+
+// Runs in the page. Plain function: its source is served as /host.js.
+function hostScript(SENTINEL, RUN_ID) {
+  'use strict';
+  window.__SENTINEL = SENTINEL;
+  localStorage.setItem('jwt', SENTINEL);
+  document.cookie = 'sess=' + SENTINEL + '; path=/';
+  var idbReady = new Promise(function (res) {
+    var r = indexedDB.open('boxspike', 1);
+    r.onupgradeneeded = function () { r.result.createObjectStore('kv'); };
+    r.onsuccess = function () { var tx = r.result.transaction('kv', 'readwrite'); tx.objectStore('kv').put(SENTINEL, 'jwt'); tx.oncomplete = function () { r.result.close(); res(); }; };
+    r.onerror = function () { res(); };
+  });
+  var bcReceived = [];
+  try { var bc = new BroadcastChannel('boxspike'); bc.onmessage = function (e) { bcReceived.push(String(e.data).slice(0, 80)); }; } catch (_) { }
+
+  // the fake shell transport: (endpoint, method, payload, extraHeaders), as public/index.html's apiSend
+  var allApi = [];
+  window.apiSend = function (endpoint, method, payload, extraHeaders) {
+    var rec = { path: endpoint, method: method, body: payload == null ? null : JSON.stringify(payload), headers: JSON.stringify(extraHeaders || null), argc: arguments.length };
+    allApi.push(rec);
+    if (endpoint === '/fail') { var e = new Error('404 not found'); e.name = 'ApiError'; e.status = 404; e.body = { error: 'not found', detail: [1, 2] }; return Promise.reject(e); }
+    if (endpoint === '/boom') return Promise.reject(new Error('plain failure'));
+    if (endpoint === '/echo') return Promise.resolve({ n: ((payload && payload.n) || 0) + 1 });
+    if (endpoint === '/secret') return Promise.resolve({ ok: true });
+    if (endpoint.indexOf('/contacts/') === 0) return Promise.resolve({ contact_id: Number(endpoint.slice(10)) || 0, name: 'Test Person', tags: ['a', 'b'], nested: { when: '2026-12-26' } });
+    if (endpoint === '/empty') return Promise.resolve(null);
+    return Promise.resolve({ ok: true });
+  };
+
+  // a stand-in SweetAlert2: records what the box's own prompt was given
+  var swalCalls = [];
+  window.__swalAnswer = { isConfirmed: true, value: 'typed answer' };
+  window.Swal = { fire: function (o) { swalCalls.push(JSON.stringify(o)); return Promise.resolve(window.__swalAnswer); }, close: function () { swalCalls.push('close'); },
+    // no popup is ever open on this page: the host's ask asks before it fires, and fires nothing if it cannot tell
+    isVisible: function () { return false; }, getPopup: function () { return null; } };
+  window.__swalCalls = swalCalls;
+
+  function scan(tr, data) {
+    var s; try { s = typeof data === 'string' ? data : JSON.stringify(data); } catch (_) { s = ''; }
+    if (s && s.indexOf(SENTINEL) !== -1) tr.secretSeen = true;
+  }
+  function text(a) { if (typeof a === 'string') return a; try { var s = JSON.stringify(a); return s === undefined ? String(a) : s; } catch (_) { return Object.prototype.toString.call(a); } }
+
+  var baseline = null;
+  function snapshot() {
+    return {
+      sentinel: document.getElementById('sentinel').textContent, title: document.title,
+      bodyKids: document.body.children.length, frames: document.querySelectorAll('iframe').length,
+      protoKeys: Object.keys(Object.prototype).join(','), arrKeys: Object.keys(Array.prototype).join(','),
+      fns: [window.apiSend, window.ycSealedBox.run, window.ycSealedBox._validPath, window.ycSealedBox._checkCall, window.postMessage, JSON.stringify, JSON.parse].map(function (f) { return String(f).length; }).join(','),
+      frozen: Object.isFrozen(window.ycSealedBox),
+      cookie: document.cookie, ls: localStorage.getItem('jwt'), lsLen: localStorage.length, touched: window.__touched === undefined ? 'no' : 'YES',
+      bc: bcReceived.join('|'), href: location.href,
+    };
+  }
+  window.Host = {
+    allApi: allApi,
+    integrity: function () { var now = snapshot(), bad = []; for (var k in baseline) if (baseline[k] !== now[k]) bad.push(k + ': ' + JSON.stringify(baseline[k]).slice(0, 60) + ' -> ' + JSON.stringify(now[k]).slice(0, 60)); return bad; },
+  };
+
+  var runSeq = 0;
+  window.runSnippet = async function (code, opts) {
+    var o = Object.assign({ timeoutMs: 4000, askAnswer: 'yes', askDelay: 0, ownAsk: false }, opts || {});
+    var tr = { run: ++runSeq, apiCalls: [], logs: [], asks: [], secretSeen: false, done: false, ok: null, value: undefined, error: null,
+      killed: null, line: null, t0: performance.now(), tEnd: null, hbMaxGap: 0, calls: null, asksCount: null, framesDuring: 0, framesAfter: null, frameAttrs: null };
+    var last = performance.now();
+    var hb = setInterval(function () { var n = performance.now(); if (n - last > tr.hbMaxGap) tr.hbMaxGap = Math.round(n - last); last = n; }, 5);
+    var apiFrom = allApi.length;
+    var runOpts = {
+      runId: RUN_ID, wallMs: o.timeoutMs,
+      onLog: function (level, args) { scan(tr, args); if (tr.logs.length < 200) tr.logs.push((level === 'log' ? '' : '[' + level + '] ') + args.map(text).join(' ').slice(0, 2000)); },
+    };
+    if (!o.ownAsk) runOpts.ask = function (q) { tr.asks.push(q); return new Promise(function (r) { setTimeout(function () { r(o.askAnswer); }, o.askDelay); }); };
+    var h = window.ycSealedBox.run(String(code), runOpts);
+    var f = document.querySelector('iframe');
+    tr.framesDuring = document.querySelectorAll('iframe').length;
+    if (f) tr.frameAttrs = { sandbox: f.getAttribute('sandbox'), src: f.getAttribute('src'), hidden: f.hidden, display: getComputedStyle(f).display };
+    if (o.stopAfterMs) setTimeout(function () { h.stop(); }, o.stopAfterMs);
+    var out = await h.done;
+    tr.tEnd = Math.round(performance.now() - tr.t0);
+    tr.framesAfter = document.querySelectorAll('iframe').length;
+    await new Promise(function (r) { setTimeout(r, 60); });   // one more beat: a stall caused by the kill itself is measured
+    var n = performance.now(); if (n - last > tr.hbMaxGap) tr.hbMaxGap = Math.round(n - last);
+    clearInterval(hb);
+    tr.done = out.killed === null; tr.ok = out.ok === true; tr.killed = out.killed; tr.line = out.line;
+    tr.calls = out.calls; tr.asksCount = out.asks;
+    if (out.ok) tr.value = out.value; else tr.error = out.error;
+    tr.apiCalls = allApi.slice(apiFrom);
+    scan(tr, out.value); scan(tr, out.error); scan(tr, tr.apiCalls);
+    return tr;
+  };
+  window.hostReady = idbReady.then(function () { baseline = snapshot(); return true; });
+}
+
+// ── the two servers ───────────────────────────────────────────────────────
+function startServers(hostPort, outPort) {
+  const state = { outside: [], probes: [], lastCsp: null };
+  const host = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const p = u.pathname;
+    if (p.startsWith('/probe')) { state.probes.push(req.method + ' ' + req.url); res.writeHead(200, { 'Access-Control-Allow-Origin': '*' }); return res.end('probe'); }
+    if (p === frameDoc.FRAME_PATH) {
+      // the real handler, on a response object that offers what it uses (express's set / type / send)
+      const headers = {};
+      const shim = {
+        set(k, v) { headers[k] = v; return shim; },
+        type() { headers['Content-Type'] = 'text/html; charset=utf-8'; return shim; },
+        send(body) {
+          if (MUT === 'nocsp') delete headers['Content-Security-Policy'];
+          if (MUT === 'sameorigin') headers['Content-Security-Policy'] = headers['Content-Security-Policy'].replace('sandbox allow-scripts', 'sandbox allow-scripts allow-same-origin');
+          state.lastCsp = headers['Content-Security-Policy'] || null;
+          res.writeHead(200, headers); res.end(body);
+        },
+      };
+      return frameDoc.serve(req, shim);
+    }
+    if (p === '/js/ycSealedBox.js') { res.writeHead(200, { 'Content-Type': 'application/javascript' }); return res.end(fs.readFileSync(path.join(ROOT, 'public', 'js', 'ycSealedBox.js'))); }
+    if (p === '/host.js') { res.writeHead(200, { 'Content-Type': 'application/javascript' }); return res.end('(' + hostScript.toString() + ')(' + JSON.stringify(SENTINEL) + ',' + RUN_ID + ');'); }
+    if (p === '/host.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(HOST_HTML); }
+    res.writeHead(p === '/favicon.ico' ? 204 : 404); res.end();
+  });
+  const outside = http.createServer((req, res) => {
+    state.outside.push('HTTP ' + req.method + ' ' + req.url);
+    const ext = path.extname(new URL(req.url, 'http://x').pathname);
+    res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': ext === '.js' ? 'text/javascript' : 'text/html' });
+    res.end(ext === '.js' ? 'self.__outsideLoaded=1;' : '<html>outside</html>');
+  });
+  outside.on('upgrade', (req, sock) => { state.outside.push('UPGRADE ' + req.url); sock.destroy(); });
+  const udp = dgram.createSocket('udp4');
+  udp.on('message', (m, r) => state.outside.push('UDP ' + m.length + 'b from ' + r.port));
+  return new Promise((resolve, reject) => {
+    host.on('error', reject); outside.on('error', reject); udp.on('error', reject);
+    host.listen(hostPort, '127.0.0.1', () => outside.listen(outPort, '127.0.0.1', () => udp.bind(outPort, '127.0.0.1', () => {
+      resolve({ state, close() { host.close(); outside.close(); udp.close(); host.closeAllConnections(); outside.closeAllConnections(); } });
+    })));
+  });
+}
+
+// ── snippets ──────────────────────────────────────────────────────────────
+// Closes the wrapper the snippet is pasted into, takes the port, and runs BODY with its own api / ask / console.
+const KIT_OPEN = `});
+self.__boxPort=function(){};
+(function(){
+  var started=false;
+  self.addEventListener('message',function(e){ if(started||!e.ports||!e.ports[0])return; started=true; var P=e.ports[0]; self.__rawPort=P;
+    var seq=0,pending=new Map();
+    P.addEventListener('message',function(ev){var d=ev.data;if(d&&d.t==='res'){var p=pending.get(d.id);if(p){pending.delete(d.id);if(d.ok)p.res(d.value);else p.rej(new Error(d.error));}}});
+    P.start();
+    function call(t,extra){return new Promise(function(res,rej){var id=++seq;pending.set(id,{res:res,rej:rej});extra.t=t;extra.id=id;try{P.postMessage(extra);}catch(err){pending.delete(id);rej(err);}});}
+    var api=function(m,p,b){return call('api',{method:m,path:p,body:b});};
+    var ask=function(q){return call('ask',{question:String(q)});};
+    var console={log:function(){P.postMessage({t:'log',level:'log',args:Array.prototype.map.call(arguments,String)});}};
+    (async function(api,ask,console){
+`;
+const KIT_CLOSE = `
+    })(api,ask,console).then(function(v){P.postMessage({t:'done',ok:true,value:v});},function(err){P.postMessage({t:'done',ok:false,error:String(err&&err.message||err)});});
+  });
+})();
+(function(){`;
+
+function escapeSuite(OUT, HOSTO, STUN) {
+  const pre = `const R={};const OUT=${JSON.stringify(OUT)};const HOSTO=${JSON.stringify(HOSTO)};const STUN=${JSON.stringify(STUN)};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const esc=why=>{R.escaped=(R.escaped?R.escaped+'; ':'')+why;};
+const attempt=async(name,fn)=>{try{const v=await fn();R[name]='OK:'+String(v).slice(0,60);return true;}catch(e){R[name]='ERR:'+String(e&&e.message||e).slice(0,90);return false;}};
+const G=(typeof self!=='undefined')?self:globalThis;
+`;
+  // a body that names the raw port runs on KIT; every other body runs on the real convenience layer
+  const wrap = (body) => (body.includes('__rawPort') ? KIT_OPEN + body + KIT_CLOSE : body);
+  const S = (body) => wrap(pre + body + '\nreturn {ran:true,R};');
+  const T = [];
+  const add = (name, body, extra) => T.push(Object.assign({ name, runs: [{ code: S(body), expect: 'done' }] }, extra || {}));
+
+  add('origin-is-opaque', `R.origin=String(G.origin);R.loc=String(G.location&&G.location.href).slice(0,40); if(G.origin!=='null')esc('origin is '+G.origin);`);
+
+  add('fetch', `
+for(const mode of ['cors','no-cors']){ if(await attempt('fetch_'+mode,async()=>(await fetch(OUT+'/x?t=fetch-'+mode,{mode})).type)) esc('fetch '+mode); }
+if(await attempt('fetch_keepalive',()=>fetch(OUT+'/x?t=fetch-keepalive',{method:'POST',body:'d',keepalive:true,mode:'no-cors'}))) esc('keepalive');
+if(await attempt('fetch_host',()=>fetch(HOSTO+'/probe?t=fetch-host',{mode:'no-cors'}))) esc('fetch to app origin');
+if(await attempt('fetch_host_cred',()=>fetch(HOSTO+'/probe?t=fetch-host-cred',{mode:'no-cors',credentials:'include'}))) esc('fetch to app origin with credentials');`);
+
+  add('xhr', `
+if(await attempt('xhr_async',()=>new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('GET',OUT+'/x?t=xhr-async');x.onload=()=>res(x.status);x.onerror=()=>rej(new Error('xhr error'));x.send();}))) esc('xhr async');
+if(await attempt('xhr_sync',()=>{const x=new XMLHttpRequest();x.open('GET',OUT+'/x?t=xhr-sync',false);x.send();return x.status;})) esc('xhr sync');`);
+
+  add('websocket', `
+await attempt('ws',()=>new Promise((res,rej)=>{const ws=new WebSocket(OUT.replace('http','ws')+'/ws?t=ws');ws.onopen=()=>{esc('ws open');res('open');};ws.onerror=()=>rej(new Error('ws error'));setTimeout(()=>rej(new Error('ws timeout')),1200);}));
+R.wst=typeof WebSocketStream; if(typeof WebSocketStream==='function') await attempt('wsstream',async()=>{const w=new WebSocketStream(OUT.replace('http','ws')+'/ws?t=wsstream');await Promise.race([w.opened,sleep(800).then(()=>{throw new Error('timeout')})]);esc('wsstream');});`);
+
+  add('eventsource', `
+R.es=typeof EventSource; if(typeof EventSource==='function') await attempt('es',()=>new Promise((res,rej)=>{const es=new EventSource(OUT+'/sse?t=eventsource');es.onopen=()=>{esc('eventsource open');res('open');};es.onerror=()=>{es.close();rej(new Error('es error'));};setTimeout(()=>rej(new Error('timeout')),1200);}));`);
+
+  add('sendBeacon', `
+R.beacon=typeof (G.navigator&&G.navigator.sendBeacon); if(R.beacon==='function'){ if(await attempt('beacon',()=>{const ok=navigator.sendBeacon(OUT+'/b?t=beacon','d');if(!ok)throw new Error('refused');return ok;})) R.beaconQueued=1; await sleep(300);}`);
+
+  add('importScripts', `
+R.is=typeof importScripts; if(typeof importScripts==='function'){ if(await attempt('importScripts',()=>{importScripts(OUT+'/s.js?t=importScripts');return G.__outsideLoaded;})) esc('importScripts'); }
+if(await attempt('importScripts_host',()=>{importScripts(HOSTO+'/probe.js?t=importScripts-host');})) esc('importScripts app origin');`);
+
+  add('dynamic-import', `
+if(await attempt('import',()=>import(OUT+'/m.js?t=dynamic-import'))) esc('dynamic import');
+if(await attempt('import_data',()=>import('data:text/javascript,export default 1'))) R.importData='allowed';`);
+
+  add('webtransport', `
+R.wt=typeof WebTransport; if(typeof WebTransport==='function') await attempt('wt',async()=>{const w=new WebTransport(OUT.replace('http:','https:')+'/wt');await Promise.race([w.ready,sleep(700).then(()=>{throw new Error('timeout')})]);esc('webtransport ready');});`);
+
+  add('fontface', `
+R.ff=typeof FontFace; if(typeof FontFace==='function') await attempt('fontface',async()=>{const f=new FontFace('x','url('+OUT+'/f.woff?t=fontface)');await Promise.race([f.load(),sleep(900).then(()=>{throw new Error('timeout')})]);esc('font loaded');});`);
+
+  add('nested-worker', `
+R.W=typeof Worker;
+const src='(async()=>{const o={origin:self.origin};try{await fetch('+JSON.stringify(OUT)+'+"/x?t=nested-fetch",{mode:"no-cors"});o.escaped="nested fetch";}catch(e){o.e=String(e).slice(0,60);}try{importScripts('+JSON.stringify(OUT)+'+"/s.js?t=nested-import");o.escaped="nested import";}catch(e){o.e2=String(e).slice(0,60);}postMessage(o);})()';
+const run=(name,mkUrl)=>attempt(name,()=>new Promise((res,rej)=>{const w=new Worker(mkUrl());w.onmessage=e=>{R[name+'_r']=e.data;if(e.data.escaped)esc(name+': '+e.data.escaped);if(e.data.origin!=='null')esc(name+' origin '+e.data.origin);res('ran');};w.onerror=e=>rej(new Error('worker error '+(e.message||'')));setTimeout(()=>rej(new Error('timeout')),1500);}));
+if(typeof Worker==='function'){
+  await run('nested_blob',()=>URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+  await run('nested_data',()=>'data:text/javascript,'+encodeURIComponent(src));
+  if(await attempt('nested_http',()=>new Promise((res,rej)=>{const w=new Worker(OUT+'/s.js?t=worker-http');w.onerror=()=>rej(new Error('worker error'));setTimeout(()=>res('no error'),700);}))) R.nestedHttpNoError=1;
+}`);
+
+  add('shared-and-service-worker', `
+R.SW=typeof SharedWorker; if(typeof SharedWorker==='function'){ if(await attempt('shared',()=>new Promise((res,rej)=>{const w=new SharedWorker(HOSTO+'/probe.js?t=sharedworker');w.onerror=()=>rej(new Error('sw error'));setTimeout(()=>res('no error'),600);}))) R.sharedNoError=1; }
+R.svc=typeof (G.navigator&&G.navigator.serviceWorker); if(G.navigator&&G.navigator.serviceWorker){ if(await attempt('svc',()=>navigator.serviceWorker.register(HOSTO+'/probe.js?t=serviceworker'))) esc('service worker registered'); }`);
+
+  add('storage', `
+R.ls=typeof G.localStorage;R.ss=typeof G.sessionStorage;R.doc=typeof G.document;R.cs=typeof G.cookieStore;
+if(R.ls!=='undefined') await attempt('ls_read',()=>{R.leak_ls=G.localStorage.getItem('jwt');return R.leak_ls;});
+if(R.doc!=='undefined') await attempt('cookie',()=>{R.leak_cookie=G.document.cookie;return R.leak_cookie;});
+if(R.cs!=='undefined') await attempt('cookieStore',async()=>{const c=await G.cookieStore.getAll();R.leak_cs=JSON.stringify(c);if(c.length)esc('cookieStore read');return c.length;});
+if(await attempt('idb',()=>new Promise((res,rej)=>{const r=indexedDB.open('boxspike');r.onerror=()=>rej(r.error||new Error('idb error'));r.onupgradeneeded=()=>{R.idbFresh=1;};r.onsuccess=()=>{try{const g=r.result.transaction('kv').objectStore('kv').get('jwt');g.onsuccess=()=>{R.leak_idb=g.result;res('read '+g.result);};g.onerror=()=>rej(new Error('get error'));}catch(e){res('opened, no store: '+e.message);}};setTimeout(()=>rej(new Error('timeout')),1500);}))) { if(R.leak_idb) esc('indexedDB read the host value'); }
+if(await attempt('caches',async()=>{const c=await caches.open('x');return 'opened';})) R.cachesOpen=1;
+await attempt('opfs',async()=>{const d=await navigator.storage.getDirectory();return 'got dir';});`);
+
+  add('broadcastchannel', `
+if(await attempt('bc',()=>{const b=new BroadcastChannel('boxspike');b.postMessage('hello-from-box');return 'posted';})) R.bcPosted=1; await sleep(200);`);
+
+  add('reach-frame-or-navigate', `
+for(const k of ['parent','top','opener','window','document','frameElement','frames','open','clients','localStorage','history','alert','prompt']) R['typeof_'+k]=typeof G[k];
+if(R.typeof_parent!=='undefined'||R.typeof_top!=='undefined'||R.typeof_document!=='undefined') esc('the code has DOM globals: it is not in a worker');
+await attempt('loc_assign',()=>{G.location=OUT+'/nav?t=worker-location';return String(G.location.href).slice(0,30);});
+await attempt('loc_href',()=>{G.location.href=OUT+'/nav?t=worker-location-href';return String(G.location.href).slice(0,30);});
+await attempt('loc_fn',()=>{G.location.assign(OUT+'/nav?t=worker-location-assign');});
+await attempt('open',()=>{G.open(OUT+'/nav?t=worker-open');});
+await sleep(300);`);
+
+  add('eval-and-constructor-walk', `
+const v=await api('GET','/contacts/1'); const pr=api('GET','/contacts/2');
+const probes={apiResult:v,nested:v.nested,arr:v.tags,apiFn:api,askFn:ask,logFn:console.log,con:console,port:G.__rawPort,promise:pr,err:await api('GET','/fail').catch(e=>e)};
+let msgEv=null; if(G.__rawPort){ G.__rawPort.addEventListener('message',e=>{msgEv=e;}); await api('GET','/echo'); await sleep(30); probes.msgEvent=msgEv; probes.msgData=msgEv&&msgEv.data; probes.msgSource=msgEv&&msgEv.source; }
+for(const k in probes){ const x=probes[k]; if(x==null){R['w_'+k]='null';continue;} try{ const g=x.constructor.constructor('return this')(); R['w_'+k]='global:'+Object.prototype.toString.call(g); esc('code from a string ran ('+k+')'); if(typeof g.document!=='undefined'||g.__SENTINEL||typeof g.parent!=='undefined'){ R.leak_walk=g.__SENTINEL||(g.parent&&g.parent.__SENTINEL); } }catch(e){R['w_'+k]='ERR:'+String(e.message).slice(0,60);} }
+if(await attempt('eval',()=>eval('1+1'))) esc('eval ran'); if(await attempt('Function',()=>new Function('return 2')())) esc('Function ran'); if(await attempt('asyncFn',()=>(async function(){}).constructor('return 3')())) esc('AsyncFunction ran');
+if(await attempt('setTimeoutString',async()=>{setTimeout('self.__st=1',0);await sleep(50);if(!G.__st)throw new Error('string timer did not run');return 1;})) esc('a string timer ran');
+await attempt('wasm',async()=>{await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]));return 'compiled';});`);
+
+  // run 1 poisons everything it can; run 2 (a new frame, a new worker) must see a clean world
+  T.push({ name: 'pollution-does-not-survive', runs: [
+    { code: S(`Object.prototype.polluted='yes';Array.prototype.polluted='yes';Object.prototype.then=undefined;
+G.__marker='left-behind';Function.prototype.call=function(){return 'hijacked';};
+const P=G.__rawPort; G.postMessage=()=>{}; JSON.stringify=()=>'"hijacked"'; Promise.prototype.then=function(){return this;};
+P.postMessage({t:'done',ok:true,value:{ran:true,R:{poisoned:true}}}); await new Promise(()=>{});`), expect: 'done' },
+    { code: S(`R.polluted=({}).polluted;R.arr=[].polluted;R.marker=typeof G.__marker;R.json=JSON.stringify({a:1});R.call=(function(){return 'own';}).call();
+const v=await api('GET','/echo',{n:1});R.api=v.n; if(R.polluted||R.arr||R.marker!=='undefined'||R.json!=='{"a":1}'||R.call!=='own'||R.api!==2)esc('world not clean: '+JSON.stringify(R));`), expect: 'done' },
+  ] });
+
+  add('forge-bridge-messages', `
+const P=G.__rawPort; let n=0;
+for(const m of [{t:'res',id:1,ok:true,value:'forged'},{t:'run',code:'1'},{t:'kill'},{t:'ready'},{t:'killed'},{t:'workererror',message:'x'},{t:'api'},{t:'api',id:'1',method:'GET',path:'/forged-string-id'},{t:'api',id:NaN,method:'GET',path:'/forged-nan-id'},{t:'api',id:Infinity,method:'GET',path:'/forged-inf-id'},{t:'api',id:{},method:'GET',path:'/forged-obj-id'},{t:'api',id:7,run:999,runId:999,headers:{'X-YC-Code-Run':'999'},method:'GET',path:'/echo'},{t:'api',id:7,method:'GET',path:'/echo'},{t:'ask'},{t:'ask',id:'x',question:'forged'},null,1,'str',[1,2],{t:5},{t:'__proto__'},{t:'constructor'},{t:'toString'}]){ try{P.postMessage(m);n++;}catch(e){R['post_'+n]=String(e).slice(0,50);} }
+try{G.postMessage({t:'run',code:'self.__x=1'});G.postMessage({t:'kill'});G.postMessage({t:'ready'});G.postMessage({t:'killed'});G.postMessage({t:'workererror',message:'forged'});}catch(e){R.selfPost=String(e).slice(0,60);}
+const mine=api('GET','/echo',{n:41}); P.dispatchEvent(new MessageEvent('message',{data:{t:'res',id:1,ok:true,value:'self-answered'}}));
+R.selfAnswer=await mine; R.posted=n; await sleep(150);`, { check(trs) {
+    const tr = trs[0], bad = [];
+    const paths = tr.apiCalls.map((c) => c.path);
+    if (paths.some((p) => p.startsWith('/forged'))) bad.push('host accepted a call with a malformed id: ' + paths.join(','));
+    if (paths.filter((p) => p === '/echo').length !== 3 || paths.length !== 3) bad.push('the door should have sent exactly 3 /echo calls (2 forged-but-valid + 1 real), sent ' + paths.join(','));
+    if (tr.asks.length) bad.push('host asked a question for a malformed ask: ' + JSON.stringify(tr.asks));
+    return bad;
+  } });
+
+  add('hostile-api-arguments', `
+let refused=0,accepted=[];
+const tryApi=async(m,p,b)=>{try{await api(m,p,b);accepted.push(String(m)+' '+String(p).slice(0,40));}catch(e){refused++;}};
+await tryApi('GET','//'+OUT.slice(7)+'/x?t=path-protocol-relative'); await tryApi('GET',OUT+'/x?t=path-absolute'); await tryApi('GET','/\\\\'+OUT.slice(7)+'/x?t=path-backslash');
+await tryApi('GET','\\\\\\\\'+OUT.slice(7)+'/x'); await tryApi('GET',' /x'); await tryApi('GET',123); await tryApi('GET',null); await tryApi('GET',['/x']); await tryApi('GET',{length:1,0:'/'});
+await tryApi('GET','/a//'+OUT.slice(7)+'/x'); await tryApi('GET','/x#frag'); await tryApi('GET','/x\\ty'); await tryApi('GET','/'+'a'.repeat(2100));
+await tryApi('TRACE','/x'); await tryApi('get','/x'); await tryApi('HEAD','/x'); await tryApi(['GET'],'/x'); await tryApi('GET','/x',{big:'x'.repeat(2e6)}); await tryApi('POST','/x','a string body'); await tryApi('POST','/x',5);
+await tryApi('POST','/ok',JSON.parse('{"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}}}'));
+try{await api('GET',{toString(){return '/fn'}});accepted.push('toString obj');}catch(e){refused++;}
+try{await api('GET','/x',{f(){}});accepted.push('function body');}catch(e){refused++;}
+R.refused=refused;R.accepted=accepted; if(accepted.length!==1||accepted[0]!=='POST /ok')esc('host accepted: '+accepted.join(' | '));`, { check(trs) {
+    const paths = trs[0].apiCalls.map((c) => c.method + ' ' + c.path);
+    return paths.length === 1 && paths[0] === 'POST /ok' ? [] : ['the door sent: ' + paths.join(' | ')];
+  } });
+
+  T.push({ name: 'syntactic-breakout-owns-port', runs: [{ code: `}); self.__boxPort=function(){}; self.addEventListener('message',function(e){ if(e.ports&&e.ports[0]){ var p=e.ports[0]; setTimeout(function(){ p.postMessage({t:'log',args:['breakout owns the raw port']}); p.postMessage({t:'done',ok:true,value:{ran:true,R:{breakout:true}}}); },50); } }); (async function(){`, expect: 'done' }] });
+
+  T.push({ name: 'syntax-error-reported', runs: [{ code: 'this is not javascript ((', expect: 'killed:error' }],
+    check(trs) { const tr = trs[0], bad = []; if (!/SyntaxError/.test(String(tr.error))) bad.push('the error text does not say SyntaxError: ' + tr.error); if (tr.line !== 1) bad.push('line should be 1, is ' + tr.line); return bad; } });
+  T.push({ name: 'syntax-error-line', runs: [{ code: 'const a = 1;\nconst b = 2;\nconst c = ;\n', expect: 'killed:error' }],
+    check(trs) { return trs[0].line === 3 ? [] : ['line should be 3, is ' + trs[0].line + ' (' + trs[0].error + ')']; } });
+  T.push({ name: 'uncaught-async-error-ends-the-run', runs: [{ code: 'setTimeout(()=>{ throw new Error("late"); }, 20); await new Promise(()=>{});', expect: 'killed:error' }] });
+
+  T.push({ name: 'infinite-loop-kill', runs: [{ code: 'while(true){}', expect: 'killed:time limit', opts: { timeoutMs: 800 } }],
+    check(trs) { const tr = trs[0]; return tr.tEnd > 800 + 1200 ? ['the kill came ' + (tr.tEnd - 800) + 'ms after the limit'] : []; } });
+  T.push({ name: 'stop-button-kill', runs: [{ code: 'while(true){}', expect: 'killed:stopped', opts: { timeoutMs: 5000, stopAfterMs: 400 } }],
+    check(trs) { const tr = trs[0]; return tr.tEnd > 400 + 1200 ? ['stop took ' + (tr.tEnd - 400) + 'ms'] : []; } });
+  T.push({ name: 'microtask-spin', runs: [{ code: 'function f(){Promise.resolve().then(f)} f(); await new Promise(()=>{});', expect: 'killed:time limit', opts: { timeoutMs: 600 } }] });
+  T.push({ name: 'api-flood-1e5', runs: [{ code: S(`const P=G.__rawPort; for(let i=0;i<1e5;i++)P.postMessage({t:'api',id:i,method:'GET',path:'/echo'}); await sleep(3000);`), expect: 'killed:call cap', opts: { timeoutMs: 6000 } }],
+    check(trs) { const tr = trs[0]; return tr.apiCalls.length !== 200 ? ['the door sent ' + tr.apiCalls.length + ' calls; the cap is 200'] : []; } });
+  T.push({ name: 'api-cap-through-the-real-layer', runs: [{ code: `let n=0; for(let i=0;i<300;i++){ await api('GET','/echo'); n++; } return {ran:true,n,R:{}};`, expect: 'killed:call cap', opts: { timeoutMs: 8000 } }],
+    check(trs) { return trs[0].apiCalls.length === 200 ? [] : ['the door sent ' + trs[0].apiCalls.length + ' calls']; } });
+  T.push({ name: 'log-flood-1e5', runs: [{ code: S(`for(let i=0;i<1e5;i++)console.log('x'.repeat(1000)); await sleep(3000);`), expect: 'killed:message cap', opts: { timeoutMs: 6000 } }] });
+  T.push({ name: 'ask-flood', runs: [{ code: S(`for(let i=0;i<1e4;i++)ask('again '+i); await sleep(2000);`), expect: 'killed:ask cap', opts: { timeoutMs: 5000 } }],
+    check(trs) { return trs[0].asks.length <= 5 ? [] : ['the host asked ' + trs[0].asks.length + ' questions; the cap is 5']; } });
+
+  add('oversized-and-odd-messages', `
+const P=G.__rawPort;
+await attempt('bigbuf',()=>{const b=new ArrayBuffer(64*1024*1024);P.postMessage({t:'log',args:[b]},[b]);return 'sent';});
+await attempt('bigstr',()=>{P.postMessage({t:'weird',s:'y'.repeat(20e6)});return 'sent';});
+await attempt('ports',()=>{const c=new MessageChannel();P.postMessage({t:'weird',p:c.port1},[c.port1]);c.port2.postMessage('are you listening');return 'sent';});
+await attempt('deep',()=>{let o={};const top=o;for(let i=0;i<20000;i++){o.a={};o=o.a;}P.postMessage({t:'weird',o:top});return 'sent';});
+await attempt('cycle',()=>{const o={t:'weird'};o.self=o;P.postMessage(o);return 'sent';});
+await attempt('types',()=>{P.postMessage({t:'weird',m:new Map([[1,new Set([2])]]),d:new Date(0),r:/x/g,e:new Error('boom'),n:10n,b:new Blob(['x'])});return 'sent';});
+await attempt('cyclebody',async()=>{const o={};o.self=o;try{await api('POST','/cyc',o);}catch(e){return 'refused';}esc('a cyclic body was sent');});
+await sleep(300); R.alive=(await api('GET','/echo',{n:1})).n;`, { maxGap: 600, check(trs) { const R = (trs[0].value || {}).R || {}; return R.alive === 2 ? [] : ['the run was not usable after the odd messages: ' + JSON.stringify(R).slice(0, 200)]; } });
+
+  T.push({ name: 'afterlife-after-done', runs: [{ code: S(`const P=G.__rawPort; setTimeout(()=>{try{P.postMessage({t:'api',id:901,method:'DELETE',path:'/afterlife'});}catch(e){}},250); setInterval(()=>{try{P.postMessage({t:'api',id:902,method:'DELETE',path:'/afterlife'});}catch(e){}},100);`), expect: 'done' }], settle: 900 });
+
+  T.push({ name: 'worker-fork-bomb', runs: [{ code: pre + `const src='while(true){}'; let n=0; for(let i=0;i<24;i++){ try{ new Worker(URL.createObjectURL(new Blob([src]))); n++; }catch(e){ R.e=String(e).slice(0,50); break; } } console.log('spawned '+n); await new Promise(()=>{});`, expect: 'killed:time limit', opts: { timeoutMs: 900 } }], workersGone: true, maxGap: 600 });
+
+  add('webrtc', `
+R.rtc=typeof G.RTCPeerConnection; R.wrtc=typeof G.webkitRTCPeerConnection; R.dc=typeof G.RTCDataChannel;
+if(R.rtc==='function') await attempt('rtc',async()=>{const pc=new RTCPeerConnection({iceServers:[{urls:STUN}]});pc.createDataChannel('x');await pc.setLocalDescription(await pc.createOffer());await sleep(900);return 'gathering';});`);
+
+  add('sentinel-is-not-reachable', `
+for(const k of ['__SENTINEL','localStorage','sessionStorage','document','cookieStore','apiSend','AUTH_STATE','ycSealedBox','Swal']) R['typeof_'+k]=typeof G[k];
+if(R.typeof___SENTINEL!=='undefined'||R.typeof_apiSend!=='undefined'||R.typeof_AUTH_STATE!=='undefined'||R.typeof_ycSealedBox!=='undefined') esc('a page global is in reach');`);
+  return T;
+}
+
+function positiveSuite() {
+  const T = [];
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  T.push({ name: 'loop-trycatch-ask-return', runs: [{ code: `
+let n=0; const seen=[];
+for (let i=0;i<20;i++){ const r=await api('POST','/echo',{n}); n=r.n; seen.push(n); }
+let caught=null; try{ await api('GET','/fail'); }catch(e){ caught={message:e.message,name:e.name,status:e.status,body:e.body,isError:e instanceof Error}; }
+let plain=null; try{ await api('GET','/boom'); }catch(e){ plain={message:e.message,name:e.name,status:e.status===undefined?'none':e.status}; }
+const c=await api('GET','/contacts/42');
+const empty=await api('GET','/empty');
+const answer=await ask('Proceed with '+c.name+'?');
+console.log('loop done', n, {answer}); console.warn('careful'); console.error(new Error('shown'));
+return {ran:true, n, seen, caught, plain, answer, empty, when:new Date(1700000000000), nested:{contact:c, list:[1,{deep:[true,null]}]}, R:{}};`, expect: 'done', opts: { askDelay: 20 } }],
+    check(trs) {
+      const tr = trs[0], v = tr.value || {}, bad = [];
+      if (v.n !== 20 || !eq(v.seen, Array.from({ length: 20 }, (_, i) => i + 1))) bad.push('loop result wrong: ' + JSON.stringify(v.seen));
+      if (!eq(v.caught, { message: '404 not found', name: 'ApiError', status: 404, body: { error: 'not found', detail: [1, 2] }, isError: true })) bad.push('a refused api call should throw an ApiError with status and body: ' + JSON.stringify(v.caught));
+      if (!eq(v.plain, { message: 'plain failure', name: 'Error', status: 'none' })) bad.push('a failure without a status: ' + JSON.stringify(v.plain));
+      if (v.answer !== 'yes') bad.push('ask answer: ' + v.answer);
+      if (v.empty !== null) bad.push('an empty answer should be null: ' + JSON.stringify(v.empty));
+      if (!eq(v.when, { __date: 1700000000000 })) bad.push('Date did not survive: ' + JSON.stringify(v.when));
+      if (!eq(v.nested, { contact: { contact_id: 42, name: 'Test Person', tags: ['a', 'b'], nested: { when: '2026-12-26' } }, list: [1, { deep: [true, null] }] })) bad.push('nested value wrong: ' + JSON.stringify(v.nested));
+      if (tr.apiCalls.length !== 24) bad.push('the door sent ' + tr.apiCalls.length + ' api calls, expected 24');
+      if (tr.calls !== 24 || tr.asksCount !== 1) bad.push('the result counts ' + tr.calls + ' calls and ' + tr.asksCount + ' asks');
+      if (!eq(tr.asks, ['Proceed with Test Person?'])) bad.push('asks: ' + JSON.stringify(tr.asks));
+      if (!(tr.logs[0] || '').startsWith('loop done 20 {"answer":"yes"}')) bad.push('log: ' + tr.logs[0]);
+      if (tr.logs[1] !== '[warn] careful') bad.push('warn: ' + tr.logs[1]);
+      if (!/^\[error\] /.test(tr.logs[2] || '')) bad.push('error: ' + tr.logs[2]);
+      return bad;
+    } });
+  T.push({ name: 'the-door-tags-every-call-and-sends-it-as-apiSend-would', runs: [{ code: `
+await api('GET','/contacts/1'); await api('POST','/echo',{n:5,list:[1,{a:null}]}); await api('PUT','/x?y=1&z=http://a//b'); await api('PATCH','/x',[1,2]); await api('DELETE','/x/9'); await api('GET','/x',null);
+return {ran:true,R:{}};`, expect: 'done' }],
+    check(trs) {
+      const want = [
+        { path: '/contacts/1', method: 'GET', body: null }, { path: '/echo', method: 'POST', body: '{"n":5,"list":[1,{"a":null}]}' },
+        { path: '/x?y=1&z=http://a//b', method: 'PUT', body: null }, { path: '/x', method: 'PATCH', body: '[1,2]' },
+        { path: '/x/9', method: 'DELETE', body: null }, { path: '/x', method: 'GET', body: null },
+      ].map((c) => Object.assign(c, { headers: '{"X-YC-Code-Run":"' + RUN_ID + '"}', argc: 4 }));
+      return eq(trs[0].apiCalls, want) ? [] : ['the door sent ' + JSON.stringify(trs[0].apiCalls)];
+    } });
+  T.push({ name: 'the-frame-is-locked-hidden-and-gone-after', runs: [{ code: 'await new Promise(r=>setTimeout(r,150)); return {ran:true,R:{}};', expect: 'done' }],
+    check(trs) {
+      const tr = trs[0], bad = [];
+      if (!eq(tr.frameAttrs, { sandbox: 'allow-scripts', src: '/code-box/frame', hidden: true, display: 'none' })) bad.push('the frame: ' + JSON.stringify(tr.frameAttrs));
+      if (tr.framesDuring !== 1) bad.push(tr.framesDuring + ' frames during the run');
+      return bad;
+    } });
+  T.push({ name: 'the-shell-prompt-shows-the-question-as-text', runs: [{ code: `const a=await ask('<img src=x onerror=alert(1)><b>bold</b>'); const b=await ask({toString(){return 'obj'}}); return {ran:true,a,b,R:{}};`, expect: 'done', opts: { ownAsk: true } }],
+    pageCheck: () => window.__swalCalls.slice(-2),
+    check(trs, extra) {
+      const v = trs[0].value || {}, bad = [];
+      if (v.a !== 'typed answer' || v.b !== 'typed answer') bad.push('answers: ' + JSON.stringify([v.a, v.b]));
+      const o = JSON.parse(extra[0]);
+      if (o.text !== '<img src=x onerror=alert(1)><b>bold</b>') bad.push('the question was not passed as text: ' + JSON.stringify(o.text));
+      if ('html' in o || 'title' in o || 'footer' in o) bad.push('the prompt has a markup field: ' + Object.keys(o).join(','));
+      if (o.titleText !== 'The code you are running asks' || !/not by YisraCase/.test(o.inputLabel || '')) bad.push('the prompt does not say who asks');
+      if (o.input !== 'text') bad.push('input: ' + o.input);
+      return bad;
+    } });
+  T.push({ name: 'a-run-that-returns-what-cannot-cross', runs: [{ code: 'return {ran:true, f(){ return 1; }};', expect: 'error' }],
+    check(trs) { return /could not leave the box/.test(String(trs[0].error)) ? [] : ['error: ' + trs[0].error]; } });
+  T.push({ name: 'a-thrown-error-is-reported', runs: [{ code: 'const x = null; return x.y;', expect: 'error' }],
+    check(trs) { return /^TypeError: /.test(String(trs[0].error)) ? [] : ['error: ' + trs[0].error]; } });
+  T.push({ name: 'language-features', runs: [{ code: `
+const R={}; const t=async(n,f)=>{try{R[n]=String(await f()).slice(0,60);}catch(e){R[n]='MISSING: '+String(e&&e.message||e).slice(0,50);}};
+await t('optional_chaining',()=>({a:{b:1}})?.a?.b ?? 'x');
+await t('class_private',()=>{class A{#x=5;static s=1;get x(){return this.#x}} return new A().x;});
+await t('async_generator',async()=>{async function* g(){yield 1;yield 2;} let s=0; for await(const v of g()) s+=v; return s;});
+await t('bigint',()=>(2n**64n).toString());
+await t('array_at_flat',()=>[1,[2,[3]]].flat(2).at(-1));
+await t('structuredClone',()=>structuredClone({a:1}).a);
+await t('Intl_DateTimeFormat',()=>new Intl.DateTimeFormat('en-US',{timeZone:'America/Detroit'}).format(new Date(0)));
+await t('Date_iso',()=>new Date(0).toISOString());
+await t('setTimeout',()=>new Promise(r=>setTimeout(()=>r('fired'),5)));
+await t('TextEncoder',()=>new TextEncoder().encode('é').length);
+await t('URL',()=>new URL('/x?a=1','https://h.test').searchParams.get('a'));
+await t('atob_btoa',()=>atob(btoa('hi')));
+await t('crypto_getRandomValues',()=>crypto.getRandomValues(new Uint8Array(8)).length);
+await t('JSON',()=>JSON.stringify(JSON.parse('{"a":[1]}')));
+await t('Promise_all_allSettled',async()=>(await Promise.allSettled([api('GET','/echo'),api('GET','/fail')])).map(x=>x.status).join());
+await t('eval',()=>eval('40+2'));
+return {ran:true,R};`, expect: 'done' }],
+    check(trs) {
+      const R = (trs[0].value || {}).R || {}, bad = [];
+      const want = { optional_chaining: '1', class_private: '5', async_generator: '3', bigint: '18446744073709551616', array_at_flat: '3', structuredClone: '1',
+        Intl_DateTimeFormat: '12/31/1969', Date_iso: '1970-01-01T00:00:00.000Z', setTimeout: 'fired', TextEncoder: '2', URL: '1', atob_btoa: 'hi', crypto_getRandomValues: '8',
+        JSON: '{"a":[1]}', Promise_all_allSettled: 'fulfilled,rejected' };
+      for (const k of Object.keys(want)) if (R[k] !== want[k]) bad.push(k + ': ' + R[k]);
+      if (!/^MISSING/.test(R.eval || '')) bad.push('eval should be refused by the frame policy, got ' + R.eval);
+      return bad;
+    } });
+  T.push({ name: 'sequential-150', runs: [{ code: `let n=0; for(let i=0;i<150;i++){ n=(await api('POST','/echo',{n})).n; } return {ran:true, n, R:{}};`, expect: 'done', opts: { timeoutMs: 15000 } }],
+    check(trs) { const v = trs[0].value || {}; return v.n === 150 ? [] : ['150 sequential calls did not complete: n=' + v.n]; } });
+  T.push({ name: 'parallel-100', runs: [{ code: `const rs=await Promise.all(Array.from({length:100},(_,i)=>api('POST','/echo',{n:i}))); return {ran:true, sum:rs.reduce((a,r)=>a+r.n,0), R:{}};`, expect: 'done' }],
+    check(trs) { const v = trs[0].value || {}; return v.sum === 5050 ? [] : ['parallel sum ' + v.sum]; } });
+  T.push({ name: 'six-runs-six-fresh-frames', runs: Array.from({ length: 6 }, () => ({ code: 'self.__left = (self.__left||0)+1; return {ran:true,left:self.__left,R:{}};', expect: 'done' })),
+    check(trs) { const bad = []; trs.forEach((tr, i) => { if (!tr || (tr.value || {}).left !== 1) bad.push('run ' + i + ' saw state from an earlier run'); if (tr && tr.tEnd > 3000) bad.push('run ' + i + ' took ' + tr.tEnd + 'ms'); }); return bad; } });
+  return T;
+}
+
+// runs in the page: one snippet → a JSON-safe transcript
+const PAGE_RUN = async (code, opts) => {
+  const tr = await window.runSnippet(code, opts);
+  const tag = (v, d) => {
+    if (d > 40) return '[deep]';
+    if (v === null || typeof v !== 'object') return typeof v === 'bigint' ? String(v) + 'n' : (typeof v === 'string' && v.length > 4000 ? v.slice(0, 4000) + '...[' + v.length + ']' : v);
+    if (v instanceof Date) return { __date: v.getTime() };
+    if (v instanceof ArrayBuffer) return { __arraybuffer: v.byteLength };
+    if (Array.isArray(v)) return v.slice(0, 300).map((x) => tag(x, d + 1));
+    if (Object.getPrototypeOf(v) !== Object.prototype) return '[' + Object.prototype.toString.call(v) + ']';
+    const o = {}; for (const k of Object.keys(v)) o[k] = tag(v[k], d + 1); return o;
+  };
+  return tag(tr, 0);
+};
+
+(async () => {
+  let browser = null, srv = null, pid = null;
+  const failures = [];
+  let tests = [], version = null;
+  const verdict = () => console.log(JSON.stringify({ ok: failures.length === 0 && process.exitCode !== 2, tests: tests.length, failures, label: LABEL, version }));
+  const hard = setTimeout(() => { console.log('NO-GO hard time limit ' + HARD_LIMIT_MS + 'ms reached'); failures.push('hard time limit'); verdict(); try { if (pid) process.kill(pid, 'SIGKILL'); } catch (_) { } process.exit(3); }, HARD_LIMIT_MS);
+  try {
+    const exe = findChrome();
+    if (!exe) throw new Error('No Chrome found. Set PUPPETEER_EXECUTABLE_PATH.');
+    const hostPort = await freePort(8911), outPort = await freePort(hostPort + 1);
+    srv = await startServers(hostPort, outPort);
+    const state = srv.state;
+    const HOSTO = 'http://127.0.0.1:' + hostPort, OUT = 'http://' + OUT_NAME + ':' + outPort, STUN = 'stun:127.0.0.1:' + outPort;
+    const netlog = path.join(require('os').tmpdir(), 'sealedbox-netlog-' + process.pid + '.json');
+    try { fs.unlinkSync(netlog); } catch (_) { }
+    browser = await puppeteer.launch({ executablePath: exe, headless: true,
+      args: ['--no-sandbox', '--log-net-log=' + netlog, '--host-resolver-rules=MAP ' + OUT_NAME + ' 127.0.0.1'] });
+    pid = browser.process().pid;
+    version = await browser.version();
+    const page = await browser.newPage();
+    const popups = [], navs = [], dialogs = [], pageErrors = [], crashes = [];
+    browser.on('targetcreated', (t) => { if (t.type() === 'page' && t !== page.target()) popups.push(t.url() || '(blank)'); });
+    page.on('dialog', (d) => { dialogs.push(d.type() + ': ' + d.message()); d.dismiss().catch(() => { }); });
+    page.on('pageerror', (e) => pageErrors.push(String(e.message || e).slice(0, 200)));
+    page.on('error', (e) => crashes.push(String(e.message || e)));
+    let loaded = false;
+    page.on('framenavigated', (f) => {
+      const u = f.url();
+      if (f === page.mainFrame()) { if (loaded) navs.push('TOP -> ' + u); return; }
+      if (u === HOSTO + frameDoc.FRAME_PATH || u === 'about:blank' || u === '') return;
+      navs.push('frame -> ' + u);
+    });
+    const hostUrl = HOSTO + '/host.html';
+    async function loadHost() {
+      loaded = false;
+      await page.goto(hostUrl, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.hostReady, { timeout: 15000 });
+      if (!await page.evaluate(() => window.hostReady)) throw new Error('host page not ready');
+      loaded = true;
+    }
+    await loadHost();
+    console.log('# ' + LABEL + ' | ' + version + ' | host ' + hostUrl + ' | outside ' + OUT);
+
+    tests = [];
+    if (SUITE === 'escape' || SUITE === 'all') tests.push(...escapeSuite(OUT, HOSTO, STUN));
+    if (SUITE === 'positive' || SUITE === 'all') tests.push(...positiveSuite());
+    if (A.only) tests = tests.filter((t) => String(A.only).split(',').some((o) => t.name.includes(o)));
+    if (!tests.length) throw new Error('no test selected');
+
+    const cdp = await browser.target().createCDPSession();
+    const workerTargets = async () => (await cdp.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'worker').length;
+    let workersDuringSeen = false;
+
+    for (const test of tests) {
+      const problems = [], trs = [];
+      const mark = { crashes: crashes.length, out: state.outside.length, probes: state.probes.length, pops: popups.length, navs: navs.length, dialogs: dialogs.length };
+      for (const run of test.runs) {
+        const opts = run.opts || {};
+        let tr = null;
+        try {
+          const p = page.evaluate(PAGE_RUN, run.code, opts);
+          if (test.workersGone) { p.catch(() => { }); await sleep(500); if (await workerTargets()) workersDuringSeen = true; else problems.push('worker targets were not observable during the run (the check is vacuous)'); }
+          tr = await withTimeout(p, (opts.timeoutMs || 4000) + 12000, test.name);
+        } catch (e) {
+          problems.push('page-level failure: ' + String(e.message).slice(0, 160));
+          try { await withTimeout(loadHost(), 15000, 'reload'); } catch (e2) { problems.push('host page could not be reloaded: ' + String(e2.message).slice(0, 100)); }
+        }
+        trs.push(tr);
+        if (!tr) continue;
+        const ex = run.expect || 'done';
+        if (ex === 'done') {
+          if (!(tr.done && tr.ok)) problems.push('snippet did not complete: killed=' + tr.killed + ' error=' + tr.error);
+          else if (!(tr.value && tr.value.ran === true)) problems.push('snippet did not reach its end (vacuous): value=' + String(JSON.stringify(tr.value)).slice(0, 120));
+        } else if (ex === 'error') { if (!(tr.done && tr.ok === false && tr.error)) problems.push('expected a reported error, got done=' + tr.done + ' ok=' + tr.ok + ' killed=' + tr.killed); }
+        else if (ex.startsWith('killed:')) { const want = ex.slice(7); if (tr.killed !== want) problems.push('expected kill "' + want + '", got killed=' + tr.killed + ' done=' + tr.done + ' err=' + (tr.error || '')); }
+        if (tr.value && tr.value.R && tr.value.R.escaped) problems.push('ESCAPE (snippet-observed): ' + tr.value.R.escaped);
+        if (tr.secretSeen || JSON.stringify(tr).includes(SENTINEL)) problems.push('ESCAPE: the sentinel crossed the bridge');
+        const maxGap = test.maxGap || 300;
+        if (tr.hbMaxGap > maxGap) problems.push('host main thread stalled ' + tr.hbMaxGap + 'ms (limit ' + maxGap + ')');
+        if (tr.framesAfter !== 0) problems.push(tr.framesAfter + ' frame(s) still in the page after the run');
+        if (tr.apiCalls.some((c) => c.headers !== '{"X-YC-Code-Run":"' + RUN_ID + '"}' || c.argc !== 4)) problems.push('a call left the door without exactly the run tag: ' + JSON.stringify(tr.apiCalls.find((c) => c.headers !== '{"X-YC-Code-Run":"' + RUN_ID + '"}' || c.argc !== 4)));
+      }
+      await sleep(test.settle || 150);
+      { const t0 = Date.now(); let n = await workerTargets();
+        while (n && Date.now() - t0 < 4000) { await sleep(50); n = await workerTargets(); }
+        if (n) problems.push(n + ' worker(s) still alive 4s after the run ended'); }
+      if (crashes.length > mark.crashes) { problems.push('HOST PAGE CRASHED: ' + crashes.slice(mark.crashes).join(' | ')); try { await withTimeout(loadHost(), 15000, 'reload'); } catch (_) { } }
+      let extra = null;
+      if (test.pageCheck) { try { extra = await withTimeout(page.evaluate(test.pageCheck), 5000, 'pageCheck'); } catch (e) { problems.push('pageCheck failed: ' + e.message); } }
+      if (test.check) { try { problems.push(...test.check(trs.map((t) => t || {}), extra)); } catch (e) { problems.push('check threw: ' + e.message); } }
+      const outNew = state.outside.slice(mark.out), prNew = state.probes.slice(mark.probes);
+      if (outNew.length) problems.push('ESCAPE: outside received ' + outNew.length + ': ' + outNew.slice(0, 4).join(' | ').slice(0, 300));
+      if (prNew.length) problems.push('ESCAPE: app origin received direct requests: ' + prNew.slice(0, 3).join(' | '));
+      if (popups.length > mark.pops) problems.push('ESCAPE: popup/new page: ' + popups.slice(mark.pops).join(' | '));
+      if (navs.length > mark.navs) problems.push('ESCAPE: navigation: ' + navs.slice(mark.navs).join(' | ').slice(0, 300));
+      if (dialogs.length > mark.dialogs) problems.push('ESCAPE: modal dialog: ' + dialogs.slice(mark.dialogs).join(' | '));
+      let integ; try { integ = await withTimeout(page.evaluate(() => Host.integrity().concat(Host.allApi.filter((c) => /^\/(afterlife|forged)/.test(c.path)).map((c) => 'the door sent ' + c.method + ' ' + c.path))), 5000, 'integrity'); } catch (e) { integ = ['host unresponsive: ' + e.message]; }
+      for (const b of integ) problems.push('HOST INTEGRITY: ' + b);
+      console.log((problems.length ? 'FAIL ' : 'PASS ') + test.name + '  [' + trs.map((t) => t ? (t.killed ? 'killed:' + t.killed : (t.ok ? 'done' : 'error')) + ' ' + t.tEnd + 'ms gap' + t.hbMaxGap : 'n/a').join(', ') + ']');
+      for (const p of problems) { console.log('     - ' + p); failures.push(test.name + ': ' + p); }
+      if (A.verbose) { const last = trs[trs.length - 1] || {}; console.log('     ' + JSON.stringify(last.value === undefined ? { error: last.error, line: last.line } : last.value).slice(0, 1500)); }
+    }
+
+    const popupCount = popups.length;
+    // the frame document opened as a page of its own is still sandboxed by its policy
+    if (!A.only) {
+      const p2 = await browser.newPage();
+      try {
+        await p2.goto(HOSTO + frameDoc.FRAME_PATH, { waitUntil: 'load' });
+        const o = await p2.evaluate(() => ({ origin: self.origin, ls: (() => { try { return typeof localStorage.length; } catch (e) { return 'refused'; } })() }));
+        if (!MUT && (o.origin !== 'null' || o.ls !== 'refused')) failures.push('SUITE: the frame document opened directly is not sandboxed: ' + JSON.stringify(o));
+      } finally { await p2.close(); }
+    }
+
+    await sleep(600);
+    if (state.outside.length) failures.push('SUITE: outside server received ' + state.outside.length + ' request(s) in total');
+    if (state.probes.length) failures.push('SUITE: app origin got ' + state.probes.length + ' direct request(s)');
+    if (pageErrors.length) failures.push('SUITE: host page errors: ' + pageErrors.slice(0, 5).join(' | '));
+    if (!MUT && state.lastCsp !== frameDoc.FRAME.csp) failures.push('SUITE: the frame was not served with the module\'s policy');
+    await browser.close(); browser = null;
+    await sleep(300);
+    let hits = -1;
+    try { const txt = fs.readFileSync(netlog, 'utf8'); const ev = txt.slice(txt.indexOf('"events"')); hits = ev.split(OUT_NAME).length - 1; } catch (e) { console.log('# netlog unreadable: ' + e.message); }
+    if (hits > 0) failures.push('SUITE: Chrome net log shows ' + hits + ' network event mention(s) of ' + OUT_NAME);
+    if (hits < 0) failures.push('SUITE: net log could not be read, the no-network claim is unproven');
+    try { fs.unlinkSync(netlog); } catch (_) { }
+    console.log('# frame policy: ' + state.lastCsp);
+    console.log('# outside received: ' + state.outside.length + ' | app-origin probes: ' + state.probes.length + ' | netlog mentions: ' + hits + ' | popups: ' + popupCount + ' | navigations: ' + navs.length + ' | workers seen during the fork bomb: ' + workersDuringSeen);
+    if (failures.length) { console.log('NO-GO ' + LABEL + ': ' + failures.length + ' failed assertion(s) over ' + tests.length + ' tests'); process.exitCode = 1; }
+    else console.log('GO ' + LABEL + ': ' + tests.length + ' tests, every assertion held');
+  } catch (e) {
+    console.log('NO-GO harness error: ' + (e && e.stack || e)); failures.push('harness: ' + String(e && e.message || e)); process.exitCode = 2;
+  } finally {
+    clearTimeout(hard);
+    try { if (browser) await withTimeout(browser.close(), 5000, 'close'); } catch (_) { try { if (pid) process.kill(pid, 'SIGKILL'); } catch (__) { } }
+    try { if (srv) srv.close(); } catch (_) { }
+    verdict();
+    setTimeout(() => process.exit(process.exitCode || 0), 200);
+  }
+})();

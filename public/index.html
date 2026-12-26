@@ -3553,6 +3553,9 @@
   <!-- The Code dialog: run JavaScript in the shell as the signed-in user,
        audited first (window.openCodeBox; the launcher's `code` item). -->
   <script src="/js/ycCodeBox.js"></script>
+  <!-- The sealed box: the Code dialog's other way to run the same text, in a
+       locked frame + worker (window.ycSealedBox; the dialog's Sealed switch). -->
+  <script src="/js/ycSealedBox.js"></script>
 
   <div id="tabBills" class="tab-main">
     <h1><i class="fa-solid fa-file-invoice-dollar"></i> Billing <i class="fa-solid fa-file-invoice-dollar"></i></h1>
@@ -8171,7 +8174,8 @@
           const held = getSuElevToken();
           const elevTok = (held && held !== options.headers["X-SU-Elevation"])
             ? held
-            : await elevateBlocking();
+            // A call made for a sealed code run (public/js/ycSealedBox.js tags it): the prompt says so.
+            : await elevateBlocking(typeof options.headers["X-YC-Code-Run"] === "string");
           if (elevTok) {
             options.headers["X-SU-Elevation"] = elevTok;
             res = await fetch(url, options);
@@ -8561,14 +8565,14 @@ function getSuElevToken() {
  * dbConsole's parallel schema + saved-query loads lost one at random.
  */
 let suElevInProgress = null;
-function elevateBlocking() {
+function elevateBlocking(forSealedRun) {
   if (!suElevInProgress) {
-    suElevInProgress = elevatePrompt().finally(() => { suElevInProgress = null; });
+    suElevInProgress = elevatePrompt(forSealedRun === true).finally(() => { suElevInProgress = null; });
   }
   return suElevInProgress;
 }
 
-async function elevatePrompt() {
+async function elevatePrompt(forSealedRun) {
   const uname =
     (window.AUTH_STATE && AUTH_STATE.username) ||
     (getJwtPayload(AUTH_STATE.jwt) || {}).username || "";
@@ -8577,7 +8581,8 @@ async function elevatePrompt() {
     html: `
       <form id="suElevForm" autocomplete="on">
         <p class="yc-hint" style="margin:0 0 12px">
-          Superuser tools require re-entering your password.</p>
+          Superuser tools require re-entering your password.</p>${forSealedRun === true ? `
+        <p class="yc-hint" id="suElevSealed"><strong>The sealed code you are running asked for this.</strong></p>` : ""}
         <input class="swal2-input" type="text" name="username" id="suElevUser"
                autocomplete="username" value="${uname.replace(/"/g, "&quot;")}"
                readonly style="width:80%;margin:0 auto 8px;background:#f5f5f5">

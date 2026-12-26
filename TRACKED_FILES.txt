@@ -56,6 +56,9 @@ lib/caseySqlRules.js
 lib/caseyWebLookup.js
 lib/checklistStatus.js
 lib/closedDays.js
+lib/codeBoxFrame.js
+lib/codeRunGate.js
+lib/codeRunRules.js
 lib/codeStepGate.js
 lib/complianceFooter.js
 lib/contactMirror.js
@@ -479,6 +482,7 @@ public/js/ycIconPicker.js
 public/js/ycLayoutEditor.js
 public/js/ycNoTranscribe.js
 public/js/ycPager.js
+public/js/ycSealedBox.js
 public/js/ycSettingRows.js
 public/js/ycSubTab.js
 public/leads.html
@@ -1796,7 +1800,12 @@ tests/codeBodyParity.test.js
 tests/codeBodySites.guest.test.js
 tests/codeBox.mysql.test.js
 tests/codeBox.test.js
+tests/codeBoxFrame.test.js
+tests/codeBoxSealed.browser.test.js
+tests/codeBoxSealed.test.js
 tests/codeChildResultOrder.test.js
+tests/codeRunGate.test.js
+tests/codeRunRules.test.js
 tests/commConsentEnumComments.test.js
 tests/commUnsubTokensCampaignIdComment.test.js
 tests/commsAdminTools.pane.test.js
@@ -2211,6 +2220,7 @@ tests/helpers/publicHostsSeed.js
 tests/helpers/recordingDropbox.js
 tests/helpers/renderSmoke.js
 tests/helpers/scriptGuard.js
+tests/helpers/sealedBoxBrowser.js
 tests/helpers/secretsFake.js
 tests/helpers/sendCallScan.js
 tests/helpers/settingsApiFake.js
@@ -2822,4 +2832,6 @@ tests/yisramailT1Migrate.mysql.test.js
 tests/yisramailT2HookSnippet.test.js
 tests/yisramailT2Migrate.mysql.test.js
 tests/yisramailT2ReplayDlq.test.js
+views/codeBoxFrame/boot.js
+views/codeBoxFrame/prelude.js
 views/v.html

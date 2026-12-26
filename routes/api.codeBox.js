@@ -27,6 +27,24 @@
  * What a row proves: the dialog recorded this code before running it. Not
  * the reverse — anyone may POST here without running anything, and code run
  * in the real browser console leaves no row at all.
+ *
+ * SEALED RUNS (snippet box S1). `mode: 'sealed'` in the body opens the same
+ * row with details.mode 'sealed': the dialog then runs the code in a locked
+ * frame + worker (public/js/ycSealedBox.js) instead of as page code, and
+ * every request that run makes carries X-YC-Code-Run: <run id>, judged by
+ * lib/codeRunGate.js before any route runs. A page-mode row is written exactly
+ * as before (no `mode` key), and its run id is not a sealed run to that gate.
+ * Sealed is superuser-only in this slice, decided HERE from the users row read
+ * now (services/mailboxService isSuperuser), never from the token and never by the dialog hiding
+ * its switch; it is refused under View-as and to an AI connection's token.
+ * The answer to a sealed open also says `mode: 'sealed'` — the dialog runs
+ * nothing sealed unless it reads that back, so a server that predates this
+ * cannot be taken for one that tags and judges the run's calls.
+ * A run stops being live for the gate when it is finished here, or
+ * lib/codeRunGate RUN_LIFETIME_MIN minutes after it was opened.
+ *
+ * GET /code-box/frame — the sealed frame's document (lib/codeBoxFrame.js):
+ * fixed bytes, no user data, no login, served with the policy that locks it.
  */
 
 const express = require('express');
@@ -34,10 +52,15 @@ const router = express.Router();
 const requireAuth = require('../lib/auth.requireAuth');
 const { markViewAsControl } = require('../lib/auth.impersonation');
 const { auditAdminAction } = require('../lib/auth.superuser');
+const codeBoxFrame = require('../lib/codeBoxFrame');
+const { RUN_LIFETIME_MIN } = require('../lib/codeRunGate');
 const { getClientIp } = require('../lib/rateLimiter');
 
 const TOOL = 'code_box';      // admin_audit_log tag
 const CODE_MAX = 65536;       // characters; public/js/ycCodeBox.js CODE_MAX
+const SEALED_REFUSED = 'Sealed runs are not open to your account.';
+
+router.get(codeBoxFrame.FRAME_PATH, codeBoxFrame.serve);
 
 router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'staff' }), async (req, res) => {
   const code = req.body && req.body.code;
@@ -47,8 +70,26 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
   if (code.length > CODE_MAX) {
     return res.status(400).json({ status: 'error', message: `code is longer than ${CODE_MAX} characters` });
   }
+  // typeof first: a JSON body can make `mode` an array, and ['sealed'] is not the word.
+  const mode = req.body.mode;
+  if (mode !== undefined && mode !== 'page' && mode !== 'sealed') {
+    return res.status(400).json({ status: 'error', message: "mode must be 'page' or 'sealed'" });
+  }
+  const sealed = mode === 'sealed';
   const actor = req.auth.impersonator || null;   // View-as: the real person at the keyboard
   try {
+    if (sealed) {
+      // Superuser, by the row as it is now. Never under View-as (the run would act as
+      // the target), never for a connected AI app's token.
+      if (req.auth.viewAs || actor || req.auth.mcpGrant) {
+        return res.status(403).json({ status: 'error', message: SEALED_REFUSED });
+      }
+      // The one place that reads the superuser role from the row (it answers no under a connection).
+      const { isSuperuser } = require('../services/mailboxService'); // lazy require (convention)
+      if (!(await isSuperuser(req.db, req.auth.userId))) {
+        return res.status(403).json({ status: 'error', message: SEALED_REFUSED });
+      }
+    }
     const [result] = await auditAdminAction(req.db, {
       tool: TOOL,
       userId: actor ? actor.userId : req.auth.userId,
@@ -60,10 +101,14 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
       userAgent: req.headers['user-agent'] || 'unknown',
       details: {
         code,
+        ...(sealed ? { mode: 'sealed' } : {}),
         ...(actor ? { target_user_id: req.auth.userId, target_username: req.auth.username } : {}),
       },
     });
-    return res.json({ status: 'success', run_id: result.insertId });
+    return res.json({
+      status: 'success', run_id: result.insertId,
+      ...(sealed ? { mode: 'sealed', lifetime_s: RUN_LIFETIME_MIN * 60 } : {}),
+    });
   } catch (err) {
     console.error('[api.codeBox] audit write failed:', err.message);
     return res.status(500).json({ status: 'error', message: 'The run could not be recorded' });

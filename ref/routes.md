@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-26T19:12:24.550Z_  
-_917 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_
+_Generated 2026-12-26T21:38:05.509Z_  
+_918 routes total — DELETE: 73, GET: 381, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_
 
 ## Global middleware chain
 
@@ -863,6 +863,12 @@ _917 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 357, PUT: 44, _ALL:
 |--------|------|-------------|---------|
 | GET | `/clio-code` | `jwtOrApiKey` | — |
 
+## /code-box
+
+| Method | Path | Middlewares | Handler |
+|--------|------|-------------|---------|
+| GET | `/code-box/frame` | — | `serve` |
+
 ## /d
 
 | Method | Path | Middlewares | Handler |
@@ -1177,4 +1183,4 @@ _917 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 357, PUT: 44, _ALL:
 
 ---
 
-_917 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_
+_918 routes total — DELETE: 73, GET: 381, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_
