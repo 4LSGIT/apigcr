@@ -14,7 +14,8 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'send-gate-mysql-secret';
 const mockOut = [];
 let mockAfter = null;   // the provider took it, then answered this
 jest.mock('../services/adapters/phone/ringcentral', () => ({ capabilities: { sms: true, mms: true }, sendSms: async (_d, m) => { mockOut.push(`sms ${m.message}`); if (mockAfter) throw mockAfter; return { id: 1 }; } }));
-jest.mock('../services/adapters/email/smtp', () => ({ sendEmail: async (_d, m) => { mockOut.push(`email ${m.subject}`); return { messageId: 'm' }; } }));
+jest.mock('../services/adapters/email/smtp', () => ({ sendEmail: async (_d, m) => { mockOut.push(`email ${m.subject}${m.attachmentUrls ? ` + ${m.attachmentUrls[0].url}` : ''}`); return { messageId: 'm' }; } }));
+jest.mock('../services/dropboxService', () => ({ ...jest.requireActual('../services/dropboxService'), getTemporaryLink: async (_d, o) => ({ link: `https://new.example/${o.path}` }) }));
 jest.mock('../lib/taskQueue', () => ({ ...jest.requireActual('../lib/taskQueue'), enqueueJobDispatch: jest.fn(async () => {}) }));
 jest.mock('../lib/credentialInjection', () => ({ ...jest.requireActual('../lib/credentialInjection'), loadCredential: async () => ({ id: 7, type: 'oauth2' }) }));
 
@@ -191,6 +192,30 @@ maybe('across a closed stretch, on the real engines', () => {
     expect(await q("SELECT step_number, status, error_message FROM workflow_execution_steps WHERE status <> 'success'")).toEqual([]);
     expect((await row()).s).toBe('completed');
     expect(await pending()).toEqual([]);
+  });
+  test('an email held over Shabbos attaches a new link to the file it was given; a link made just now is left', async () => {
+    const OLD = 'https://old.example/file';
+    await q("DELETE FROM documents WHERE id = 5"); await q("INSERT INTO documents (id, source, external_id, name) VALUES (5, 'dropbox', 'id:AbC', 'q.pdf')");
+    await q("INSERT INTO workflows (id, name, active, current_version) VALUES (8, 'w', 1, 1)");
+    await q("INSERT INTO workflow_steps (id, workflow_id, version, step_number, type, config) VALUES (81, 8, 1, 1, 'webhook', '{}'), (82, 8, 1, 2, 'internal_function', ?)",
+      [JSON.stringify({ function_name: 'send_email', params: { from: 'office@firm.example', to: 'client@home.example', subject: 's', text: 't', attachment_urls: [{ url: '{{attach_url}}', name: 'q.pdf' }] } })]);
+    for (const [ago, sent] of [[26, 'https://new.example/id:AbC'], [1, OLD]]) {
+      mockOut.length = 0; setClock(SHABBOS_NOON); await q('DELETE FROM scheduled_jobs');
+      const { insertId: ex } = await q("INSERT INTO workflow_executions (workflow_id, status, init_data, variables, current_step_number, steps_executed_count, workflow_version) VALUES (8, 'active', '{}', ?, 2, 1, 1)", [JSON.stringify({ attach_url: OLD })]);
+      await q("INSERT INTO workflow_execution_steps (workflow_execution_id, step_number, step_id, status, resolved_config, output_data, executed_at) VALUES (?, 1, 81, 'success', ?, ?, NOW() - INTERVAL ? HOUR)",
+        [ex, JSON.stringify({ url: 'https://app.4lsg.com/api/forms/submissions/1/pdf/file' }), JSON.stringify({ temp_link: OLD, path: '/a/q.pdf', document_id: 5, credential_id: '7' }), ago]);
+      await engine.advanceWorkflow(ex, pool);
+      expect(mockOut).toEqual([]);
+      const [job] = await pending();
+      setClock('2026-12-26T18:23'); await run(job.id);
+      expect(mockOut).toEqual([`email s + ${sent}`]);
+      // run again by hand while closed: the whole call is stored, and gets its new link when it goes
+      mockOut.length = 0; setClock(SHABBOS_NOON); await q('DELETE FROM scheduled_jobs');
+      await engine.executeSingleStep(ex, 2, pool);
+      const [again] = await pending(); expect([again.type, mockOut]).toEqual(['one_time', []]);
+      setClock('2026-12-26T18:30'); await run(again.id);
+      expect(mockOut).toEqual([`email s + ${sent}`]);
+    }
   });
   test('when_closed skip: the step is recorded as skipped and the run goes on', async () => {
     await q("INSERT INTO workflows (id, name, active, current_version) VALUES (8, 'w', 1, 1)");

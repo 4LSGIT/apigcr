@@ -243,7 +243,7 @@ async function holdCall(db, fn, params) {
   const held = await beforeStep(db, { fn, params, reminder: params._send_purpose === 'reminder' });   // the engine's mark
   if (!held) return null;
   if (held.skip) return { skipped: true, reason: why(held) };
-  const clean = Object.fromEntries(Object.entries(params).filter(([k]) => k === '_send_purpose' || !k.startsWith('_')));
+  const clean = Object.fromEntries(Object.entries(params).filter(([k]) => k === '_send_purpose' || k === '_execution_id' || !k.startsWith('_')));
   const id = await storeJob(db, heldName(held, fn), { type: 'held_call', function_name: fn, params: clean }, held.until, isSend(fn) ? 3 : 1);
   console.log(`[sendGate] ${fn} held until ${held.until.toISOString()} — ${why(held)} (job ${id})`);
   return heldResult(held, id);

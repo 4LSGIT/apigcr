@@ -1271,6 +1271,7 @@ const DEFINITE_OWN_CODES = new Set([
   'marketing_options_require_bulk', 'marketing_header_refused', 'marketing_reply_to_invalid',
   'marketing_tags_invalid', 'adapter_lacks_capability', 'unknown_events_driver', 'events_driver_requires_bulk',
   'marketing_log_body_refused',
+  'attachment_link_dead',   // lib/freshFileLinks.js
 ]);
 function isAmbiguousSendError(err) {
   if (!err) return false;
