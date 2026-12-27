@@ -28,8 +28,9 @@
 process.env.CREDENTIALS_ENCRYPTION_KEY = process.env.CREDENTIALS_ENCRYPTION_KEY || 'x'.repeat(64);
 
 let mockAuth = null;
+let mockRun = false;   // true: the request is part of a sealed code run (req.codeRun, as lib/codeRunGate.js sets it)
 jest.mock('../lib/auth.jwtOrApiKey', () =>
-  jest.fn((req, _res, next) => { req.auth = mockAuth; next(); }));
+  jest.fn((req, _res, next) => { req.auth = mockAuth; if (mockRun) req.codeRun = Object.freeze({ id: 41, userId: 6 }); next(); }));
 
 const mockRan = [];
 jest.mock('../lib/job_executor', () => ({
@@ -94,6 +95,23 @@ function scriptedDb() {
         { type: 'internal_function', config: { function_name: 'noop', params: {} } },
       ]];
     }
+    // the duplicate routes copy the PUBLISHED version (1), not the draft (2). Workflow 5 / sequence 3 hold a
+    // credential use in version 1 and none in the draft; any other id the reverse: none in version 1, one in the
+    // draft. So a judge that read another version than the one copied gets both answers wrong.
+    if (/^SELECT name, description, test_input, captured_input, captured_at, current_version, draft_version, default_contact_id_from/.test(s)) {
+      return [[{ name: 'w', description: '', test_input: null, captured_input: null, captured_at: null, current_version: 1, draft_version: 2 }]];
+    }
+    if (/^SELECT step_number, label, note, type, config, error_policy FROM workflow_steps WHERE workflow_id = \? AND version = \?/.test(s)) {
+      const cred = (Number(params[0]) === 5) === (Number(params[1]) === 1);
+      return [[{ step_number: 1, label: 'a', note: null, type: 'webhook', config: cred ? JSON.stringify(STORED_HTTP) : NO_CRED, error_policy: null }]];
+    }
+    if (/^SELECT t\.name, t\.type, t\.filters, t\.description, t\.test_input/.test(s)) {
+      return [[{ name: 's', type: null, filters: null, description: null, test_input: null, captured_input: null, captured_at: null, current_version: 1, draft_version: 2, condition: null }]];
+    }
+    if (/^SELECT step_number, action_type, action_config, timing, `condition`, fire_guard, error_policy FROM sequence_steps WHERE template_id = \? AND version = \?/.test(s)) {
+      const cred = (Number(params[0]) === 3) === (Number(params[1]) === 1);
+      return [[{ step_number: 1, action_type: cred ? 'webhook' : 'sms', action_config: cred ? STORED_HTTP : { message: 'hi' }, timing: { type: 'immediate' }, condition: null, fire_guard: null, error_policy: null }]];
+    }
     if (/^SELECT id, type, config FROM workflow_steps WHERE/.test(s)) {
       return [[{ id: 1000, type: 'webhook', config: JSON.stringify(STORED_HTTP) }]];
     }
@@ -139,7 +157,8 @@ function scriptedDb() {
       }]];
     }
     if (/FROM (email|phone)_ingest_rule_actions WHERE rule_id = \?/.test(s)) {
-      return [[{ id: 11, rule_id: Number(params[0]), name: 'h', position: 0, active: 1, action_type: 'http', config: STORED_HTTP }]];
+      // rule 8 holds no credential use (the duplicate routes' other source)
+      return [[{ id: 11, rule_id: Number(params[0]), name: 'h', position: 0, active: 1, action_type: 'http', config: Number(params[0]) === 8 ? NO_CRED : STORED_HTTP }]];
     }
     if (/FROM (email|phone)_ingest_rule_actions WHERE id = \?/.test(s)) {
       return [[{ id: Number(params[0]), rule_id: 4, name: 'h', position: 0, active: 1, action_type: 'http', config: JSON.stringify(STORED_HTTP) }]];
@@ -175,7 +194,7 @@ beforeAll((done) => {
   server = a.listen(0, '127.0.0.1', done);
 });
 afterAll((done) => { server.close(done); });
-beforeEach(() => { db = scriptedDb(); mockRan.length = 0; mockAuth = null; });
+beforeEach(() => { db = scriptedDb(); mockRan.length = 0; mockAuth = null; mockRun = false; });
 
 function send(method, urlPath, payload, auth) {
   mockAuth = auth;
@@ -373,6 +392,121 @@ describe.each(WRITERS)('$name', ({ send: write, stored }) => {
       expect(r.status).toBeLessThan(300);
       expect(db.writes().length).toBeGreaterThan(0);
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// A sealed code run: judged more strictly than a caller without the capability, whoever runs it
+// ─────────────────────────────────────────────────────────────
+// A step naming a credential that authenticates to this app calls it as the
+// machine, with no run tag: a run that could save or aim one would reach every
+// route the run itself is refused. So for a run, the HOLDERS who are people (a
+// run is a staff session, never an API key) add no use, and keep a stored
+// credentialed step only WHOLE.
+const RUN_HOLDERS = [['admin', ADMIN], ['it', IT]];
+function expectRunRefused(r) {
+  expect(r.status).toBe(403);
+  expect(r.body.message).toBe('Code that is running cannot add or change a stored login in an automation.');
+  expect(r.body.missingCapability).toBeUndefined();
+  expect(db.writes()).toEqual([]);
+  expect(mockRan).toEqual([]);
+}
+const inRun = async (fn) => { mockRun = true; try { return await fn(); } finally { mockRun = false; } };
+
+describe.each(WRITERS)('a sealed run — $name', ({ send: write, stored }) => {
+  test.each(RUN_HOLDERS)('%s: a new credential, a changed URL and a changed method are refused, nothing written', async (_n, auth) => {
+    for (const cfg of [OTHER_CRED, OTHER_URL, OTHER_METHOD]) {
+      db = scriptedDb();
+      expectRunRefused(await inRun(() => write(cfg, auth)));
+    }
+  });
+  // A run keeps a credentialed step only WHOLE: the same credential, method and URL with another body or other
+  // headers would aim the machine's request, and is refused. The person by hand, without the capability, may
+  // still edit the body (the matrix above).
+  test.each(RUN_HOLDERS)('%s: the stored credential, method and URL with a changed body, headers or one more key is refused', async (_n, auth) => {
+    for (const cfg of [SAME_NEW_BODY, { ...STORED_HTTP, body: { changed: true } }, { ...STORED_HTTP, headers: { 'X-Note': 'edited' } }, { ...STORED_HTTP, set_vars: { a: 'b' } }]) {
+      db = scriptedDb();
+      expectRunRefused(await inRun(() => write(cfg, auth)));
+    }
+  });
+  test.each(RUN_HOLDERS)('%s: the stored step resaved exactly, its keys in another order — kept where there is one, refused where nothing is stored', async (_n, auth) => {
+    const reordered = { credential_id: STORED_HTTP.credential_id, method: STORED_HTTP.method, url: STORED_HTTP.url };
+    expect(Object.keys(reordered)).not.toEqual(Object.keys(STORED_HTTP));
+    const r = await inRun(() => write(reordered, auth));
+    if (!stored) return expectRunRefused(r);
+    expectPassedTheGate(r);
+    expect(r.status).toBeLessThan(300);
+    expect(db.writes().length).toBeGreaterThan(0);
+  });
+  test.each(RUN_HOLDERS)('%s: no credential → not this gate\'s business; and the same new credential WITHOUT a run is saved', async (_n, auth) => {
+    expectPassedTheGate(await inRun(() => write(NO_CRED, auth)));
+    db = scriptedDb();
+    const r = await write(OTHER_CRED, auth);
+    expectPassedTheGate(r);
+    expect(r.status).toBeLessThan(300);
+    expect(db.writes().length).toBeGreaterThan(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// The duplicate routes: a sealed run copies no definition that holds a credential use
+// ─────────────────────────────────────────────────────────────
+// Anyone who is not a run copies as before, with or without the capability: a duplicate keeps the uses of its
+// original (manual/04-Integrations/01-connections.md). send(source) copies a definition. `cred` holds a credential use, `plain` holds none. (The hook duplicate, whose
+// callers all hold the capability, is in tests/credentialUseGate.codeRun.test.js.)
+const DUPLICATES = [
+  { name: 'workflow', cred: '/workflows/5/duplicate', plain: '/workflows/8/duplicate' },
+  { name: 'sequence', cred: '/sequences/templates/3/duplicate', plain: '/sequences/templates/8/duplicate' },
+  { name: 'email ingest rule', cred: '/api/email-ingest/rules/4/duplicate', plain: '/api/email-ingest/rules/8/duplicate' },
+  { name: 'phone ingest rule', cred: '/api/phone-ingest/rules/4/duplicate', plain: '/api/phone-ingest/rules/8/duplicate' },
+];
+describe.each(DUPLICATES)('duplicate a $name', ({ name, cred, plain }) => {
+  test.each(RUN_HOLDERS)('a sealed run by %s: a source that holds a credential use is not copied, nothing written', async (_n, auth) => {
+    const r = await inRun(() => send('POST', cred, {}, auth));
+    expect([r.status, r.body.message, r.body.missingCapability]).toEqual([403, 'Code that is running cannot copy an automation that holds a stored login.', undefined]);
+    expect(db.writes()).toEqual([]);
+  });
+  test.each([...HOLDERS, ...OTHERS])('%s, by hand: a source that holds a credential use is copied as before, with or without the capability', async (_n, auth) => {
+    const r = await send('POST', cred, {}, auth);
+    expect(r.status).toBe(201);
+    expect(db.writes().length).toBeGreaterThan(0);
+  });
+  test('the source is read once, and what is judged is what is copied', async () => {
+    await inRun(() => send('POST', plain, {}, ADMIN));
+    const reads = db.seen.filter((x) => /^SELECT\b.* FROM (workflow_steps|sequence_steps) WHERE/.test(x.sql));
+    expect(reads.length).toBe(/^(workflow|sequence)$/.test(name) ? 1 : 0);
+    for (const x of reads) expect(Number(x.params[1])).toBe(1);   // the published version: the one copied
+  });
+  test('a source that holds no credential use is copied: by a run, and by staff by hand', async () => {
+    const r = await inRun(() => send('POST', plain, {}, ADMIN));
+    expect(r.status).toBe(201);
+    expect(db.writes().length).toBeGreaterThan(0);
+    db = scriptedDb();
+    expect((await send('POST', plain, {}, STAFF)).status).toBe(201);
+  });
+});
+
+describe('a sealed run — the shapes the matrix does not reach', () => {
+  test('an internal_function credential override: none added or changed, the stored one kept', async () => {
+    expectRunRefused(await inRun(() => send('PUT', '/workflows/5/steps/2', { type: 'internal_function', config: FN_OTHER }, ADMIN)));
+    expectPassedTheGate(await inRun(() => send('PUT', '/workflows/5/steps/2', { type: 'internal_function', config: STORED_FN }, ADMIN)));
+    db = scriptedDb();
+    expectRunRefused(await inRun(() => send('POST', '/scheduled-jobs', { type: 'one_time', job_type: 'internal_function', delay: '10m', ...FN_OTHER }, IT)));
+  });
+  test('the Dropbox and Calendar override: a run passes no credential in the request; the bound one is still used', async () => {
+    for (const [m, u, b] of [['POST', '/api/dropbox/list', { path: '', credential_id: 16 }], ['GET', '/api/gcal/calendars?credentialId=16', undefined]]) {
+      const r = await inRun(() => send(m, u, b, ADMIN));
+      expect([r.status, r.body.message]).toEqual([403, 'Code that is running cannot choose which stored login a request uses.']);
+      expect(mockRan).toEqual([]);
+      expectPassedTheGate(await send(m, u, b, ADMIN));   // not a run: as before
+      mockRan.length = 0;
+    }
+    expectPassedTheGate(await inRun(() => send('POST', '/api/dropbox/list', { path: '' }, ADMIN)));
+  });
+  test('a live test of a credentialed step is refused to a run (the gate\'s own answer; the never list refuses the route first in production)', async () => {
+    const r = await inRun(() => send('POST', '/workflows/test-step', { step: { type: 'webhook', config: STORED_HTTP } }, ADMIN));
+    expect([r.status, r.body.message]).toEqual([403, 'Code that is running cannot test a step that uses a stored login.']);
+    expect(mockRan).toEqual([]);
   });
 });
 

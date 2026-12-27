@@ -62,6 +62,7 @@ lib/codeRunConfirm.js
 lib/codeRunGate.js
 lib/codeRunOrdinary.js
 lib/codeRunRules.js
+lib/codeRunSettings.js
 lib/codeStepGate.js
 lib/complianceFooter.js
 lib/contactMirror.js
@@ -1646,6 +1647,7 @@ tests/apiTools.routes.test.js
 tests/apikeys.k1.test.js
 tests/appBuildCommit.test.js
 tests/appBuildFloor.test.js
+tests/appSettingsCodeRun.test.js
 tests/appSettingsGate.test.js
 tests/appSettingsRegistry.test.js
 tests/applyFeSetting.test.js
@@ -1849,6 +1851,7 @@ tests/codeRunConfirm.mysql.test.js
 tests/codeRunConfirm.test.js
 tests/codeRunGate.test.js
 tests/codeRunRules.test.js
+tests/codeRunSettings.test.js
 tests/commConsentEnumComments.test.js
 tests/commUnsubTokensCampaignIdComment.test.js
 tests/commsAdminTools.pane.test.js
@@ -1936,6 +1939,7 @@ tests/createTaskDedupe.test.js
 tests/credentialListVisibility.test.js
 tests/credentialPickerKeepsUnlisted.test.js
 tests/credentialUrlScope.test.js
+tests/credentialUseGate.codeRun.test.js
 tests/credentialUseGate.routes.test.js
 tests/credentialsSystemOnly.mysql.test.js
 tests/csvSafe.test.js

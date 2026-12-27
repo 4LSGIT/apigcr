@@ -231,7 +231,7 @@ const { refuseCodeStepWithoutCapability } = require("../lib/codeStepGate");
 const { refusePromotionalStep, refusePromotionalAsWritten } = require("../lib/promotionalSendGate");
 const { emailFromOf, refuseNonTextFrom } = require("../lib/stepEmailFrom");
 const { staffEmailSendGate } = require("../services/mailboxService");
-const { credentialUses, usesOfRows, refuseCredentialUse, refuseCredentialTest } = require("../lib/credentialUseGate");
+const { credentialUses, usesOfRows, refuseCredentialUse, refuseCredentialTest, refuseRunCopy, callerOf } = require("../lib/credentialUseGate");
 const { functionLookupKey, plainNumber } = require("../lib/functionLookupKey");
 
 // The credential uses already stored in a workflow, every version — what a
@@ -1794,7 +1794,7 @@ router.post("/workflows/:id/steps", jwtOrApiKey, async (req, res) => {
     if (codeRefusal) return res.status(codeRefusal.status).json(codeRefusal);
     const promoRefusal = refusePromotionalStep(req.auth, type, config);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
-    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(type, config),
+    const credRefusal = await refuseCredentialUse(callerOf(req), credentialUses(type, config),
       () => storedWorkflowCredentialUses(db, workflowId));
     if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = validateInternalFunctionConfig(type, config);
@@ -1975,7 +1975,7 @@ router.post("/workflows/bulk", jwtOrApiKey, async (req, res) => {
       const promoRefusal = refusePromotionalStep(req.auth, step.type, step.config);
       if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
       // A new workflow has nothing stored: naming a credential needs the capability.
-      const credRefusal = await refuseCredentialUse(req.auth, credentialUses(step.type, step.config));
+      const credRefusal = await refuseCredentialUse(callerOf(req), credentialUses(step.type, step.config));
       if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
       const v = validateInternalFunctionConfig(step.type, step.config);
       if (v) return res.status(v.status).json({
@@ -2568,7 +2568,7 @@ router.put("/workflows/:id/steps/:stepNumber", jwtOrApiKey, async (req, res) => 
     if (codeRefusal) return res.status(codeRefusal.status).json(codeRefusal);
     const promoRefusal = refusePromotionalStep(req.auth, type, config);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
-    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(type, config),
+    const credRefusal = await refuseCredentialUse(callerOf(req), credentialUses(type, config),
       () => storedWorkflowCredentialUses(db, workflowId));
     if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = validateInternalFunctionConfig(type, config);
@@ -2764,7 +2764,7 @@ router.patch("/workflows/:id/steps/:stepNumber", jwtOrApiKey, async (req, res) =
       if (codeRefusal) {
         return { respond: { status: codeRefusal.status, body: { error: codeRefusal.error, message: codeRefusal.message } } };
       }
-      const credRefusal = await refuseCredentialUse(req.auth, credentialUses(typeToCheck, configToCheck),
+      const credRefusal = await refuseCredentialUse(callerOf(req), credentialUses(typeToCheck, configToCheck),
         () => storedWorkflowCredentialUses(connection, workflowId));
       if (credRefusal) {
         return { respond: { status: credRefusal.status, body: { error: credRefusal.error, message: credRefusal.message, missingCapability: credRefusal.missingCapability } } };
@@ -2883,14 +2883,9 @@ router.post("/workflows/:id/duplicate", jwtOrApiKey, async (req, res) => {
     // boundary.
     const sourceVersion = original.current_version || original.draft_version || 0;
 
-    const [newWfResult] = await connection.query(
-      `INSERT INTO workflows (name, description, test_input, captured_input, captured_at, default_contact_id_from, default_case_id_from, default_appt_id_from, current_version, draft_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`,
-      [newName, original.description || "", toJson(original.test_input), toJson(original.captured_input), original.captured_at ?? null,
-       original.default_contact_id_from ?? null, original.default_case_id_from ?? null, original.default_appt_id_from ?? null]
-    );
-    const newWorkflowId = newWfResult.insertId;
-
-    // Duplicate all steps
+    // The steps to copy, read once, before anything is written. A sealed code
+    // run copies none that holds a credential use (lib/credentialUseGate.js):
+    // judged on the very rows that are copied.
     const [steps] = await connection.query(
       `
       SELECT step_number, label, note, type, config, error_policy 
@@ -2900,7 +2895,17 @@ router.post("/workflows/:id/duplicate", jwtOrApiKey, async (req, res) => {
       `,
       [originalId, sourceVersion]
     );
+    const copyRefusal = refuseRunCopy(callerOf(req), usesOfRows(steps, 'type', 'config'));
+    if (copyRefusal) return { respond: { status: copyRefusal.status, body: copyRefusal } };
 
+    const [newWfResult] = await connection.query(
+      `INSERT INTO workflows (name, description, test_input, captured_input, captured_at, default_contact_id_from, default_case_id_from, default_appt_id_from, current_version, draft_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`,
+      [newName, original.description || "", toJson(original.test_input), toJson(original.captured_input), original.captured_at ?? null,
+       original.default_contact_id_from ?? null, original.default_case_id_from ?? null, original.default_appt_id_from ?? null]
+    );
+    const newWorkflowId = newWfResult.insertId;
+
+    // Duplicate all steps
     if (steps.length > 0) {
       const stepValues = steps.map(step => [
         newWorkflowId,
@@ -3320,7 +3325,7 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   // object too ("params": "{{p}}" with p = { credential_id: 1 }); and a key
   // the resolver drops or moves is only in the written one.
   {
-    const credRunRefusal = refuseCredentialTest(req.auth,
+    const credRunRefusal = refuseCredentialTest(callerOf(req),
       [...credentialUses(step.type, config), ...credentialUses(step.type, resolvedConfig)]);
     if (credRunRefusal) return res.status(credRunRefusal.status).json(credRunRefusal);
   }

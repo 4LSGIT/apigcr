@@ -147,7 +147,7 @@ router.post('/api/triggers/rules', jwtOrApiKey, async (req, res) => {
     if (triggerCodeGate.sendRefusal(res, triggerCodeGate.refuseTriggerCodeWithoutCapability(
       req.auth, triggerCodeGate.ruleWriteCarriesCode(req.body, null)))) return;
     if (triggerCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
-      req.auth, actionCredentialUses(req.body)))) return;
+      credentialUseGate.callerOf(req), actionCredentialUses(req.body)))) return;
     const promo = refusePromotionalActions(req.auth, req.body);
     if (promo) return res.status(promo.status).json({ status: 'error', error: promo.error, message: promo.message });
     const rule = await triggerService.createRule(req.db, req.body || {}, {
@@ -165,7 +165,7 @@ router.put('/api/triggers/rules/:id', jwtOrApiKey, async (req, res) => {
     if (triggerCodeGate.sendRefusal(res, triggerCodeGate.refuseTriggerCodeWithoutCapability(
       req.auth, triggerCodeGate.ruleWriteCarriesCode(req.body, before)))) return;
     if (triggerCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
-      req.auth, actionCredentialUses(req.body),
+      credentialUseGate.callerOf(req), actionCredentialUses(req.body),
       async () => credentialUseGate.usesOfRows(before.actions, 'action_type', 'config')))) return;
     const promo = refusePromotionalActions(req.auth, req.body);
     if (promo) return res.status(promo.status).json({ status: 'error', error: promo.error, message: promo.message });

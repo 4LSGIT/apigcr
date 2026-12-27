@@ -7,7 +7,7 @@ const { CronExpressionParser } = require("cron-parser"); // resume → next futu
 const internalFunctions = require("../lib/internal_functions"); // __validateFunctionParams (Slice 5)
 const { refusePromotionalWithoutCapability } = require('../lib/promotionalSendGate'); // C7
 const { can } = require("../lib/capabilities");
-const { credentialUses, refuseCredentialUse } = require('../lib/credentialUseGate');
+const { credentialUses, refuseCredentialUse, callerOf } = require('../lib/credentialUseGate');
 const { plainNumber } = require('../lib/functionLookupKey');
 const { escapeLike } = require("../lib/escapeLike");
 const { idempotentRequest, sendIdempotencyError } = require("../lib/requestIdempotency");
@@ -220,7 +220,7 @@ router.post("/scheduled-jobs", jwtOrApiKey, async (req, res) => {
   // Naming a credential needs automations.manage (lib/credentialUseGate.js);
   // a new job has nothing stored to keep.
   {
-    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(job_type, jobData));
+    const credRefusal = await refuseCredentialUse(callerOf(req), credentialUses(job_type, jobData));
     if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
   }
 
@@ -688,7 +688,7 @@ router.patch("/scheduled-jobs/:id", jwtOrApiKey, async (req, res) => {
       // automations.manage keeps the job's stored credential use or names none.
       {
         const credRefusal = await refuseCredentialUse(
-          req.auth, credentialUses(data.type, data),
+          callerOf(req), credentialUses(data.type, data),
           async () => {
             const sd = typeof job.data === 'string' ? JSON.parse(job.data) : job.data;
             return credentialUses(sd.type, sd);

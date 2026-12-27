@@ -30,7 +30,7 @@ const { enrollContact, enrollContactByTemplateId, previewEnrollmentSteps, cancel
 const { diffSequenceSteps, validateSequenceDraftShape, canonical, parseMaybeJson, sequenceStepFingerprint, sequenceDraftFingerprint } = require('../lib/versionDiff');
 const internalFunctions = require('../lib/internal_functions'); // __validateSequenceFunctionStep (P11)
 const { refusePromotionalStep } = require('../lib/promotionalSendGate'); // C7: promotional send_email needs campaigns.bulk
-const { credentialUses, usesOfRows, refuseCredentialUse } = require('../lib/credentialUseGate');
+const { credentialUses, usesOfRows, refuseCredentialUse, refuseRunCopy, callerOf } = require('../lib/credentialUseGate');
 const { functionLookupKey, plainNumber } = require('../lib/functionLookupKey');
 
 // The credential uses already stored in a sequence, every version — what a
@@ -1230,6 +1230,20 @@ router.post('/sequences/templates/:id/duplicate', jwtOrApiKey, async (req, res) 
       // the versioned condition (the COALESCE join above).
       const sourceVersion = original.current_version || original.draft_version || 0;
 
+      // The steps to copy, read once, before anything is written. JSON columns
+      // pass through raw — same pattern as POST /workflows/:id/duplicate. A
+      // sealed code run copies none that holds a credential use
+      // (lib/credentialUseGate.js): judged on the very rows that are copied.
+      const [steps] = await connection.query(
+        `SELECT step_number, action_type, action_config, timing, \`condition\`, fire_guard, error_policy
+         FROM sequence_steps
+         WHERE template_id = ? AND version = ?
+         ORDER BY step_number ASC`,
+        [originalId, sourceVersion]
+      );
+      const copyRefusal = refuseRunCopy(callerOf(req), usesOfRows(steps, 'action_type', 'action_config'));
+      if (copyRefusal) return { refused: copyRefusal };
+
       const [newTplResult] = await connection.query(
         `INSERT INTO sequence_templates
           (name, type, filters, \`condition\`, description, active, test_input,
@@ -1248,16 +1262,7 @@ router.post('/sequences/templates/:id/duplicate', jwtOrApiKey, async (req, res) 
       );
       const newTemplateId = newTplResult.insertId;
 
-      // Fetch + duplicate all steps. JSON columns pass through raw — same
-      // pattern as POST /workflows/:id/duplicate.
-      const [steps] = await connection.query(
-        `SELECT step_number, action_type, action_config, timing, \`condition\`, fire_guard, error_policy
-         FROM sequence_steps
-         WHERE template_id = ? AND version = ?
-         ORDER BY step_number ASC`,
-        [originalId, sourceVersion]
-      );
-
+      // Duplicate all steps
       if (steps.length > 0) {
         const stepValues = steps.map(s => [
           newTemplateId,
@@ -1291,6 +1296,7 @@ router.post('/sequences/templates/:id/duplicate', jwtOrApiKey, async (req, res) 
       return { notFound: false, newTemplateId, newName, stepCount: steps.length };
     });
 
+    if (outcome.refused) return res.status(outcome.refused.status).json(outcome.refused);
     if (outcome.notFound) {
       return res.status(404).json({ error: 'Template not found' });
     }
@@ -1334,7 +1340,7 @@ router.post('/sequences/templates/:id/steps', jwtOrApiKey, async (req, res) => {
   {
     const promoRefusal = refusePromotionalStep(req.auth, action_type, action_config);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
-    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(action_type, action_config),
+    const credRefusal = await refuseCredentialUse(callerOf(req), credentialUses(action_type, action_config),
       () => storedSequenceCredentialUses(db, templateId));
     if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = await validateStepWrite(db, action_type, action_config);
@@ -1435,7 +1441,7 @@ router.put('/sequences/templates/:id/steps/:stepNumber', jwtOrApiKey, async (req
   {
     const promoRefusal = refusePromotionalStep(req.auth, action_type, action_config);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
-    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(action_type, action_config),
+    const credRefusal = await refuseCredentialUse(callerOf(req), credentialUses(action_type, action_config),
       () => storedSequenceCredentialUses(db, templateId));
     if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = await validateStepWrite(db, action_type, action_config);
@@ -1681,7 +1687,7 @@ router.patch('/sequences/templates/:id/steps/:stepNumber', jwtOrApiKey, async (r
 
     const promoRefusal = refusePromotionalStep(req.auth, typeToCheck, configToCheck);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
-    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(typeToCheck, configToCheck),
+    const credRefusal = await refuseCredentialUse(callerOf(req), credentialUses(typeToCheck, configToCheck),
       () => storedSequenceCredentialUses(db, templateId));
     if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = await validateStepWrite(db, typeToCheck, configToCheck);

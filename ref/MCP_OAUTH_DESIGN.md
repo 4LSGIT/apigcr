@@ -1536,8 +1536,11 @@ account mail is (`ref/plans.md`).
   routes the grant rule closes to a connection, superuser routes included,
   if the person runs it. The note therefore names what a snippet is never
   written for (routes `lookup_routes` marks `proposable:false` or superuser,
-  sign-in, access, keys, credentials, settings, automations) and limits its
-  form to `apiSend` calls. It is sent only while the connection lacks
+  sign-in, access, keys, credentials, automations) and limits its
+  form to `apiSend` calls. A snippet may change an ordinary firm setting; the
+  note says in plain words which settings the server refuses to running
+  code (§13.4, "The settings a run cannot change"). It is sent only while
+  the connection lacks
   `write`.
   - **Known and left:** this is advice to a model, not a gate. Text an AI
     read in a client's email could shape a snippet, and the person who
@@ -2728,7 +2731,7 @@ person is shown them only for a rule that asks.
 | publish | no | pages, redirects, portal cards, booking views, a form's publish and visibility, videos, addresses on the firm's hosts, brands, an action link's expiry / uses / status, a file uploaded to a public address; taking a page, redirect, booking view, host address, video or portal card away; a page's form re-pointed; the title of a form; a tool (a live one is a page anyone can open); the hours a booking page offers (availability, blocks, which calendars count as busy); the pipeline stages and to-do items a client's portal lists; checklists and their items (a case's documents-needed list is on a public page and in the portal) |
 | recipient | no | a contact's own record, its email and phone rows (create, change, delete), a contact joined to a case, taken off it or its role there changed, two cases merged, a contact created (it can take an address off another contact), the contact and petition intake routes |
 | sender | **yes, by the owner's ruling** (a stated exception) | create or change a credential (its allowed addresses can be replaced while its secret stays) and its revoke; create or change a sending account (its host can move while its password stays), a mailbox, a phone line |
-| settings | no | create, set and restore a setting; the closed-days settings. The request sends nothing. What the same run can do next with a changed setting is under "What is not asked about" |
+| settings | no | create, set and restore a setting; the closed-days settings. The request sends nothing. What the same run can do next with a changed setting is under "What is not asked about". The settings route refuses a run some keys: "The settings a run cannot change", below |
 | sql | **yes, by the owner's ruling** (a stated exception) | the superuser console's query and batch (a write there can queue anything) |
 | definition | no | every line of `DEFINITIONS` in `lib/codeRunOrdinary.js` (below) |
 | unlisted | no | every other staff route that is not a GET and is not in `lib/codeRunOrdinary.js` |
@@ -2924,7 +2927,8 @@ these with no question:
 - move, rename, upload or delete files at Dropbox, write to the firm's
   Google contacts, delete a Google Calendar event, purge an archived
   recording;
-- change a firm setting or a contact's address or number;
+- change an ordinary firm setting (not one of "The settings a run cannot
+  change", below) or a contact's address or number;
 - save, change or publish an automation, a rule, a template or a report.
 
 Three groups in the code.
@@ -3027,6 +3031,80 @@ contacts while the request is answered (`gContactsService.pushContact`, not
 awaited). It is the firm's own address book, written as it is when a person
 edits the contact by hand, and the request names no destination of its own.
 
+**The settings a run cannot change.** A run changes an ordinary firm setting
+on its user's own authority (the owner's ruling), and an AI connection may
+file a snippet that does. The settings route refuses a run the settings
+that guard AI connections, Casey and code, and the ones that decide where
+and whether IT is told: `lib/codeRunSettings.js` lists them, and `routes/api.appSettings.js` answers 403 "Code that is running
+cannot change this setting." to a run's `PUT /api/app-settings/:key`, its
+`POST /api/app-settings/:key/restore` and its `POST /api/app-settings`
+(whose key is in the body), before the key is checked in any other way. The
+list is five prefixes and six keys:
+
+- a key starting `mcp_`, `casey_`, `front_door_`, `custom_code_` or
+  `alert_`, registered or not;
+- `email_it`, `email_domains` (a connection may email any address on the
+  firm's own domains), `assistant_ai_monthly_cap_cents` (at Casey's limit
+  she reads no filed code), `operator_access`, `sms_staff_from` (the line
+  a critical alert is texted from) and `app_url`.
+
+The check is in the route, not in `RULES`, because a rule sees the method
+and the path and the POST carries its key in the body. The key is judged as
+MySQL compares it (`app_settings.key` ignores case and trailing spaces), and
+a key that is not text, or not a plain key once folded, is refused. Most of
+these keys the settings route refuses to everyone already (console posture,
+secrets); the list holds for a run whatever a key's posture becomes. A
+request that is not a run is not looked at by this check.
+`PUT /api/closed-days` writes none of these keys and is not changed. Every
+other setting stays open to a run: among them the other senders, the routing
+recipients other than the ones listed, the integration credential choices
+and the operational switches (`hook_async_ack`, `cloud_tasks_enabled`,
+`portal_live`). `tests/codeRunSettings.test.js` pins both lists and walks
+the registry; `tests/appSettingsCodeRun.test.js` drives the three routes.
+This is a refusal by the settings route, not a promise about the values: the
+database console writes any row, and a run is asked before each console
+request, which also needs its user's password.
+
+**A run and stored logins in automations.** A step, action or target that
+names a stored credential which authenticates to this app calls it as the
+machine, with no run tag. So `lib/credentialUseGate.js` judges a sealed run
+more strictly than a caller without `automations.manage`, whoever runs it.
+What is closed:
+
+- A run adds no stored login to an automation. A step, action, scheduled
+  job or hook target that names one is saved only when the whole of it, its
+  type and every key of its configuration, equals one already stored in the
+  same definition. Key order is not a difference.
+- A run therefore cannot change the configuration of a step that holds a
+  stored login: not its login, address or method, and not its body, headers
+  or any other key.
+- A run copies none. The five duplicate routes (workflow, sequence, hook,
+  email and phone ingest rule) refuse a run a source that holds a
+  credential use, with "Code that is running cannot copy an automation that
+  holds a stored login." Anyone who is not a run copies as before, with or
+  without `automations.manage`.
+- A run does not change a hook's own slug, sign-in, filter, transform,
+  duplicate-event path or active flag while a target of that hook holds a
+  stored login.
+- A run live-tests no step that holds a stored login.
+- A run cannot pass a credential in a Dropbox or Calendar request. Which
+  login those integrations use is the integration's own setting. That is an
+  ordinary setting, which a run can change; each stored login still goes
+  only to its own allowed addresses.
+
+What is not closed: a run can start an automation that already holds a
+stored login, with its own start data. It can also edit the parts of a
+definition that hold no stored login. And what is stored outside a step's
+configuration is not compared: a run can change such a step's label,
+position, timing, condition, retry policy or active flag, and can delete or
+reorder such steps.
+
+The answer is 403 "Code that is running cannot add or change a stored login
+in an automation." Every call site hands the gate `callerOf(req)`, which is
+how the run reaches it: the workflow, sequence, scheduled-job, trigger and
+ingest writers, the duplicate routes, and the hook writers, where every
+caller holds the capability and a run is the only one refused.
+
 **What bounds a run instead.** A question stands before only the 28
 requests above. Everything else in this section a run does unasked, and
 several of those send on their own, to whoever they name, with no question
@@ -3039,6 +3117,12 @@ goes. What bounds a run is:
   its user could not do by hand; the capability gates on automations,
   credentials and settings apply to it, and a superuser route asks for the
   password again in each run (§13.1);
+- **the settings a run cannot change** (above): the settings route refuses
+  a run the settings that guard AI and code and that decide where IT is
+  told;
+- **stored logins in automations** (above): a run adds no stored login to
+  an automation, copies none, and cannot edit a step that holds one. It can
+  still start an automation that already holds one;
 - **the never list** (`RULES`, §13.1): credentials, sessions, keys, logins
   and the routes that fetch an address named in the request are refused
   whatever the person would answer;

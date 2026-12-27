@@ -2296,7 +2296,12 @@ So a run, with no question, cancels or moves a client's appointment, starts
 an automation, makes a public link or page, gives
 portal access, changes or deletes files at Dropbox or Google, changes a firm
 setting or a contact's address, and saves an automation or a rule (which
-can act within seconds, inside the same run). What bounds a run is its
+can act within seconds, inside the same run). The settings route refuses a
+run the settings that guard AI connections, Casey and code or decide where
+IT is told (`lib/codeRunSettings.js`: five prefixes and six keys; 403 on
+PUT, restore and the body-key POST, the key judged as MySQL compares it),
+and the credential-use gate judges a run as a caller without
+`automations.manage` ("Who may choose a credential", below). What bounds a run is its
 user's own permissions and step-ups, the never list, the run's limits, the
 audit row and Casey's read (§13.4). The unlisted write routes are a literal list in
 `tests/codeRunConfirm.inventory.test.js`: a new write route fails there
@@ -3721,10 +3726,34 @@ the body is payload); any other type = every `credential_id` /
 shape fails closed. Called by every writer that stores one — workflow step
 POST / PUT / PATCH / bulk and test-step, sequence step POST / PUT / PATCH,
 scheduled-jobs POST / PATCH, trigger rule POST / PUT, email + phone ingest
-rule POST and action POST / PUT — and by the Dropbox and Calendar routers
-(`refuseCredentialOverride`, body and query). Hooks are capability-gated
-whole. `tests/credentialUseGate.routes.test.js` runs one matrix over all 17
+rule POST and action POST / PUT — by the duplicate routes (workflow,
+sequence, email + phone ingest rule, hook: `refuseRunCopy`, which refuses
+only a sealed run; anyone else copies a source that holds a use, with or
+without the capability), and by the
+Dropbox and Calendar routers (`refuseCredentialOverride`, body and query).
+Hooks are capability-gated whole. `tests/credentialUseGate.routes.test.js` runs one matrix over all 17
 writers; a new writer joins the gate and that table in the same slice.
+**A sealed code run is judged more strictly than a caller without the
+capability**, whoever runs it (`req.codeRun`) — a credentialed step that
+calls this app does so as the machine, with no run tag. A run saves a
+credentialed step, action, job or hook target only when the WHOLE of it
+(type + every config key, compared with sorted keys; a hook target's
+`TARGET_WHOLE_COLUMNS`) equals one stored in the same definition, so it
+adds no use and changes no config of a step that holds one (what is stored
+outside the config — label, position, timing, condition, error policy — is
+not compared, and delete / reorder are not gated); it copies no definition
+that holds one (`refuseRunCopy`), tests none, overrides none, and changes no hook's own slug, auth,
+filter, transform, dedup path or active flag while a target of the hook
+holds one (`refuseRunEdit`). Not closed: a run may START an automation that
+already holds a use, with its own start data. The whole of an item rides on
+the array `credentialUses` / `usesOfRows` / `mergeUses` / `asItem` return;
+uses built any other way are refused to a run. Every call site passes
+`callerOf(req)`, never `req.auth`; that is how the run reaches the gate, and
+`tests/credentialUseGate.codeRun.test.js` sweeps `routes/` for it and counts
+the call sites. The hook writers (new hook with targets, target POST, target
+PUT, hook PUT, duplicate) call the gate for a run's sake. A new writer that
+stores or copies a credential use, capability-gated or not, calls the gate
+with `callerOf(req)` in the same slice.
 The gate reads the config AS STORED, so no engine may turn a stored config
 into another at run time: the sequence engine resolves placeholders in
 string VALUES only (`resolveConfigValues` — it used to resolve over the JSON

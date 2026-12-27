@@ -35,6 +35,7 @@ const { getClientIp, tenantKey } = require('../lib/rateLimiter');
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const requireAuth = require('../lib/auth.requireAuth');
 const { can } = require('../lib/capabilities');
+const credentialUseGate = require('../lib/credentialUseGate');
 const hookService = require('../services/hookService');
 const { stripCredentialHeaders, configuredHeaderNames } = require('../lib/hookCredentialHeaders');
 const { idempotentRequest, sendIdempotencyError } = require('../lib/requestIdempotency');
@@ -394,6 +395,50 @@ function validateDedupPath(v) {
 // and the global executions feed (see the header).
 const manageHooks = requireAuth({ audience: 'staff', can: 'automations.manage', allowApiKey: true });
 
+// The credential uses of a hook target (lib/credentialUseGate.js). Every
+// caller here holds automations.manage, so the gate lets all of them through
+// but one: a sealed code run. The credential is the target's own column, with
+// its method and URL; an internal target's config is scanned at any depth.
+// For a run a credentialed target is saved only when the WHOLE of it — every
+// column below that decides what it sends and when — equals a target stored
+// on the same hook; its name, position and active flag are not compared.
+const TARGET_JSON_COLUMNS = ['headers', 'config', 'conditions', 'transform_config'];
+const TARGET_WHOLE_COLUMNS = ['target_type', 'method', 'url', 'credential_id', 'headers', 'body_mode', 'body_template',
+  'config', 'conditions', 'transform_mode', 'transform_config'];
+function targetWhole(t) {
+  const whole = {};
+  for (const k of TARGET_WHOLE_COLUMNS) {
+    let v = t[k] === undefined ? null : t[k];
+    if (TARGET_JSON_COLUMNS.includes(k) && typeof v === 'string') {
+      try { v = JSON.parse(v); } catch { /* compared as the text it is */ }
+    }
+    if (k === 'credential_id' && (typeof v === 'number' || typeof v === 'string')) v = String(v).trim();
+    whole[k] = v;
+  }
+  return whole;
+}
+function targetCredentialUses(t) {
+  if (!t || typeof t !== 'object') return [];
+  const type = t.target_type == null || t.target_type === '' ? 'http' : t.target_type;
+  return credentialUseGate.asItem([
+    ...credentialUseGate.credentialUses('http', { credential_id: t.credential_id, method: t.method, url: t.url }),
+    ...credentialUseGate.credentialUses(`hook_target:${typeof type === 'string' ? type : JSON.stringify(type)}`, t.config),
+  ], targetWhole(t));
+}
+const TARGET_USE_COLUMNS = TARGET_WHOLE_COLUMNS.join(', ');
+const storedTargetUses = (db, hookId) => async () => {
+  const [rows] = await db.query(`SELECT ${TARGET_USE_COLUMNS} FROM hook_targets WHERE hook_id = ?`, [hookId]);
+  return credentialUseGate.mergeUses(rows.map(targetCredentialUses));
+};
+// The parts of a hook itself that decide which events reach its targets and what they are handed.
+const HOOK_SHAPING_FIELDS = ['slug', 'auth_type', 'auth_config', 'filter_mode', 'filter_config', 'transform_mode', 'transform_config', 'dedup_path', 'active'];
+function sendCredentialRefusal(res, refusal) {
+  if (!refusal) return false;
+  const { status, ...body } = refusal;
+  res.status(status).json({ status: 'error', ...body });
+  return true;
+}
+
 // Row keys a non-holder never receives from the list: the per-hook secret,
 // the filter/transform logic, and the captured raw payload.
 const LIST_HOLDER_ONLY_KEYS = ['auth_config', 'filter_config', 'transform_config', 'captured_sample'];
@@ -546,6 +591,9 @@ router.post('/api/hooks', manageHooks, async (req, res) => {
     for (let i = 0; i < inlineTargets.length; i++) {
       const vErr = validateTargetPayload(inlineTargets[i], { isUpdate: false });
       if (vErr) return res.status(400).json({ status: 'error', message: `targets[${i}]: ${vErr}` });
+      // a new hook has no stored target to keep
+      if (sendCredentialRefusal(res, await credentialUseGate.refuseCredentialUse(
+        credentialUseGate.callerOf(req), targetCredentialUses(inlineTargets[i])))) return;
       const promo = refusePromotionalTarget(req.auth, inlineTargets[i]);
       if (promo) return res.status(promo.status).json({ status: 'error', message: promo.message });
     }
@@ -612,6 +660,10 @@ router.put('/api/hooks/:id', manageHooks, async (req, res) => {
                      'filter_mode', 'filter_config', 'transform_mode', 'transform_config', 'dedup_path', 'active'];
     const dedupErr = validateDedupPath(req.body.dedup_path);
     if (dedupErr) return res.status(400).json({ status: 'error', message: dedupErr });
+    // A sealed code run changes none of these while a target of the hook holds a credential use.
+    if (HOOK_SHAPING_FIELDS.some((k) => req.body[k] !== undefined)
+      && sendCredentialRefusal(res, await credentialUseGate.refuseRunEdit(
+        credentialUseGate.callerOf(req), storedTargetUses(req.db, req.params.id)))) return;
     for (const key of allowed) {
       if (req.body[key] !== undefined) {
         if (key === 'dedup_path') { data.dedup_path = normalizeDedupPath(req.body.dedup_path); continue; }
@@ -640,6 +692,9 @@ router.put('/api/hooks/:id', manageHooks, async (req, res) => {
 // Body is ignored.
 router.post('/api/hooks/:id/duplicate', manageHooks, async (req, res) => {
   try {
+    // A sealed code run copies no hook whose target holds a credential use.
+    if (sendCredentialRefusal(res, credentialUseGate.refuseRunCopy(
+      credentialUseGate.callerOf(req), await storedTargetUses(req.db, req.params.id)()))) return;
     const hook = await hookService.duplicateHook(req.db, req.params.id, req.auth.userId);
     if (!hook) return res.status(404).json({ status: 'error', message: 'Hook not found' });
     res.status(201).json({ status: 'success', hook });
@@ -794,6 +849,8 @@ router.post('/api/hooks/:hookId/targets', manageHooks, async (req, res) => {
     if (validationError) {
       return res.status(400).json({ status: 'error', message: validationError });
     }
+    if (sendCredentialRefusal(res, await credentialUseGate.refuseCredentialUse(
+      credentialUseGate.callerOf(req), targetCredentialUses(req.body), storedTargetUses(req.db, req.params.hookId)))) return;
     const promoT = refusePromotionalTarget(req.auth, req.body);
     if (promoT) return res.status(promoT.status).json({ status: 'error', message: promoT.message });
 
@@ -839,6 +896,17 @@ router.put('/api/hooks/targets/:id', manageHooks, async (req, res) => {
     const validationError = validateTargetPayload(req.body, { isUpdate: true });
     if (validationError) {
       return res.status(400).json({ status: 'error', message: validationError });
+    }
+    // The EFFECTIVE target's credential use — the stored row with the body
+    // laid over it — against the uses stored on the same hook.
+    {
+      const [[row]] = await req.db.query(`SELECT hook_id, ${TARGET_USE_COLUMNS} FROM hook_targets WHERE id = ?`, [req.params.id]);
+      const eff = {};
+      for (const k of TARGET_WHOLE_COLUMNS) {
+        eff[k] = req.body && req.body[k] !== undefined ? req.body[k] : (row ? row[k] : undefined);
+      }
+      if (sendCredentialRefusal(res, await credentialUseGate.refuseCredentialUse(
+        credentialUseGate.callerOf(req), targetCredentialUses(eff), row ? storedTargetUses(req.db, row.hook_id) : undefined))) return;
     }
     // C7 round 3: gate the EFFECTIVE target — the stored row merged with the
     // body — or a type flip with no config slips a smuggled mapping through

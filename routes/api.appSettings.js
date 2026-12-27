@@ -111,6 +111,14 @@
  *     sees follows the READ rule above.
  *   - A secret is never returned, written or versioned here. Keys are never
  *     renamed or deleted here.
+ *   - A SEALED CODE RUN (lib/codeRunGate.js sets req.codeRun) changes an
+ *     ordinary setting under the rules above, on its user's own authority.
+ *     This route refuses it the settings that guard AI connections, Casey
+ *     and code, or that decide where IT is told (lib/codeRunSettings.js): PUT,
+ *     restore and POST answer 403 "Code that is running cannot change this
+ *     setting.", judging the key as MySQL compares it, before the key is
+ *     checked in any other way.
+ *     A request that is not a run is not looked at.
  *   - THE COLLATION: app_settings.key is utf8mb4_general_ci PAD SPACE, so
  *     `key` = 'Cloud_Tasks_Enabled ' reads the cloud_tasks_enabled row — while
  *     the registry lookup is exact, and an unknown spelling is gated as an
@@ -155,6 +163,7 @@ const requireAuth = require('../lib/auth.requireAuth');
 const firmConfig  = require('../lib/firmConfig');
 const reg         = require('../lib/settingsRegistry');
 const { can }     = require('../lib/capabilities');
+const runSettings = require('../lib/codeRunSettings');
 const { logJwtApiAttempt } = jwtOrApiKey;
 
 const { validateByType } = reg;
@@ -213,6 +222,11 @@ function deny(req, message) {
   if (a.type === 'api_key') logJwtApiAttempt(req, 'api_key', a.key_label, 'forbidden_scope');
   else logJwtApiAttempt(req, 'jwt', a.username || a.userId, 'unauthorized');
   return new HttpError(403, message);
+}
+
+// A sealed code run may not write the settings lib/codeRunSettings.js lists (GATES above).
+function refuseForRun(req, key) {
+  if (req.codeRun && runSettings.refused(key)) throw new HttpError(403, runSettings.MESSAGE);
 }
 
 /** users.user of a staff JWT (signed tinyint), else NULL. */
@@ -451,6 +465,7 @@ router.get('/api/app-settings', jwtOrApiKey, async (req, res) => {
 router.put('/api/app-settings/:key', perKeyGate, async (req, res) => {
   const key = req.params.key;
   try {
+    refuseForRun(req, key);
     const gate = authorize(req, key);
     const { value } = req.body || {};
     const bad = valueShapeError(value);
@@ -507,6 +522,7 @@ router.get('/api/app-settings/:key/history', perKeyGate, async (req, res) => {
 router.post('/api/app-settings/:key/restore', perKeyGate, async (req, res) => {
   const key = req.params.key;
   try {
+    refuseForRun(req, key);
     const gate = authorize(req, key);
     const raw = req.body && typeof req.body === 'object' ? req.body.version_id : undefined;
     const s = typeof raw === 'number' || typeof raw === 'string' ? String(raw) : '';
@@ -548,6 +564,7 @@ router.post('/api/app-settings', staffGate, async (req, res) => {
 
     const b = req.body || {};
     const key = b.key;
+    refuseForRun(req, key);
     if (typeof key !== 'string' || !KEY_RE.test(key)) {
       throw new HttpError(400, 'key must be 1-100 chars of letters, digits, _ or -, starting with a letter or digit');
     }

@@ -643,7 +643,7 @@ Things to know about a sealed run:
   - gives a client access to the portal;
   - moves, renames, uploads or deletes files in Dropbox, or writes to the
     firm's Google contacts;
-  - changes a firm setting or a contact's email or phone;
+  - changes an ordinary firm setting or a contact's email or phone;
   - saves, changes or publishes an automation, a rule, a template or a
     report;
   - or makes any ordinary change: a note, a task, a docket number.
@@ -657,6 +657,18 @@ Things to know about a sealed run:
   database console, and a change to where a stored login points, are among
   the things it asks about first (above). The record of the run lists every
   request it made. So read the code before you run it.
+  A request from the code to change one of a few settings is refused,
+  whoever you are: the ones that control AI connections, Casey and where
+  code steps run, the front door, the app's own address, the firm's own
+  email domains, and who is told about system alerts and from where. The
+  answer is "Code that is running cannot change this setting." The code also
+  cannot add a stored login to an automation, copy an automation that holds
+  one, or change the configuration of a step that holds one: that request
+  is refused with "Code that is running cannot add or change a stored login
+  in an automation." or "Code that is running cannot copy an automation
+  that holds a stored login." It can still start an automation that already
+  holds one, and it can rename, move, re-time, delete or reorder such a
+  step.
   For code authors: a declined request throws with `status` 428 and
   `body.code` `'code_run_declined'`.
 - **Your superuser password is asked for again in each sealed run.** A route

@@ -67,7 +67,7 @@ Staff without it can still work on an automation that uses a credential:
 | Dry-run it in the step tester | Run it live from the step tester |
 | Run, enroll in or trigger the automation as before | Pass `credential_id` / `credentialId` to the Dropbox or Calendar API routes (leave it out and the bound credential is used) |
 
-A duplicate of a workflow, sequence or rule keeps the uses of its original. A job that belongs to a running automation (a sequence step, a workflow resume, a hook retry) can have its time moved by anyone who may edit jobs, but what it runs only with the capability.
+A duplicate of a workflow, sequence or rule keeps the uses of its original. Code that is running cannot copy one that holds a stored login. A job that belongs to a running automation (a sequence step, a workflow resume, a hook retry) can have its time moved by anyone who may edit jobs, but what it runs only with the capability.
 
 A refused save answers 403 and names the capability; nothing is written. This covers workflow steps, sequence steps, scheduled jobs, trigger rule actions, and email / phone ingest rule actions — both a webhook / HTTP credential and a function's `credential_id` parameter. Hooks already need the capability for every edit.
 

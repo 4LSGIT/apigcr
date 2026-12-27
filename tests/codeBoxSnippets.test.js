@@ -421,11 +421,12 @@ describe('what the connecting AI app is told', () => {
   const auth = { username: 'dana', userId: 7, mcpGrant: { id: 1, clientId: 3, levels: ['read'] } };
   const h = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 
-  test('snippet tools NOT listed (production): the hand-off note and the whole instruction are byte for byte what they were before this slice', () => {
-    // SHA-256 of the texts at commit 481c316 (the slice's base).
-    expect([G.HANDOFF_NOTE.length, h(G.HANDOFF_NOTE)]).toEqual([1686, 'b439be7466ac977e34effed68ea07f84378fe269e9dc07f1448d51b491c027bd']);
+  test('snippet tools NOT listed (production): the hand-off note and the whole instruction are pinned byte for byte, and say nothing of filing', () => {
+    // SHA-256 of the texts. They last changed with NEVER_WRITE (services/mcp/actTools.js), which both notes end on:
+    // a snippet may change an ordinary firm setting. Listing the snippet tools changes neither.
+    expect([G.HANDOFF_NOTE.length, h(G.HANDOFF_NOTE)]).toEqual([1813, '219d1b21c007b27bc976298001c5f9b5550dfe6e539f5d8a153840131865a0da']);
     for (const said of [G.instructionsFor(auth), G.instructionsFor(auth, {}), G.instructionsFor(auth, { filing: false }), G.instructionsFor(auth, { filing: 'true' }), G.instructionsFor(auth, { filing: 1 }), G.instructionsFor(auth, null)]) {
-      expect([said.length, h(said)]).toEqual([2340, '4cc7b9637063534b33ba11bb4347755cc880d9c5ab43f5bb802f3158a30e9773']);
+      expect([said.length, h(said)]).toEqual([2467, 'e100a805f319f6e1ed5b33b84ec12886b94343dc36afe9709a52758a1a7ca5ec']);
       expect(said).toContain(G.HANDOFF_NOTE);
       expect(said).not.toMatch(/snippet_save/);
     }

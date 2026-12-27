@@ -125,7 +125,10 @@ describe('the tools', () => {
     const A = require('../services/mcp/actTools');
     expect(d.endsWith(A.NEVER_WRITE)).toBe(true);
     expect(G.HANDOFF_NOTE.endsWith(A.NEVER_WRITE)).toBe(true);
-    for (const re of [/proposable:false or auth "su"/, /passwords, sign-in, users' access, keys, credentials, settings, View-as, the database console, or automations and hooks/, /Never write one that changes what a connected AI app may do/]) expect([String(re), re.test(A.NEVER_WRITE)]).toEqual([String(re), true]);
+    for (const re of [/proposable:false or auth "su"/, /passwords, sign-in, users' access, keys, credentials, View-as, the database console, or automations and hooks/, /Never write one that changes what a connected AI app may do/,
+      /hooks: say that has to be done on its own page in YisraCase\. One may change an ordinary firm setting; the server refuses one that guards AI connections, Casey or code, or that routes system alerts\. Never write one that changes/]) expect([String(re), re.test(A.NEVER_WRITE)]).toEqual([String(re), true]);
+    // an ordinary setting is not on the never list: the word appears only in the two sentences that are about settings
+    expect(A.NEVER_WRITE.match(/settings?\b/g)).toEqual(['setting', 'settings']);
     expect(T.SNIPPET_TOOLS[0].input_schema.properties.replaces.type).toEqual(['integer', 'null']);
     expect(T.SNIPPET_TOOLS[1].description).toMatch(/THIS connection filed .* without their code.* does not say whether one was opened or run/);
     expect(T.SNIPPET_TOOLS[2].description).toMatch(/never offered to run/);

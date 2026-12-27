@@ -103,8 +103,10 @@ const NOT_SET_UP_EMAIL = 'NOT_SET_UP: sending email is not set up for AI connect
 
 // What code written for the person to run must never be for — said once, to the AI, wherever it is told how
 // to write such code: the hand-off note (grantTools.js HANDOFF_NOTE) and snippet_save (snippetTools.js).
+// The settings the server refuses to running code are lib/codeRunSettings.js; the sentence here says them in plain words.
 const NEVER_WRITE = 'Never write one for a route lookup_routes marks proposable:false or auth "su", nor for passwords, sign-in, users\' access, keys, credentials, '
-  + 'settings, View-as, the database console, or automations and hooks: say that has to be done on its own page in YisraCase. '
+  + 'View-as, the database console, or automations and hooks: say that has to be done on its own page in YisraCase. '
+  + 'One may change an ordinary firm setting; the server refuses one that guards AI connections, Casey or code, or that routes system alerts. '
   + 'Never write one that changes what a connected AI app may do — this connection or any other: what it is allowed, ending it, the connector\'s settings. '
   + 'That is done only on the AI connections page, by the person. '
   + 'Never put a password, key or token in it or have it show one.';

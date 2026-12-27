@@ -418,7 +418,7 @@ router.post('/api/email-ingest/rules', jwtOrApiKey, async (req, res) => {
     // Inline actions of a create: nothing is stored, so naming a credential
     // needs the capability.
     if (ingestCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
-      req.auth, credentialUseGate.usesOfRows(
+      credentialUseGate.callerOf(req), credentialUseGate.usesOfRows(
         req.body && Array.isArray(req.body.actions) ? req.body.actions : [], 'action_type', 'config')))) return;
     const promo = refusePromotionalIngestRule(req.auth, req.body);
     if (promo) return res.status(promo.status).json({ status: 'error', message: promo.message });
@@ -483,6 +483,9 @@ router.post('/api/email-ingest/rules/:id/duplicate', jwtOrApiKey, async (req, re
   try {
     const opts = _ruleWriteOpts(req, res);
     if (!opts) return;
+    // A sealed code run copies no rule that holds a credential use; anyone else copies as before.
+    if (ingestCodeGate.sendRefusal(res, credentialUseGate.refuseRunCopy(
+      credentialUseGate.callerOf(req), await storedRuleCredentialUses(req.db, req.params.id)))) return;
     const rule = await ruleService.duplicateRule(req.db, req.params.id, req.auth.userId, opts);
     if (!rule) return res.status(404).json({ status: 'error', message: 'Rule not found' });
     auditEI(req, { details: { entity: 'rule', entity_id: rule.id, duplicated_from: Number(req.params.id), after: rule } });
@@ -504,7 +507,7 @@ router.post('/api/email-ingest/rules/:id/actions', jwtOrApiKey, async (req, res)
     const promoA = refusePromotionalIngestAction(req.auth, req.body);
     if (promoA) return res.status(promoA.status).json({ status: 'error', message: promoA.message });
     if (ingestCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
-      req.auth, credentialUseGate.credentialUses(req.body && req.body.action_type, req.body && req.body.config),
+      credentialUseGate.callerOf(req), credentialUseGate.credentialUses(req.body && req.body.action_type, req.body && req.body.config),
       () => storedRuleCredentialUses(req.db, req.params.id)))) return;
     const opts = _ruleWriteOpts(req, res);
     if (!opts) return;
@@ -532,7 +535,7 @@ router.put('/api/email-ingest/rule-actions/:id', jwtOrApiKey, async (req, res) =
     {
       const b = req.body || {};
       if (ingestCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
-        req.auth,
+        credentialUseGate.callerOf(req),
         credentialUseGate.credentialUses(
           b.action_type !== undefined ? b.action_type : before.action_type,
           b.config !== undefined ? b.config : before.config),

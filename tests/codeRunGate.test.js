@@ -169,6 +169,25 @@ describe('a tagged request that may go on', () => {
     expect(r).toEqual({ status: 428, body: { error: rules.CONFIRM_NEEDED, code: 'code_run_confirm_required', label: 'run SQL in the database console' } });
   });
 
+  // The settings route's own check on req.codeRun (lib/codeRunSettings.js), reached through the REAL gate: the mark
+  // the route reads is the one judge() sets. Its matrix is tests/appSettingsCodeRun.test.js.
+  test('the settings route refuses a run a setting that guards AI and code; untagged, or for an ordinary key, that check says nothing', async () => {
+    db.runs.set(77, 6);
+    const su = bearer({ sub: 6, username: 'su6', roles: ['su'] });
+    const refusal = { status: 403, body: { status: 'error', message: 'Code that is running cannot change this setting.' } };
+    expect(await call('PUT', '/api/app-settings/casey_snippet_review', { ...su, ...tag(77) }, { value: '0' })).toEqual(refusal);
+    expect(await call('PUT', '/api/app-settings/CUSTOM_CODE_CHILD_PROCESS', { ...su, ...tag(77) }, { value: '0' })).toEqual(refusal);
+    expect(await call('POST', '/api/app-settings/alert_recipients/restore', { ...su, ...tag(77) }, { version_id: 1 })).toEqual(refusal);
+    expect(await call('POST', '/api/app-settings', { ...su, ...tag(77) }, { key: 'casey_new_switch', value: '0' })).toEqual(refusal);
+    expect(db.lookups).toEqual([[77, 'code_box', 6], [77, 'code_box', 6], [77, 'code_box', 6], [77, 'code_box', 6]]);
+    // the same PUT with no tag, and a tagged PUT of an ordinary key, go on to the route's own work (this stub has no
+    // transaction to give it, so it ends in the route's 500 — not in that refusal)
+    for (const [url, headers] of [['/api/app-settings/casey_snippet_review', su], ['/api/app-settings/firm_name', { ...su, ...tag(77) }]]) {
+      const r = await call('PUT', url, headers, { value: '0' });
+      expect([url, r.status, r.body.message]).toEqual([url, 500, 'Settings request failed']);
+    }
+  });
+
   test('a token that does not verify gets the staff gate\'s own 401 (the shell\'s re-login path), not a 403', async () => {
     const r = await call('GET', '/api/users/me', { Authorization: 'Bearer not-a-token', ...tag(41) });
     expect(r).toEqual({ status: 401, body: { error: 'Invalid token or API key' } });
