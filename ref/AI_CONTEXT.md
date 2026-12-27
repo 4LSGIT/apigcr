@@ -1250,7 +1250,8 @@ body. Governing migrations in `ref/migrations/`.*
   marked unread by hand, beats baselines) else max(line baseline '*', global
   '*'/'*'). Lists carry `unread` (per-line only with `{ userId }` —
   automation gets null and never touches the table); `GET
-  /api/phone-lines/readable` carries per-line `unread` + `unread_total`;
+  /api/phone-lines/readable` carries per-line `unread` + `unread_total`, and lists
+  apart, in `managed_lines`, the lines the caller manages but does not read;
   writes `POST/DELETE …/conversations/:party/read`, `POST …/:id/read`, and
   `all/` forms (humans only). Pane: lines read at boot for the Phone tab
   badge, open → POST read, Mark unread, Mark all read, counts re-read after
@@ -1616,6 +1617,14 @@ body. Governing migrations in `ref/migrations/`.*
     of those pages go through `public/js/emailSendable.js`; `firmData.emailFrom`
     stays whole, because automation, brand and settings editors need every
     sender. A new route that sends email as the person asking calls the gate.
+  - **Which sender belongs to which mailbox is one rule, said once**
+    (`linkedTo` / `sameAddress` / `SENDER_BOXES` in `mailboxService`): the gate, the
+    `sender` on mailbox rows, the owners on `GET /api/email-credentials` and the
+    delete refusal are all built from it. Addresses are compared in SQL, by the
+    columns' collation, never in JS. `mailboxes.send_credential_id` has no foreign
+    key: `deleteSender` refuses (409) while a mailbox links the sender, and a write of
+    the link re-reads the sender `FOR SHARE` before it commits. Lock order: the MAILBOX
+    row, then the SENDER row. Design §4.2 "Senders and their mailboxes".
   - **`logService.createLogEntry` takes an optional `date`** (UTC instant →
     the firm's zone, like NOW()); omitted = NOW(), unchanged for every other caller.
     The case-link route uses it for store-only mail logged after the fact.

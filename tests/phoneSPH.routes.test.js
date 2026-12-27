@@ -120,8 +120,9 @@ describe('access resolution (mailboxService, phone_line)', () => {
     expect(ids(r.json.lines)).toEqual([1, 2, 3, 4, 6, 7]);
     expect(r.json.lines.find((l) => l.id === 7)).toMatchObject({ active: false, can_read: true, can_send: true, can_manage: true });
     for (const l of r.json.lines) {
-      expect(Object.keys(l).sort()).toEqual(['active', 'can_manage', 'can_read', 'can_send', 'display_name', 'id', 'mms_capable', 'phone_number', 'provider', 'unread']); // unread: comms-polish-2 B
+      expect(Object.keys(l).sort()).toEqual(['active', 'can_manage', 'can_read', 'can_send', 'display_name', 'grant_count', 'grant_everyone', 'id', 'mms_capable', 'phone_number', 'provider', 'unread']); // unread: comms-polish-2 B; grant_*: E2b
     }
+    expect(r.json.managed_lines).toEqual([]);
     expect(r.text).not.toMatch(/credential_id|provider_id|PNx/);
   });
 
@@ -145,6 +146,11 @@ describe('access resolution (mailboxService, phone_line)', () => {
     expect(ids(r.json.lines)).toEqual([3]);
     expect(r.json.lines[0]).toMatchObject({ can_read: true, can_send: true, can_manage: false });
     expect(r.json.lines[0]).not.toHaveProperty('role');
+    expect(r.json.lines[0]).not.toHaveProperty('grant_count');
+    // managed, not readable: apart from `lines`, which Comms opens (E2b)
+    expect(r.json.managed_lines).toEqual([expect.objectContaining({ id: 2, can_read: false, can_send: false, can_manage: true, grant_count: 1, grant_everyone: false })]);
+    expect(r.json.managed_lines[0]).not.toHaveProperty('unread');
+    expect(r.text).not.toMatch(/credential_id|provider_id|PNx/);
     const s = await call('GET', '/api/phone-lines/sendable', { t: T.rena() });
     expect(ids(s.json.lines)).toEqual([3, 6]);
   });

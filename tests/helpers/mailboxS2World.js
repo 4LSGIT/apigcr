@@ -47,7 +47,7 @@
 
 'use strict';
 
-const { EG, effectiveGrants, effectiveFor, answerGrantRead } = require('./effectiveGrants');
+const { EG, effectiveGrants, effectiveFor, answerGrantRead, SENDER_COLS, SENDER_JOINS, senderColumns } = require('./effectiveGrants');
 
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const ci = (a, b) => a != null && b != null && String(a).toLowerCase() === String(b).toLowerCase();
@@ -545,14 +545,14 @@ function makeWorld() {
       })];
     }
     // listMailboxesFor (GET /api/mailboxes), the READ-bypass branch: public projection.
-    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = -1) AS grant_everyone, m.imap_host, m.imap_user, m.alias_of, g.can_send, g.can_manage, g.own_send FROM mailboxes m LEFT JOIN " + EG + " g ON g.channel_id = m.id ORDER BY m.address ASC") {
+    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = -1) AS grant_everyone, m.imap_host, m.imap_user, m.alias_of, m.send_credential_id, " + SENDER_COLS + ", g.can_send, g.can_manage, g.own_send FROM mailboxes m " + SENDER_JOINS + " LEFT JOIN " + EG + " g ON g.channel_id = m.id ORDER BY m.address ASC") {
       return [[...T.mailboxes].sort(byAddr).map(b => {
         const g = effectiveFor(T, p, b.id);
         return {
           id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active,
           grant_count: T.channel_grants.filter(x => x.channel_type === 'mailbox' && x.channel_id === b.id && x.user !== -1).length,
           grant_everyone: T.channel_grants.filter(x => x.channel_type === 'mailbox' && x.channel_id === b.id && x.user === -1).length,
-          imap_host: b.imap_host, imap_user: b.imap_user, alias_of: b.alias_of ?? null,
+          imap_host: b.imap_host, imap_user: b.imap_user, alias_of: b.alias_of ?? null, ...senderColumns(T, b),
           can_send: g.can_send, can_manage: g.can_manage, own_send: g.own_send,
         };
       })];

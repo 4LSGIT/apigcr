@@ -7,7 +7,9 @@
  * match statements by text, so an edit to the service's SQL makes them throw);
  * effectiveGrants() is what it answers. tests/channelEveryone.mysql.test.js
  * holds this model to the real engine.
- * answerSenderGate() does the same for the staff-email send gate (E1b).
+ * answerSenderGate() does the same for the staff-email send gate (E1b), and
+ * SENDER_COLS / SENDER_JOINS / senderColumns() for a mailbox's sender in the
+ * mailbox lists (E2b; tests/senderOwnership.mysql.test.js holds that one).
  */
 'use strict';
 
@@ -66,6 +68,28 @@ const SENDER_ROWS = 'SELECT ec.id, ec.email, ec.from_name, ec.bulk_ok, m.id AS m
   + `LEFT JOIN ${EG} g ON g.channel_id = m.id WHERE `;
 const SU_ROW = 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1';
 
+// utf8mb4_general_ci: the long s is "s" and the dotted I is "i", but the Kelvin sign (JS: "k") is no k
+const fold = (v) => String(v).replace(/\u017f/g, 's').replace(/\u0130/g, 'i').replace(/[^\u212a]/g, (c) => c.toLowerCase()).trimEnd();
+const sameText = (a, b) => fold(a) === fold(b);
+
+const SENDER_COLS = 'ec.id AS sender_id, ec.email AS sender_email, ec.from_name AS sender_from_name, ec.provider AS sender_provider, '
+  + '(m.address = ec.email) AS sender_same_address, '
+  + 'own.id AS own_sender_id, own.email AS own_sender_email, own.from_name AS own_sender_from_name, own.provider AS own_sender_provider';
+const SENDER_JOINS = 'LEFT JOIN email_credentials ec ON m.send_credential_id = ec.id '
+  + 'LEFT JOIN email_credentials own ON m.address = own.email AND own.bulk_ok = 0';
+
+/** SENDER_COLS for mailbox row `b` over SENDER_JOINS (+ what it links to, which the lists read beside them). */
+function senderColumns(T, b) {
+  const all = T.email_credentials || [];
+  const link = all.find((c) => b.send_credential_id != null && Number(c.id) === Number(b.send_credential_id));
+  const own = all.find((c) => sameText(c.email, b.address) && !Number(c.bulk_ok || 0));
+  const cols = (prefix, c) => Object.fromEntries(['id', 'email', 'from_name', 'provider'].map((f) => [prefix + f, c ? c[f] ?? null : null]));
+  return {
+    send_credential_id: b.send_credential_id ?? null, ...cols('sender_', link),
+    sender_same_address: link ? +sameText(link.email, b.address) : null, ...cols('own_sender_', own),
+  };
+}
+
 /**
  * The staff-email send gate's statements (E1b, mailboxService senderRowsSql /
  * isSuperuser) over T = { email_credentials, mailboxes,
@@ -75,9 +99,7 @@ const SU_ROW = 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1';
  */
 function answerSenderGate(raw, p, T) {
   const sql = String(raw).replace(/\s+/g, ' ').trim();
-  // utf8mb4_general_ci: the long s is "s" and the dotted I is "i", but the Kelvin sign (JS: "k") is no k
-  const fold = (v) => String(v).replace(/\u017f/g, 's').replace(/\u0130/g, 'i').replace(/[^\u212a]/g, (c) => c.toLowerCase()).trimEnd();
-  const same = (a, b) => fold(a) === fold(b);
+  const same = sameText;
   const text = (v) => { if (typeof v !== 'string') throw new Error(`answerSenderGate: ${JSON.stringify(v)} reached a text column`); return v; };
   if (sql === SU_ROW) return [(T.users || []).filter((u) => Number(u.user) === Number(p[0])).map(({ user_auth, roles }) => ({ user_auth, roles }))];
   if (!sql.startsWith(SENDER_ROWS)) return null;
@@ -94,4 +116,4 @@ function answerSenderGate(raw, p, T) {
   return [rows];
 }
 
-module.exports = { EG, EVERYONE, effectiveGrants, effectiveFor, answerGrantRead, answerSenderGate };
+module.exports = { EG, EVERYONE, effectiveGrants, effectiveFor, answerGrantRead, answerSenderGate, SENDER_COLS, SENDER_JOINS, senderColumns };

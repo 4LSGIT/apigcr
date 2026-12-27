@@ -202,9 +202,9 @@ Reveal endpoint (`GET /api/credentials/:id/reveal`) decrypts and returns plainte
 | `GET /auth/oauth/callback` | **public** | OAuth provider redirect target. Security via unguessable `state`. |
 | `POST /api/credentials/:id/refresh` | admin | manual refresh trigger |
 | `POST /api/credentials/:id/revoke` | admin | revoke + clear |
-| `GET /api/email-credentials` | any auth user | the editor's list and the mailbox admin's send-credential picker — every row, bulk ones included (compose pickers read `firmData.emailFrom`, which leaves bulk rows out) |
+| `GET /api/email-credentials` | any auth user | the editor's list and the mailbox admin's send-credential picker — every row, bulk ones included (compose pickers read `firmData.emailFrom`, which leaves bulk rows out). A superuser also gets each sender's `kind` (`mailbox`, `open`, `marketing`), its mailboxes, and a marketing sender's hold |
 | `GET /api/email-credentials/:id` | admin | full row with `smtp_pass` scrubbed — `GET /api/email-credentials/:id/reveal` (admin, audited) returns it decrypted |
-| `POST/PUT/DELETE /api/email-credentials` | admin | CRUD |
+| `POST/PUT/DELETE /api/email-credentials` | admin | CRUD. A sender a mailbox sends through cannot be deleted (409, naming the mailboxes): choose another sender for them, or switch their sending off, first |
 | `POST /api/email-credentials/:id/test` | admin | send test email; a send that fails answers 422 with the mail server's reason (no alert is raised) |
 
 ## PUT semantics — deep merge

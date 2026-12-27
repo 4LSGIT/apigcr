@@ -49,7 +49,7 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const mailboxesRouter = require('../routes/api.mailboxes');
 const phoneRouter = require('../routes/api.phoneComms');
 const { makeWorld } = require('./helpers/phoneSPHWorld');
-const { EG, EVERYONE, effectiveFor } = require('./helpers/effectiveGrants');
+const { EG, EVERYONE, effectiveFor, SENDER_COLS, SENDER_JOINS, senderColumns } = require('./helpers/effectiveGrants');
 
 const ROOT = path.join(__dirname, '..');
 const PW_JS = fs.readFileSync(path.join(ROOT, 'public/js/mailboxPassword.js'), 'utf8');
@@ -65,10 +65,10 @@ const SS = 1; const SB = 5; const SU = 6; const NOBODY = 9; const RENA = 22;
 // ── the world: phoneSPHWorld + mailboxes + GET /api/mailboxes ────────────────
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const PUB = "m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = -1) AS grant_everyone";
-const MB_SU = "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.imap_host, m.imap_port, m.imap_user, (m.imap_secret IS NOT NULL AND m.imap_secret <> '') AS has_secret, m.send_credential_id, ec.email AS send_credential_email, m.alias_of, m.alias_label, al.address AS alias_of_address, m.ingest_enabled, m.ingest_folders, m.ingest_state, m.active, m.emit_source_name, m.emit_id_kind, m.created_at, m.updated_at, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = -1) AS grant_everyone FROM mailboxes m LEFT JOIN email_credentials ec ON ec.id = m.send_credential_id LEFT JOIN mailboxes al ON al.id = m.alias_of ORDER BY m.address ASC";
-const PLUMBING = 'm.imap_host, m.imap_user, m.alias_of';   // read to compute provider_password, never returned
-const MB_ROLE = `SELECT ${PUB}, ${PLUMBING}, g.can_send, g.can_manage, g.own_send FROM mailboxes m LEFT JOIN ${EG} g ON g.channel_id = m.id ORDER BY m.address ASC`;
-const MB_GRANTEE = `SELECT ${PUB}, ${PLUMBING}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send FROM ${EG} g JOIN mailboxes m ON m.id = g.channel_id WHERE (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1) ORDER BY m.address ASC`;
+const MB_SU = "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.imap_host, m.imap_port, m.imap_user, (m.imap_secret IS NOT NULL AND m.imap_secret <> '') AS has_secret, m.send_credential_id, ec.email AS send_credential_email, m.alias_of, m.alias_label, al.address AS alias_of_address, m.ingest_enabled, m.ingest_folders, m.ingest_state, m.active, m.emit_source_name, m.emit_id_kind, m.created_at, m.updated_at, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = -1) AS grant_everyone, " + SENDER_COLS + ' FROM mailboxes m ' + SENDER_JOINS + ' LEFT JOIN mailboxes al ON al.id = m.alias_of ORDER BY m.address ASC';
+const PLUMBING = `m.imap_host, m.imap_user, m.alias_of, m.send_credential_id, ${SENDER_COLS}`;   // read to compute provider_password and sender, never returned as they are
+const MB_ROLE = `SELECT ${PUB}, ${PLUMBING}, g.can_send, g.can_manage, g.own_send FROM mailboxes m ${SENDER_JOINS} LEFT JOIN ${EG} g ON g.channel_id = m.id ORDER BY m.address ASC`;
+const MB_GRANTEE = `SELECT ${PUB}, ${PLUMBING}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send FROM ${EG} g JOIN mailboxes m ON m.id = g.channel_id ${SENDER_JOINS} WHERE (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1) ORDER BY m.address ASC`;
 
 const MAILBOXES = [
   { id: 1, address: 'billing@4lsg.com', domain: '4lsg.com', display_name: 'Billing', color: '#1c7ed6', active: 1 },
@@ -91,7 +91,7 @@ function world() {
   const inner = W.db.query;
   const count = (b, all) => W.T.channel_grants.filter((g) => g.channel_type === 'mailbox' && g.channel_id === b.id && (g.user === -1) === all).length;
   const pub = (b) => ({ id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, grant_count: count(b, false), grant_everyone: count(b, true) });
-  const plumbing = (b) => ({ imap_host: b.imap_host || 'imap.example', imap_user: b.imap_user || b.address, alias_of: b.alias_of ?? null });
+  const plumbing = (b) => ({ imap_host: b.imap_host || 'imap.example', imap_user: b.imap_user || b.address, alias_of: b.alias_of ?? null, ...senderColumns(W.T, b) });
   const byAddr = (a, b) => a.address.localeCompare(b.address);
   W.db = {
     async query(sqlIn, params = []) {
@@ -105,7 +105,7 @@ function world() {
           return [boxes.map((b) => ({ ...pub(b), imap_host: 'imap.example', imap_port: 993, imap_user: b.address, has_secret: 1,
             send_credential_id: null, send_credential_email: null, alias_of: null, alias_label: null, alias_of_address: null,
             ingest_enabled: 0, ingest_folders: null, ingest_state: null, emit_source_name: null, emit_id_kind: null,
-            created_at: null, updated_at: null }))];
+            created_at: null, updated_at: null, ...senderColumns(W.T, b) }))];
         }
         if (sql === MB_ROLE) {
           return [boxes.map((b) => { const g = effectiveFor(W.T, p, b.id); return { ...pub(b), ...plumbing(b), can_send: g.can_send, can_manage: g.can_manage, own_send: g.own_send }; })];

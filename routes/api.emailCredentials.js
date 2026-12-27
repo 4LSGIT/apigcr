@@ -6,12 +6,14 @@
  *
  * GET    /api/email-credentials                       — list, any auth user
  *                                                       (smtp_pass scrubbed;
- *                                                        joins credentials.name)
+ *                                                        joins credentials.name); for a
+ *                                                       signed-in superuser each row also says
+ *                                                       whose it is (WHOSE A SENDER IS)
  * GET    /api/email-credentials/:id                   — admin (full row, smtp_pass scrubbed)
  * GET    /api/email-credentials/:id/reveal            — admin (decrypts smtp_pass)
  * POST   /api/email-credentials                       — admin
  * PUT    /api/email-credentials/:id                   — admin
- * DELETE /api/email-credentials/:id                   — admin
+ * DELETE /api/email-credentials/:id                   — admin (409 while a mailbox links to it)
  * POST   /api/email-credentials/:id/test              — admin (sends a real test email)
  * GET    /api/email-credentials/:id/verify-aliases    — admin (gmail rows only — probes Gmail sendAs)
  *
@@ -55,6 +57,12 @@
  * send-credential picker (assertSendCredential refuses a bulk row there).
  * Compose / automation sender pickers read firmData.emailFrom instead, which
  * leaves bulk_ok rows out.
+ *
+ * WHOSE A SENDER IS: `kind` (mailbox | open | marketing), `mailboxes`, and on a
+ * marketing one `held_at` / `held_reason` (services/mailboxService.js
+ * senderOwners). Only for a staff JWT whose users row is a superuser's, read from
+ * the DB with no step-up: a list never asks for the password. Nobody else's list
+ * has the fields, an API key's included.
  */
 
 const express = require('express');
@@ -66,6 +74,7 @@ const emailService = require('../services/emailService');
 const { validateSignatures, coerceSignature } = require('../lib/signatureValidation');
 const { SMTP_REQUIRED, missingSmtpField, smtpPassProblem, validateBulkState } = require('../services/emailCredentialRules');
 const gmailAdapter = require('../services/adapters/email/gmail');
+const mailboxService = require('../services/mailboxService');
 
 const TOOL = 'connections';
 
@@ -371,7 +380,12 @@ router.get('/api/email-credentials', jwtOrApiKey, async (req, res) => {
          LEFT JOIN credentials c ON c.id = ec.credential_id
         ORDER BY ec.email ASC`
     );
-    res.json({ status: 'success', email_credentials: rows });
+    let list = rows;
+    if (req.auth?.type === 'jwt' && await mailboxService.isSuperuser(req.db, req.auth.userId)) {
+      const owners = await mailboxService.senderOwners(req.db);
+      list = rows.map((r) => ({ ...r, ...owners.get(Number(r.id)) }));
+    }
+    res.json({ status: 'success', email_credentials: list });
   } catch (err) {
     console.error('[email-creds] list error:', err);
     res.status(500).json({ status: 'error', message: err.message });
@@ -862,7 +876,8 @@ if (body.provider !== undefined && body.provider !== existing.provider) {
 });
 
 // ─────────────────────────────────────────────────────────────
-// DELETE /api/email-credentials/:id   — admin (hard delete)
+// DELETE /api/email-credentials/:id   — admin (hard delete; refused with a
+// 409 naming the mailboxes while any links to it: mailboxService.deleteSender)
 // ─────────────────────────────────────────────────────────────
 
 router.delete('/api/email-credentials/:id', superuserOnlyFor(TOOL), async (req, res) => {
@@ -877,7 +892,9 @@ router.delete('/api/email-credentials/:id', superuserOnlyFor(TOOL), async (req, 
       return res.status(404).json({ status: 'error', message: 'Email credential not found' });
     }
 
-    await req.db.query(`DELETE FROM email_credentials WHERE id = ?`, [id]);
+    if (!(await mailboxService.deleteSender(req.db, existing))) {
+      return res.status(404).json({ status: 'error', message: 'Email credential not found' });
+    }
 
     audit(req.db, {
       tool: TOOL,
@@ -896,6 +913,7 @@ router.delete('/api/email-credentials/:id', superuserOnlyFor(TOOL), async (req, 
 
     res.json({ status: 'success' });
   } catch (err) {
+    if (err.status === 409) return res.status(409).json({ status: 'error', message: err.message });
     console.error('[email-creds] delete error:', err);
     audit(req.db, {
       tool: TOOL,

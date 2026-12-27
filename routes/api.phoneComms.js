@@ -9,7 +9,11 @@
  *                                                    others: can_read grants) — the pane's rail;
  *                                                    each line carries `unread` (the caller's
  *                                                    unread conversations on it), the page
- *                                                    `unread_total` (comms-polish-2 B)
+ *                                                    `unread_total` (comms-polish-2 B).
+ *                                                    grant_count / grant_everyone on a line the
+ *                                                    caller manages (SU: all); managed_lines =
+ *                                                    those they manage but cannot read, which
+ *                                                    `lines` and the unread counts leave out
  *   READ STATE (comms-polish-2 B, per user — phoneCommsService "READ STATE"):
  *   POST   /api/phone-lines/all/read                 mark every readable line all read
  *   POST   /api/phone-lines/all/conversations/:party/read    mark the number read on every
@@ -257,11 +261,11 @@ function grantFlags(g) {
 router.get('/api/phone-lines/readable', jwtOrApiKey, requireJwt, async (req, res) => {
   try {
     const uid = req.auth.userId;
-    const [su, lines] = await Promise.all([mbx.isSuperuser(req.db, uid), mbx.listReadable(req.db, uid, CHANNEL)]);
+    const { su, lines, managed } = await mbx.listLinesFor(req.db, uid);
     const counts = await phone.unreadCounts(req.db, uid, lines.map((l) => l.phone_number));
     // unread_total counts NUMBERS (one per conversation, however many lines it used), as All numbers lists them
     const out = lines.map((l) => ({ ...l, unread: counts.byLine.get(String(l.phone_number)) || 0 }));
-    res.json({ status: 'success', viewer: { su }, lines: out, unread_total: counts.distinct });
+    res.json({ status: 'success', viewer: { su }, lines: out, unread_total: counts.distinct, managed_lines: managed });
   } catch (err) {
     sendError(res, 'GET /api/phone-lines/readable', err);
   }

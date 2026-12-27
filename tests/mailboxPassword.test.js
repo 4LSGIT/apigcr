@@ -455,7 +455,7 @@ describe('who is offered it: provider_password in GET /api/mailboxes', () => {
     ]), 5);
     expect(su).toBe(false);
     expect(mailboxes.map((m) => [m.id, m.provider_password, m.grant_count])).toEqual([[1, true, 4], [2, false, 4], [3, false, 4], [4, false, 4], [5, undefined, undefined]]);
-    expect(Object.keys(mailboxes[0]).sort()).toEqual(['access', 'active', 'address', 'color', 'display_name', 'domain', 'grant_count', 'id', 'provider_password']);
+    expect(Object.keys(mailboxes[0]).sort()).toEqual(['access', 'active', 'address', 'color', 'display_name', 'domain', 'grant_count', 'id', 'provider_password', 'sender']);
     expect(Object.keys(mailboxes[4]).sort()).toEqual(['access', 'active', 'address', 'color', 'display_name', 'domain', 'id']);
     expect(JSON.stringify(mailboxes)).not.toMatch(LEAK);
   });

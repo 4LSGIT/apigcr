@@ -115,8 +115,13 @@
  * NO MODULE-SCOPE STATE. No caches of mailbox or grant data, no connections
  * (design §2; tenancy audit A3). Every call reads the DB.
  *
- * Plain single-statement writes — no transaction spans here (each write is
- * one INSERT/UPDATE/DELETE; races on the UNIQUE keys surface as 409s).
+ * Plain single-statement writes (races on the UNIQUE keys surface as 409s),
+ * with one exception: THE SENDER LINK. A mailbox is linked to a sender
+ * (createMailbox, updateMailbox) and a sender is deleted (deleteSender) in a
+ * transaction that locks the MAILBOX row first and the SENDER row second, the
+ * order services/mailboxLoginService.js takes them in too. So whichever comes
+ * second sees the other: a link to a sender just deleted is refused, and so is
+ * the delete of a sender just linked.
  */
 
 'use strict';
@@ -125,6 +130,7 @@ const { encrypt } = require('../lib/credentialCrypto');
 const grantContext = require('../lib/mcpGrantContext');
 const mailboxColor = require('../public/js/mailboxColor');
 const { rowIsSuperuser } = require('../lib/auth.superuser');
+const { withTransaction } = require('../lib/withTransaction');
 const { loginState } = require('./mailProvider');
 
 // users.roles values whose holders READ every mailbox without a grant (S2;
@@ -200,12 +206,32 @@ const HOST_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/;
 // IMAP folder names: printable, no control characters.
 const FOLDER_RE = /^[^\u0000-\u001f\u007f]{1,128}$/;
 
+// ── WHICH MAILBOXES A SENDER BELONGS TO: the one statement of the rule. ──────
+// `s` = the email_credentials alias, `m` = mailboxes. A sender belongs to every
+// mailbox that links to it OR has its address; `=` between the two columns is
+// their own collation, never a JS compare. An inactive mailbox counts. bulk_ok
+// (marketing) senders are outside: each reader says so itself.
+const linkedTo = (s) => `m.send_credential_id = ${s}.id`;
+const sameAddress = (s) => `m.address = ${s}.email`;
+const SENDER_BOXES = `FROM email_credentials ec
+    LEFT JOIN mailboxes m ON ${linkedTo('ec')} OR ${sameAddress('ec')}`;
+
 // ── Read projections. NEVER add imap_secret to either list. ──────────────────
 // grant_count = the PEOPLE holding a grant; grant_everyone = is there an Everyone row.
-const GRANT_COUNTS = `(SELECT COUNT(*) FROM channel_grants cg
-    WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user <> ${EVERYONE}) AS grant_count,
+const grantCounts = (channelType, idColumn) => `(SELECT COUNT(*) FROM channel_grants cg
+    WHERE cg.channel_type = '${channelType}' AND cg.channel_id = ${idColumn} AND cg.user <> ${EVERYONE}) AS grant_count,
   (SELECT COUNT(*) FROM channel_grants cg
-    WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id AND cg.user = ${EVERYONE}) AS grant_everyone`;
+    WHERE cg.channel_type = '${channelType}' AND cg.channel_id = ${idColumn} AND cg.user = ${EVERYONE}) AS grant_everyone`;
+const GRANT_COUNTS = grantCounts('mailbox', 'm.id');
+
+// A mailbox's sender, for takeSender: `ec` = the row it links to, `own` = the
+// sender with its address, linked or not (email is unique: one at most).
+const SENDER_FIELDS = Object.freeze(['id', 'email', 'from_name', 'provider']); // never a secret, a login or a signature
+const SENDER_SELECT = `${SENDER_FIELDS.map((f) => `ec.${f} AS sender_${f}`).join(', ')},
+  (${sameAddress('ec')}) AS sender_same_address,
+  ${SENDER_FIELDS.map((f) => `own.${f} AS own_sender_${f}`).join(', ')}`;
+const SENDER_JOINS = `LEFT JOIN email_credentials ec ON ${linkedTo('ec')}
+         LEFT JOIN email_credentials own ON ${sameAddress('own')} AND own.bulk_ok = 0`;
 
 const SU_MAILBOX_SELECT = `
   m.id, m.address, m.domain, m.display_name, m.color, m.imap_host, m.imap_port, m.imap_user,
@@ -215,11 +241,12 @@ const SU_MAILBOX_SELECT = `
   m.ingest_enabled, m.ingest_folders, m.ingest_state, m.active,
   m.emit_source_name, m.emit_id_kind,
   m.created_at, m.updated_at,
-  ${GRANT_COUNTS}`;
+  ${GRANT_COUNTS},
+  ${SENDER_SELECT}`;
 
-// Read by listMailboxesFor to compute `provider_password` for a manager;
-// shapePublicMailbox drops them: a login name or a host is never a non-SU's.
-const PLUMBING = Object.freeze(['imap_host', 'imap_user', 'alias_of']);
+// Read by listMailboxesFor to compute `provider_password` and `sender` for a
+// manager; shapePublicMailbox drops them: a login name or a host is never a non-SU's.
+const PLUMBING = Object.freeze(['imap_host', 'imap_user', 'alias_of', 'send_credential_id']);
 const PLUMBING_SELECT = PLUMBING.map((f) => `m.${f}`).join(', ');
 
 const PUBLIC_MAILBOX_SELECT = `
@@ -434,6 +461,40 @@ async function listReadable(db, userId, channelType = 'mailbox') {
 }
 
 /**
+ * GET /api/phone-lines/readable: {su, lines, managed}.
+ *   lines   → listReadable's rows, unchanged; one the caller manages (every line
+ *             for a superuser) also has grant_count and grant_everyone, which mean
+ *             what they mean on a mailbox (listMailboxesFor).
+ *   managed → the lines they manage but cannot read, same row. Apart, because
+ *             Comms opens, counts and offers whatever is in `lines`.
+ */
+async function listLinesFor(db, userId) {
+  const [su, lines] = await Promise.all([isSuperuser(db, userId), listReadable(db, userId, 'phone_line')]);
+  const uid = granteeId(userId);
+  const counts = grantCounts('phone_line', 'pl.id');
+  let rows = [];
+  if (su) [rows] = await db.query(`SELECT pl.id, ${counts} FROM phone_lines pl`);
+  else if (uid !== null) {
+    [rows] = await db.query(
+      `SELECT ${LINE_COLS}, ${counts}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send
+         FROM ${EFFECTIVE_GRANTS} g
+         JOIN phone_lines pl ON pl.id = g.channel_id
+        WHERE g.can_manage = 1
+        ORDER BY pl.id ASC`,
+      effectiveParams('phone_line', uid)
+    );
+  }
+  const countsOf = (r) => ({ grant_count: Number(r.grant_count), grant_everyone: !!Number(r.grant_everyone) });
+  const byId = new Map(rows.map(r => [Number(r.id), r]));
+  const read = new Set(lines.map(l => l.id));
+  return {
+    su,
+    lines: lines.map(l => (byId.has(l.id) ? { ...l, ...countsOf(byId.get(l.id)) } : l)),
+    managed: su ? [] : rows.filter(r => !read.has(Number(r.id))).map(r => ({ ...shapeLine(r), ...shapeAccess(r), ...countsOf(r) })),
+  };
+}
+
+/**
  * What a user can SEND AS.
  *   'mailbox' (S3) → [{id, address, domain, display_name, color, active,
  *     send_credential_id}], address order. SU: every mailbox (the S0 SU
@@ -513,20 +574,17 @@ async function grantedSendIds(db, userId) {
  * by the ROUTES, for a staff JWT only (D6: emailService stays grant-blind, and
  * an API key, an engine, a job and system mail never come here).
  *
- * A sender (email_credentials row) belongs to every mailbox that links to it
- * (send_credential_id) or has its address; `=` between the two columns is the
- * columns' own collation, never a JS compare. Send on a mailbox with the
- * sender's ADDRESS is what counts; only when none has it does Send on a linked
- * one. An inactive mailbox counts. A sender no mailbox has is OPEN: every staff
- * login may use it. bulk_ok senders (marketing) are outside: their own rules.
+ * Which mailboxes a sender (email_credentials row) belongs to is SENDER_BOXES
+ * above. Send on a mailbox with the sender's ADDRESS is what counts; only when
+ * none has it does Send on a linked one. A sender no mailbox has is OPEN: every
+ * staff login may use it. bulk_ok senders (marketing) are outside: their own rules.
  *
  * Not a wall: a staff login can still author an automation that sends later.
  */
 const senderRowsSql = (where) => `
   SELECT ec.id, ec.email, ec.from_name, ec.bulk_ok, m.id AS mailbox_id,
-         (m.address = ec.email) AS same_address, g.can_send
-    FROM email_credentials ec
-    LEFT JOIN mailboxes m ON m.send_credential_id = ec.id OR m.address = ec.email
+         (${sameAddress('ec')}) AS same_address, g.can_send
+    ${SENDER_BOXES}
     LEFT JOIN ${EFFECTIVE_GRANTS} g ON g.channel_id = m.id
    WHERE ${where}
    ORDER BY ec.id, m.id`;
@@ -597,6 +655,61 @@ async function listEmailSendable(db, userId) {
     .map(([r]) => ({ id: Number(r.id), email: r.email, from_name: r.from_name ?? null }));
 }
 
+/**
+ * Whose each sender is, for a superuser's list (the route asks who is one):
+ * Map(sender id →
+ *   {kind: 'mailbox',   mailboxes: [{id, address, how, same_address}]}
+ *   {kind: 'open',      mailboxes: []}      no mailbox has it: every staff login may use it
+ *   {kind: 'marketing', mailboxes: [], held_at, held_reason}).
+ * how: 'linked' (a mailbox sends through it) or 'same_address' (it only has the
+ * address). same_address is said for a linked one too: when any mailbox has the
+ * sender's address, Send on those alone counts (grantedSender).
+ */
+async function senderOwners(db) {
+  const [rows] = await db.query(`
+  SELECT ec.id, ec.bulk_ok, ec.held_at, ec.held_reason, m.id AS mailbox_id, m.address AS mailbox_address,
+         (${linkedTo('ec')}) AS linked, (${sameAddress('ec')}) AS same_address
+    ${SENDER_BOXES}
+   ORDER BY ec.id, m.id`);
+  const owners = new Map();
+  for (const r of rows) {
+    const id = Number(r.id);
+    if (isBulk(r)) {
+      owners.set(id, { kind: 'marketing', mailboxes: [], held_at: r.held_at ?? null, held_reason: r.held_reason ?? null });
+      continue;
+    }
+    if (!owners.has(id)) owners.set(id, { kind: r.mailbox_id == null ? 'open' : 'mailbox', mailboxes: [] });
+    if (r.mailbox_id == null) continue;
+    owners.get(id).mailboxes.push({
+      id: Number(r.mailbox_id), address: r.mailbox_address,
+      how: Number(r.linked) === 1 ? 'linked' : 'same_address', same_address: Number(r.same_address) === 1,
+    });
+  }
+  return owners;
+}
+
+/**
+ * Delete a sender, unless a mailbox links to it: 409 naming the mailboxes, and
+ * nothing deleted (header, THE SENDER LINK). A mailbox that only has its address
+ * does not hold it back. → false when the row was gone already.
+ * No key covers send_credential_id, so the read locks every mailbox row until
+ * the commit: a link in progress is waited for, a later one waits.
+ */
+async function deleteSender(db, { id, email }) {
+  return withTransaction(db, async (conn) => {
+    const [boxes] = await conn.query('SELECT id, address FROM mailboxes WHERE send_credential_id = ? ORDER BY id FOR UPDATE', [id]);
+    if (boxes.length) {
+      const one = boxes.length === 1;
+      const names = boxes.map(b => b.address);
+      const last = names.pop();
+      throw httpError(409, `${email} is the sender of ${one ? `the mailbox ${last}` : `the mailboxes ${names.join(', ')} and ${last}`}, so it was not deleted. ` +
+        `Choose another sender for ${one ? 'that mailbox' : 'those mailboxes'}, or switch ${one ? 'its' : 'their'} sending off, first.`);
+    }
+    const [result] = await conn.query('DELETE FROM email_credentials WHERE id = ?', [id]);
+    return result.affectedRows > 0;
+  });
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mailbox shaping
@@ -664,20 +777,54 @@ function offersPassword(login) {
 }
 
 /**
+ * What a mailbox's sender is: {state, id, email, from_name, provider, candidate_id}.
+ *   linked                 it sends through a sender with its own address
+ *   linked_other_address   … through one with another address (a send-as row)
+ *   unlinked_same_address  a sender has its address and it links to none: Send on
+ *                          this mailbox governs that sender, Comms cannot send
+ *   missing                the sender it links to is gone
+ *   none
+ * id … provider are the linked sender's, or (unlinked_same_address) the one with
+ * its address; null when there is no such row. candidate_id = the sender with
+ * this address, when it is not the linked one: what "link it" would set
+ * (PATCH send_credential_id). Takes the SENDER_SELECT columns off the row.
+ */
+function takeSender(r) {
+  const take = (prefix) => {
+    const row = {};
+    for (const f of SENDER_FIELDS) { row[f] = r[prefix + f] ?? null; delete r[prefix + f]; }
+    if (row.id != null) row.id = Number(row.id);
+    return row;
+  };
+  const link = take('sender_');
+  const own = take('own_sender_');
+  const same = Number(r.sender_same_address) === 1;
+  delete r.sender_same_address;
+  const linked = r.send_credential_id != null;
+  const state = !linked ? (own.id == null ? 'none' : 'unlinked_same_address')
+    : link.id == null ? 'missing'
+      : same ? 'linked' : 'linked_other_address';
+  return { state, ...(linked ? link : own), candidate_id: own.id === link.id ? null : own.id };
+}
+
+/**
  * A row in the SU projection. `provider_login` (computed, no provider call, no
  * secret): {provider, own_login} when a mail-provider driver serves the box —
  * own_login = its IMAP login is not its address — else null.
  */
 function shapeSuMailbox(r) {
   const login = loginState(r);
-  return stripSecret({ ...shapeFlags(r), provider_login: login, provider_password: offersPassword(login) });
+  const out = shapeFlags(r);
+  out.sender = takeSender(out);
+  return stripSecret({ ...out, provider_login: login, provider_password: offersPassword(login) });
 }
 
 /** A row for a caller who is not an SU; what only a manager gets is dropped without can_manage. */
 function shapePublicMailbox(r, access) {
   const out = shapeFlags(r);
+  const sender = takeSender(out);
   for (const f of [...GRANT_FLAGS, ...PLUMBING]) delete out[f];
-  if (access.can_manage) out.provider_password = offersPassword(loginState(r));
+  if (access.can_manage) { out.sender = sender; out.provider_password = offersPassword(loginState(r)); }
   else { delete out.grant_count; delete out.grant_everyone; }
   out.access = access;
   return stripSecret(out);
@@ -686,15 +833,15 @@ function shapePublicMailbox(r, access) {
 /**
  * Mailboxes visible to a user, for GET /api/mailboxes.
  *   SU     → every mailbox, full projection (connection fields, has_secret,
- *            send credential, ingest config, grant_count, provider_login,
- *            provider_password).
+ *            send credential, `sender` (takeSender), ingest config, grant_count,
+ *            provider_login, provider_password).
  *   role   → (READ bypass, S2) every mailbox, PUBLIC projection — a role
  *            reader is not an SU — with can_read true and send/manage from
  *            their grant rows.
  *   others → mailboxes they hold ANY grant on (read, send or manage; by name
  *            or through Everyone), public projection (id, address, domain,
  *            display_name, color, active) plus their access flags; grant_count,
- *            grant_everyone and provider_password only where they can_manage.
+ *            grant_everyone, sender and provider_password only where they can_manage.
  * Every row carries `access` = the caller's flags.
  */
 async function listMailboxesFor(db, userId) {
@@ -702,7 +849,7 @@ async function listMailboxesFor(db, userId) {
     const [rows] = await db.query(
       `SELECT ${SU_MAILBOX_SELECT}
          FROM mailboxes m
-         LEFT JOIN email_credentials ec ON ec.id = m.send_credential_id
+         ${SENDER_JOINS}
          LEFT JOIN mailboxes al ON al.id = m.alias_of
         ORDER BY m.address ASC`
     );
@@ -713,8 +860,9 @@ async function listMailboxesFor(db, userId) {
   const role = await roleBypass(db, uid);
   if (role) {
     const [all] = await db.query(
-      `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, g.can_send, g.can_manage, g.own_send
+      `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, ${SENDER_SELECT}, g.can_send, g.can_manage, g.own_send
          FROM mailboxes m
+         ${SENDER_JOINS}
          LEFT JOIN ${EFFECTIVE_GRANTS} g ON g.channel_id = m.id
         ORDER BY m.address ASC`,
       effectiveParams('mailbox', uid)
@@ -726,9 +874,10 @@ async function listMailboxesFor(db, userId) {
     };
   }
   const [rows] = await db.query(
-    `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send
+    `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, ${SENDER_SELECT}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send
        FROM ${EFFECTIVE_GRANTS} g
        JOIN mailboxes m ON m.id = g.channel_id
+         ${SENDER_JOINS}
       WHERE (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1)
       ORDER BY m.address ASC`,
     effectiveParams('mailbox', uid)
@@ -746,7 +895,7 @@ async function getMailbox(db, mailboxId, { su = false } = {}) {
     ? await db.query(
         `SELECT ${SU_MAILBOX_SELECT}
            FROM mailboxes m
-           LEFT JOIN email_credentials ec ON ec.id = m.send_credential_id
+           ${SENDER_JOINS}
            LEFT JOIN mailboxes al ON al.id = m.alias_of
           WHERE m.id = ? LIMIT 1`, [id])
     : await db.query(`SELECT ${PUBLIC_MAILBOX_SELECT} FROM mailboxes m WHERE m.id = ? LIMIT 1`, [id]);
@@ -1037,13 +1186,28 @@ async function assertEmitOverride(db, mailboxId, clean) {
  * and the hub's daily budget must never count newsletters (YisraMail T1,
  * ref/YISRAMAIL_DESIGN.md §5.2 / §5.6).
  */
-async function assertSendCredential(db, credId) {
+async function assertSendCredential(db, credId, { lock = false } = {}) {
   if (credId == null) return;
-  const [[row]] = await db.query('SELECT id, bulk_ok FROM email_credentials WHERE id = ? LIMIT 1', [credId]);
+  const [[row]] = await db.query(`SELECT id, bulk_ok FROM email_credentials WHERE id = ? LIMIT 1${lock ? ' FOR SHARE' : ''}`, [credId]);
   if (!row) throw httpError(400, `send_credential_id ${credId} is not an email_credentials row`);
   if (row.bulk_ok != null && Number(row.bulk_ok) !== 0) {
     throw httpError(400, `send_credential_id ${credId} is a marketing (bulk) transport — a mailbox cannot send through it`);
   }
+}
+
+/**
+ * Run a mailbox write, `write(conn)`. One that links a sender runs in a
+ * transaction of its own and looks at the sender AGAIN after the write, locking
+ * it (header, THE SENDER LINK): gone or marketing meanwhile = nothing written.
+ * With a link, `db` must be the pool: it cannot nest in a caller's transaction.
+ */
+async function writeMailbox(db, credId, write) {
+  if (credId == null) return write(db);
+  return withTransaction(db, async (conn) => {
+    const out = await write(conn);
+    await assertSendCredential(conn, credId, { lock: true });
+    return out;
+  });
 }
 
 /** Column → DB value for an INSERT/UPDATE built from a validated `clean`. */
@@ -1141,10 +1305,10 @@ async function createMailbox(db, body) {
   const { cols, vals } = toDbAssignments(clean);
   let result;
   try {
-    [result] = await db.query(
+    [result] = await writeMailbox(db, clean.send_credential_id, (conn) => conn.query(
       `INSERT INTO mailboxes (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
       vals
-    );
+    ));
   } catch (err) {
     if (err && err.code === 'ER_DUP_ENTRY') {
       throw httpError(409, `a mailbox with address ${clean.address} already exists`);
@@ -1224,10 +1388,10 @@ async function updateMailbox(db, mailboxId, body, { su = false } = {}) {
   const before = await getMailbox(db, id, { su });
   const { cols, vals } = toDbAssignments(clean);
   try {
-    await db.query(
+    await writeMailbox(db, clean.send_credential_id, (conn) => conn.query(
       `UPDATE mailboxes SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`,
       [...vals, id]
-    );
+    ));
   } catch (err) {
     if (err && err.code === 'ER_DUP_ENTRY') {
       throw httpError(409, `a mailbox with address ${clean.address} already exists`);
@@ -1433,12 +1597,15 @@ module.exports = {
   roleBypass,
   getAccess,
   listReadable,
+  listLinesFor,
   listSendable,
   grantedSendIds,
   // staff email
   staffEmailSendGate,
   staffEmailSenderIdGate,
   listEmailSendable,
+  senderOwners,
+  deleteSender,
   // mailboxes
   listMailboxesFor,
   getMailbox,

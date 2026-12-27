@@ -54,6 +54,7 @@ const router = require('../routes/api.mailboxes');
 
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const { EG, effectiveGrants } = require('./helpers/effectiveGrants');
+const { scriptGuard } = require('./helpers/scriptGuard');
 
 /** Positional `?` binder — one per statement evaluation (a cursor, not a script). */
 function binder(list) {
@@ -111,7 +112,7 @@ function makeWorld() {
       { user: 7, username: 'demoted', user_name: 'Demoted', user_auth: 'authorized' },
       { user: 22, username: 'RENA', user_name: 'Rena', user_auth: 'authorized' },
     ],
-    email_credentials: [{ id: 3, email: 'billing@4lsg.com' }],
+    email_credentials: [{ id: 3, email: 'billing@4lsg.com', from_name: 'Billing', provider: 'smtp', bulk_ok: 0 }],
     // S1-G: the emission override validates against these (api_key omitted —
     // the service never selects it).
     email_ingest_sources: [
@@ -342,12 +343,13 @@ function makeWorld() {
     }
     if (/^SELECT /i.test(sql)) {
       selects.push(sql);
+      const read = sql.replace(/ FOR SHARE$/, ''); // the lock is the engine's
       // JSON columns come back parsed from mysql2 — mirror that.
       // The one derived table (EFFECTIVE_GRANTS): computed as a table of its own; its three parameters come first.
-      let [text, bound] = [sql, params];
+      let [text, bound] = [read, params];
       if (sql.includes(EG)) {
         T.effective_grants = effectiveGrants(T, params.slice(0, 3));
-        [text, bound] = [sql.replace(EG, 'effective_grants'), params.slice(3)];
+        [text, bound] = [read.replace(EG, 'effective_grants'), params.slice(3)];
       }
       const rows = runSelect(text, bound).map(r => {
         for (const k of ['ingest_folders', 'ingest_state']) {
@@ -360,7 +362,17 @@ function makeWorld() {
     throw new Error(`fake: unscripted statement: ${sql}`);
   }
 
-  return { T, selects, db: { query } };
+  // a mailbox that links a sender is written in a transaction (E2b)
+  const getConnection = async () => {
+    let was = null;
+    return {
+      query, release() {}, destroy() {},
+      beginTransaction: async () => { was = T.mailboxes.map(r => ({ ...r })); },
+      commit: async () => { was = null; },
+      rollback: async () => { if (was) T.mailboxes = was; was = null; },
+    };
+  };
+  return { T, selects, db: { query, getConnection } };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -459,6 +471,37 @@ describe('imap_secret is write-only', () => {
     expect(suRow.send_credential_email).toBe('billing@4lsg.com');
     expect(suRow.grant_count).toBe(1);
     assertSecretNeverSelected();
+  });
+
+  test('"link it" is the PATCH there is: send_credential_id = the candidate; a marketing sender or a missing one is refused, nothing written (E2b)', async () => {
+    const id = await seedMailbox();
+    const patch = (v) => call('PATCH', `/api/mailboxes/${id}`, { t: SU(), elev: ELEV(), body: { send_credential_id: v } });
+    const stored = () => W.T.mailboxes.find(m => m.id === id).send_credential_id;
+    W.T.email_credentials.push({ id: 4, email: 'news@4lsg.com', from_name: 'News', provider: 'smtp', bulk_ok: 1 });
+    for (const [v, why] of [[4, /marketing/], [99, /not an email_credentials row/]]) {
+      expect(await patch(v)).toMatchObject({ status: 400, json: { message: expect.stringMatching(why) } });
+      expect(stored()).toBeNull();
+    }
+    const [row] = (await call('GET', '/api/mailboxes', { t: SU() })).json.mailboxes;
+    expect(row.sender).toMatchObject({ state: 'unlinked_same_address', candidate_id: 3 });
+    const r = await patch(row.sender.candidate_id);
+    expect(r).toMatchObject({ status: 200, json: { mailbox: { send_credential_id: 3, sender: { state: 'linked', id: 3, candidate_id: null } } } });
+    // deleted between the look at the sender and the write: the write is undone
+    await patch(null);
+    const script = [[{ id: 3, bulk_ok: 0 }], []]; // the sender's row at the first look, gone at the second
+    const guard = scriptGuard('sender looks', script);
+    const looks = [];
+    const scripted = (inner) => async (sql, p) => {
+      if (!/bulk_ok FROM email_credentials/.test(sql)) return inner(sql, p);
+      looks.push(/ FOR SHARE$/.test(sql) ? 'locked' : 'plain');
+      if (!script.length) guard.overrun(sql);
+      return [script.shift()];
+    };
+    const connect = W.db.getConnection;
+    W.db.query = scripted(W.db.query);
+    W.db.getConnection = async () => { const c = await connect(); return { ...c, query: scripted(c.query) }; };
+    expect(await patch(3)).toMatchObject({ status: 400, json: { message: expect.stringMatching(/not an email_credentials row/) } });
+    expect([looks, stored()]).toEqual([['plain', 'locked'], null]);
   });
 
   test('PATCH semantics: absent = untouched, "" = clear, value = re-encrypt', async () => {
@@ -598,6 +641,18 @@ describe('manager scope — no escalation beyond the box', () => {
     });
     box2 = r.json.id;
     await seedGrant(box1, { user: 5, can_read: true, can_manage: true });
+  });
+
+  test('told what their box sends through; linking a sender stays a superuser\'s (E2b)', async () => {
+    const [mine] = (await call('GET', '/api/mailboxes', { t: tok(5) })).json.mailboxes;
+    expect(mine.sender).toEqual({ state: 'unlinked_same_address', id: 3, email: 'billing@4lsg.com', from_name: 'Billing', provider: 'smtp', candidate_id: 3 });
+    const link = { send_credential_id: mine.sender.candidate_id };
+    expect((await call('PATCH', `/api/mailboxes/${box1}`, { t: tok(5), body: link })).status).toBe(403);
+    expect((await call('PATCH', `/api/mailboxes/${box1}`, { t: SU(), body: link })).json.code).toBe('elevation_required');
+    expect(W.T.mailboxes.find(m => m.id === box1).send_credential_id).toBeNull();
+    await seedGrant(box2, { user: 5, can_read: true, can_send: true });
+    const rows = (await call('GET', '/api/mailboxes', { t: tok(5) })).json.mailboxes;
+    expect(rows.map(m => [m.id, 'sender' in m])).toEqual([[box1, true], [box2, false]]);
   });
 
   test('lists only their box, in the public projection', async () => {

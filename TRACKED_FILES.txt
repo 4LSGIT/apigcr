@@ -2606,6 +2606,8 @@ tests/sendGate.mysql.test.js
 tests/sendGate.test.js
 tests/sendRoutes.idempotency.test.js
 tests/sendWhileClosed.test.js
+tests/senderOwnership.mysql.test.js
+tests/senderOwnership.routes.test.js
 tests/sendingDocsEmail.test.js
 tests/sendingDocsLink.test.js
 tests/sendingform.feedback.test.js

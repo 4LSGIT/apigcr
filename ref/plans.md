@@ -49,10 +49,11 @@ Deferred from the arc:
   `cloud_tasks_enabled`, `documents_sync_enabled`, `court_ingest_live`,
   `portal_live`, the comms modes.
 - **Manage access for a line held without Read.** settings.html lists
-  phone lines from `GET /api/phone-lines/readable` (by `can_read` grant for a
-  non-attorney), so a send- or manage-only line grant shows in neither My
-  access nor Manage access (none exists today; only SU manages lines).
-  Fix: an any-grant phone listing for the caller.
+  phone lines from `lines` of `GET /api/phone-lines/readable` (by `can_read`
+  grant for a non-attorney), so a send- or manage-only line grant shows in
+  neither My access nor Manage access. The server already returns the managed
+  ones beside it as `managed_lines`; the page has to read them. A send-only
+  line is in neither list (it is in `GET /api/phone-lines/sendable`).
 - **`rc_token` / `rc_subscriptions` go with the RingCentral retirement.** (The
   `quo_api_key` and `calendly_webhook_signing_key` rows were deleted 2026-10-28;
   both keys stay registered as secrets so their names are never reused.) Note:
@@ -4462,6 +4463,9 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      (same section). A sender whose address is not a mailbox stays a shared sender, open to all staff.
   3. E2: one Channels page — mailboxes with their senders, and phone lines, with one
      Access screen.
+     Its server side is built (E2b): each mailbox's sender and its state, each sender's
+     mailboxes, the refusal to delete a sender in use, and the lines a person manages
+     without reading them (same section, "Senders and their mailboxes").
   4. M5b and M5c, below.
   5. E3: shared read state for mail and phone. One read state per message for everyone;
      each reader's own row is kept as history, with a "Read by" line. No guard for
@@ -4477,6 +4481,22 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   lines a person reads; the gap is older than Everyone.
   Everyone means every authorised staff login, whatever its roles, so a login made for an outside form developer would get it too.
   When two managers edit the same Everyone entry from stale pages, an untick of the last box deletes the whole entry (fails closed).
+- **A foreign key on `mailboxes.send_credential_id`** (to `email_credentials.id`, `ON DELETE
+  RESTRICT`): the database would then refuse a dangling link from any writer, the SU
+  console included, and the index it brings would let a sender's delete lock only the
+  mailboxes that use it. Needs a migration, after a check that no stored link dangles.
+- **A deleted sender can still be named by its address**: `campaigns.sender`,
+  `brands.email_from` and `brands.marketing_sender`, `users.default_email`, the settings that
+  hold a From, and the From of workflow, sequence, job and trigger steps. None is checked
+  when a sender is deleted; those sends then fail as an unknown sender.
+- **A mailbox linked to a marketing sender reads as an ordinary link.** Its `sender.state` is
+  `linked` (`mailboxService.takeSender` does not look at the linked row's `bulk_ok`), while the
+  sender list shows that sender as `kind: 'marketing', mailboxes: []`. Saving a mailbox refuses
+  such a link and marking a linked sender Bulk is refused too, but a PUT that marks it Bulk
+  while a link to it is not yet committed gets through. The fix: a state of its own for the
+  Channels page, and that PUT locking the mailbox, then the sender, in one transaction.
+- **A lock wait timeout on a sender's delete or a mailbox's link** reaches the caller as a 500
+  with the raw "Lock wait timeout exceeded" text. It should be a plain "try again".
 - **M5b and M5c.** M5b,
   create a new mailbox at the provider: it gets a generated password nobody sees,
   unless the superuser chooses to type one while creating it. M5c, retire one: it is

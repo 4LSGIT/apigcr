@@ -44,6 +44,7 @@ const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const clone = (v) => structuredClone(v);
 
 const LINE_COLS = 'pl.id, pl.phone_number, pl.display_name, pl.provider, pl.active, pl.mms_capable';
+const LINE_COUNTS = "(SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'phone_line' AND cg.channel_id = pl.id AND cg.user <> -1) AS grant_count, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'phone_line' AND cg.channel_id = pl.id AND cg.user = -1) AS grant_everyone";
 const LINE_SELECT = 'SELECT id, phone_number, display_name, provider, active, mms_capable FROM phone_lines';
 const GRANT_SELECT = 'SELECT g.id, g.user, u.username, u.user_name, u.user_auth, g.channel_type, g.channel_id, g.can_read, g.can_send, g.can_manage, g.granted_by, gb.username AS granted_by_username, g.created_at FROM channel_grants g LEFT JOIN users u ON u.user = g.user LEFT JOIN users gb ON gb.user = g.granted_by';
 // ?kind=sms (texts only) adds this before the GROUP BY of both conversation lists
@@ -218,6 +219,10 @@ function makeWorld() {
   const lineCols = (l) => ({ id: l.id, phone_number: l.phone_number, display_name: l.display_name, provider: l.provider, active: l.active, mms_capable: l.mms_capable });
   const grantFor = (user, type, id) => T.channel_grants.find(g => g.user === Number(user) && g.channel_type === type && g.channel_id === Number(id));
   const byLineId = (a, b) => a.id - b.id;
+  const lineCounts = (l) => {
+    const on = T.channel_grants.filter((x) => x.channel_type === 'phone_line' && Number(x.channel_id) === l.id);
+    return { grant_count: on.filter((x) => x.user !== -1).length, grant_everyone: on.filter((x) => x.user === -1).length };
+  };
   const json = (row, key) => {
     if (row.raw_extra == null) return null;
     const o = typeof row.raw_extra === 'string' ? JSON.parse(row.raw_extra) : row.raw_extra;
@@ -410,6 +415,14 @@ function makeWorld() {
         if (l) rows.push({ ...lineCols(l), can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage, own_read: g.own_read, own_send: g.own_send });
       }
       return [rows.sort(byLineId)];
+    }
+    // listLinesFor (GET /api/phone-lines/readable): who is on a line, for whoever manages it
+    if (sql === `SELECT pl.id, ${LINE_COUNTS} FROM phone_lines pl`) return [T.phone_lines.map((l) => ({ id: l.id, ...lineCounts(l) }))];
+    if (sql === `SELECT ${LINE_COLS}, ${LINE_COUNTS}, g.can_read, g.can_send, g.can_manage, g.own_read, g.own_send FROM ${EG} g JOIN phone_lines pl ON pl.id = g.channel_id WHERE g.can_manage = 1 ORDER BY pl.id ASC`) {
+      return [effectiveGrants(T, p).filter((g) => g.can_manage === 1 && lineById(g.channel_id)).map(({ channel_id, ...g }) => {
+        const l = lineById(channel_id);
+        return { ...lineCols(l), ...lineCounts(l), ...g };
+      }).sort(byLineId)];
     }
     if (sql === `SELECT ${LINE_COLS} FROM ${EG} g JOIN phone_lines pl ON pl.id = g.channel_id WHERE g.can_send = 1 ORDER BY pl.id ASC`) {
       const rows = [];
