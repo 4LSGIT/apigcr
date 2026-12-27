@@ -7,6 +7,7 @@
   <script src="https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.min.js"></script>
   <script src="/js/videoInsert.js"></script>
   <script src="/js/assetpicker.js"></script>
+  <script src="/js/emailSendable.js"></script>
   <!-- Designer mode (YisraMail C3b): this small file only; it injects the
        pinned GrapesJS + MJML libraries (SRI) when Designer is picked. -->
   <script src="/js/campaignDesigner.js"></script>
@@ -465,6 +466,8 @@ let currentEditorMode = 'richtext';
 // Designer (C3b): the editor (booted on first use), the open design's id /
 // name, and the html it had when last saved or opened (dirty check).
 const designer = { editor: null, booting: null, id: null, name: '', savedHtml: null, dirty: false, cleanJson: null, dirtyTimer: null };
+// The addresses this user may send from (E1b, js/emailSendable.js); null = not known, all are offered.
+let sendableEmails = null;
 // GET /api/campaigns/compose-options (C1): marketing senders (bulk rows —
 // never in firmData.emailFrom), active email topics, the operational cap, the
 // kill switch state, whether this user holds campaigns.bulk. Display only.
@@ -561,6 +564,7 @@ async function init() {
     console.error('Init failed:', err);
   }
 
+  if (window.YCEmailSendable) sendableEmails = await YCEmailSendable.load(P.apiSend);
   await loadCaseTypeFacets();
   fillCaseTypeFilter();
   await loadComposeOptions();
@@ -744,7 +748,8 @@ function populateSenders() {
     const asBrand = campaignBrand();
     const list = marketing
       ? (composeOpts.marketing_senders || []).filter(e => (e.brand_id == null ? null : Number(e.brand_id)) === asBrand)
-      : emailAddresses;
+      : (window.YCEmailSendable ? YCEmailSendable.only(emailAddresses, sendableEmails) : emailAddresses);
+    if (!marketing && !list.length && sendableEmails) sel.innerHTML = `<option value="">${esc(YCEmailSendable.NONE)}</option>`;
     if (marketing && !list.length) {
       const who = asBrand == null ? 'The firm' : ((composeOpts.brands || []).find(b => Number(b.id) === asBrand) || {}).name || 'This brand';
       sel.innerHTML = `<option value="">${esc(who)} has no marketing sender</option>`;

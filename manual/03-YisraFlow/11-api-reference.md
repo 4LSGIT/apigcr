@@ -41,7 +41,7 @@ Standard auth headers: `Authorization: Bearer <jwt>` or `x-api-key: <key>`. The 
 | `/workflows/:id/publish` | POST | Publish the draft. Body `{ migrate_in_flight?: bool }` — content-only diffs may migrate live runs; structural migration is 409 server-side |
 | `/workflows/:id/discard-draft` | POST | Retire the draft in place (rows kept) |
 | `/workflows/:id/executions` | GET | Executions of one workflow |
-| `/workflows/test-step` | POST | Test a single step config against arbitrary input |
+| `/workflows/test-step` | POST | Test a single step config against arbitrary input. A live run that sends email from a mailbox's address needs **Send** on that mailbox (staff login); a dry run is never refused for it |
 | `/workflows/functions` | GET | List of internal functions, metadata, and which work in workflows vs sequences |
 | `/executions` | GET | All executions (filterable by status, workflow_id, search) |
 | `/executions/:id` | GET | Current state + variables (`?history=true` for full step log) |

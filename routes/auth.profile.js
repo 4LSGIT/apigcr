@@ -23,6 +23,8 @@
  *   followup_digest_days  string | null         comma-separated days, '' = none, null = the firm default
  *   followup_digest_time  "HH:MM" | null        office time, null = the firm default
  *   task_email_mode       "all" | "digest"       (written only when present; lib/taskEmailMode)
+ *   default_email         string | null         (written only when present) a configured sender the user may send from
+ *                                               (mailboxService.staffEmailSendGate); the stored value, in any letter case, is left as it is and always accepted
  *   user_title, user_pname  string | null         (each written only when present; lib/staffName)
  *   user_name_style       "first" | "preferred" | "formal" | "full"  (ditto)
  *
@@ -42,6 +44,9 @@ const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
 const { personWithHash, clearResetLink } = require("../lib/userSecrets");
 const { withTransaction } = require("../lib/withTransaction");
 const { cfg } = require("../lib/firmConfig");
+const { staffEmailSendGate } = require("../services/mailboxService");
+
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 // The user row the save answers with: what is read is what is sent. Left out:
 // the recovery address, password_version and the credentials
@@ -147,7 +152,7 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
   try {
     // ── Check username uniqueness (if changed) ──
     const currentUser = await personWithHash(req.db, { user: userId },
-      ["user", "username", "task_email_mode", "user_auth", "roles", "email", "recovery_email"]);
+      ["user", "username", "task_email_mode", "user_auth", "roles", "email", "recovery_email", "default_email"]);
 
     if (!currentUser) {
       return res.status(404).json({ error: "User not found" });
@@ -198,9 +203,10 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     }
 
     // ── Default senders (self-service) ──
-    // These only preselect send pickers — they grant no permissions (every
-    // user can already choose any sender on any send screen), which is why
-    // self-service is safe. Signature EDIT rights are deliberately NOT
+    // These only preselect send pickers — they grant no permissions, which is
+    // why self-service is safe. A default email must be a sender the user may
+    // send from (E1b), except the one already stored: a page that sends it back
+    // with the other fields never fails on it. Signature EDIT rights are deliberately NOT
     // derived from default_email (see routes/api.mySignatures.js) — they
     // anchor to the SU-assigned email_credentials.owner_user instead.
     //
@@ -209,19 +215,25 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     // other integrations) must not silently NULL a user's defaults.
     const hasDefEmail = 'default_email' in req.body;
     const hasDefPhone = 'default_phone' in req.body;
-    const defEmail = hasDefEmail ? (default_email || null) : undefined;
+    let defEmail = hasDefEmail ? (default_email || null) : undefined;
     const defPhone = hasDefPhone
       ? (default_phone ? String(default_phone).replace(/\D/g, "").slice(-10) : null)
       : undefined;
-    if (defEmail) {
-      // bulk_ok = a marketing transport (YisraMail T1): never a default sender.
-      const [[cred]] = await req.db.query(
-        "SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1",
-        [defEmail]
-      );
-      if (!cred) {
+    // TEXT before SQL (CLAUDE.md): [0] would match nearly every sender.
+    if (defEmail && typeof defEmail !== "string") {
+      return res.status(400).json({ error: "Default email must be text" });
+    }
+    // The stored one in other letter case (the page shows the sender's own spelling) is unchanged too.
+    if (defEmail && currentUser.default_email && asciiLower(defEmail) === asciiLower(currentUser.default_email)) {
+      defEmail = currentUser.default_email;
+    } else if (defEmail) {
+      const gate = await staffEmailSendGate(req.db, userId, defEmail);
+      // bulk = a marketing transport (YisraMail T1): never a default sender.
+      if (gate.unknown || (gate.ok && gate.sender.bulk)) {
         return res.status(400).json({ error: "Default email must be one of the configured sending addresses" });
       }
+      if (!gate.ok) return res.status(gate.status).json({ error: gate.message });
+      defEmail = gate.sender.email;
     }
     if (defPhone) {
       const [[line]] = await req.db.query(

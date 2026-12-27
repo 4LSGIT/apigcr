@@ -13,7 +13,8 @@
  *     unticking the last DELETEs; the boxes show what is stored;
  *   - it is not a row among the people, and "no grants" is not said beside it;
  *   - refused, or the answer lost → the stored access is read again and shown,
- *     with the server's words (a person's boxes too); not loaded → off limits;
+ *     with the server's words (a person's boxes, Add and Remove too), and the
+ *     keyboard's place kept; not loaded → off limits, and not "no grants";
  *   - the mailbox list: a number of people, and "+ everyone" apart from it.
  */
 'use strict';
@@ -39,12 +40,12 @@ const LINE = { id: 3, phone_number: '2489655355', display_name: 'Rena', provider
 const PAGES = {
   'a mailbox (mailboxAdmin.html)': {
     html: pub('mailboxAdmin.html'), libs: [pub('js/mailboxColor.js')], grants: '/api/mailboxes/3/grants',
-    open: '#mb-tbody tr[data-id="3"] [data-act="grants"]', entry: 'gr-everyone', read: 'gr-all-read', send: 'gr-all-send', people: 'gr-tbody', msg: 'gr-msg', picker: 'gr-user',
+    open: '#mb-tbody tr[data-id="3"] [data-act="grants"]', entry: 'gr-everyone', read: 'gr-all-read', send: 'gr-all-send', people: 'gr-tbody', msg: 'gr-msg', picker: 'gr-user', add: 'gr-add', remove: 'button[data-rm="50"]',
     empty: 'No grants — only superusers can use this mailbox.',
   },
   'a phone line (connections.html)': {
     html: pub('connections.html'), libs: [], grants: '/api/phone-lines/3/grants',
-    open: 'tr[data-id="3"] button[data-action="access"]', entry: 'phone-gr-everyone', read: 'phone-gr-all-read', send: 'phone-gr-all-send', people: 'phone-grants-tbody', msg: 'phone-grants-msg', picker: 'phone-gr-user',
+    open: 'tr[data-id="3"] button[data-action="access"]', entry: 'phone-gr-everyone', read: 'phone-gr-all-read', send: 'phone-gr-all-send', people: 'phone-grants-tbody', msg: 'phone-grants-msg', picker: 'phone-gr-user', add: 'phone-gr-add', remove: 'button[data-rm="50"]',
     empty: 'No grants — only superusers (and, read-only, attorneys) can use this line.',
   },
 };
@@ -74,6 +75,7 @@ async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)] } 
       if (method === 'GET') return { grants: S.grants.map((g) => ({ ...g })) };
       if (method === 'POST') {
         const { everyone, ...flags } = body;
+        if (!everyone && S.grants.some((g) => g.user === body.user)) refuse(409, 'That user already has a grant here');
         if (everyone && S.grants.some((g) => g.everyone)) refuse(409, 'Everyone (all staff) already has a grant here — edit it instead');
         S.grants.push(everyone ? ALL({ can_read: false, ...flags }) : { ...RENA, id: 51, user: body.user, ...flags });
         return answer({ grant: {} });
@@ -258,8 +260,68 @@ describe.each(Object.entries(PAGES))('Access on %s', (_name, P) => {
     const t = await boot(P, { grants: [ALL()], fail: { GET: 'down' } });
     await t.open();
     expect([t.E(P.read).disabled, t.E(P.send).disabled, t.ticks()]).toEqual([true, true, [false, false]]);
+    expect([t.text(t.E(P.people)), t.msg()]).toEqual(['—', "Couldn't load access: down"]); // unknown is not "no grants"
     await t.press(P.read);
     expect(t.writes).toEqual([]);
+  });
+
+  test('Add: refused → the stored access is read again under the server\'s words, and the form works again', async () => {
+    const t = await boot(P);
+    await t.open();
+    t.S.grants.push({ ...RENA }); // someone else added her meanwhile
+    t.E(P.picker).value = '22';
+    await t.press(P.add);
+    expect(t.writes.map((w) => w[0])).toEqual(['POST']);
+    expect(t.person().map((i) => i.checked)).toEqual([true, true, false]);
+    expect(t.msg()).toBe('Someone else changed this meanwhile. That user already has a grant here. What is shown now is what is stored.');
+    expect([[...t.E(P.picker).options].map((o) => o.value).filter(Boolean), t.E(P.add).disabled]).toEqual([['9'], false]);
+  });
+
+  test('Add: refused, and what is stored cannot be read either → both said, and Add can be pressed again', async () => {
+    const t = await boot(P);
+    await t.open();
+    t.S.fail = { POST: 'No.', GET: 'down' };
+    await t.press(P.add);
+    expect([t.msg(), t.E(P.add).disabled]).toEqual(["No. Couldn't load access: down", false]);
+    t.S.fail = {};
+    await t.press(P.add);
+    expect([t.writes.map((w) => w[0]), t.msg()]).toEqual([['POST', 'POST'], '']);
+  });
+
+  test('Remove: refused → the row is gone if it is gone, and stands if it stands, under the server\'s words', async () => {
+    const t = await boot(P, { grants: [{ ...RENA }] });
+    await t.open();
+    const remove = async () => { t.E(P.people).querySelector(P.remove).click(); await settle(t.window); };
+    t.S.grants[0].can_send = false;
+    t.S.fail = { DELETE: 'No.' };
+    await remove();
+    expect([t.person().map((i) => i.checked), t.msg()]).toEqual([[true, false, false], 'No. What is shown now is what is stored.']);
+    t.S.fail = {}; t.S.grants = [];
+    await remove();
+    expect([t.person(), t.text(t.E(P.people))]).toEqual([[], P.empty]);
+    expect(t.msg()).toBe('Someone else changed this meanwhile. Grant not found here. What is shown now is what is stored.');
+  });
+
+  const PERSON = '#PEOPLE input[data-grant="50"][data-flag="can_manage"]';
+  test.each([['Everyone', (p) => `#${p.send}`], ['a person', (p) => PERSON.replace('PEOPLE', p.people)]])('%s: the keyboard stays on the box after a refusal redrew it — unless the person has gone elsewhere', async (_who, at) => {
+    const t = await boot(P, { grants: [RENA, ALL()], fail: { PATCH: 'No' } });
+    await t.open();
+    const el = () => t.doc.querySelector(at(P));
+    el().focus();
+    expect(t.doc.activeElement).toBe(el());
+    el().click();
+    await settle(t.window);
+    expect(t.msg()).toMatch(/^No\./);
+    expect([t.doc.activeElement === el(), el().disabled]).toEqual([true, false]);
+    let go; t.S.hold = new Promise((r) => { go = r; }); t.S.fail = {}; t.S.lose = true; // refused later: they have moved on
+    el().click();
+    await settle(t.window);
+    const elsewhere = t.doc.createElement('button');
+    t.doc.body.appendChild(elsewhere);
+    elsewhere.focus();
+    go();
+    await settle(t.window);
+    expect([t.msg().slice(0, 15), t.doc.activeElement === elsewhere]).toEqual(['Failed to fetch', true]);
   });
 
   test.each([['read', {}], ['refused', { GET: 'no access' }]])('another one opened while a refusal is being read again (%s): that one is left alone', async (_how, then) => {

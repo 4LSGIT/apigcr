@@ -4434,17 +4434,21 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   pause). There is no early commit to answer at; it would need a background check.
 - **A mailbox added from the panel has no sender.** "Add to YisraCase" proves that
   its login can send and stores no `email_credentials` row; making one is a separate
-  step, not built. Why: any staff login can send as any ordinary sender address
-  (`/internal/email/send` and the From pickers check no `can_send`), so a sender made
-  for a personal mailbox would let everyone write as that person. Texts and MMS have
-  had that check since 2026-10-12 (`staffSendGate`); email has none. The options:
-  A, add without a sender (built); B, make an ordinary sender and say that all staff can pick it;
-  C, check `can_send` on staff email first, as for texts; D, a "Comms only" mark on the sender row (a migration).
+  step, not built. A sender made for it is safe to make: a staff login needs Send on
+  the mailbox to use it (`mailboxService.staffEmailSendGate`).
+- **Any staff login can author a one-time send job with any From** (a scheduled job, a
+  workflow or a sequence that calls `send_email`): the check on staff email is made where
+  a person sends, and engines and jobs send as the machine. Closing it is an automations
+  decision (who may name a sender in a definition), not a mailbox one.
+- **The email adapters' display name.** `services/adapters/email/smtp.js` and `gmail.js` build
+  the From as text and escape `"` in the name but not a backslash, so a name with `\"` can put
+  another address there. The fix is to hand nodemailer `{ name, address }`. The diagnostic send
+  route refuses such a name; every other caller takes it from a stored sender row.
 - **Order of the next slices** (Fred, 2026-12-26; state: scratch `fred/migadu_native_state`).
   1. E1a, built: the grantee Everyone (all staff) on a mailbox or phone line
      (`ref/MAILBOX_SYSTEM_DESIGN.md` §4.2).
-  2. E1b: `can_send` checked on staff email sends and in the From lists, as texts are.
-     A sender whose address is not a mailbox stays a shared sender, open to all staff.
+  2. E1b, built: `can_send` checked on staff email sends and in the From lists, as texts are
+     (same section). A sender whose address is not a mailbox stays a shared sender, open to all staff.
   3. E2: one Channels page — mailboxes with their senders, and phone lines, with one
      Access screen.
   4. M5b and M5c, below.

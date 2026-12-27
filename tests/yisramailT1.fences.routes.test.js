@@ -43,6 +43,7 @@ const express = require('express');
 const { encrypt } = require('../lib/credentialCrypto');
 const campaignService = require('../services/campaignService');
 const mailboxService = require('../services/mailboxService');
+const { answerSenderGate } = require('./helpers/effectiveGrants');
 const sendSvc = require('../services/mailbox/mailboxSendService');
 
 const ROWS = () => ([
@@ -60,6 +61,10 @@ function makeDb({ mailboxes = [] } = {}) {
   const query = jest.fn(async (rawSql, p = []) => {
     const sql = norm(rawSql);
     sqls.push(sql);
+    // E1b: the default email must be a sender the caller may use
+    const gate = /^SELECT ec\.id, ec\.email, ec\.from_name, ec\.bulk_ok, m\.id AS mailbox_id/.test(sql) || /^SELECT user_auth, roles FROM users/.test(sql)
+      ? answerSenderGate(sql, p, { ...T, channel_grants: [], users: [{ user: 6, user_auth: 'authorized', roles: 'su' }] }) : null;
+    if (gate) return gate;
     if (/^INSERT INTO email_credentials SET \?/.test(sql)) { writes.push({ kind: 'insert', data: p[0] }); return [{ insertId: 99 }]; }
     if (/^UPDATE email_credentials SET \? WHERE id = \?/.test(sql)) {
       writes.push({ kind: 'update', data: p[0], id: p[1] });

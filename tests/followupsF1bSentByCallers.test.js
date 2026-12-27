@@ -546,10 +546,14 @@ describe('driven — staff phone routes (Comms hub, /internal/sms, /internal/mms
 describe('driven — /internal/email/send', () => {
   const emailService = require('../services/emailService');
   const { answerOptout } = require('./helpers/optoutFake');
+  const { answerSenderGate } = require('./helpers/effectiveGrants');
   const db = {
     async query(sql, p) {
       const oo = answerOptout(sql, p, { emails: [], contacts: [], states: [] });
       if (oo) return oo;
+      // E1b: the staff login is asked for Send — an open sender (no mailbox has its address)
+      const gate = answerSenderGate(sql, p, { email_credentials: [{ id: 4, email: 'firm@firm.test', from_name: 'F', bulk_ok: 0 }], mailboxes: [], channel_grants: [], users: [] });
+      if (gate) return gate;
       if (/^\s*INSERT INTO jwt_api_audit_log/.test(sql)) return [{ insertId: 1 }];
       throw new Error(`f1b fake db: unscripted statement: ${sql}`);
     },

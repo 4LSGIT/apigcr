@@ -156,7 +156,7 @@ describe('added', () => {
     expect(W.T.email_credentials).toEqual([s]);
     expect(W.T.mailboxes[0].send_credential_id).toBeNull();
     expect(out.did).toHaveLength(3);
-    expect(out.did[2]).toBe('The mailbox is not linked to a sender, so it cannot send from Comms; Connections → Email Senders already has a sender for this address (#8), which was left as it is, and staff can already send from the address through it.');
+    expect(out.did[2]).toBe('The mailbox is not linked to a sender, so it cannot send from Comms; Connections → Email Senders already has a sender for this address (#8), which was left as it is; staff now need Send on this mailbox to send from it.');
   });
   test('a marketing sender is not one staff can send through; a look-up that failed claims neither', async () => {
     W.T.email_credentials.push({ id: 8, email: ADDRESS, smtp_user: 'x', bulk_ok: 1 });

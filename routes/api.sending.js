@@ -6,6 +6,7 @@
  *
  * GET  /api/phone-lines          list active phone lines
  * GET  /api/email-from           list email sender addresses (not bulk_ok rows)
+ * GET  /api/email-senders/sendable  the ones the signed-in user may send from (E1b)
  * GET  /api/users/me             current user's defaults
  * POST /api/compose-docs-message assemble doc request message from selections
  *
@@ -14,6 +15,14 @@
 const express     = require('express');
 const router      = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
+const mbx         = require('../services/mailboxService');
+
+function requireJwt(req, res, next) {
+  if (!req.auth || req.auth.type !== 'jwt' || req.auth.userId == null) {
+    return res.status(403).json({ status: 'error', message: 'This list requires a signed-in user' });
+  }
+  next();
+}
 
 
 // ─── PHONE LINES ───
@@ -50,6 +59,20 @@ router.get('/api/email-from', jwtOrApiKey, async (req, res) => {
   }
 });
 
+
+
+// ─── EMAIL SENDERS THIS USER MAY SEND FROM ───
+// What the direct-send pickers offer (public/js/emailSendable.js): open senders
+// and those of the mailboxes the caller has Send on. Every list an automation,
+// brand or settings editor reads stays whole (/api/email-from, firm-data).
+router.get('/api/email-senders/sendable', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    res.json({ status: 'success', senders: await mbx.listEmailSendable(req.db, req.auth.userId) });
+  } catch (err) {
+    console.error('GET /api/email-senders/sendable error:', err);
+    res.status(500).json({ status: 'error', message: 'Failed to fetch email senders' });
+  }
+});
 
 
 // ─── COMPOSE DOCUMENT REQUEST MESSAGE ───

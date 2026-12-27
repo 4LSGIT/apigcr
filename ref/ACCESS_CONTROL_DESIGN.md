@@ -288,7 +288,7 @@ today's attorney READ bypass — read-only, never manage).
 Why not unify into a generic grants table: 9 users, two channel types, one
 proven bypass — a generic `(principal, object_type, object_id, verb)`
 engine is the inner-platform trap, and it would reopen ratified mailbox-arc
-semantics (staffSendGate, listReadable) for zero current demand. The fence
+semantics (staffSendGate, staffEmailSendGate, listReadable) for zero current demand. The fence
 is a rule, not just a default: **a new object-scoped need copies the
 channel_grants pattern (own table, own verbs, SU-or-manager grant APIs)
 and registers any role bypass as a capability in the §2.3 registry.**

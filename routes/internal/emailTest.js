@@ -36,6 +36,14 @@
  * nor sendable here, with or without overrides: the SES row is exercised by
  * scripts/yisramailT1Acceptance.js, never by this diagnostic route.
  *
+ * SEND GRANT (E1b): a staff login needs Send on the mailbox behind from_id
+ * (mailboxService.staffEmailSenderIdGate). from_email_override, provider_override
+ * and credential_id_override build a sender no grant speaks for, so a staff
+ * login may send any of them, null included, only as a superuser; an API key is
+ * not asked. For every caller from_email_override is one plain ASCII address,
+ * and from_name_override (open to all who reach this route) cannot carry an
+ * address: no quotes, backslashes, angle brackets or control characters.
+ *
  * Guarded by the automations.manage capability (automation credential
  * security S4, 2026-12-25): the OAuth list names stored credentials, and
  * credential_id_override names one to send with — both are what
@@ -49,9 +57,23 @@ const requireAuth  = require('../../lib/auth.requireAuth');
 const emailService = require('../../services/emailService');
 const { sentByOf } = require('../../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 
+const { isSuperuser, staffEmailSenderIdGate } = require('../../services/mailboxService');
+const { isOneAddress } = require('../../lib/resetAddress');
+
 // The stamped capability gate, so the route catalog reads it (a 403 without it).
 const manage = requireAuth({ audience: 'staff', can: 'automations.manage', allowApiKey: true });
 
+// isOneAddress judges the lower-cased value, and some letters outside ASCII
+// lower-case into it (U+212A, the Kelvin sign, becomes "k"): MySQL calls that
+// another address, the mailer sends as the "k" one. So the raw value is ASCII.
+const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
+// The adapters write the name inside quotes before the address: a name that
+// ends the quotes would put another address in the From.
+// eslint-disable-next-line no-control-regex
+const NAME_BREAKS_HEADER = /["\\<>\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+const FROM_NAME_MAX = 64;   // email_credentials.from_name
+
+const OVERRIDE_REFUSED = 'Only a superuser can override the sender address, provider or login on a test send. Pick a configured sender instead.';
 const BULK_REFUSED = 'bulk_sender_refused: that row is a marketing (bulk) transport — the diagnostic sender never sends from it';
 
 // ─────────────────────────────────────────────────────────────
@@ -188,8 +210,24 @@ router.post('/internal/email-test/send', manage, async (req, res) => {
       error: 'When from_id is omitted, from_email_override is required',
     });
   }
+  // TEXT before SQL (CLAUDE.md), and one address (header).
+  if (from_id && (!['number', 'string'].includes(typeof from_id) || !/^[1-9]\d{0,9}$/.test(String(from_id)))) {
+    return res.status(400).json({ ok: false, error: 'from_id must be an email_credentials id' });
+  }
+  if (from_email_override != null && (typeof from_email_override !== 'string' || !PRINTABLE_ASCII.test(from_email_override) || !isOneAddress(from_email_override))) {
+    return res.status(400).json({ ok: false, error: 'from_email_override must be one plain email address' });
+  }
+  if (from_name_override != null && (typeof from_name_override !== 'string' || from_name_override.length > FROM_NAME_MAX || NAME_BREAKS_HEADER.test(from_name_override))) {
+    return res.status(400).json({ ok: false, error: `from_name_override must be plain text of at most ${FROM_NAME_MAX} characters, without quotes ("), backslashes, < or >, or line breaks` });
+  }
 
   try {
+    if (req.auth.type === 'jwt') {
+      const picksOwnSender = [from_email_override, provider_override, credential_id_override].some((v) => v !== undefined);
+      if (picksOwnSender && !(await isSuperuser(req.db, req.auth.userId))) return res.status(403).json({ ok: false, error: OVERRIDE_REFUSED });
+      const gate = from_id ? await staffEmailSenderIdGate(req.db, req.auth.userId, from_id) : null;
+      if (gate && !gate.ok && !gate.unknown) return res.status(gate.status).json({ ok: false, error: gate.message });   // unknown: a 404 below
+    }
     // ─── No overrides → original public path ───
     if (!usingOverrides) {
       const [[row]] = await req.db.query(

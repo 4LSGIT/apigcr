@@ -1,0 +1,10 @@
+{
+ "status": "success",
+ "senders": [
+  {
+   "id": 1,
+   "email": "office@example.com",
+   "from_name": "Example Law Office"
+  }
+ ]
+}

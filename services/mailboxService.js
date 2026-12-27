@@ -48,6 +48,9 @@
  *   - Enforcement seat (D6): grant checks run on INTERACTIVE routes only —
  *     never inside emailService / phoneService — so workflow and automation
  *     sends are untouched. Nothing in this file is called from those services.
+ *   - STAFF EMAIL (E1b): what a staff login sends outside the hub (the sending
+ *     forms, Communicate, campaigns, a live step test, the diagnostic send) asks
+ *     staffEmailSendGate, in the route; listEmailSendable is what its pickers offer.
  *
  * CHANNEL GATE. channel_grants is channel-general (channel_type 'mailbox' |
  * 'phone_line', VARCHAR app-validated). Reads and grant writes accept both
@@ -497,6 +500,101 @@ async function grantedSendIds(db, userId) {
     effectiveParams('mailbox', uid)
   );
   return new Set(rows.map(r => Number(r.channel_id)));
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Staff email: which senders a person may send from (E1b)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Email sent by a STAFF LOGIN from an address that belongs to a mailbox needs
+ * Send on that mailbox: the mail twin of phoneCommsService.staffSendGate. Asked
+ * by the ROUTES, for a staff JWT only (D6: emailService stays grant-blind, and
+ * an API key, an engine, a job and system mail never come here).
+ *
+ * A sender (email_credentials row) belongs to every mailbox that links to it
+ * (send_credential_id) or has its address; `=` between the two columns is the
+ * columns' own collation, never a JS compare. Send on a mailbox with the
+ * sender's ADDRESS is what counts; only when none has it does Send on a linked
+ * one. An inactive mailbox counts. A sender no mailbox has is OPEN: every staff
+ * login may use it. bulk_ok senders (marketing) are outside: their own rules.
+ *
+ * Not a wall: a staff login can still author an automation that sends later.
+ */
+const senderRowsSql = (where) => `
+  SELECT ec.id, ec.email, ec.from_name, ec.bulk_ok, m.id AS mailbox_id,
+         (m.address = ec.email) AS same_address, g.can_send
+    FROM email_credentials ec
+    LEFT JOIN mailboxes m ON m.send_credential_id = ec.id OR m.address = ec.email
+    LEFT JOIN ${EFFECTIVE_GRANTS} g ON g.channel_id = m.id
+   WHERE ${where}
+   ORDER BY ec.id, m.id`;
+
+const isBulk = (r) => r.bulk_ok != null && Number(r.bulk_ok) !== 0;
+
+/** One sender's rows (one per mailbox it belongs to): open, or held by a Send grant that counts. */
+function grantedSender(rows) {
+  const boxes = rows.filter(r => r.mailbox_id != null);
+  if (!boxes.length) return true;
+  const own = boxes.filter(r => Number(r.same_address) === 1);
+  return (own.length ? own : boxes).some(r => Number(r.can_send) === 1);
+}
+
+const refusedSender = (address) => ({
+  ok: false,
+  status: 403,
+  message: `You don't have Send access to ${address}. Ask a manager of that mailbox, or pick another sender.`,
+});
+
+/** A user id grants can be looked up for, or null (nobody). */
+function granteeId(userId) {
+  const uid = Number(userId);
+  return Number.isInteger(uid) && uid >= 0 ? uid : null;
+}
+
+async function judgeSender(db, userId, where, value) {
+  const uid = granteeId(userId);
+  // user 0 holds no grant and gets none through Everyone (EFFECTIVE_GRANTS)
+  const [rows] = await db.query(senderRowsSql(where), [...effectiveParams('mailbox', uid === null ? 0 : uid), value]);
+  if (!rows.length) return { ok: false, unknown: true, status: 400, message: 'That address is not one of the configured senders.' };
+  const sender = { id: Number(rows[0].id), email: rows[0].email, bulk: isBulk(rows[0]) };
+  if (sender.bulk || grantedSender(rows) || await isSuperuser(db, userId)) return { ok: true, sender };
+  return refusedSender(sender.email);
+}
+
+/**
+ * May this person send email from this address?
+ * → {ok: true, sender: {id, email, bulk}} — send from sender.email, the stored spelling —
+ *   or {ok: false, status, message}; `unknown: true` = no such sender, which a
+ *   route answers as it answers any unknown From (unhandled, it is a refusal).
+ * `from` must be a string: mysql2 writes an array as a bare list, and `email = 0`
+ * is nearly every row. The routes answer that 400 themselves; here it throws.
+ */
+async function staffEmailSendGate(db, userId, from) {
+  if (typeof from !== 'string') throw httpError(400, 'from must be text');
+  return judgeSender(db, userId, 'ec.email = ?', from);
+}
+
+/** The same question about a sender by its id (the diagnostic send route). */
+async function staffEmailSenderIdGate(db, userId, senderId) {
+  return judgeSender(db, userId, 'ec.id = ?', toId(senderId, 'from_id'));
+}
+
+/**
+ * The senders this person may send from, by the same rule and the same rows as
+ * the gate: [{id, email, from_name}], id order, marketing senders left out.
+ */
+async function listEmailSendable(db, userId) {
+  const uid = granteeId(userId);
+  if (uid === null) return [];
+  const [rows] = await db.query(senderRowsSql('ec.bulk_ok = 0'), effectiveParams('mailbox', uid));
+  const su = await isSuperuser(db, userId);
+  const bySender = new Map();
+  for (const r of rows) bySender.set(r.id, [...(bySender.get(r.id) || []), r]);
+  return [...bySender.values()]
+    .filter(g => su || grantedSender(g))
+    .map(([r]) => ({ id: Number(r.id), email: r.email, from_name: r.from_name ?? null }));
 }
 
 
@@ -1337,6 +1435,10 @@ module.exports = {
   listReadable,
   listSendable,
   grantedSendIds,
+  // staff email
+  staffEmailSendGate,
+  staffEmailSenderIdGate,
+  listEmailSendable,
   // mailboxes
   listMailboxesFor,
   getMailbox,

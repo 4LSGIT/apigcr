@@ -862,7 +862,7 @@ function openAdd(target) {
       "The person's own password is not changed, and you do not need to know it.",
       'No mail is read until you switch reading on.',
       target.senderId == null ? 'It cannot send from YisraCase yet: no sender is set up for it.'
-        : `The mailbox is not linked to a sender, so it cannot send from Comms; Connections → Email Senders already has a sender for this address (#${target.senderId}), which is left as it is, and staff can already send from the address through it.`,
+        : `The mailbox is not linked to a sender, so it cannot send from Comms; Connections → Email Senders already has a sender for this address (#${target.senderId}), which is left as it is; from now on staff need Send on this mailbox to send from it.`,
       'You give people access on the mailbox\'s own row in the list. Staff with the attorney role need no access given: they see the mailbox as soon as it is added, and its mail once reading is on.',
       ...(target.firstOnDomain ? [`This is the first mailbox at ${target.domain} in YisraCase. From then on every address at ${target.domain} counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.`] : []),
       ...(target.contactEmail ? ["This address is also a contact's email. Once it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this."] : []),
@@ -1361,9 +1361,19 @@ async function loadGrants(refused = '') {
     state.everyone = undefined;
     renderEveryone();
     E('gr-tbody').innerHTML = '<tr class="empty-row"><td colspan="6">—</td></tr>';
+    E('gr-add').disabled = !E('gr-user').value; // an Add that was refused left it off
     grantsError(`${refused ? refused + ' ' : ''}Couldn't load access: ${err.message}`);
     return false;
   }
+}
+
+/** Give the focus back to a box of r when a redraw took it away — never away from where the person has gone since. */
+function refocusBox(r, sel) {
+  if (!state.grantsFor || state.grantsFor.id !== r.id) return;
+  const at = document.activeElement;
+  if (at && at !== document.body) return;
+  const el = document.querySelector(sel);
+  if (el && !el.disabled) el.focus();
 }
 
 /** A change to r's access was refused or its answer was lost: what the page held may be old, so read it again. */
@@ -1434,6 +1444,7 @@ async function toggleFlag(input) {
     return;
   }
   grantsError('');
+  const held = document.activeElement === input;
   input.disabled = true;
   try {
     const data = await api(`/api/mailboxes/${encodeURIComponent(r.id)}/grants/${encodeURIComponent(g.id)}`, 'PATCH', { [flag]: input.checked });
@@ -1444,6 +1455,7 @@ async function toggleFlag(input) {
     await afterRefusal(r, err);
   } finally {
     input.disabled = false;
+    if (held) refocusBox(r, `#gr-tbody input[data-grant="${g.id}"][data-flag="${flag}"]`);
   }
 }
 
@@ -1470,8 +1482,7 @@ async function addGrant() {
     await loadGrants();
     loadList({ silent: true });
   } catch (err) {
-    grantsError(err.message || 'Grant failed');
-    E('gr-add').disabled = false;
+    await afterRefusal(r, err);
   }
 }
 
@@ -1487,7 +1498,7 @@ async function removeGrant(grantId) {
     await loadGrants();
     loadList({ silent: true });
   } catch (err) {
-    grantsError(err.message || 'Remove failed');
+    await afterRefusal(r, err);
   }
 }
 

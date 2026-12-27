@@ -229,6 +229,8 @@ const validateInternalFunctionParams = internalFunctions.__validateFunctionParam
 // ─────────────────────────────────────────────────────────────
 const { refuseCodeStepWithoutCapability } = require("../lib/codeStepGate");
 const { refusePromotionalStep } = require("../lib/promotionalSendGate");
+const { emailFromOf, refuseNonTextFrom } = require("../lib/stepEmailFrom");
+const { staffEmailSendGate } = require("../services/mailboxService");
 const { credentialUses, usesOfRows, refuseCredentialUse, refuseCredentialTest } = require("../lib/credentialUseGate");
 
 // The credential uses already stored in a workflow, every version — what a
@@ -3197,6 +3199,9 @@ router.post("/executions/:id/resume", jwtOrApiKey, async (req, res) => {
  *   { success: true, dry_run: true, resolved_config, unresolved_placeholders,
  *     validation_error?, credential_note? }
  *
+ * A live run that sends email from a mailbox's address needs Send on it when the
+ * caller is a staff login (403); a dry run is never refused for it.
+ *
  * Live returns (unchanged shape, plus retries_skipped when the step's
  * error_policy declared max_retries > 0 — the tester never sleeps through
  * retry backoff; effective retries are forced to 0):
@@ -3241,6 +3246,10 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   if (codeRefusal) return res.status(codeRefusal.status).json(codeRefusal);
   const promoTestRefusal = refusePromotionalStep(req.auth, step.type, config);
   if (promoTestRefusal) return res.status(promoTestRefusal.status).json(promoTestRefusal);
+  if (!dry_run) {
+    const fromRefusal = refuseNonTextFrom(step.type, config); // before any query; judged again once resolved
+    if (fromRefusal) return res.status(fromRefusal.status).json({ error: fromRefusal.error });
+  }
 
   // Parse error_policy if present
   let errorPolicy = step.error_policy || { strategy: "ignore" };
@@ -3297,6 +3306,26 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
     const credRunRefusal = refuseCredentialTest(req.auth,
       [...credentialUses(step.type, config), ...credentialUses(step.type, resolvedConfig)]);
     if (credRunRefusal) return res.status(credRunRefusal.status).json(credRunRefusal);
+  }
+
+  // A live test of a step that sends email is a send by the person testing it:
+  // a staff login needs Send on the mailbox its From belongs to (E1b,
+  // lib/stepEmailFrom.js). Judged on the RESOLVED From, the one executeJob gets,
+  // so a placeholder needs no guess; an unknown sender fails in the function.
+  const emailFrom = emailFromOf(step.type, resolvedConfig);
+  if (emailFrom) {
+    const fromRefusal = refuseNonTextFrom(step.type, resolvedConfig);
+    if (fromRefusal) return res.status(fromRefusal.status).json({ error: fromRefusal.error });
+    if (req.auth.type === "jwt") {
+      try {
+        const gate = await staffEmailSendGate(db, req.auth.userId, emailFrom.value.trim());
+        if (!gate.ok && !gate.unknown) return res.status(gate.status).json({ error: gate.message });
+        if (gate.ok) resolvedConfig.params[emailFrom.param] = gate.sender.email;
+      } catch (err) {
+        console.error("[TEST STEP] send check failed:", err.message);
+        return res.status(500).json({ error: "Could not check who may send from that address; nothing was sent" });
+      }
+    }
   }
 
   const jobData = { ...resolvedConfig, type: step.type };

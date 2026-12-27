@@ -23,12 +23,17 @@ jest.mock('../lib/taskQueue', () => {
 });
 
 const express = require('express');
+const { answerSenderGate } = require('./helpers/effectiveGrants');
 
 function makeDb({ settings = {}, campaigns = {} } = {}) {
   const T = { campaigns: JSON.parse(JSON.stringify(campaigns)), audit: [], sqls: [] };
   const query = async (raw, p = []) => {
     const sql = raw.replace(/\s+/g, ' ').trim();
     T.sqls.push({ sql, p });
+    // E1b: who may send from it is asked first — an open sender (no mailbox has its address)
+    const gate = answerSenderGate(sql, p, { email_credentials: [{ id: 4, email: 'ops@firm.test', from_name: 'F', bulk_ok: 0 }], mailboxes: [], channel_grants: [], users: [] });
+    if (gate) return gate;
+    if (sql === "SELECT sender FROM campaigns WHERE campaign_id = ? AND type = 'email' AND class = 'operational'") return [T.campaigns[p[0]] ? [{ sender: 'ops@firm.test' }] : []];
     if (/FROM app_settings WHERE `key` IN/.test(sql)) return [p[0].filter((k) => k in settings).map((k) => ({ key: k, value: settings[k] }))];
     if (/FROM email_credentials WHERE email = \?/.test(sql)) return [p[0] === 'ops@firm.test' ? [{ id: 4, bulk_ok: 0 }] : p[0] === 'news@news.test' ? [{ id: 17, bulk_ok: 1 }] : []];
     if (/FROM email_credentials e WHERE e\.bulk_ok = 1/.test(sql)) return [[{ email: 'news@news.test', from_name: 'News', brand_id: null }]];

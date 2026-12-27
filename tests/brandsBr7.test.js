@@ -38,6 +38,7 @@ const express = require('express');
 const { JSDOM } = require('jsdom');
 const { primeFirm, resetFirm, FIRM_CONFIG, BRAND } = require('./helpers/brandsBr2World');
 const brandService = require('../services/brandService');
+const { answerSenderGate } = require('./helpers/effectiveGrants');
 
 const VMC = 3; const RETIRED = 4;
 const BRANDS = { [VMC]: { ...BRAND, id: VMC, active: 1, postal_address: JSON.stringify(BRAND.postal_address) }, [RETIRED]: { ...BRAND, id: RETIRED, slug: 'old', name: 'Old Brand', active: 0, postal_address: null } };
@@ -47,6 +48,9 @@ function makeDb() {
   const query = async (raw, p = []) => {
     const sql = raw.replace(/\s+/g, ' ').trim();
     T.sqls.push({ sql, p });
+    // E1b: who may send from it is asked first — an open sender (no mailbox has its address)
+    const gate = answerSenderGate(sql, p, { email_credentials: [{ id: 4, email: 'ops@firm.test', from_name: 'F', bulk_ok: 0 }], mailboxes: [], channel_grants: [], users: [] });
+    if (gate) return gate;
     if (/FROM app_settings WHERE `key` IN/.test(sql)) return [p[0].filter((k) => k === 'marketing_send_enabled').map((k) => ({ key: k, value: '1' }))];
     if (/^SELECT id, active FROM brands WHERE id = \? LIMIT 1$/.test(sql)) return [BRANDS[p[0]] ? [{ id: p[0], active: BRANDS[p[0]].active }] : []];
     if (/^SELECT \* FROM brands WHERE id = \? LIMIT 1$/.test(sql)) return [BRANDS[p[0]] ? [BRANDS[p[0]]] : []];

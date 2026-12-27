@@ -85,7 +85,7 @@ Each user has a few preference fields that affect how the system contacts them:
 | Follow-ups Digest | On / Off (default Off): a daily email of the people waiting on the office, for an authorized login whose role can open the Follow-ups page — staff, attorney, admin, IT (a disabled login, or one without such a role, gets nothing) — see [the follow-ups digest](../05-Subsystems/15-firm-and-system-settings.md#the-follow-ups-digest) |
 | Digest Days, Digest Time | Which days and at what office time it comes (on the 5-minute grid, at the latest 11:50 PM); none chosen / blank = the office's defaults |
 | Default Phone | Which phone line to preselect in the sending form and communicate tab dropdowns |
-| Default Email | Which sender address to preselect in the sending form and communicate tab dropdowns |
+| Default Email | Which sender address to preselect in the sending form and communicate tab dropdowns. On Settings a person can pick only an address they may send from; one already stored stays, marked, until they change it |
 
 Users can update all of these fields from their profile page.
 

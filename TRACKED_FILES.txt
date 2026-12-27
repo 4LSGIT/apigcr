@@ -194,6 +194,7 @@ lib/sqlGuard.js
 lib/ssrfGuard.js
 lib/staffName.js
 lib/staffRef.js
+lib/stepEmailFrom.js
 lib/storageDefaults.js
 lib/storageFolderCheck.js
 lib/taskEmailMode.js
@@ -444,6 +445,7 @@ public/js/assetpicker.js
 public/js/campaignDesigner.js
 public/js/csvSafe.js
 public/js/diag.js
+public/js/emailSendable.js
 public/js/faIcons-6.5.0.json
 public/js/featureRegistry.js
 public/js/mailRender.js
@@ -1228,6 +1230,7 @@ scripts/mobile-survey/fixtures/api/cta.json
 scripts/mobile-survey/fixtures/api/cta/10/executions.json
 scripts/mobile-survey/fixtures/api/cta/2/executions.json
 scripts/mobile-survey/fixtures/api/documents.json
+scripts/mobile-survey/fixtures/api/email-senders/sendable.json
 scripts/mobile-survey/fixtures/api/entitlements.json
 scripts/mobile-survey/fixtures/api/field-defs.json
 scripts/mobile-survey/fixtures/api/followups.json
@@ -1974,6 +1977,9 @@ tests/emailDesigns.routes.test.js
 tests/emailIngestSurrogate.mysql.test.js
 tests/emailIngestSurrogate.test.js
 tests/emailNoFileAccess.test.js
+tests/emailSendGate.mysql.test.js
+tests/emailSendGate.routes.test.js
+tests/emailSendable.pane.test.js
 tests/emailService.marketingOptions.test.js
 tests/emailservice.normalizebodies.test.js
 tests/emitStageAged.test.js
@@ -2633,6 +2639,7 @@ tests/staffName.mysql.test.js
 tests/staffName.test.js
 tests/startupInit.maintenance.test.js
 tests/startupInit.tenants.test.js
+tests/stepEmailFrom.test.js
 tests/storageConfigDump.test.js
 tests/storageD5BucketCors.test.js
 tests/storageDefaults.test.js

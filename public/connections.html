@@ -2482,6 +2482,15 @@ async function loadPhoneGrants(refused = '') {
   renderPhoneGrants();
 }
 
+/** Give the focus back to a box of this line when a redraw took it away — never away from where the person has gone since. */
+function refocusPhoneBox(line, sel) {
+  if (!state.phone.grantsFor || state.phone.grantsFor.id !== line.id) return;
+  const at = document.activeElement;
+  if (at && at !== document.body) return;
+  const el = document.querySelector(sel);
+  if (el && !el.disabled) el.focus();
+}
+
 /** A change to the line's access was refused or its answer was lost: what the page held may be old, so read it again. */
 async function afterPhoneRefusal(line, err) {
   if (state.phone.grantsFor && state.phone.grantsFor.id === line.id) await loadPhoneGrants(refusedWords(err));
@@ -2511,7 +2520,7 @@ function renderPhoneGrants(opts = {}) {
           <td class="gb">${esc(g.granted_by_username || ('user ' + g.granted_by))}</td>
           <td class="actions-cell"><button class="danger" type="button" data-rm="${esc(g.id)}">Remove</button></td>
         </tr>`).join('')
-      : `<tr class="empty-row"><td colspan="6">${state.phone.everyone ? 'No one has access by name.' : 'No grants — only superusers (and, read-only, attorneys) can use this line.'}</td></tr>`;
+      : `<tr class="empty-row"><td colspan="6">${state.phone.everyone === undefined ? '—' : state.phone.everyone ? 'No one has access by name.' : 'No grants — only superusers (and, read-only, attorneys) can use this line.'}</td></tr>`;
   const all = state.phone.everyone;
   const allBox = (f) => `<input type="checkbox" id="phone-gr-all-${f.replace('can_', '')}" data-flag="${f}"${all && all[f] ? ' checked' : ''}${all === undefined ? ' disabled' : ''}>`;
   const taken = new Set(grants.map(g => Number(g.user)));
@@ -2572,6 +2581,7 @@ async function togglePhoneEveryone(input) {
   if (!line || g === undefined) return;
   const next = { can_read: E('phone-gr-all-read').checked, can_send: E('phone-gr-all-send').checked };
   const url = `/api/phone-lines/${encodeURIComponent(line.id)}/grants`;
+  const held = document.activeElement === input;
   E('phone-gr-all-read').disabled = E('phone-gr-all-send').disabled = true;
   state.phone.grantsError = null;
   try {
@@ -2583,6 +2593,7 @@ async function togglePhoneEveryone(input) {
   } catch (err) {
     await afterPhoneRefusal(line, err);
   }
+  if (held) refocusPhoneBox(line, `#${input.id}`);
 }
 
 async function togglePhoneGrantFlag(input) {
@@ -2597,6 +2608,7 @@ async function togglePhoneGrantFlag(input) {
     return;
   }
   phoneGrantsError('');
+  const held = document.activeElement === input;
   input.disabled = true;
   try {
     const r = await P.apiSend(`/api/phone-lines/${encodeURIComponent(line.id)}/grants/${encodeURIComponent(g.id)}`, 'PATCH', { [flag]: input.checked });
@@ -2607,6 +2619,7 @@ async function togglePhoneGrantFlag(input) {
     await afterPhoneRefusal(line, err);
   } finally {
     input.disabled = false;
+    if (held) refocusPhoneBox(line, `#phone-grants-tbody input[data-grant="${g.id}"][data-flag="${flag}"]`);
   }
 }
 
@@ -2632,9 +2645,7 @@ async function addPhoneGrant() {
     toast('Access granted');
     await loadPhoneGrants();
   } catch (err) {
-    phoneGrantsError(err.message || 'Grant failed');
-    const b = E('phone-gr-add');
-    if (b) b.disabled = false;
+    await afterPhoneRefusal(line, err);
   }
 }
 
@@ -2649,7 +2660,7 @@ async function removePhoneGrant(grantId) {
     toast('Access removed');
     await loadPhoneGrants();
   } catch (err) {
-    phoneGrantsError(err.message || 'Remove failed');
+    await afterPhoneRefusal(line, err);
   }
 }
 

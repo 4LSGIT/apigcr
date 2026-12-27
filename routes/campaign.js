@@ -29,6 +29,12 @@
  * cap, over-cap and the marketing kill switch (API keys reach it too); its
  * CampaignError refusals carry the HTTP status (400 / 403 / 409 / 422), a
  * `code` and extra fields (the over-cap refusal names the real `count`).
+ *
+ * E1b: a STAFF login needs Send on the mailbox an operational email campaign is
+ * sent from (mailboxService.staffEmailSendGate), asked HERE — createCampaign is
+ * grant-blind — on create and again on resume; pausing and cancelling never ask.
+ * An API key is not asked. A marketing campaign sends from a marketing transport
+ * only, which has its own rules.
  */
 
 const express       = require('express');
@@ -37,6 +43,7 @@ const jwtOrApiKey   = require('../lib/auth.jwtOrApiKey');
 const campaignService = require('../services/campaignService');
 const segmentService  = require('../services/campaignSegmentService');
 const { superuserOnlyFor } = require('../lib/auth.superuser');
+const { staffEmailSendGate } = require('../services/mailboxService');
 
 /** { route, method, ip, userAgent } for an audit row. */
 function requestInfo(req) {
@@ -220,16 +227,27 @@ router.post('/api/campaigns/preview', jwtOrApiKey, async (req, res) => {
 // POST /campaigns — create a new campaign
 // ─────────────────────────────────────────────────────────────
 router.post('/api/campaigns', jwtOrApiKey, async (req, res) => {
-  const { type, sender, subject, body, contactIds, scheduledTime, attachmentUrl, includeSignature, confirmCount } = req.body;
+  const { type, subject, body, contactIds, scheduledTime, attachmentUrl, includeSignature, confirmCount } = req.body;
+  let { sender } = req.body;
 
   if (!type || !sender || !body) {
     return res.status(400).json({ error: 'type, sender, and body are required' });
+  }
+  // TEXT before SQL (CLAUDE.md): [0] would match nearly every sender.
+  if (typeof sender !== 'string' || !sender.trim()) {
+    return res.status(400).json({ error: 'sender must be text' });
   }
   if (!contactIds || !Array.isArray(contactIds) || !contactIds.length) {
     return res.status(400).json({ error: 'contactIds must be a non-empty array' });
   }
 
   try {
+    if (req.auth.type === 'jwt' && type === 'email' && req.body.class !== 'marketing') {
+      const gate = await staffEmailSendGate(req.db, req.auth.userId, sender);
+      if (gate.ok) sender = gate.sender.email;
+      else if (!gate.unknown) return res.status(gate.status).json({ error: gate.message, code: 'no_send_access' });
+      // unknown: createCampaign refuses it (unknown_sender)
+    }
     const result = await campaignService.createCampaign(req.db, {
       type,
       sender,
@@ -316,7 +334,8 @@ router.get('/api/campaigns/:id/results', jwtOrApiKey, async (req, res) => {
 //   { status: 'paused' }    from scheduled / sending (C1 — pending sends stay
 //                           pending and defer themselves; the pump stops)
 //   { status: 'sending' }   resume, from paused only (the pump restarts)
-// Not found → 404; a transition the status does not allow → 409.
+// Not found → 404; a transition the status does not allow → 409. Resuming an
+// operational email campaign needs Send on its sender's mailbox (E1b) → 403.
 // ─────────────────────────────────────────────────────────────
 router.patch('/api/campaigns/:id', jwtOrApiKey, async (req, res) => {
   const { status } = req.body;
@@ -327,6 +346,12 @@ router.patch('/api/campaigns/:id', jwtOrApiKey, async (req, res) => {
 
   try {
     const id = parseInt(req.params.id);
+    if (status === 'sending' && req.auth.type === 'jwt') {
+      const [[row]] = await req.db.query("SELECT sender FROM campaigns WHERE campaign_id = ? AND type = 'email' AND class = 'operational'", [id]);
+      const gate = row ? await staffEmailSendGate(req.db, req.auth.userId, row.sender) : null;
+      // a sender deleted since is `unknown`: its sends fail by themselves, as before
+      if (gate && !gate.ok && !gate.unknown) return res.status(gate.status).json({ error: gate.message, code: 'no_send_access' });
+    }
     const result = status === 'canceled' ? await campaignService.cancelCampaign(req.db, id)
                  : status === 'paused'   ? await campaignService.pauseCampaign(req.db, id)
                  :                         await campaignService.resumeCampaign(req.db, id);

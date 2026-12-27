@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-26T21:38:05.509Z_  
-_918 routes total — DELETE: 73, GET: 381, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_
+_Generated 2026-12-27T02:22:47.403Z_  
+_919 routes total — DELETE: 73, GET: 382, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_
 
 ## Global middleware chain
 
@@ -354,6 +354,7 @@ _918 routes total — DELETE: 73, GET: 381, PATCH: 61, POST: 357, PUT: 44, _ALL:
 | DELETE | `/api/email-ingest/suppressions/:id` | `jwtOrApiKey` | — |
 | GET | `/api/email-ingest/suppressions/:id` | `jwtOrApiKey` | — |
 | PUT | `/api/email-ingest/suppressions/:id` | `jwtOrApiKey` | — |
+| GET | `/api/email-senders/sendable` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/email/ingest` | `<anonymous>` | — |
 | GET | `/api/entitlements` | `staffAuth` | — |
 | POST | `/api/entitlements` | `staffAuth` | — |
@@ -1183,4 +1184,4 @@ _918 routes total — DELETE: 73, GET: 381, PATCH: 61, POST: 357, PUT: 44, _ALL:
 
 ---
 
-_918 routes total — DELETE: 73, GET: 381, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_
+_919 routes total — DELETE: 73, GET: 382, PATCH: 61, POST: 357, PUT: 44, _ALL: 2_

@@ -16,6 +16,13 @@
  * email opt-out is marketing-only (YisraMail D18), so the gate never refuses
  * today; it stays for C7's promotional sends.
  *
+ * SEND GRANT (E1b): a staff-JWT caller sending from an address that belongs to
+ * a mailbox needs Send on it — their own grant, Everyone's, or superuser; the
+ * attorney read bypass does not send (mailboxService.staffEmailSendGate, the
+ * twin of what /internal/sms/send asks about a line). 403 otherwise, before the
+ * opt-out question. A sender no mailbox has is open to every staff login. An
+ * API-key caller is not asked (D6). `from` is text: anything else is a 400.
+ *
  * Body:
  *   from         string  - must match a row in email_credentials
  *   to           string  - recipient address
@@ -39,9 +46,11 @@ const emailService = require("../../services/emailService");
 const { sentByOf } = require("../../lib/sentBy");   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 const { optoutGate, overrideLine } = require("../../services/optoutService");
 const { confirmClosed } = require('../../services/sendGate');
+const { staffEmailSendGate } = require("../../services/mailboxService");
 
 router.post("/internal/email/send", jwtOrApiKey, confirmClosed, async (req, res) => {
-  const { from, to, subject, text, html, attachments, attachment_urls, signature } = req.body;
+  const { to, subject, text, html, attachments, attachment_urls, signature } = req.body;
+  let { from } = req.body;
 
   if (!from || !to || !subject || !text) {
     return res.status(400).json({
@@ -49,8 +58,18 @@ router.post("/internal/email/send", jwtOrApiKey, confirmClosed, async (req, res)
       message: "Missing required fields: from, to, subject, text"
     });
   }
+  // TEXT before SQL (CLAUDE.md): [0] would match nearly every sender.
+  if (typeof from !== "string" || !from.trim()) {
+    return res.status(400).json({ status: "error", message: "from must be an email address" });
+  }
 
   try {
+    if (req.auth && req.auth.type === "jwt") {
+      const gate = await staffEmailSendGate(req.db, req.auth.userId, from);
+      if (gate.ok) from = gate.sender.email;
+      else if (!gate.unknown) return res.status(gate.status).json({ status: "error", message: gate.message });
+      // unknown: emailService says so below, as it does to every caller
+    }
     const opt = await optoutGate(req.db, {
       channel: "email", dest: to, acknowledged: req.body.acknowledge_optout,
       automation: !(req.auth && req.auth.type === "jwt"),

@@ -1299,7 +1299,7 @@ those. What changes:
 |---|---|---|
 | Who/why | a note to a dozen clients, a hearing-change notice, an office-closure notice | newsletter, announcements, re-engagement |
 | Consent check | email: none; SMS: scope `all` (a STOP) — §4.1 | email: `marketing` + topic; SMS refused (D1) |
-| Transport | any staff `email_credentials` row except `bulk_ok` (Gmail/SMTP) | only a `bulk_ok` row (§5) |
+| Transport | any `email_credentials` row except `bulk_ok` (Gmail/SMTP); a staff login needs Send on a mailbox's address (`mailboxService.staffEmailSendGate`) | only a `bulk_ok` row (§5) |
 | Cap | **50 recipients** (ruled 2026-10-22), firm-configurable, enforced in `campaignService.createCampaign` (API keys reach it). Over the cap only with `campaigns.bulk` + a typed confirmation, audited (D16) | none beyond provider/plan limits; rate-controlled |
 | Unsubscribe | none | mandatory token, footer, headers (§4.5) |
 | Topic | — | required (`comm_topics`) |
@@ -2375,7 +2375,7 @@ C4 S, C5 S, C6 M, C7 S.
 | D10 | Campaigns | Rec: **enhance** with send classes (§6.1). | The engine is sound; the gaps are consent, transport, content, rate. |
 | D11 | Open/click tracking | **RULED: off in v1, built in v2 as C6.** | v1 ships delivered/bounce/complaint/unsubscribe. |
 | D12 | Default marketing send rate | Rec: **60/min** (2k ≈ 33 min), firm setting. | Gentle on a new domain; the pump keeps the queue clear. |
-| D13 | Who may send marketing / over-cap | Rec: new capability **`campaigns.bulk`** (admin role) covering the marketing class AND over-cap operational sends. | Today any staff login can send as any firm address. |
+| D13 | Who may send marketing / over-cap | Rec: new capability **`campaigns.bulk`** (admin role) covering the marketing class AND over-cap operational sends. | Send on a mailbox says whom a staff login may write as, not to how many. |
 | D14 | Designate an exclusive SMS revocation method (FCC 26-67, from 2026-11-25)? | Rec: **no, not in v1.** | Requires the disclosure in every text, case texts included; the review queue covers plain-language opt-outs. |
 | D15 | Push YC-captured SMS opt-outs to RingCentral? | **RULED: no push in v1**; read-only reconcile. | A `from:"*"` push blocks every RC line, so staff-acknowledged replies (2026-10-27 override) would fail with 413, and a later START lifts only one pair. YC already refuses automation; the push only protects texts staff send from the RC app directly. Revisit once the consent API answers (P2 step 0: 403 CMN-408). |
 | D16 | Operational sends over the 50 cap (e.g. office-closure notice to all active clients, email or SMS)? | **RULED:** allowed with `campaigns.bulk` + a typed confirmation of the count, audited; still operational (no footer), still consent-checked. | Informational notices to clients are legitimate; the cap exists to stop accidental blasts, not these. |

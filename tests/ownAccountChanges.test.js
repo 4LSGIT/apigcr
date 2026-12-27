@@ -33,6 +33,7 @@ const HASH = bcrypt.hashSync(PW, 4);
 const HOME = 'me@home.example.test';
 const INSIDE = 'new.name@4lsg.com';
 
+const { answerSenderGate } = require('./helpers/effectiveGrants');
 let db; const { PROFILE_COLUMNS } = require('../routes/auth.profile');
 let server; let base; let mail;
 
@@ -49,7 +50,8 @@ function makeDb() {
       const row = (id) => (d.users[id] ? [{ ...d.users[id] }] : []);
       if (f === `SELECT ${PROFILE_COLUMNS.join(', ')} FROM users WHERE user = ?`) return [row(params[0]).map((u) => Object.fromEntries(PROFILE_COLUMNS.map((c) => [c, u[c] ?? null]))), []];
       if (f === 'SELECT user FROM users WHERE username = ? AND user != ?') return [[], []];
-      if (f === 'SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1') return [params[0] === 'ops@4lsg.com' ? [{ id: 1 }] : [], []];
+      const s = answerSenderGate(f, params, { email_credentials: [{ id: 1, email: 'ops@4lsg.com', bulk_ok: 0 }], mailboxes: [], channel_grants: [], users: [] });
+      if (s) return s;                                 // the default email must be a sender this person may use (E1b)
       if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];
       if (f === 'SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1') return [d.mailboxes.some((m) => m.endsWith('@' + params[0])) ? [{ 1: 1 }] : [], []];
       if (f.startsWith('UPDATE users SET user_fname = ?')) {

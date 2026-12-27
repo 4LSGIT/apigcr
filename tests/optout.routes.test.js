@@ -32,6 +32,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const emailService = require('../services/emailService');
 const { answerOptout } = require('./helpers/optoutFake');
+const { answerSenderGate } = require('./helpers/effectiveGrants');
 const emailRouter = require('../routes/internal/email');
 
 const EMAILS = [
@@ -47,6 +48,9 @@ const db = {
   async query(sql, p) {
     const oo = answerOptout(sql, p, { emails: EMAILS, contacts: CONTACTS, states: STATES });
     if (oo) { consentReads.push(sql); return oo; }
+    // E1b: a staff login is asked for Send — an open sender (no mailbox has its address)
+    const gate = answerSenderGate(sql, p, { email_credentials: [{ id: 4, email: 'firm@firm.test', from_name: 'F', bulk_ok: 0 }], mailboxes: [], channel_grants: [], users: [] });
+    if (gate) return gate;
     if (/^\s*INSERT INTO jwt_api_audit_log/.test(sql)) return [{ insertId: 1 }];
     throw new Error(`optout.routes fake db: unscripted statement: ${sql}`);
   },

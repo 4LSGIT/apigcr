@@ -210,8 +210,9 @@ and you do not need to know it.
 **What you get:** a mailbox in the list, active, with **Ingest enabled** off. No
 mail is read, nobody is given access, and the mailbox is not linked to a sender, so
 it cannot send from Comms. If Connections → Email Senders already has a sender for
-the address, it is left as it is, and staff can already send from the address
-through it; the question says so before you confirm.
+the address, it is left as it is, but it now belongs to this mailbox: a person needs
+**Send** on the mailbox to use it, where until now every staff member could. Switching
+the mailbox off does not undo that.
 
 **Two things that switching the mailbox off does not undo.** A mailbox in the list
 is never deleted, and these hold from the moment it is added, read or not. The
@@ -531,7 +532,7 @@ Click **Access** on a row. Each person gets any mix of:
 | Flag | Means |
 |---|---|
 | **Read** | sees the box's mail in Comms |
-| **Send** | can write and reply as the box in Comms |
+| **Send** | can write and reply as the box in Comms, and send from its address everywhere else a person sends email: a contact's **Communicate** tab, the case **Sending Forms**, an operational **campaign**, a live workflow step test, and as the **Default Email** in Settings |
 | **Manage** | can grant and revoke access on this box, rename it, change its colour and change its password |
 
 - Ticks **save immediately**. A person's grant keeps at least one tick — use
@@ -552,8 +553,14 @@ Click **Access** on a row. Each person gets any mix of:
   Users — Stuart). Read only: sending or managing a box still needs the tick
   — Stuart sends only from the boxes he has **Send** on.
   The role is checked on every request, so removing it takes effect at once.
-- **Automations need no grant**: workflow, sequence and campaign sends are not
-  checked against mailbox access (and the automations user cannot hold one).
+- **Automations need no grant**: workflow and sequence sends are not checked
+  against mailbox access (and the automations user cannot hold one). A campaign is
+  checked when a person creates or resumes it, not at each send.
+- **An address no mailbox has is open to every staff member**: a sender in
+  Connections → Email Senders that is neither linked to a mailbox nor has a
+  mailbox's address. Once a mailbox has it — even one that is switched off — a
+  person needs **Send** on that mailbox. When a mailbox and its send-as addresses
+  share a sender, Send on the send-as address does not give the main address.
 - A **Manage** holder who is not a superuser may change who has access to that
   box, its display name, its colour and
   [the mailbox's password](#changing-a-mailboxs-password) — nothing else; host,

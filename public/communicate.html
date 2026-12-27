@@ -11,6 +11,7 @@
   <script src="/js/videoInsert.js"></script>
   <script src="/js/assetpicker.js"></script>
   <script src="/js/phoneSendable.js"></script>
+  <script src="/js/emailSendable.js"></script>
   <script src="/js/optoutAck.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
@@ -536,6 +537,9 @@ async function init() {
   //    a line they cannot send from would only be refused). The Call tab's
   //    list is untouched — logging a call is not a send. ──
   if (window.YCPhoneSendable) YCPhoneSendable.filterSelect(smsSel, P.apiSend, { preferred: currentUser.default_phone });
+
+  // ── …and only the addresses they may email from (E1b, the same check) ──
+  if (window.YCEmailSendable) YCEmailSendable.filterSelect(emailSel, P.apiSend, { preferred: currentUser.default_email });
 
   // ── Init Quill ──
   quill = new Quill('#quill-editor', {

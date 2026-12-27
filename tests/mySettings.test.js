@@ -55,8 +55,10 @@ const ROOT = path.join(__dirname, '..');
 const PW_JS = fs.readFileSync(path.join(ROOT, 'public/js/mailboxPassword.js'), 'utf8');
 const PW_TAG = '<script src="/js/mailboxPassword.js"></script>';
 const SETTINGS_HTML = fs.readFileSync(path.join(ROOT, 'public/settings.html'), 'utf8');
-/** The page with its shared script inline: jsdom fetches none. */
-const PAGE = SETTINGS_HTML.replace(PW_TAG, () => `<script>${PW_JS}</script>`);
+const ES_JS = fs.readFileSync(path.join(ROOT, 'public/js/emailSendable.js'), 'utf8');
+const ES_TAG = '<script src="/js/emailSendable.js"></script>';
+/** The page with its shared scripts inline: jsdom fetches none. */
+const PAGE = SETTINGS_HTML.replace(PW_TAG, () => `<script>${PW_JS}</script>`).replace(ES_TAG, () => `<script>${ES_JS}</script>`);
 
 const SS = 1; const SB = 5; const SU = 6; const NOBODY = 9; const RENA = 22;
 
@@ -191,7 +193,7 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
   const errors = [];
   let inflight = 0;
   const P = {
-    signatures: [], defaultEmail: null,
+    signatures: [], defaultEmail: null, sendable: ['billing@4lsg.com'], emailFrom: [{ id: 3, email: 'billing@4lsg.com', from_name: 'Billing' }],
     passwordAnswer: () => { throw new Error('unscripted: provider-password'); },
     meRow: { user: me, user_gcal_id: `cal-${me}@group.calendar.google.com`, freebusy_calendar_ids: JSON.stringify(['a@4lsg.com']) },
     fail: {},
@@ -226,6 +228,7 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
       if (!row) throw err(404, { status: 'error', message: 'Sender not found or not yours' });
       return { status: 'success', signature: { id: row.id, email: row.email, signature_html: payload.signature_html, signature_text: payload.signature_text } };
     }
+    if (key === 'GET /api/email-senders/sendable') return { status: 'success', senders: P.sendable.map((email, id) => ({ id, email, from_name: null })) }; // routes/api.sending.js
     if (key === 'GET /api/users/me') return { status: 'success', user: P.meRow };
     if ((m = /^PATCH \/api\/users\/(\d+)\/freebusy-calendars$/.exec(key))) {
       const clean = [...new Set(payload.calendar_ids.map((x) => x.trim()).filter(Boolean))];
@@ -270,7 +273,7 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
     beforeParse(w) {
       w.firmData = {
         currentUser: { ...ME[me] }, users: FIRM_USERS.map((u) => ({ ...u })),
-        emailFrom: [{ id: 3, email: 'billing@4lsg.com', from_name: 'Billing' }],
+        emailFrom: P.emailFrom,
         phoneLines: [{ id: 2, phone_number: '2489654574', display_name: 'Shoshana' }],
       };
       w.user = w.firmData.currentUser;
@@ -344,7 +347,7 @@ describe('personal only', () => {
     W.mbGrant(RENA, 1, { can_read: true });
     const t = await boot(me);
     const grants = { [SS]: ['GET /api/mailboxes/2/grants'], [SB]: ['GET /api/mailboxes/4/grants'] }[me] || [];
-    expect(t.since(0).sort()).toEqual(['GET /api/me/signatures', 'GET /api/users/me', 'GET /api/auth/recovery-email', 'GET /api/mailboxes', 'GET /api/phone-lines/readable', ...grants].sort());
+    expect(t.since(0).sort()).toEqual(['GET /api/me/signatures', 'GET /api/users/me', 'GET /api/auth/recovery-email', 'GET /api/email-senders/sendable', 'GET /api/mailboxes', 'GET /api/phone-lines/readable', ...grants].sort());
     expect(t.$$('.sec-head h2').map((h) => h.textContent.replace('▸', '').trim()))
       .toEqual(['My Account', 'Change Password', 'Password recovery', 'Email Signature', 'My access', 'Manage access']);
     expect(t.$('#content').style.display).toBe('');
@@ -376,9 +379,42 @@ describe('personal sections still work', () => {
       task_remind_freq: 'Monday,Wednesday', task_email_mode: 'all', default_email: 'billing@4lsg.com', default_phone: '2489654574',
       user_title: null, user_pname: null, user_name_style: 'first',
       followup_digest_on: 0, followup_digest_days: null, followup_digest_time: null,
-    } }]);
+    } }, { method: 'GET', endpoint: '/api/email-senders/sendable', payload: null }]); // the section is drawn again from the answer
     expect(t.text('#profileStatus')).toBe('Profile updated');
     expect(t.w.firmData.currentUser.user_fname).toBe('Shosh');
+  });
+
+  describe('My Account: Default Email (E1b)', () => {
+    const FROM = ['billing@4lsg.com', 'office@4lsg.com', 'print@4lsg.com'].map((email, id) => ({ id, email, from_name: '' }));
+    const options = (t) => [...t.$('#pDefaultEmail').options].map((o) => [o.value, o.textContent]);
+    const saved = async (t) => { const n = t.calls.length; t.$('#profileSave').click(); await t.idle(); return t.calls[n].payload.default_email; };
+    test('offers the senders this person may send from, and "none"', async () => {
+      const t = await boot(SB, { personal: { emailFrom: FROM, sendable: ['billing@4lsg.com', 'print@4lsg.com'] } });
+      expect(options(t)).toEqual([['', '— none —'], ['billing@4lsg.com', 'billing@4lsg.com'], ['print@4lsg.com', 'print@4lsg.com']]);
+      expect([t.$('#pDefaultEmail').value, await saved(t)]).toEqual(['billing@4lsg.com', 'billing@4lsg.com']);
+    });
+    test('a stored default they may not send from — or that is no sender any more — stays, says so, and is saved back unchanged', async () => {
+      for (const emailFrom of [FROM, FROM.slice(1)]) {
+        const t = await boot(SB, { personal: { emailFrom, sendable: ['print@4lsg.com'] } });
+        expect(options(t).sort()).toEqual([['', '— none —'], ['billing@4lsg.com', 'billing@4lsg.com — you can’t send from it'], ['print@4lsg.com', 'print@4lsg.com']]);
+        expect([t.$('#pDefaultEmail').value, await saved(t)]).toEqual(['billing@4lsg.com', 'billing@4lsg.com']);
+      }
+    });
+    test('a stored default in other letter case than the sender is that sender: shown once, selected, and marked only when it may not be used', async () => {
+      const emailFrom = FROM.map((f) => (f.email === 'billing@4lsg.com' ? { ...f, email: 'Billing@4LSG.com' } : f));
+      let t = await boot(SB, { personal: { emailFrom, sendable: ['Billing@4LSG.com', 'print@4lsg.com'] } });
+      expect(options(t)).toEqual([['', '— none —'], ['Billing@4LSG.com', 'Billing@4LSG.com'], ['print@4lsg.com', 'print@4lsg.com']]);
+      expect(t.$('#pDefaultEmail').value).toBe('Billing@4LSG.com');
+      t = await boot(SB, { personal: { emailFrom, sendable: ['print@4lsg.com'] } });
+      expect(options(t)).toEqual([['', '— none —'], ['Billing@4LSG.com', 'Billing@4LSG.com — you can’t send from it'], ['print@4lsg.com', 'print@4lsg.com']]);
+      expect(t.$('#pDefaultEmail').value).toBe('Billing@4LSG.com');
+    });
+    test('no default and nothing to send from: "none" stays a choice; the list cannot be read: every sender is offered', async () => {
+      let t = await boot(NOBODY, { personal: { emailFrom: FROM, sendable: [] } });
+      expect([options(t), t.$('#pDefaultEmail').disabled, t.$('#pDefaultEmail').value]).toEqual([[['', '— none —']], false, '']);
+      t = await boot(NOBODY, { personal: { emailFrom: FROM, fail: { 'GET /api/email-senders/sendable': [500, 'down'] } } });
+      expect([options(t).length, t.$('#pDefaultEmail').value]).toEqual([4, '']);
+    });
   });
 
   test('My Account: title, preferred name and Greet Me As render the row and post back (lib/staffName)', async () => {
@@ -543,7 +579,7 @@ describe('personal sections still work', () => {
     t.$('#pePassword').value = 'my password';
     t.$('#profileSave').click();
     await t.idle();
-    expect(t.calls.slice(n)).toHaveLength(1);
+    expect(t.since(n)).toEqual(['POST /api/auth/update-profile', 'GET /api/email-senders/sendable']); // … and the section is drawn again
     expect(t.calls[n].payload).toMatchObject({ email: 'sb@home.example.test', current_password: 'my password' });
     expect(t.text('#profileStatus')).toBe('Profile updated');
     expect(t.$('#pePassword').value).toBe('');
@@ -1063,8 +1099,117 @@ describe('Manage access', () => {
       await c.press(c.all('can_read'));
       go();
       await c.t.idle();
-      expect(c.msg()).toBe("Couldn't load access: down");
+      expect(c.msg()).toBe("down. Couldn't load access: down"); // the first word is the Everyone tick's own refusal, still unsaid otherwise
       expect(W.grantRow(c.g.rena).can_send).toBe(1);
+    });
+
+    /** Two mailboxes managed here; the first PATCH waits for go(). */
+    const two = async () => {
+      const g = box4();
+      W.mbGrant(SB, 1, { can_manage: true });
+      const t = await boot(SB);
+      let go; const gate = new Promise((r) => { go = r; });
+      const real = t.w.apiSend; let first = true;
+      t.w.apiSend = async (e, m = 'GET', p = null) => { if (m === 'PATCH' && first) { first = false; await gate; } return real(e, m, p); };
+      const all = (key, f) => t.card(key).querySelector(`[data-mg-all="${f}"]`);
+      const msg = (key) => t.text(`.mg-card[data-mg="${key}"] [data-mg-msg]`);
+      return { t, g, go, all, msg };
+    };
+
+    test('a success that comes back after another change redrew the cards: the box shows what is stored, "Access updated" stands on the card there is now', async () => {
+      const { t, g, go, all, msg } = await two();
+      t.flagBox(KEY, g.rena, 'can_send').click();
+      const old = t.card(KEY);
+      all('mailbox:1', 'can_read').click(); // another card's Everyone: redraws them all, before the first is stored
+      await new Promise((r) => setTimeout(r, 60));
+      expect([t.card(KEY) === old, t.flagBox(KEY, g.rena, 'can_send').checked]).toEqual([false, false]);
+      go();
+      await t.idle();
+      expect(W.grantRow(g.rena).can_send).toBe(1);
+      expect([t.flagBox(KEY, g.rena, 'can_send').checked, msg(KEY)]).toEqual([true, 'Access updated']);
+    });
+
+    test('… and "Access updated" is not said over a card that could not be read', async () => {
+      const { t, g, go, all, msg } = await two();
+      t.flagBox(KEY, g.rena, 'can_send').click();
+      all('mailbox:1', 'can_read').click();
+      await new Promise((r) => setTimeout(r, 60));
+      const real = t.w.apiSend;
+      t.w.apiSend = async (e, m = 'GET', p = null) => { if (e === url && m === 'GET') throw new Error('down'); return real(e, m, p); };
+      go();
+      await t.idle();
+      expect(msg(KEY)).toBe("Couldn't load access: down");
+    });
+
+    test('… and a refusal that does: the server\'s words are on the card there is now', async () => {
+      const { t, g, go, all, msg } = await two();
+      t.flagBox(KEY, g.rena, 'can_send').click();
+      all('mailbox:1', 'can_read').click();
+      await new Promise((r) => setTimeout(r, 60));
+      W.T.channel_grants = W.T.channel_grants.filter((x) => x.id !== g.rena);
+      go();
+      await t.idle();
+      expect(t.grantTr(KEY, g.rena)).toBe(null);
+      expect(msg(KEY)).toBe('Someone else changed this meanwhile. Grant not found on this mailbox. What is shown now is what is stored.');
+    });
+
+    test('a refusal on one card outlives another card\'s change, until that card is changed again', async () => {
+      const { t, g, go, all, msg } = await two();
+      go();
+      W.T.channel_grants = W.T.channel_grants.filter((x) => x.id !== g.rena);
+      t.flagBox(KEY, g.rena, 'can_send').click();
+      await t.idle();
+      const words = 'Someone else changed this meanwhile. Grant not found on this mailbox. What is shown now is what is stored.';
+      expect(msg(KEY)).toBe(words);
+      all('mailbox:1', 'can_read').click();
+      await t.idle();
+      expect([msg(KEY), msg('mailbox:1')]).toEqual([words, '']);
+      all(KEY, 'can_read').click();
+      await t.idle();
+      expect(msg(KEY)).toBe('');
+      all('mailbox:1', 'can_read').click();
+      await t.idle();
+      expect(msg(KEY)).toBe('');
+    });
+
+    test('a refusal reads My access again too', async () => {
+      const c = await start();
+      const mine = () => c.t.maRows('Mailboxes').map((r) => r.slice(1));
+      expect(mine()).toEqual([['✓', '✓', '✓']]);
+      W.grantRow(c.g.mine).can_send = 0; W.grantRow(c.g.mine).can_manage = 0; // behind the page
+      await c.press(c.t.flagBox(KEY, c.g.rena, 'can_send'));
+      expect(mine()).toEqual([['✓', '—', '—']]);
+      expect(c.msg()).toMatch(/^Manage permission required on this mailbox\. /); // and the card still says why
+    });
+
+    test('Add: someone else added them first (409) → their grant is shown and the form works again; Remove: gone already (404) → shown gone', async () => {
+      const c = await start();
+      const card = () => c.t.card(KEY);
+      card().querySelector('select[data-mg-user]').value = '9';
+      const id = W.mbGrant(NOBODY, 4, { can_read: true, can_send: true });
+      expect((await c.press(card().querySelector('button[data-mg-act="add"]'))).map((w) => w[0])).toEqual(['POST']);
+      expect([c.t.flagBox(KEY, id, 'can_send').checked, card().querySelector('button[data-mg-act="add"]').disabled]).toEqual([true, false]);
+      expect(c.msg()).toMatch(/^Someone else changed this meanwhile\. .*What is shown now is what is stored\.$/);
+      W.T.channel_grants = W.T.channel_grants.filter((x) => x.id !== id);
+      expect((await c.press(c.t.grantTr(KEY, id).querySelector('button[data-mg-act="remove"]'))).map((w) => w[0])).toEqual(['DELETE']);
+      expect(c.t.grantTr(KEY, id)).toBe(null);
+      expect(c.msg()).toBe('Someone else changed this meanwhile. Grant not found on this mailbox. What is shown now is what is stored.');
+    });
+
+    test.each([['a person\'s box', (c) => c.t.flagBox(KEY, c.g.rena, 'can_send')], ['Everyone\'s', (c) => c.all('can_send')]])('%s: the keyboard stays on it after a refusal redrew the card — unless the person has gone elsewhere', async (_who, box) => {
+      const c = await start();
+      c.loseNext();
+      box(c).focus();
+      await c.press(box(c));
+      expect(c.msg()).toMatch(/^Failed to fetch\./);
+      expect([c.t.d.activeElement === box(c), box(c).disabled]).toEqual([true, false]);
+      let go; const gate = new Promise((r) => { go = r; });
+      c.t.w.apiSend = ((real) => async (e, m = 'GET', p = null) => { if (m !== 'GET') { await gate; throw new Error('No'); } return real(e, m, p); })(c.t.w.apiSend);
+      box(c).click();
+      c.t.$('#pDefaultEmail').focus();
+      go();
+      await c.t.idle();
+      expect([c.msg().slice(0, 3), c.t.d.activeElement.id]).toEqual(['No.', 'pDefaultEmail']);
     });
   });
 
@@ -1084,8 +1229,8 @@ describe('Manage access', () => {
     n = t.calls.length;
     card.querySelector('button[data-mg-act="add"]').click();
     await t.idle();
-    expect(t.since(n)).toEqual(['POST /api/mailboxes/4/grants']);
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('user 31 does not exist');
+    expect(t.since(n)).toEqual(['POST /api/mailboxes/4/grants', 'GET /api/mailboxes/4/grants', 'GET /api/mailboxes', 'GET /api/phone-lines/readable']);
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('user 31 does not exist. What is shown now is what is stored.');
     expect(t.card('mailbox:4').querySelector('button[data-mg-act="add"]').disabled).toBe(false);
   });
 
@@ -1118,9 +1263,10 @@ describe('Manage access', () => {
     const t = await boot(SB);
     W.grantRow(g.mine).can_manage = 0; // another manager / an SU took it away meanwhile
     const box = t.flagBox('mailbox:4', g.rena, 'can_manage');
+    const n = t.calls.length;
     t.tick(box);
     await t.idle();
-    expect(t.since(t.calls.length - 2)).toEqual([`PATCH /api/mailboxes/4/grants/${g.rena}`, 'GET /api/mailboxes/4/grants']);
+    expect(t.since(n)).toEqual([`PATCH /api/mailboxes/4/grants/${g.rena}`, 'GET /api/mailboxes/4/grants', 'GET /api/mailboxes', 'GET /api/phone-lines/readable']);
     expect(t.grantTr('mailbox:4', g.rena)).toBe(null);
     expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe("Manage permission required on this mailbox. Couldn't load access: Manage permission required on this mailbox");
     expect(W.grantRow(g.rena).can_manage).toBe(0);

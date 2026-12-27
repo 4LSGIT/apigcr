@@ -28,10 +28,10 @@ Pre-filled from the case's Primary and Secondary contacts. Phone and email field
 - **Send to:** checkboxes for Primary and Secondary (Secondary only visible if one exists)
 - **Method:** SMS and/or Email checkboxes (both default on)
 - **SMS from:** dropdown populated from `window.parent.firmData.phoneLines` (loaded once by the shell from `/api/firm-data`), then narrowed to the lines the current user may **send** from (`GET /api/phone-lines/sendable` — phone-line Access, Connections → Phone Lines; superusers keep every line), preselecting the user's `default_phone`. Since 2026-10-12 `/internal/sms/send` and `/internal/mms/send` refuse a staff user without Send on the `from` line (automations are not checked)
-- **Email from:** dropdown populated from `window.parent.firmData.emailFrom`, preselects the current user's `default_email`
+- **Email from:** dropdown populated from `window.parent.firmData.emailFrom`, then narrowed to the addresses the current user may **send** from (`GET /api/email-senders/sendable`): an address that belongs to a mailbox needs **Send** on that mailbox ([Mailboxes](../08-Admin-Tools/08-mailboxes.md) → Access); an address no mailbox has is open to all staff; superusers keep every one. Preselects the user's `default_email` when it is one of them, else stays on *— Select sender —*. `/internal/email/send` refuses a staff user the same way (automations are not checked)
 - **Opted-out recipients:** a text to a number marked *SMS opted out* stops and asks first (ruling 2026-10-27) — **OK** sends anyway, **Cancel** skips it (reported as an error line for that action, and the rest of that action's recipients are not sent). Send anyway only when the client asked for the message. Email is not asked about: an email opt-out is "No marketing email", and these sends are not marketing.
 
-The form reads these from the parent's `firmData` object — it does not make its own API calls for phone lines, email senders, or user info. Providers other than RingCentral are labeled "(SMS only)" in the dropdown because MMS is RingCentral-only.
+The form reads the lists from the parent's `firmData` object; its own two calls only narrow them to what the user may send from. Providers other than RingCentral are labeled "(SMS only)" in the dropdown because MMS is RingCentral-only.
 
 ### Action Items
 Each is a checkbox section. Checking it enables that action on send. Multiple can be selected simultaneously — they send independently.

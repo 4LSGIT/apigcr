@@ -16,6 +16,7 @@
   <script src="/js/videoInsert.js"></script>
   <script src="/js/assetpicker.js"></script>
   <script src="/js/phoneSendable.js"></script>
+  <script src="/js/emailSendable.js"></script>
   <script src="/js/optoutAck.js"></script>
   <style>
     .sf-form { max-width: 950px; margin: 0 auto; background: var(--surface); color: var(--text); padding: 20px; border-radius: 8px; box-shadow: var(--shadow); }
@@ -362,6 +363,8 @@ async function initSendingForm() {
     setupButtons();
     // S-PH: only the lines this user may text from (sends are grant-checked).
     if (window.YCPhoneSendable) YCPhoneSendable.filterSelect(document.getElementById('smsFrom'), P.apiSend, { preferred: currentUser.default_phone });
+    // E1b: only the addresses they may email from. "— Select sender —" stays: nothing is picked for them.
+    if (window.YCEmailSendable) YCEmailSendable.filterSelect(document.getElementById('emailFrom'), P.apiSend);
     initQuill();
 
   } catch (err) {

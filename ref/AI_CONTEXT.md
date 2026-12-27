@@ -1603,6 +1603,19 @@ body. Governing migrations in `ref/migrations/`.*
     grants (D6). Resolve access through `mailboxService` — a query on
     `channel_grants.user = ?` of your own misses it, and a join from it to
     `users` finds no such user. Design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.2.
+  - **A staff login needs Send on the mailbox behind a From, outside Comms too**
+    (`mailboxService.staffEmailSendGate`): `POST /internal/email/send`, an
+    operational email campaign (create and resume), a live
+    `/workflows/test-step`, `/internal/email-test/send` (its `from_id`; its
+    address, provider and login overrides are a superuser's only); and the
+    default email on My profile. A sender belongs to the mailboxes linked to it or with its
+    address (Send on the one with its address is what counts); a sender no
+    mailbox has is OPEN to all staff. Asked in the ROUTES, of staff JWTs only:
+    API keys, engines, jobs and `emailService` never ask (D6). Not a wall — a
+    staff login can still author an automation that sends later. The From lists
+    of those pages go through `public/js/emailSendable.js`; `firmData.emailFrom`
+    stays whole, because automation, brand and settings editors need every
+    sender. A new route that sends email as the person asking calls the gate.
   - **`logService.createLogEntry` takes an optional `date`** (UTC instant →
     the firm's zone, like NOW()); omitted = NOW(), unchanged for every other caller.
     The case-link route uses it for store-only mail logged after the fact.
@@ -1836,7 +1849,8 @@ body. Governing migrations in `ref/migrations/`.*
     callers stay grant-blind (D6). They are the live staff send path
     (communicate.html, sendingform*.html — whose From lists go through
     `public/js/phoneSendable.js`). A new staff SMS surface goes through the
-    same gate; a new automation path does not.
+    same gate; a new automation path does not. Staff email has the same kind
+    of check, `staffEmailSendGate`.
   - **`phone_event_log.line_number`** (generated, `(line_number,
     processed_at)` index) is THE line attribution (incoming → `to_number`,
     else `from_number`). Name the COLUMN, not the IF() — generated-column
@@ -3466,7 +3480,8 @@ editors' meta (`emailIngestMetaService` / `phoneIngestMetaService`
 (`public/js/ycSettingRows.js`) ask that way; no automation editor, nor
 Connections' own sender and phone-line dropdowns, does. The diagnostic
 `/internal/email-test/*` routes (an OAuth credential list, and a send that
-takes `credential_id_override`) need `automations.manage` too. Consequence
+takes `credential_id_override`, from a staff login only a superuser's) need
+`automations.manage` too. Consequence
 for every picker — the seven automation editors and the API Tester: a
 stored credential may not be in the list, so the editor keeps it as a
 selected "Credential #N (not in your list)" option — a `<select>` built from

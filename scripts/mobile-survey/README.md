@@ -146,6 +146,9 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
   pre-seeded in `require.cache` with a pass-through while the router loads,
   then the cache is restored. The Manuals panel therefore surveys real
   chapters — a manual edit can fail the gate.
+- `GET /api/email-senders/sendable` (E1b): `fixtures/api/email-senders/sendable.json` — one of the two senders in
+  `firm-data.json`'s `emailFrom`, so the From lists of Communicate, both sending forms, Campaign and My profile draw
+  narrowed.
 - `GET /api/app-settings` (settings arc): `fixtures/api/app-settings.json` —
   generated from `lib/settingsRegistry.js` with synthetic values: every home
   and section, overlong values, whitespace-padded Dropbox paths, rows with no

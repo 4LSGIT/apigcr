@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
 <script src="/js/mailboxPassword.js"></script>
+<script src="/js/emailSendable.js"></script>
 <!-- Font Awesome: the heading's glyphs. The kit loaded by index.html lives in
      window.top and does not reach this iframe, so the sheet has to be linked
      here too. -->
@@ -452,16 +453,22 @@ function renderProfile() {
   E('pFdTime').value = u.followup_digest_time ? String(u.followup_digest_time).slice(0, 5) : '';
 
   // Default senders — options come from firmData (same lists every send
-  // picker uses). These only preselect pickers; they grant no permissions
-  // (any user can already choose any sender on any send screen).
+  // picker uses). These only preselect pickers; they grant no permissions.
+  // The email list keeps the senders this user may send from (E1b), and the
+  // default as stored even when it is not one: opening the page, or saving
+  // another field, never changes it.
   const fd = window.top.firmData || {};
   const emailSel = E('pDefaultEmail');
   emailSel.innerHTML = '<option value="">— none —</option>' +
     (fd.emailFrom || []).map(em =>
       `<option value="${esc(em.email)}">${esc(em.from_name ? em.from_name + ' <' + em.email + '>' : em.email)}</option>`
     ).join('');
-  emailSel.value = u.default_email || '';
-  if (emailSel.value !== (u.default_email || '')) emailSel.value = ''; // stale default not in list
+  const defEmail = u.default_email || '';
+  const lower = s => s.replace(/[A-Z]/g, c => c.toLowerCase()); // a sender may be stored in other letter case than the default
+  let defOpt = [...emailSel.options].find(o => lower(o.value) === lower(defEmail));
+  if (!defOpt) emailSel.add(defOpt = new Option(defEmail, defEmail)); // not in the list
+  defOpt.selected = true;
+  if (window.YCEmailSendable) YCEmailSendable.filterSelect(emailSel, api, { keep: defOpt.value });
 
   const phoneSel = E('pDefaultPhone');
   phoneSel.innerHTML = '<option value="">— none —</option>' +
@@ -701,7 +708,7 @@ async function saveFreebusyCals() {
    takes: POST {user, can_read, can_send, can_manage} (booleans), or
    {everyone: true, can_read, can_send} for the Everyone entry above the
    people (it has no Manage), PATCH {<flag>: boolean}. The server is the authority: its error text is shown,
-   and after a refused tick the card reads what is stored again. A superuser manages grants in Admin, never here.
+   and after a refused change the card and My access read what is stored again. A superuser manages grants in Admin, never here.
 
    A mailbox card also offers "Change password…" when the read says
    provider_password (the box is at a mail host YisraCase can drive and has a
@@ -716,6 +723,7 @@ const ACC_KINDS = {
 };
 
 let _accSeq = 0;      // the newest loadMyAccess() run; an older one drops its answer
+let _accCards = false; // the next answer redraws the cards too (a run that only refreshes My access must not lose that)
 let _mgChannels = []; // the channels the caller manages (cards below)
 
 /** The caller's users.user — the same source renderProfile reads. */
@@ -789,7 +797,9 @@ function maTableHtml(heading, rows, empty) {
     (rows.some(r => r.through.length) ? '<p class="yc-hint">“through Everyone”: it is open to all staff; it was not given to you by name.</p>' : '');
 }
 
-async function loadMyAccess() {
+/** Reads and draws both sections; `tableOnly` leaves the cards as they are: one of them is saying why a change was refused. */
+async function loadMyAccess(tableOnly = false) {
+  if (!tableOnly) _accCards = true;
   const seq = ++_accSeq;
   const [mb, ln] = await Promise.allSettled([api('/api/mailboxes'), api('/api/phone-lines/readable')]);
   if (seq !== _accSeq) return;
@@ -808,15 +818,23 @@ async function loadMyAccess() {
       (mbOk ? maTableHtml('Mailboxes', boxes, 'No mailboxes are shared with you.') : fail('Mailboxes', mb)) +
       (lnOk ? maTableHtml('Phone lines', lines, 'No phone lines are shared with you.') : fail('Phone lines', ln));
   }
+  if (!_accCards) return;
+  _accCards = false;
   mgSetChannels(su ? [] : [...boxes, ...lines].filter(r => r.can_manage));
 }
 
 /* ── Manage access ── */
 function mgSetChannels(rows) {
-  _mgChannels = rows.map(r => ({
-    ...r, key: r.kind + ':' + r.id, ...ACC_KINDS[r.kind],
-    grants: null, everyone: undefined, loadError: false, msg: '', msgOk: false,
-  }));
+  const before = _mgChannels;
+  _mgChannels = rows.map(r => {
+    const key = r.kind + ':' + r.id;
+    // `refused`: why the last change was turned down; it stays on its card when another card's change redraws them all
+    const refused = before.find(c => c.key === key)?.refused || '';
+    return {
+      ...r, key, ...ACC_KINDS[r.kind],
+      grants: null, everyone: undefined, loadError: false, msg: refused, msgOk: false, refused,
+    };
+  });
   E('manageAccessSection').hidden = !_mgChannels.length;
   E('mgHint').textContent = _mgChannels.length ? accPlural(_mgChannels.length, 'channel', 'channels') : '';
   E('mgCards').innerHTML = '';
@@ -872,6 +890,9 @@ function mgCardHtml(ch) {
   </div>`;
 }
 
+/** This channel as the page holds it now: another change may have redrawn the cards since `ch` was read. Null = not mine any more. */
+const mgNow = (ch) => _mgChannels.find(c => c.key === ch.key) || null;
+
 function mgCardEl(ch) {
   return [...E('mgCards').children].find(c => c.dataset.mg === ch.key) || null;
 }
@@ -888,11 +909,32 @@ function mgRenderCard(ch) {
 function mgMsg(ch, msg, ok = false) {
   ch.msg = msg || '';
   ch.msgOk = !!ok;
+  ch.refused = '';
   const el = mgCardEl(ch)?.querySelector('[data-mg-msg]');
   if (!el) return;
   el.textContent = ch.msg;
   el.className = 'status mg-msg ' + (ok ? 'ok' : 'err');
-  if (ok) setTimeout(() => { if (ch.msg === msg) mgMsg(ch, ''); }, 3000);
+  if (ok) setTimeout(() => { if (_mgChannels.includes(ch) && ch.msg === msg) mgMsg(ch, ''); }, 3000);
+}
+
+/** A change went through: said on the card as it is now, unless what is stored could not be read back. */
+function mgDone(ch, words) {
+  const now = mgNow(ch);
+  if (now && now.grants !== null) mgMsg(now, words, true);
+}
+
+/** A change was refused, or its answer lost: what the page held may be old, so the card and My access are read again. */
+async function mgRefused(ch, err) {
+  await mgLoadGrants(ch, refusedWords(err));
+  loadMyAccess(true);
+}
+
+/** Give the focus back to the control `sel` when a redraw took it away — never away from where the person has gone since. */
+function refocus(sel) {
+  const at = document.activeElement;
+  if (at && at !== document.body) return;
+  const el = document.querySelector(sel);
+  if (el && !el.disabled) el.focus();
 }
 
 /** A refused change in words, for mgLoadGrants to show once it has read what is stored. */
@@ -901,22 +943,30 @@ function refusedWords(err) {
   return (err.status === 409 || err.status === 404 ? 'Someone else changed this meanwhile. ' : '') + words + '.';
 }
 
+/** The cards were redrawn while this one was being read: they read for themselves, but do not know of the refusal. */
+function mgSuperseded(ch, refused) {
+  const now = refused ? mgNow(ch) : null;
+  return now ? mgLoadGrants(now, refused) : undefined;
+}
+
 /** Reads and draws what is stored; `refused` = why a change was turned down (or its answer lost), kept on screen. */
 async function mgLoadGrants(ch, refused = '') {
   try {
     const data = await api(mgGrantUrl(ch));
-    if (!_mgChannels.includes(ch)) return; // superseded by a newer loadMyAccess()
+    if (!_mgChannels.includes(ch)) return mgSuperseded(ch, refused); // by a newer loadMyAccess()
     const all = Array.isArray(data?.grants) ? data.grants : [];
     ch.grants = all.filter(g => g.everyone !== true);
     ch.everyone = all.find(g => g.everyone === true) || null; // undefined = not loaded: its ticks are off limits
     ch.loadError = false;
-    if (refused) { ch.msg = `${refused} What is shown now is what is stored.`; ch.msgOk = false; }
+    if (refused) ch.refused = refused;
+    if (ch.refused) { ch.msg = `${ch.refused} What is shown now is what is stored.`; ch.msgOk = false; }
   } catch (err) {
-    if (!_mgChannels.includes(ch)) return;
+    if (!_mgChannels.includes(ch)) return mgSuperseded(ch, refused);
     ch.grants = null;
     ch.everyone = undefined;
     ch.loadError = true;
-    ch.msg = `${refused ? refused + ' ' : ''}Couldn't load access: ${err.message || err}`;
+    if (refused) ch.refused = refused;
+    ch.msg = `${ch.refused ? ch.refused + ' ' : ''}Couldn't load access: ${err.message || err}`;
     ch.msgOk = false;
   }
   mgRenderCard(ch);
@@ -937,17 +987,20 @@ async function mgToggleFlag(ch, g, input) {
     return;
   }
   mgMsg(ch, '');
+  const held = document.activeElement === input;
   input.disabled = true;
   try {
     const data = await api(mgGrantUrl(ch, g.id), 'PATCH', { [flag]: on });
     Object.assign(g, data?.grant || next);
     if (self) { loadMyAccess(); return; } // my own access changed: redraw both sections
-    if (!input.isConnected) await mgLoadGrants(ch); // redrawn while this was on its way
-    if (ch.grants !== null) mgMsg(ch, 'Access updated', true);
+    const now = mgNow(ch);
+    if (now && !input.isConnected) await mgLoadGrants(now); // redrawn while this was on its way
+    mgDone(ch, 'Access updated');
   } catch (err) {
-    await mgLoadGrants(ch, refusedWords(err)); // what the card held may be old
+    await mgRefused(ch, err);
   } finally {
     input.disabled = false;
+    if (held) refocus(`[data-mg="${ch.key}"] tr[data-grant="${g.id}"] [data-mg-flag="${flag}"]`);
   }
 }
 
@@ -958,13 +1011,15 @@ async function mgToggleEveryone(ch, input) {
   const boxes = [...mgCardEl(ch).querySelectorAll('[data-mg-all]')];
   const next = Object.fromEntries(boxes.map(b => [b.dataset.mgAll, b.checked]));
   mgMsg(ch, '');
+  const held = document.activeElement === input;
   boxes.forEach(b => { b.disabled = true; });
   try {
     if (!g) await api(mgGrantUrl(ch), 'POST', { everyone: true, ...next });
     else if (!boxes.some(b => b.checked)) await api(mgGrantUrl(ch, g.id), 'DELETE');
     else await api(mgGrantUrl(ch, g.id), 'PATCH', { [input.dataset.mgAll]: input.checked });
   } catch (err) {
-    await mgLoadGrants(ch, refusedWords(err)); // what the card held may be old
+    await mgRefused(ch, err);
+    if (held) refocus(`[data-mg="${ch.key}"] [data-mg-all="${input.dataset.mgAll}"]`);
     return;
   }
   loadMyAccess(); // everyone includes me: redraw both sections
@@ -982,12 +1037,12 @@ async function mgAddGrant(ch, btn) {
   try {
     await api(mgGrantUrl(ch), 'POST', body);
   } catch (err) {
-    mgMsg(ch, err.message || 'Grant failed');
-    btn.disabled = false;
+    await mgRefused(ch, err);
     return;
   }
-  await mgLoadGrants(ch);
-  if (ch.grants !== null) mgMsg(ch, 'Access granted', true);
+  const now = mgNow(ch);
+  if (now) await mgLoadGrants(now);
+  mgDone(ch, 'Access granted');
 }
 
 async function mgRemoveGrant(ch, g) {
@@ -999,12 +1054,13 @@ async function mgRemoveGrant(ch, g) {
   try {
     await api(mgGrantUrl(ch, g.id), 'DELETE');
   } catch (err) {
-    mgMsg(ch, err.message || 'Remove failed');
+    await mgRefused(ch, err);
     return;
   }
   if (self) { loadMyAccess(); return; }
-  await mgLoadGrants(ch);
-  if (ch.grants !== null) mgMsg(ch, 'Access removed', true);
+  const now = mgNow(ch);
+  if (now) await mgLoadGrants(now);
+  mgDone(ch, 'Access removed');
 }
 
 function mgFind(el) {

@@ -809,7 +809,7 @@ async function add(db, { address, local, domain }, actor, { pauseMs, timeoutMs }
       `A separate login for YisraCase, ${login}, was made at ${driver.label}. It was tested: it can read the mailbox and sign in to send.`,
       `The mailbox is in YisraCase${id == null ? '' : ` as #${id}`}${label === address ? '' : `, named ${label}`}. Reading is switched off, so no mail is read.`,
       sender === null ? 'It cannot send from YisraCase yet: no sender is set up for it.'
-        : `The mailbox is not linked to a sender, so it cannot send from Comms${sender ? `; Connections → Email Senders already has a sender for this address (#${sender.id}), which was left as it is, and staff can already send from the address through it` : ''}.`,
+        : `The mailbox is not linked to a sender, so it cannot send from Comms${sender ? `; Connections → Email Senders already has a sender for this address (#${sender.id}), which was left as it is; staff now need Send on this mailbox to send from it` : ''}.`,
       ...(left.length ? [`YisraCase could not remove what it made earlier at ${driver.label}: ${left.join(', ')}. Nothing uses it.`] : []),
     ],
   };

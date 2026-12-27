@@ -7,6 +7,7 @@
  * match statements by text, so an edit to the service's SQL makes them throw);
  * effectiveGrants() is what it answers. tests/channelEveryone.mysql.test.js
  * holds this model to the real engine.
+ * answerSenderGate() does the same for the staff-email send gate (E1b).
  */
 'use strict';
 
@@ -60,4 +61,37 @@ function answerGrantRead(sql, p, T) {
   return null;
 }
 
-module.exports = { EG, EVERYONE, effectiveGrants, effectiveFor, answerGrantRead };
+const SENDER_ROWS = 'SELECT ec.id, ec.email, ec.from_name, ec.bulk_ok, m.id AS mailbox_id, (m.address = ec.email) AS same_address, g.can_send '
+  + 'FROM email_credentials ec LEFT JOIN mailboxes m ON m.send_credential_id = ec.id OR m.address = ec.email '
+  + `LEFT JOIN ${EG} g ON g.channel_id = m.id WHERE `;
+const SU_ROW = 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1';
+
+/**
+ * The staff-email send gate's statements (E1b, mailboxService senderRowsSql /
+ * isSuperuser) over T = { email_credentials, mailboxes,
+ * channel_grants, users }; null when `sql` is none of them. A string parameter
+ * is demanded where the column is text: a fake cannot show what the engine does
+ * with an array. tests/emailSendGate.mysql.test.js holds this model to the engine.
+ */
+function answerSenderGate(raw, p, T) {
+  const sql = String(raw).replace(/\s+/g, ' ').trim();
+  // utf8mb4_general_ci: the long s is "s" and the dotted I is "i", but the Kelvin sign (JS: "k") is no k
+  const fold = (v) => String(v).replace(/\u017f/g, 's').replace(/\u0130/g, 'i').replace(/[^\u212a]/g, (c) => c.toLowerCase()).trimEnd();
+  const same = (a, b) => fold(a) === fold(b);
+  const text = (v) => { if (typeof v !== 'string') throw new Error(`answerSenderGate: ${JSON.stringify(v)} reached a text column`); return v; };
+  if (sql === SU_ROW) return [(T.users || []).filter((u) => Number(u.user) === Number(p[0])).map(({ user_auth, roles }) => ({ user_auth, roles }))];
+  if (!sql.startsWith(SENDER_ROWS)) return null;
+  const where = { 'ec.email = ?': (c) => same(c.email, text(p[3])), 'ec.id = ?': (c) => Number(c.id) === Number(p[3]), 'ec.bulk_ok = 0': (c) => !Number(c.bulk_ok || 0) };
+  const pick = where[sql.slice(SENDER_ROWS.length).replace(/ ORDER BY ec\.id, m\.id$/, '')];
+  if (!pick) throw new Error(`answerSenderGate: unknown predicate: ${sql}`);
+  const rows = [];
+  for (const c of T.email_credentials.filter(pick).sort((a, b) => a.id - b.id)) {
+    const head = { id: c.id, email: c.email, from_name: c.from_name ?? null, bulk_ok: c.bulk_ok ?? 0 };
+    const boxes = T.mailboxes.filter((m) => (m.send_credential_id != null && Number(m.send_credential_id) === Number(c.id)) || same(m.address, c.email)).sort((a, b) => a.id - b.id);
+    if (!boxes.length) rows.push({ ...head, mailbox_id: null, same_address: null, can_send: null });
+    for (const m of boxes) rows.push({ ...head, mailbox_id: m.id, same_address: same(m.address, c.email) ? 1 : 0, can_send: effectiveFor(T, p, m.id).can_send });
+  }
+  return [rows];
+}
+
+module.exports = { EG, EVERYONE, effectiveGrants, effectiveFor, answerGrantRead, answerSenderGate };
