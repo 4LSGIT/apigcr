@@ -39,6 +39,12 @@ const TESTS_DIR = __dirname;
  * the suite instead of silently reintroducing the trap.
  */
 const EXEMPT = {
+  'snippetView.test.js':
+    'Neither shift() reads a scripted DB: q.shift() drains the test\'s own fake ' +
+    'CLOCK queue (timers due at or before the advanced time), and answers.shift() ' +
+    'sequences the HTTP bodies a fake apiSend returns to the view\'s polling GET. ' +
+    'The page under test runs no query, and each test asserts the read count and ' +
+    'the final panel, so a short or long answer list fails there.',
   'esignProvider.zoho.test.js':
     'mockFetchJson() sequences HTTP response BODIES, not DB rows, and does so ' +
     'with sticky-last semantics (`bodies.length > 1 ? bodies.shift() : bodies[0]`) ' +

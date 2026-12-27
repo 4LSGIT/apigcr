@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-27T11:22:38.675Z_  
-_922 routes total — DELETE: 73, GET: 383, PATCH: 61, POST: 359, PUT: 44, _ALL: 2_
+_Generated 2026-12-27T16:53:24.414Z_  
+_923 routes total — DELETE: 73, GET: 383, PATCH: 61, POST: 360, PUT: 44, _ALL: 2_
 
 ## Global middleware chain
 
@@ -200,6 +200,7 @@ _922 routes total — DELETE: 73, GET: 383, PATCH: 61, POST: 359, PUT: 44, _ALL:
 | POST | `/api/code-box/runs/:id/confirm` | `staffAuth` | — |
 | POST | `/api/code-box/runs/:id/finish` | `markViewAsControl`, `staffAuth` | — |
 | GET | `/api/code-box/snippets/:id` | `staffAuth` | — |
+| POST | `/api/code-box/snippets/:id/review` | `staffAuth` | — |
 | POST | `/api/code-box/snippets/:id/withdraw` | `staffAuth` | — |
 | GET | `/api/comms-archive/admin` | `jwtOrApiKey` | — |
 | GET | `/api/comms-archive/health` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
@@ -1187,4 +1188,4 @@ _922 routes total — DELETE: 73, GET: 383, PATCH: 61, POST: 359, PUT: 44, _ALL:
 
 ---
 
-_922 routes total — DELETE: 73, GET: 383, PATCH: 61, POST: 359, PUT: 44, _ALL: 2_
+_923 routes total — DELETE: 73, GET: 383, PATCH: 61, POST: 360, PUT: 44, _ALL: 2_

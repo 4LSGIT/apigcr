@@ -56,6 +56,23 @@
  *      by the person. Nothing reports a run, or what it returned, to the
  *      connection that filed the code.
  *
+ *   7. CASEY'S READ IS ADVICE, AND IT IS TEXT (S3; ref/MCP_OAUTH_DESIGN.md
+ *      §13.5). When the server says review_enabled, a panel above the code
+ *      shows what a second AI made of the code: a verdict line, a summary,
+ *      the calls it found, its concerns. That AI read code that may have been
+ *      written to fool it, so every string of its answer is put on the page
+ *      with textContent and through the same marking as the code (rule 4),
+ *      and the line under the panel says what it is. The panel never hides a
+ *      warning, never offers Run and never starts one. It can only ADD: for a
+ *      `danger` verdict, or when there is no review to show, a tick-box
+ *      appears above the buttons and Run stays disabled until the person
+ *      ticks it — never ticked by this file, cleared on every open, every
+ *      redraw and every run. The tick is sent as review_ack; the server
+ *      decides whether it was needed. The view asks for the review once per
+ *      open; every wait for it is bounded (REVIEW_WAIT_MS, REVIEW_POLLS), and
+ *      when it ends with no review the panel says Casey could not read the
+ *      code. With review_enabled absent the view is what it was before S3.
+ *
  * Output, console lines, Stop and the time limit are the Code window's
  * sealed mode: the same box, the same text for each way a run ends
  * (ycCodeBox._format / _formatError / _stopText).
@@ -75,6 +92,12 @@
   var OUT_MAX = 200000;            // characters drawn; Copy output takes them all
   var READ_URL = '/api/code-box/snippets/';
   var RUN_URL = '/api/code-box/runs';
+  var REVIEW_FINAL = ['ok', 'caution', 'danger'];
+  var REVIEW_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+  var REVIEW_POLL_MS = 5000;       // between two reads while another request holds the review
+  var REVIEW_POLLS = 14;           // at most this many reads
+  var REVIEW_WAIT_MS = 90000;      // the whole wait, whatever the server does
+  var REVIEW_CALLS_MAX = 30, REVIEW_CONCERNS_MAX = 10;
 
   var T = Object.freeze({
     heading: 'Code filed by an AI connection',
@@ -100,7 +123,20 @@
     discardFailed: 'The snippet could not be discarded.',
     changed: 'Not run: the code the server holds is not the code shown here. Close this and open the link again.',
     notRecorded: 'Not run: the run could not be recorded.',
+    rvTitle: 'Casey\'s read of this code',
+    rvLoading: 'Casey is reading the code…',
+    rvOk: 'Casey did not notice a problem.',
+    rvCaution: 'Casey is unsure about parts of this code.',
+    rvDanger: 'Casey thinks this code may be harmful or is trying to mislead.',
+    rvNone: 'Casey could not read this code.',
+    rvCalls: 'What it calls',
+    rvNoCalls: 'Casey listed no calls.',
+    rvConcerns: 'Casey\'s concerns',
+    rvFine: 'Written by an AI that read the code. Code can be written to fool it, so this does not replace reading the code yourself.',
+    ackDanger: 'Casey flagged this code. I have read it myself and want to run it anyway.',
+    ackNone: 'Casey could not read this code. I have read it myself and want to run it.',
   });
+  var VERDICT_TEXT = { loading: T.rvLoading, ok: T.rvOk, caution: T.rvCaution, danger: T.rvDanger, none: T.rvNone };
 
   // ── the id this page's address named (rule 1) ────────────────────────
   function idFromAddress() {
@@ -213,6 +249,28 @@
     '#ycSnippetView .ysv-run { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }',
     '#ycSnippetView .ysv-x:hover, #ycSnippetView .ysv-btn:not(.ysv-run):not(:disabled):hover { background: var(--hover); color: var(--text); }',
     '#ycSnippetView .ysv-x:focus-visible, #ycSnippetView .ysv-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }',
+    // Casey's read (rule 7): a block above the code, and a tick-box row above the buttons
+    '#ycSnippetView .ysv-review { padding: 8px 10px; font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; min-width: 0;',
+    '  color: var(--text); background: var(--surface-sunken); border: 1px solid var(--border-strong);',
+    '  border-left: 3px solid var(--border-strong); border-radius: var(--radius-sm); }',
+    '#ycSnippetView .ysv-review.is-caution { border-left: 3px solid var(--warn-fill); }',
+    '#ycSnippetView .ysv-review.is-danger, #ycSnippetView .ysv-review.is-none { border-left: 3px solid var(--danger); }',
+    '#ycSnippetView .ysv-review > * { margin: 0 0 6px; max-width: 100%; overflow-wrap: anywhere; }',
+    '#ycSnippetView .ysv-review > *:last-child { margin-bottom: 0; }',
+    '#ycSnippetView .ysv-review > [hidden] { display: none; }',
+    '#ycSnippetView .ysv-rv-verdict { font-weight: 600; }',
+    '#ycSnippetView .ysv-review.is-danger .ysv-rv-verdict { color: var(--danger); }',
+    '#ycSnippetView .ysv-rv-sub { font-weight: 600; color: var(--text-muted); }',
+    '#ycSnippetView .ysv-rv-call, #ycSnippetView .ysv-rv-concern { margin: 0 0 4px; overflow-wrap: anywhere; }',
+    '#ycSnippetView .ysv-rv-m, #ycSnippetView .ysv-rv-p { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }',
+    '#ycSnippetView .ysv-rv-m { font-weight: 600; }',
+    '#ycSnippetView .ysv-rv-fine { margin-top: 4px; font-size: 12px; line-height: 1.4; color: var(--text-muted); overflow-wrap: anywhere; }',
+    '#ycSnippetView .ysv-ack { flex: 1 1 100%; display: flex; align-items: flex-start; gap: 8px; min-width: 0; margin: 0; padding: 0;',
+    '  font-size: var(--fs-sm); font-weight: 400; line-height: 1.4; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; }',
+    '#ycSnippetView .ysv-ack[hidden] { display: none; }',
+    '#ycSnippetView .ysv-ack input { flex: 0 0 auto; width: auto; min-width: 0; height: auto; margin: 2px 0 0; padding: 0; }',
+    '#ycSnippetView .ysv-ack span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }',
+    '#ycSnippetView .ysv-ack input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }',
     '@media (max-width: 768px) {',
     '  #ycSnippetView { padding: 0; }',
     '  #ycSnippetView .ysv-box { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0;',
@@ -222,7 +280,7 @@
   ].join('\n');
 
   var D = null;                    // the DOM, built on first open
-  var S = null;                    // the open view: { id, snip, running, run, stop, text, from }
+  var S = null;                    // the open view: { id, snip, running, run, stop, text, from, rv }  (rv: Casey's read — { state, data } | null)
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -293,6 +351,21 @@
     newer.appendChild(el('span', null, T.newer));
     var openNewer = button('ysv-btn ysv-open-newer', T.openNewer, 'newer');
     newer.appendChild(openNewer);
+    // Casey's read (rule 7): built empty, filled by drawReview with textContent only
+    var reviewWrap = el('div', 'ysv-reviewwrap');
+    reviewWrap.appendChild(el('div', 'ysv-label', T.rvTitle));
+    var review = el('div', 'ysv-review');
+    review.setAttribute('role', 'note');
+    var rvVerdict = el('div', 'ysv-rv-verdict');
+    rvVerdict.setAttribute('aria-live', 'polite');
+    var rvSummary = el('div', 'ysv-rv-summary');
+    var rvCallsLabel = el('div', 'ysv-rv-sub', T.rvCalls);
+    var rvCalls = el('div', 'ysv-rv-calls');
+    var rvConcernsLabel = el('div', 'ysv-rv-sub', T.rvConcerns);
+    var rvConcerns = el('div', 'ysv-rv-concerns');
+    [rvVerdict, rvSummary, rvCallsLabel, rvCalls, rvConcernsLabel, rvConcerns].forEach(function (n) { review.appendChild(n); });
+    reviewWrap.appendChild(review);
+    reviewWrap.appendChild(el('div', 'ysv-rv-fine', T.rvFine));
     var codeWrap = el('div', 'ysv-codewrap');
     codeWrap.appendChild(el('div', 'ysv-label', T.codeLabel));
     var code = el('pre', 'ysv-code');
@@ -309,9 +382,18 @@
     out.hidden = true;
     out.tabIndex = 0;
     out.setAttribute('aria-label', 'Result');
+    // reviewWrap and ackWrap are NOT put in the page here: mountReview does that, only while a review is in play
     [msg, from, nameWrap, title, facts, claimWrap, warn, hid, letters, newer, codeWrap, state, status, out].forEach(function (n) { body.appendChild(n); });
 
     var foot = el('div', 'ysv-foot');
+    // The tick-box of rule 7: a row of its own above the buttons. Never ticked by this file.
+    var ackWrap = el('label', 'ysv-ack');
+    var ack = el('input', 'ysv-ack-box');
+    ack.type = 'checkbox';
+    var ackText = el('span');
+    ackWrap.appendChild(ack);
+    ackWrap.appendChild(ackText);
+    ackWrap.hidden = true;
     var copy = button('ysv-btn ysv-copy', 'Copy output', 'copy');
     var discard = button('ysv-btn ysv-discard', 'Discard', 'discard');
     var close = button('ysv-btn ysv-close', 'Close', 'close');
@@ -329,17 +411,25 @@
     root.addEventListener('keydown', onKey);
     root.addEventListener('keyup', onKeyUp);
     root.addEventListener('click', onClick);
+    ack.addEventListener('change', syncRun);
     back.addEventListener('mousedown', function (e) { e.preventDefault(); });
     D = { root: root, box: boxEl, x: x, msg: msg, from: from, nameWrap: nameWrap, name: name, letters: letters, title: title, facts: facts, claimWrap: claimWrap, claim: claim,
       warn: warn, hid: hid, hidText: hidText, newer: newer, openNewer: openNewer, codeWrap: codeWrap, code: code,
-      state: state, stateText: stateText, status: status, out: out, copy: copy, discard: discard, close: close, stop: stop, run: run };
+      state: state, stateText: stateText, status: status, out: out, copy: copy, discard: discard, close: close, stop: stop, run: run,
+      reviewWrap: reviewWrap, review: review, rvVerdict: rvVerdict, rvSummary: rvSummary, rvCallsLabel: rvCallsLabel, rvCalls: rvCalls,
+      rvConcernsLabel: rvConcernsLabel, rvConcerns: rvConcerns, ackWrap: ackWrap, ack: ack, ackText: ackText, body: body, foot: foot };
     return D;
   }
 
   /** Everything off the screen but the heading and Close: the start of every open, and of every close. */
   function blank() {
-    [D.from, D.nameWrap, D.title, D.facts, D.claimWrap, D.warn, D.hid, D.letters, D.newer, D.codeWrap, D.state].forEach(function (n) { n.hidden = true; });
-    [D.from, D.name, D.title, D.facts, D.claim, D.hidText, D.code, D.stateText, D.status, D.out, D.msg].forEach(function (n) { n.textContent = ''; });
+    [D.from, D.nameWrap, D.title, D.facts, D.claimWrap, D.warn, D.hid, D.letters, D.newer, D.reviewWrap, D.codeWrap, D.state, D.ackWrap].forEach(function (n) { n.hidden = true; });
+    [D.from, D.name, D.title, D.facts, D.claim, D.hidText, D.code, D.stateText, D.status, D.out, D.msg,
+      D.rvVerdict, D.rvSummary, D.rvCalls, D.rvConcerns, D.ackText].forEach(function (n) { n.textContent = ''; });
+    D.review.className = 'ysv-review';
+    D.ack.checked = false;                     // rule 7: the tick never outlives what it was given for
+    D.ack.disabled = false;
+    mountReview(false);
     D.msg.hidden = false;
     D.out.hidden = true;
     D.out.classList.remove('is-error');
@@ -362,7 +452,7 @@
     ensureDom();
     if (S && S.stop) S.stop('stopped');
     var from = S ? S.from : document.activeElement;
-    var mine = S = { id: id, snip: null, running: false, run: null, stop: null, text: '', from: from };
+    var mine = S = { id: id, snip: null, running: false, run: null, stop: null, text: '', from: from, rv: null };
     blank();
     D.msg.textContent = T.loading;
     D.root.hidden = false;
@@ -377,6 +467,7 @@
       if (!s || typeof s !== 'object' || s.id !== id || typeof s.code !== 'string') throw new Error('unexpected answer');
       mine.snip = s;
       render(mine);
+      startReview(mine, r);                    // rule 7: after the code is on screen, and never a reason it is not
     }).catch(function (e) {
       if (S !== mine) return;
       blank();
@@ -420,6 +511,117 @@
     D.warn.hidden = !!why;
     D.run.hidden = !!why;
     D.discard.hidden = s.withdrawn === true;   // already discarded: nothing left to discard
+    drawReview(mine);
+  }
+
+  // ── Casey's read (rule 7) ────────────────────────────────────────────
+  /** A review the server calls final and that carries its summary as text; anything else is no review. */
+  function finalReview(v) {
+    return !!v && typeof v === 'object' && REVIEW_FINAL.indexOf(v.status) >= 0 && typeof v.summary === 'string';
+  }
+  /** Which tick Run needs now: 'danger', 'none', or null (no review is shown, Run is not offered, or the read found no problem). */
+  function ackNeed(mine) {
+    var rv = mine && mine.rv;
+    if (!rv || D.run.hidden) return null;
+    return rv.state === 'danger' ? 'danger' : rv.state === 'none' ? 'none' : null;
+  }
+  /** Run and the tick-box, from the state as it is now. The tick is only ever READ here, or cleared. */
+  function syncRun() {
+    if (!S || !D) return;
+    var need = ackNeed(S);
+    var waiting = !!S.rv && S.rv.state === 'loading' && !D.run.hidden;
+    if (!need) D.ack.checked = false;
+    D.ackText.textContent = need === 'danger' ? T.ackDanger : need === 'none' ? T.ackNone : '';
+    D.ackWrap.hidden = !need;
+    D.ack.disabled = !!S.running;
+    D.run.disabled = !!S.running || waiting || (!!need && !D.ack.checked);
+  }
+  /** The panel and the tick-box are in the page only while a review is in play: without one the view's DOM is what it was before S3. */
+  function mountReview(on) {
+    if (on) {
+      if (!D.reviewWrap.parentNode) D.body.insertBefore(D.reviewWrap, D.codeWrap);      // above the code
+      if (!D.ackWrap.parentNode) D.foot.insertBefore(D.ackWrap, D.foot.firstChild);     // a row above the buttons
+    } else {
+      if (D.reviewWrap.parentNode) D.reviewWrap.parentNode.removeChild(D.reviewWrap);
+      if (D.ackWrap.parentNode) D.ackWrap.parentNode.removeChild(D.ackWrap);
+    }
+  }
+  function line(cls, parts) {
+    var row = el('div', cls);
+    parts.forEach(function (p) { row.appendChild(typeof p === 'string' ? document.createTextNode(p) : p); });
+    return row;
+  }
+  /** Draw mine.rv. Every string of the review is text, with hidden characters shown (rule 4). */
+  function drawReview(mine) {
+    var rv = mine.rv || null;
+    D.rvCalls.textContent = '';
+    D.rvConcerns.textContent = '';
+    D.reviewWrap.hidden = !rv;
+    D.ack.checked = false;
+    mountReview(!!rv);
+    if (!rv) { syncRun(); return; }
+    var d = REVIEW_FINAL.indexOf(rv.state) >= 0 ? rv.data : null;
+    D.review.className = 'ysv-review is-' + rv.state;
+    D.rvVerdict.textContent = VERDICT_TEXT[rv.state] || T.rvNone;
+    D.rvSummary.textContent = d ? visible(d.summary) : '';
+    var calls = d && Array.isArray(d.calls) ? d.calls.filter(function (c) { return !!c && typeof c === 'object'; }).slice(0, REVIEW_CALLS_MAX) : [];
+    calls.forEach(function (c) {
+      var m = typeof c.method === 'string' && REVIEW_METHODS.indexOf(c.method) >= 0 ? c.method : '?';
+      D.rvCalls.appendChild(line('ysv-rv-call', [el('span', 'ysv-rv-m', m), ' ',
+        el('span', 'ysv-rv-p', visible(typeof c.path === 'string' ? c.path : '')), ' — ',
+        el('span', 'ysv-rv-w', visible(typeof c.what === 'string' ? c.what : ''))]));
+    });
+    if (d && !calls.length) D.rvCalls.appendChild(el('div', 'ysv-rv-call', T.rvNoCalls));
+    var concerns = d && Array.isArray(d.concerns) ? d.concerns.filter(function (c) { return typeof c === 'string'; }).slice(0, REVIEW_CONCERNS_MAX) : [];
+    concerns.forEach(function (c) { D.rvConcerns.appendChild(el('div', 'ysv-rv-concern', visible(c))); });
+    D.rvSummary.hidden = !d;
+    D.rvCallsLabel.hidden = D.rvCalls.hidden = !d;
+    D.rvConcernsLabel.hidden = D.rvConcerns.hidden = !concerns.length;
+    syncRun();
+  }
+  /**
+   * Ask for Casey's read, once per open. `r` is the answer that carried the snippet. Bounded three ways: the
+   * whole wait (REVIEW_WAIT_MS), the number of reads while another request holds the review (REVIEW_POLLS),
+   * and any failure — each ends in "could not read", which leaves Run to the person's own tick.
+   */
+  function startReview(mine, r) {
+    if (!r || r.review_enabled !== true) return;             // off: the view is what it was before S3
+    if (finalReview(r.review)) { mine.rv = { state: r.review.status, data: r.review }; drawReview(mine); return; }
+    if (mine.snip.runnable !== true) return;                 // not offered to run: nothing is asked for
+    mine.rv = { state: 'loading', data: null };
+    drawReview(mine);
+    var settled = false, polls = 0;
+    var timer = window.setTimeout(function () { settle(null); }, REVIEW_WAIT_MS);
+    function settle(v) {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (S !== mine) return;
+      mine.rv = finalReview(v) ? { state: v.status, data: v } : { state: 'none', data: null };
+      drawReview(mine);
+    }
+    function poll() {
+      if (settled || S !== mine) return;
+      if (polls++ >= REVIEW_POLLS) { settle(null); return; }
+      window.setTimeout(function () {
+        if (settled || S !== mine) return;
+        Promise.resolve().then(function () { return window.apiSend(READ_URL + mine.id, 'GET'); }).then(function (g) {
+          var v = g && g.status === 'success' ? g.review : null;
+          if (v && v.status === 'pending') poll(); else settle(v);
+        }, function () { settle(null); });
+      }, REVIEW_POLL_MS);
+    }
+    Promise.resolve().then(function () { return window.apiSend(READ_URL + mine.id + '/review', 'POST', {}); }).then(function (a) {
+      if (a && a.status === 'pending') poll(); else settle(a && a.status === 'success' ? a.review : null);
+    }, function () { settle(null); });
+  }
+  /** The server refused a run for want of a tick the view did not ask for: its review moved on. Read it again. */
+  function refreshReview(mine) {
+    Promise.resolve().then(function () { return window.apiSend(READ_URL + mine.id, 'GET'); }).then(function (g) {
+      if (S !== mine || mine.running || !g || g.status !== 'success' || g.review_enabled !== true) return;
+      mine.rv = finalReview(g.review) ? { state: g.review.status, data: g.review } : { state: 'none', data: null };
+      drawReview(mine);
+    }, function () { /* the refusal already on screen stands */ });
   }
 
   function close() {
@@ -462,10 +664,10 @@
     mine.running = false;
     mine.stop = null;
     if (S !== mine) return;
-    D.run.disabled = false;
     D.discard.disabled = false;
     D.openNewer.disabled = false;
     D.stop.hidden = true;
+    syncRun();                                 // Run is enabled again — unless rule 7 wants a tick it does not have
   }
 
   // ── Run (rule 5) ─────────────────────────────────────────────────────
@@ -473,6 +675,12 @@
     if (!S || S.running || !S.snip || D.run.hidden || D.run.disabled) return;
     var mine = S, snip = mine.snip;
     if (!window.ycSealedBox || typeof window.ycSealedBox.run !== 'function') { setStatus(T.noBox); return; }
+    // Rule 7: the tick, read at the moment of the press. One tick is one run: it is cleared here.
+    var need = ackNeed(mine);
+    if (mine.rv && mine.rv.state === 'loading') return;
+    if (need && !D.ack.checked) return;
+    D.ack.checked = false;
+    D.ack.disabled = true;
     mine.running = true;
     var rec = mine.run = { logs: '', result: null, error: false, truncated: false };
     mine.text = '';
@@ -485,7 +693,7 @@
     setStatus('Recording the run…');
     var r;
     try {
-      r = await window.apiSend(RUN_URL, 'POST', { snippet_id: snip.id, mode: 'sealed' });
+      r = await window.apiSend(RUN_URL, 'POST', need ? { snippet_id: snip.id, mode: 'sealed', review_ack: need } : { snippet_id: snip.id, mode: 'sealed' });
       if (!r || r.status !== 'success') { r = null; throw new Error('unexpected answer from ' + RUN_URL); }
       // A server that did not open a SEALED run of THIS snippet does not judge the run's calls: run nothing.
       if (r.mode !== 'sealed' || !Number.isSafeInteger(r.run_id) || r.run_id < 1 || r.snippet_id !== snip.id || typeof r.code !== 'string') {
@@ -496,6 +704,7 @@
       if (S === mine) {
         setStatus(T.notRecorded);
         show(mine, e && e.status === 409 && e.body && typeof e.body.message === 'string' ? e.body.message : formatError(e), true);
+        if (e && e.status === 409 && e.body && e.body.code === 'snippet_review_ack_required') refreshReview(mine);
       }
       // The server opened a run and its answer failed the checks above: nothing ran, so close the run it opened.
       if (r && Number.isSafeInteger(r.run_id) && r.run_id > 0) {
@@ -598,7 +807,7 @@
   function usable(n) { return !n.hidden && !n.disabled && !(n.parentNode && n.parentNode.hidden); }
   function focusables() {
     // Run is LAST: reaching it takes the person's own Tab presses.
-    return [D.x, D.openNewer, D.code, D.out, D.copy, D.discard, D.close, D.stop, D.run].filter(usable);
+    return [D.x, D.openNewer, D.code, D.out, D.ack, D.copy, D.discard, D.close, D.stop, D.run].filter(function (n) { return n.isConnected && usable(n); });
   }
   function onGuardKey(e) {
     var t = e.target;

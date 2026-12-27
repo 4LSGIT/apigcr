@@ -54,7 +54,7 @@ maybe('the sealed code box (real Chrome, subprocess)', () => {
     const r = drive(['--suite', 'snippet']);
     expect(r.verdict.failures).toEqual([]);
     expect(r.verdict.ok).toBe(true);
-    expect(r.verdict.tests).toBe(5);
+    expect(r.verdict.tests).toBe(6);   // the sixth (S3): Casey's read and the tick-box fit at 320…1200, light and dark, and the tick-box gates Run
     expect(r.status).toBe(0);
   }, 300000);
 

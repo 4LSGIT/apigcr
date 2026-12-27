@@ -60,6 +60,7 @@ describe('classification snapshot', () => {
     "casey_web_lookup_model": "system system casey ui enum",
     "casey_web_lookup_blocked_domains": "system system casey ui csv",
     "casey_web_lookup_blocked_patterns": "system system casey ui json",
+    "casey_snippet_review": "system system casey ui bool",
     "casey_contact_relations_enabled": "retired console console ui bool",
     "casey_document_relink_enabled": "retired console console ui bool",
     "casey_document_sync_roots_enabled": "retired console console ui bool",

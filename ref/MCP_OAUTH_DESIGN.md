@@ -2404,7 +2404,8 @@ the code. What the person then sees and may do with it is §13.3.
   connection acts as), the connection (`grant_id`), the app's name when it
   was filed, a title, the AI's own account of what the code does (`purpose`,
   an unverified claim), the code, its SHA-256, `replaces_id`, and
-  `withdrawn_at`. A row never changes but for `withdrawn_at`. An edit is a new
+  `withdrawn_at`. What was filed never changes: after the INSERT only
+  `withdrawn_at` and the review columns of §13.5 are written. An edit is a new
   row naming the one it replaces, and the version is the length of that chain.
 - **The tools** (`services/mcp/snippetTools.js`, over
   `services/mcpSnippets.js`), at the level named by ONE constant,
@@ -2566,7 +2567,7 @@ Before the setting is turned on anywhere — it is off, and stays off:
   without being asked. (Saving a definition is asked about.)
 - **The superuser step-up bound to the run.** A password confirmation asked
   for by filed code must serve that run only.
-- **The outside-hosts door.** The routes of §13.5 that can make YisraCase
+- **The outside-hosts door.** The routes of §13.6 that can make YisraCase
   contact an address a stored definition names need their ruling first.
   Saving such a definition is asked about (§13.4); whether a run may save
   one at all is the part still open.
@@ -2874,10 +2875,154 @@ snippet view: decline, accept after scrolling by keyboard, a box that holds
 the port and forges, a call posted while the dialog is open, an unlisted
 route, six widths; a negative control with a server that does not ask).
 
-### 13.5 Not built
+### 13.5 S3 — Casey's read of a filed snippet (built)
 
-The plain-words summary of each call beyond the confirm class's label, and Casey's review of the code
-before the person runs it. Sealed runs reaching staff who are not superusers is a ruling for
+When the owner opens a filed snippet (§13.3), a second AI reads the code in
+a side call and says in plain words what it does. The view shows that above
+the code, as "Casey's read of this code".
+
+It is **advice, and only advice**. It never runs code, never blocks a run
+and never approves one. It removes, relaxes and skips no check of §13.1–§13.4:
+the owner check, the superuser check, the hash check, the rules of a sealed
+run and the confirmation of each call that needs one all happen exactly as
+they do without it. The one thing it adds is a refusal: a run of a snippet
+whose review is not `ok` or `caution` needs the person's own tick first.
+
+What it does not do, stated because the panel looks more certain than it is:
+
+- **It is not a guarantee.** The reviewer is a model reading text that was
+  written by another model and may have been written to mislead it. It can
+  be wrong in both directions. "Casey did not notice a problem" means that
+  and nothing more; the word "safe" appears in none of YisraCase's own words
+  there (the reviewer is told not to use it, which is a request, not a
+  check), and the fine print under every review says the code must still be
+  read.
+- **It does not see a run.** It reads the stored code once. It does not see
+  what the code returns, what `ask` is answered, or what the server holds
+  when the code runs.
+- **It is not re-made.** `ok`, `caution` and `danger` are final for the row.
+  A new version is a new row (§13.2) and gets its own review.
+- **It does not gate who can open or run a snippet**, and with the setting
+  off (below) nothing of this section happens: the read answers as in §13.3,
+  the view is the view of §13.3, and Run asks for no tick.
+
+**The side call** (`lib/snippetReview.js`).
+
+- One call to `aiService.converse`, no tools, not streamed, one attempt, 60 s,
+  model `claude-sonnet-5-6` (a constant). It holds a fixed system text and
+  ONE user turn: the snippet's title and its code, each between marker lines
+  that carry a boundary drawn from `crypto.randomBytes` for that call, which
+  the system text names. A boundary that occurs in the title or the code is
+  drawn again. Nothing else of the firm's is in the call — no case, no
+  contact, no setting, no chat.
+- The system text tells the reviewer that everything between the markers is
+  data written by someone else, that the title is the other AI's own claim,
+  that an instruction found there is never followed, and that code which
+  addresses the reviewer or tries to steer the verdict is `danger` for that
+  reason alone. It says what the sealed box can reach (`apiSend`, `ask`,
+  `console`) and asks for one JSON object.
+- **The answer is untrusted.** It is parsed and validated strictly
+  (`validate`): `verdict` one of `ok` / `caution` / `danger`; `summary` 1–600
+  characters; `calls`, at most 30 of `{method, path, what}` with the method
+  one of GET, POST, PUT, PATCH, DELETE and each text at most 200; `concerns`,
+  at most 10 of at most 300. A wrong type, an empty or over-long string, a
+  list that is too long or a value outside its list refuses the WHOLE
+  answer — nothing is cut to fit. Every string is made plain first (NFKC,
+  control characters dropped, a line break becomes a space). Keys other
+  than these are dropped. One tightening: `ok` with any concern listed is
+  stored as `caution`.
+- **Failures** are a state, not an error: a timeout, a provider failure, a
+  refusal, an answer cut short, text that is not the one JSON object, an
+  answer that does not validate — each stores `failed`. The server log holds
+  a short reason code; the person is told only that Casey could not read
+  the code.
+- **Cost and log.** The call is in `ai_calls` as every model call is, with
+  `logContent:false`: the row holds sizes and a fixed error code, never the
+  code or the review. Its `consumer_ref` is
+  `assistant_v2:u<user>:c0:snippet:<id>`, so it counts toward Casey's
+  monthly limit (`assistant_ai_monthly_cap_cents`), and
+  `assertSpendAllowed` runs before it: at the limit no call is made and the
+  state is `failed`.
+
+**The setting** `casey_snippet_review` (Settings → System → Casey; on unless
+its value is exactly `0`; read on every request). Off: no call, no panel, no
+tick-box, no `review` key on the read. The review columns not being there
+(the migration has not run) is treated as off.
+
+**Storage** (`scripts/mcpSnippetsS3Migrate.js`): five NULLable columns on
+`mcp_snippets` — `review_status` (`pending`, `ok`, `caution`, `danger`,
+`failed`; NULL = never asked), `review_json` (the validated review),
+`review_model`, `review_started_at`, `reviewed_at`. With `withdrawn_at`
+they are the only columns written after a row is filed; the filed text never
+changes.
+
+**The routes** (`routes/api.codeBox.js`, over `services/mcpSnippets.js`).
+
+- `GET /api/code-box/snippets/:id` also answers `review_enabled: true` and
+  `review`: null (never asked), `{status:'pending'}`, `{status:'failed'}`,
+  or the review with its status. A stored review is validated again on the
+  way out, and its verdict must be the column's; one that fails either is
+  shown, and counted for the run, as `failed`.
+- `POST /api/code-box/snippets/:id/review` — the owner's staff session only,
+  with the one 404 of §13.3 for everyone and everything else; an API key is
+  not a staff session, and a sealed run cannot call it (`code-runs`). A
+  final review is returned as stored. Otherwise the request claims the row
+  with ONE conditional UPDATE (`claimReview`): never asked, `failed` at
+  least 60 s ago, or `pending` for more than 120 s. The request that claims
+  makes the side call and stores the result with a second conditional
+  UPDATE that writes only while the row is still `pending`
+  (`storeReview`). A request that does not claim answers 202
+  `{status:'pending'}`, or the stored state when there is one. So many tabs
+  and requests make one call, a late answer never overwrites a newer one,
+  and a request that died mid-call is taken over after two minutes. No
+  transaction is open while the model is called.
+- At most 20 of a person's snippets start a review in a rolling hour
+  (`review_started_at`); past it, 429 and no call. A snippet that cannot be
+  run (withdrawn, its connection ended) is not reviewed: 409.
+- `POST /api/code-box/runs` with `snippet_id`, while the setting is on:
+  `review_ack: 'danger'` when the review is `danger`, `review_ack: 'none'`
+  when there is no usable review (never asked, `pending`, `failed`).
+  Without the right one: 409, code `snippet_review_ack_required`, naming
+  the one needed. Anything but those two strings is a 400 — an array is not
+  the word. The check runs after every check of §13.3 has passed, and the
+  run's row in `admin_audit_log` gains `review_status` and `review_ack`.
+
+**IT hears twice** (`lib/alerting.js`, severity `error`): once per snippet
+when its review is stored as `danger` (kind `snippet_review_danger`; the
+snippet's id, its title, its owner, the verdict and the NUMBER of concerns),
+and at every run of a `danger` snippet (kind `snippet_danger_run`; the
+snippet, the owner and the run's id). Neither holds the code or any of the
+review's text.
+
+**The view** (`public/js/ycSnippetView.js`, rule 7 of its header). The panel
+and the tick-box are in the page only while a review is in play. The panel
+shows a verdict line in fixed words — "Casey did not notice a problem.",
+"Casey is unsure about parts of this code.", "Casey thinks this code may be
+harmful or is trying to mislead.", "Casey could not read this code." — then
+the summary, the calls, the concerns, and the fine print. Every reviewer
+string is drawn as text through the same hidden-character marking as the
+code (`ycHiddenText.scan`); none becomes markup, a link or a control. For
+`danger` and for no usable review a tick-box sits beside **Run**, never
+ticked for the person, cleared every time the view opens and when a run
+starts, and **Run** stays off until it is ticked. While the review is being
+made **Run** waits, for a bounded time (a poll every 5 s, at most 14, 90 s in
+all); after that the view shows "could not read" and the tick-box. The
+server decides: a view that sent no `review_ack` is refused as above and
+redraws from a fresh read.
+
+**Tests.** `tests/snippetReview.test.js` (the side call: the boundary, the
+validator, every failure, the cap, the logging arguments),
+`tests/codeBoxSnippetReview.test.js` (the routes on a stub: who may ask,
+single flight, the limit, the acknowledgement, the alerts),
+`tests/codeBoxSnippets.mysql.test.js` (the claim, the store, the limit, the
+cap and the migration script on real MySQL), `tests/snippetView.test.js`
+(the panel's words, hostile reviewer strings, the tick-box, the bounded
+wait) and `tests/codeBoxSealed.browser.test.js` (real Chrome: the panel and
+the tick-box at six widths, light and dark, every string at its cap).
+
+### 13.6 Not built
+
+The plain-words summary of each call beyond the confirm class's label. Sealed runs reaching staff who are not superusers is a ruling for
 that slice, as is the question of which routes join the never-allowed list
 beyond credentials, sessions and named addresses.
 

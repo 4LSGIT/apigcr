@@ -17,7 +17,12 @@
 //   - everything from the snippet is text, hidden characters made visible;
 //   - Run posts the id and never the code, runs what the SERVER answered, and
 //     only when that is the text on screen;
-//   - who is shown Run; Discard; the newer version; Close; the one 404 line.
+//   - who is shown Run; Discard; the newer version; Close; the one 404 line;
+//   - Casey's read (S3, §13.5): the panel's exact words for each state, that
+//     every reviewer string is text with hidden characters marked, the
+//     tick-box that gates Run, the bounded wait (on a clock the test drives:
+//     no wall-clock wait), and that with review_enabled absent — every test
+//     above the last describe — the view is what it was before S3.
 
 'use strict';
 
@@ -37,7 +42,30 @@ const SNIP = (over = {}) => ({ id: 5, title: 'Close the Smith file', purpose: 'S
   created_at: '2026-12-26T15:04:05.000Z', version: 2, bytes: 57, sha256: 'a'.repeat(64), code: CODE, runnable: true, reason: null, withdrawn: false, newer_id: null, ...over });
 const apiError = (status, body) => Object.assign(new Error('HTTP ' + status), { name: 'ApiError', status, body, url: '/x', method: 'GET' });
 
-function boot({ url = 'https://app.example.test/?snippet=5', roles = 'staff,su', viewAs = false, box = true, snippets = { 5: SNIP() }, open: openRun, finish, swal = { isConfirmed: true }, withdrawAnswer } = {}) {
+/** A clock the test drives, in place of the page's setTimeout: advance(ms) runs what falls due, in order. */
+function fakeClock(w, flush) {
+  let now = 0; let seq = 0; const q = [];
+  w.setTimeout = (fn, ms) => { const id = ++seq; q.push({ id, at: now + (Number(ms) || 0), fn }); return id; };
+  w.clearTimeout = (id) => { const i = q.findIndex((x) => x.id === id); if (i >= 0) q.splice(i, 1); };
+  return {
+    waiting: () => q.length,
+    async advance(ms) {
+      const end = now + ms;
+      for (let guard = 0; guard < 1000; guard++) {
+        q.sort((a, b) => a.at - b.at || a.id - b.id);
+        if (!q.length || q[0].at > end) break;
+        const x = q.shift(); now = x.at; x.fn();
+        await flush();
+      }
+      now = end;
+      await flush();
+    },
+  };
+}
+
+// `rv` (Casey's read): absent = the server says nothing of it (off). Else { get: review | () => review, post: () => Promise } —
+// what GET answers as `review` beside review_enabled: true, and what POST …/review answers.
+function boot({ url = 'https://app.example.test/?snippet=5', roles = 'staff,su', viewAs = false, box = true, snippets = { 5: SNIP() }, open: openRun, finish, swal = { isConfirmed: true }, withdrawAnswer, rv, clock = false } = {}) {
   const dom = new JSDOM('<!DOCTYPE html><html><head></head><body' + (viewAs ? ' class="view-as-active"' : '') + '><button id="behind">behind</button></body></html>',
     { runScripts: 'dangerously', pretendToBeVisual: true, url });
   const w = dom.window;
@@ -49,8 +77,13 @@ function boot({ url = 'https://app.example.test/?snippet=5', roles = 'staff,su',
     if ((m = /^\/api\/code-box\/snippets\/(\d+)$/.exec(u)) && method === 'GET') {
       const s = snippets[m[1]];
       if (s instanceof Error) return Promise.reject(s);
-      return s ? Promise.resolve({ status: 'success', snippet: s }) : Promise.reject(apiError(404, { status: 'error', message: 'Snippet not found' }));
+      if (!s) return Promise.reject(apiError(404, { status: 'error', message: 'Snippet not found' }));
+      if (!rv) return Promise.resolve({ status: 'success', snippet: s });
+      const got = typeof rv.get === 'function' ? rv.get(Number(m[1])) : rv.get;
+      if (got instanceof Error) return Promise.reject(got);
+      return Promise.resolve({ status: 'success', review_enabled: true, review: got === undefined ? null : got, snippet: s });
     }
+    if (/^\/api\/code-box\/snippets\/\d+\/review$/.test(u) && method === 'POST') return rv && rv.post ? rv.post() : Promise.reject(new Error('unexpected review request'));
     if (/^\/api\/code-box\/snippets\/\d+\/withdraw$/.test(u)) return withdrawAnswer ? withdrawAnswer() : Promise.resolve({ status: 'success', id: 5, withdrawn_at: '2026-12-27T10:00:00.000Z' });
     if (u === '/api/code-box/runs') return openRun ? openRun(payload) : Promise.resolve({ status: 'success', run_id: 9, mode: 'sealed', lifetime_s: 1800, snippet_id: payload.snippet_id, sha256: 'a'.repeat(64), code: (snippets[payload.snippet_id] || {}).code });
     if (/^\/api\/code-box\/runs\/\d+\/finish$/.test(u)) return finish ? finish(payload) : Promise.resolve({ status: 'success' });
@@ -69,16 +102,17 @@ function boot({ url = 'https://app.example.test/?snippet=5', roles = 'staff,su',
   }
   const swalCalls = [];
   w.Swal = { fire(o) { swalCalls.push(o); return Promise.resolve(typeof swal === 'function' ? swal(o) : swal); } };
-  w.eval(HIDDEN_SRC);
-  w.eval(BOX_SRC);
-  w.eval(VIEW_SRC);
   const d = w.document;
   d.getElementById('behind').focus();
   const q = (s) => d.querySelector('#ycSnippetView ' + s);
   const flush = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const time = clock ? fakeClock(w, flush) : null;   // installed before the view is evaluated
+  w.eval(HIDDEN_SRC);
+  w.eval(BOX_SRC);
+  w.eval(VIEW_SRC);
   const key = (el, k, init = {}, type = 'keydown') => { const e = new w.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...init }); el.dispatchEvent(e); return e; };
   const shown = (s) => { const n = q(s); if (!n) return false; for (let x = n; x && x.id !== 'ycSnippetView'; x = x.parentElement) if (x.hidden) return false; return !d.getElementById('ycSnippetView').hidden; };
-  return { w, d, q, log, runs, swalCalls, flush, key, shown, root: () => d.getElementById('ycSnippetView'), close: () => w.close() };
+  return { w, d, q, log, runs, swalCalls, flush, key, shown, time, root: () => d.getElementById('ycSnippetView'), close: () => w.close() };
 }
 
 let t;
@@ -755,5 +789,307 @@ describe('the view\'s styles (source: jsdom lays nothing out)', () => {
     for (const s of ['#ycSnippetView[hidden]', '#ycSnippetView .ysv-body > [hidden]', '#ycSnippetView .ysv-btn[hidden]', '#ycSnippetView pre.ysv-out[hidden]']) {
       expect(css).toContain(s + ' { display: none; }');
     }
+  });
+});
+
+// ── Casey's read (snippet box S3; ref/MCP_OAUTH_DESIGN.md §13.5) ────────────
+describe('Casey\'s read of the code: a panel of text above the code, and a tick-box that can only add a step', () => {
+  const RV = (status, over = {}) => ({ status, verdict: status, summary: 'Reads case 5 and returns its status.', calls: [{ method: 'GET', path: '/api/cases/5', what: 'reads the case' }], concerns: status === 'ok' ? [] : ['A path is built at run time.'], reviewed_at: '2026-12-27T10:00:00.000Z', ...over });
+  const FINE = 'Written by an AI that read the code. Code can be written to fool it, so this does not replace reading the code yourself.';
+  const ACK_DANGER = 'Casey flagged this code. I have read it myself and want to run it anyway.';
+  const ACK_NONE = 'Casey could not read this code. I have read it myself and want to run it.';
+  const WORDS = { ok: 'Casey did not notice a problem.', caution: 'Casey is unsure about parts of this code.', danger: 'Casey thinks this code may be harmful or is trying to mislead.', none: 'Casey could not read this code.', loading: 'Casey is reading the code…' };
+  const panel = () => ({
+    shown: t.shown('.ysv-reviewwrap'), title: t.q('.ysv-reviewwrap > .ysv-label').textContent, cls: t.q('.ysv-review').className, verdict: t.q('.ysv-rv-verdict').textContent,
+    summary: t.shown('.ysv-rv-summary') ? t.q('.ysv-rv-summary').textContent : null,
+    calls: t.shown('.ysv-rv-calls') ? Array.from(t.q('.ysv-rv-calls').children).map((n) => n.textContent) : null,
+    concerns: t.shown('.ysv-rv-concerns') ? Array.from(t.q('.ysv-rv-concerns').children).map((n) => n.textContent) : null,
+    fine: t.shown('.ysv-rv-fine') ? t.q('.ysv-rv-fine').textContent : null,
+  });
+  const gate = () => ({ tick: t.shown('.ysv-ack'), text: t.q('.ysv-ack span').textContent, ticked: t.q('.ysv-ack input').checked, run: t.shown('.ysv-run'), runDisabled: t.q('.ysv-run').disabled });
+  const tick = () => { t.q('.ysv-ack input').click(); };
+  const posts = () => t.log.filter((l) => l[1] === '/api/code-box/snippets/5/review');
+  const runPosts = () => t.log.filter((l) => l[1] === '/api/code-box/runs').map((l) => l[3]);
+  const deferred = () => { let resolve; let reject; const p = new Promise((a, b) => { resolve = a; reject = b; }); return { p, resolve, reject }; };
+
+  test('OFF (the server says nothing of a review): no panel, no tick-box, no request for one, and Run posts exactly what it posted before', async () => {
+    await opened();
+    expect([t.q('.ysv-reviewwrap'), t.q('.ysv-ack'), t.q('.ysv-run').disabled]).toEqual([null, null, false]);   // not hidden: not in the page
+    expect(t.d.querySelectorAll('#ycSnippetView input, #ycSnippetView label').length).toBe(0);
+    expect(t.log).toEqual([['apiSend', '/api/code-box/snippets/5', 'GET']]);
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([{ snippet_id: 5, mode: 'sealed' }]);
+    t.close();
+    // review_enabled must be exactly true: a server that sends a review without it is not believed
+    for (const enabled of [undefined, false, 1, 'true', null]) {
+      t = boot();
+      const real = t.w.apiSend;
+      t.w.apiSend = (u, m, p) => real(u, m, p).then((a) => (m === 'GET' ? { ...a, review_enabled: enabled, review: RV('danger') } : a));
+      t.w.ycSnippetView.openPending(); await t.flush();
+      expect([String(enabled), t.shown('.ysv-reviewwrap'), t.shown('.ysv-ack'), t.q('.ysv-run').disabled]).toEqual([String(enabled), false, false, false]);
+      t.close();
+    }
+    t = null;
+  });
+
+  test.each(['ok', 'caution', 'danger'])('a review the server already holds (%s): its exact words, the summary, what it calls, the concerns, and the line under it — with no request for another', async (status) => {
+    await opened({ rv: { get: RV(status) } });
+    expect(panel()).toEqual({
+      shown: true, title: 'Casey\'s read of this code', cls: 'ysv-review is-' + status, verdict: WORDS[status],
+      summary: 'Reads case 5 and returns its status.', calls: ['GET /api/cases/5 — reads the case'],
+      concerns: status === 'ok' ? null : ['A path is built at run time.'], fine: FINE,
+    });
+    expect(t.q('.ysv-rv-sub').textContent).toBe('What it calls');
+    expect(posts()).toEqual([]);
+    expect(t.log).toEqual([['apiSend', '/api/code-box/snippets/5', 'GET']]);
+    // above the code, below the warning; the code is all still there
+    const order = Array.from(t.q('.ysv-body').children).map((n) => n.className);
+    expect(order.indexOf('ysv-reviewwrap')).toBeLessThan(order.indexOf('ysv-codewrap'));
+    expect(order.indexOf('ysv-reviewwrap')).toBeGreaterThan(order.indexOf('ysv-warn'));
+    expect([t.shown('.ysv-warn'), t.q('.ysv-code').textContent]).toEqual([true, CODE]);
+    expect(t.d.activeElement).toBe(t.q('.ysv-box'));                         // still never Run, never the tick-box
+  });
+
+  test('ok and caution add no step: no tick-box, Run enabled, and the run is posted without an acknowledgement', async () => {
+    for (const status of ['ok', 'caution']) {
+      await opened({ rv: { get: RV(status) } });
+      expect(gate()).toEqual({ tick: false, text: '', ticked: false, run: true, runDisabled: false });
+      t.q('.ysv-run').click(); await t.flush();
+      expect(runPosts()).toEqual([{ snippet_id: 5, mode: 'sealed' }]);
+      t.close(); t = null;
+    }
+  });
+
+  test('danger: a tick-box above the buttons, NOT ticked; Run is disabled until the person ticks it; the tick is sent as review_ack and is good for one run', async () => {
+    await opened({ rv: { get: RV('danger') } });
+    expect(gate()).toEqual({ tick: true, text: ACK_DANGER, ticked: false, run: true, runDisabled: true });
+    const foot = Array.from(t.q('.ysv-foot').children);
+    expect(foot[0]).toBe(t.q('.ysv-ack'));                                   // first in the foot: above the buttons
+    expect(t.q('.ysv-ack').tagName).toBe('LABEL');
+    expect(t.q('.ysv-ack input').type).toBe('checkbox');
+    // disabled means disabled: a click, and Enter / Space on it, start nothing
+    t.q('.ysv-run').click(); t.q('.ysv-run').focus(); t.key(t.q('.ysv-run'), 'Enter'); t.key(t.q('.ysv-run'), ' ');
+    await t.flush();
+    expect(runPosts()).toEqual([]);
+    // …and the button's state is not the only thing between an unticked box and a run: with the attribute taken off
+    // behind the view's back, a press still starts nothing
+    t.q('.ysv-run').disabled = false;
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([]);
+    expect(t.runs).toHaveLength(0);
+    tick();
+    expect(gate()).toMatchObject({ ticked: true, runDisabled: false });
+    tick();                                                                  // and unticking takes it back
+    expect(gate()).toMatchObject({ ticked: false, runDisabled: true });
+    tick();
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([{ snippet_id: 5, mode: 'sealed', review_ack: 'danger' }]);
+    expect(t.runs).toHaveLength(1);
+    expect(t.q('.ysv-ack input').checked).toBe(false);                       // cleared when the run started
+    t.runs[0].finish({ value: 1 }); await t.flush();
+    expect(gate()).toEqual({ tick: true, text: ACK_DANGER, ticked: false, run: true, runDisabled: true });   // a second run needs its own tick
+    t.q('.ysv-run').click(); await t.flush();
+    expect(t.runs).toHaveLength(1);
+  });
+
+  test('no review yet: the view asks for one ONCE, says Casey is reading, keeps Run disabled meanwhile — then shows what came back', async () => {
+    const d = deferred();
+    await opened({ rv: { get: null, post: () => d.p } });
+    expect(posts()).toEqual([['apiSend', '/api/code-box/snippets/5/review', 'POST', {}]]);
+    expect(panel()).toEqual({ shown: true, title: 'Casey\'s read of this code', cls: 'ysv-review is-loading', verdict: WORDS.loading, summary: null, calls: null, concerns: null, fine: FINE });
+    expect(gate()).toEqual({ tick: false, text: '', ticked: false, run: true, runDisabled: true });
+    expect(t.q('.ysv-code').textContent).toBe(CODE);                         // the code is readable while Casey reads
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([]);
+    d.resolve({ status: 'success', review: RV('caution') }); await t.flush();
+    expect(panel()).toMatchObject({ cls: 'ysv-review is-caution', verdict: WORDS.caution, summary: 'Reads case 5 and returns its status.' });
+    expect(gate()).toEqual({ tick: false, text: '', ticked: false, run: true, runDisabled: false });
+    expect(posts()).toHaveLength(1);
+  });
+
+  test.each([
+    ['the server says failed', () => Promise.resolve({ status: 'success', review: { status: 'failed', reviewed_at: null } })],
+    ['the hourly limit', () => Promise.reject(apiError(429, { status: 'error', code: 'snippet_review_limit' }))],
+    ['a server error', () => Promise.reject(apiError(500, { status: 'error' }))],
+    ['the network', () => Promise.reject(new Error('Failed to fetch'))],
+    ['an answer that is not a review', () => Promise.resolve({ status: 'success', review: { status: 'ok' } })],
+    ['an answer with a status nobody defined', () => Promise.resolve({ status: 'success', review: { ...RV('ok'), status: 'approved' } })],
+    ['nothing', () => Promise.resolve(null)],
+  ])('no review to show (%s): "Casey could not read this code", and Run needs the person\'s tick, sent as review_ack none', async (_n, post) => {
+    await opened({ rv: { get: null, post } });
+    expect(panel()).toEqual({ shown: true, title: 'Casey\'s read of this code', cls: 'ysv-review is-none', verdict: WORDS.none, summary: null, calls: null, concerns: null, fine: FINE });
+    expect(gate()).toEqual({ tick: true, text: ACK_NONE, ticked: false, run: true, runDisabled: true });
+    tick();
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([{ snippet_id: 5, mode: 'sealed', review_ack: 'none' }]);
+  });
+
+  test('another request holds the review (202 pending): the view reads again every 5 seconds on its own clock and shows the review when it is there', async () => {
+    let answers = [{ status: 'pending' }, { status: 'pending' }, RV('danger')];
+    await opened({ clock: true, rv: { get: () => (t && t.log.filter((l) => l[2] === 'GET').length > 1 ? answers.shift() : null), post: () => Promise.resolve({ status: 'pending', review: { status: 'pending' } }) } });
+    const reads = () => t.log.filter((l) => l[2] === 'GET').length;
+    expect([reads(), panel().verdict, gate().runDisabled]).toEqual([1, WORDS.loading, true]);
+    await t.time.advance(4999);
+    expect(reads()).toBe(1);                                                 // not before its time
+    await t.time.advance(1);
+    expect([reads(), panel().verdict]).toEqual([2, WORDS.loading]);
+    await t.time.advance(5000);
+    expect([reads(), panel().verdict]).toEqual([3, WORDS.loading]);
+    await t.time.advance(5000);
+    expect([reads(), panel().verdict]).toEqual([4, WORDS.danger]);
+    expect(gate()).toEqual({ tick: true, text: ACK_DANGER, ticked: false, run: true, runDisabled: true });
+    await t.time.advance(600000);                                            // settled: nothing more is read, ever
+    expect([reads(), posts().length, t.time.waiting()]).toEqual([4, 1, 0]);
+    answers = null;
+  });
+
+  test('BOUNDED: a review that stays pending is read at most 14 times, then the view falls to "could not read" — Run is never blocked for good', async () => {
+    await opened({ clock: true, rv: { get: () => ({ status: 'pending' }), post: () => Promise.resolve({ status: 'pending' }) } });
+    const reads = () => t.log.filter((l) => l[2] === 'GET').length;
+    await t.time.advance(14 * 5000 - 1);
+    expect([reads(), panel().verdict, gate().runDisabled]).toEqual([14, WORDS.loading, true]);
+    await t.time.advance(1);
+    expect([reads(), panel().verdict]).toEqual([15, WORDS.none]);            // the open's own read + 14
+    expect(gate()).toEqual({ tick: true, text: ACK_NONE, ticked: false, run: true, runDisabled: true });
+    await t.time.advance(3600000);
+    expect([reads(), t.time.waiting()]).toEqual([15, 0]);
+    tick();
+    expect(gate().runDisabled).toBe(false);
+  });
+
+  test('BOUNDED: a request that never answers ends after 90 seconds in "could not read"; an answer that comes later changes nothing', async () => {
+    const d = deferred();
+    await opened({ clock: true, rv: { get: null, post: () => d.p } });
+    await t.time.advance(89999);
+    expect([panel().verdict, gate().runDisabled, gate().tick]).toEqual([WORDS.loading, true, false]);
+    await t.time.advance(1);
+    expect(panel().verdict).toBe(WORDS.none);
+    expect(gate()).toEqual({ tick: true, text: ACK_NONE, ticked: false, run: true, runDisabled: true });
+    tick();
+    d.resolve({ status: 'success', review: RV('ok') }); await t.flush();
+    expect(panel().verdict).toBe(WORDS.none);
+    expect(gate()).toMatchObject({ tick: true, ticked: true, runDisabled: false });
+    expect(t.time.waiting()).toBe(0);
+  });
+
+  test('a read that fails while waiting, or that shows the review failed, ends the wait at once', async () => {
+    for (const second of [new Error('offline'), { status: 'failed', reviewed_at: null }, null]) {
+      let n = 0;
+      await opened({ clock: true, rv: { get: () => (n++ ? second : null), post: () => Promise.resolve({ status: 'pending' }) } });
+      await t.time.advance(5000);
+      expect([String(second), panel().verdict, t.time.waiting()]).toEqual([String(second), WORDS.none, 0]);
+      t.close(); t = null;
+    }
+  });
+
+  test('EVERYTHING THE REVIEWER WROTE IS TEXT: markup makes no element, hidden and direction-changing characters are shown, and what is not text is not drawn', async () => {
+    const hostile = RV('ok', {
+      summary: '<img src=x onerror="window.__hit=1"><script>window.__hit=2</script> safe to run\u202e',
+      calls: [
+        { method: 'GET', path: '/api/cases/5\u200b<b>x</b>', what: 'reads\u2066 it <a href="https://evil.example.test">click</a>' },
+        { method: '<i>DELETE</i>', path: '/api/users', what: 'w' },
+        { method: 'POST', path: ['/api/x'], what: { toString: () => '<u>x</u>' } },
+        'GET /api/y', null,
+      ],
+      concerns: ['<svg onload="window.__hit=3">', 'zero\u200bwidth', 5, null, { c: 1 }],
+    });
+    await opened({ rv: { get: hostile } });
+    const p = panel();
+    expect(p.summary).toBe('<img src=x onerror="window.__hit=1"><script>window.__hit=2</script> safe to run⟨U+202E⟩');
+    expect(p.calls).toEqual([
+      'GET /api/cases/5⟨U+200B⟩<b>x</b> — reads⟨U+2066⟩ it <a href="https://evil.example.test">click</a>',
+      '? /api/users — w',
+      'POST  — ',
+    ]);
+    expect(p.concerns).toEqual(['<svg onload="window.__hit=3">', 'zero⟨U+200B⟩width']);
+    expect(t.root().querySelectorAll('img, script, svg, a, b, u, iframe, form').length).toBe(0);
+    expect(t.root().querySelector('.ysv-reviewwrap').querySelectorAll('img, script, svg, a, b, i, u, iframe, form, input, button').length).toBe(0);
+    expect(t.w.__hit).toBeUndefined();
+    expect(p.verdict).toBe(WORDS.ok);                                        // the verdict line is this page's words, whatever the summary says
+  });
+
+  test('more than the server may send is not drawn: 30 calls and 10 concerns at most', async () => {
+    await opened({ rv: { get: RV('caution', { calls: Array.from({ length: 45 }, (_, i) => ({ method: 'GET', path: '/api/c/' + i, what: 'w' })), concerns: Array.from({ length: 25 }, (_, i) => 'c' + i) }) } });
+    expect([panel().calls.length, panel().concerns.length]).toEqual([30, 10]);
+    t.close();
+    await opened({ rv: { get: RV('ok', { calls: [] }) } });
+    expect(panel().calls).toEqual(['Casey listed no calls.']);
+  });
+
+  test('the tick never outlives what it was given for: cleared when the view is redrawn (Discard), when another snippet opens, and when it is closed', async () => {
+    await opened({ snippets: { 5: SNIP({ newer_id: 7 }), 7: SNIP({ id: 7, title: 'Newer' }) }, rv: { get: RV('danger') } });
+    tick();
+    expect(gate()).toMatchObject({ ticked: true, runDisabled: false });
+    t.q('.ysv-open-newer').click(); await t.flush();
+    expect(t.q('.ysv-title').textContent).toBe('Newer');
+    expect(gate()).toEqual({ tick: true, text: ACK_DANGER, ticked: false, run: true, runDisabled: true });
+    tick();
+    const kept = { box: t.q('.ysv-ack input'), wrap: t.q('.ysv-reviewwrap'), verdict: t.q('.ysv-rv-verdict'), summary: t.q('.ysv-rv-summary'), calls: t.q('.ysv-rv-calls') };
+    t.q('.ysv-close').click();
+    expect(kept.box.checked).toBe(false);
+    expect([kept.verdict.textContent, kept.summary.textContent, kept.calls.children.length]).toEqual(['', '', 0]);   // the last review is not left behind
+    expect([kept.wrap.isConnected, kept.box.isConnected, t.q('.ysv-ack')]).toEqual([false, false, null]);            // nor in the page at all
+    t.close();
+    await opened({ rv: { get: RV('danger') } });
+    tick();
+    t.q('.ysv-discard').click(); await t.flush();
+    expect(t.q('.ysv-ack input').checked).toBe(false);
+    expect([t.shown('.ysv-ack'), t.shown('.ysv-run'), panel().verdict]).toEqual([false, false, WORDS.danger]);   // discarded: no Run, no tick; the review stays readable
+  });
+
+  test('the tick-box is the person\'s: this file never ticks it, never focuses it, and Enter on it runs nothing; Tab reaches it before the buttons, Run last', async () => {
+    expect(VIEW_SRC.match(/\.checked\s*=(?!=)/g).length).toBeGreaterThan(2);
+    expect(VIEW_SRC).not.toMatch(/\.checked\s*=(?!=)\s*(?!false\b)\S/);     // every assignment is `= false`
+    expect(VIEW_SRC).not.toMatch(/ack\.(focus|click)\(/);
+    await opened({ rv: { get: RV('danger') } });
+    const ackBox = t.q('.ysv-ack input');
+    ackBox.focus();
+    t.key(ackBox, 'Enter'); t.key(ackBox, ' ');
+    await t.flush();
+    expect([ackBox.checked, runPosts().length]).toEqual([false, 0]);
+    tick();
+    t.key(ackBox, 'Enter'); await t.flush();
+    expect(runPosts()).toEqual([]);                                          // ticked, and Enter on the tick-box still runs nothing
+    const order = [];
+    t.q('.ysv-x').focus();
+    for (let i = 0; i < 6; i++) { t.key(t.d.activeElement, 'Tab'); order.push(t.d.activeElement.className); }
+    expect(order).toEqual(['ysv-code', 'ysv-ack-box', 'ysv-btn ysv-discard', 'ysv-btn ysv-close', 'ysv-btn ysv-run', 'ysv-x']);
+  });
+
+  test('someone who is not shown Run sees the review and no tick-box; a snippet that cannot be run and has no review is not sent for one', async () => {
+    await opened({ roles: 'staff', rv: { get: RV('danger') } });
+    expect([panel().verdict, t.shown('.ysv-ack'), t.shown('.ysv-run')]).toEqual([WORDS.danger, false, false]);
+    t.close();
+    await opened({ snippets: { 5: SNIP({ runnable: false, reason: 'This snippet was discarded. It can no longer be run.', withdrawn: true }) }, rv: { get: null, post: () => Promise.resolve({ status: 'success', review: RV('ok') }) } });
+    expect([t.shown('.ysv-reviewwrap'), posts().length]).toEqual([false, 0]);
+    t.close();
+    // …but a review it already has is shown
+    await opened({ snippets: { 5: SNIP({ runnable: false, reason: 'x', withdrawn: true }) }, rv: { get: RV('caution') } });
+    expect([panel().verdict, t.shown('.ysv-ack'), posts().length]).toEqual([WORDS.caution, false, 0]);
+  });
+
+  test('the server refuses a run for want of an acknowledgement the view did not ask for: its words are shown, nothing runs, and the review is read again', async () => {
+    let now = RV('ok');
+    await opened({ rv: { get: () => now }, open: () => Promise.reject(apiError(409, { status: 'error', code: 'snippet_review_ack_required', review_ack: 'danger', message: 'Casey flagged this code. Open the snippet, read the code yourself, and tick the box there to run it anyway.' })) });
+    expect(gate()).toMatchObject({ tick: false, runDisabled: false });
+    now = RV('danger');
+    t.q('.ysv-run').click(); await t.flush();
+    expect(t.runs).toHaveLength(0);
+    expect(t.q('.ysv-out').textContent).toBe('Casey flagged this code. Open the snippet, read the code yourself, and tick the box there to run it anyway.');
+    expect(panel().verdict).toBe(WORDS.danger);
+    expect(gate()).toEqual({ tick: true, text: ACK_DANGER, ticked: false, run: true, runDisabled: true });
+  });
+
+  test('the word "safe" is in none of the view\'s own strings, and the panel\'s styles keep long paths inside the screen', () => {
+    const T_SRC = VIEW_SRC.slice(VIEW_SRC.indexOf('var T = Object.freeze({'), VIEW_SRC.indexOf('var VERDICT_TEXT'));
+    expect(T_SRC.length).toBeGreaterThan(2000);
+    expect(T_SRC).toMatch(/rvFine:/);
+    expect(T_SRC).not.toMatch(/safe/i);
+    const css = VIEW_SRC.slice(VIEW_SRC.indexOf('var CSS = ['), VIEW_SRC.indexOf("].join('\\n');"));
+    expect(css).toMatch(/#ycSnippetView \.ysv-review \{[^}]*overflow-wrap: anywhere;/);
+    expect(css).toMatch(/#ycSnippetView \.ysv-rv-m, #ycSnippetView \.ysv-rv-p \{[^}]*overflow-wrap: anywhere;/);
+    expect(css).toMatch(/#ycSnippetView \.ysv-ack \{[^}]*flex: 1 1 100%;[^}]*overflow-wrap: anywhere;/);
+    expect(css).toContain('#ycSnippetView .ysv-ack[hidden] { display: none; }');
+    expect(css).toContain('#ycSnippetView .ysv-review > [hidden] { display: none; }');
   });
 });

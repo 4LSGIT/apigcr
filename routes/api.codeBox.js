@@ -72,6 +72,38 @@
  *   and to a connection's api_get. A sealed run cannot call them either
  *   (lib/codeRunRules.js `code-runs`).
  *
+ * CASEY'S READ (snippet box S3; ref/MCP_OAUTH_DESIGN.md §13.5). A second AI
+ * reads a filed snippet's code once and says in plain words what it does
+ * (lib/snippetReview.js: a side call that holds only the title and the code).
+ *   POST /api/code-box/snippets/:id/review   asks for it; the owner's view does
+ *   GET  /api/code-box/snippets/:id          also answers review_enabled, review
+ * - ADVISORY. It adds words and, at most, one tick-box: it removes, relaxes
+ *   and skips no check above or below. The reviewer read untrusted code, so
+ *   what it wrote is untrusted too: stored only after lib/snippetReview.validate
+ *   passed it, validated AGAIN on the way out (shownReview), shown as text.
+ * - The setting casey_snippet_review: on unless its row is exactly '0', read
+ *   on every request. Off — or the review columns not there yet
+ *   (scripts/mcpSnippetsS3Migrate.js) — nothing is asked, stored, shown or
+ *   required: every route answers as it did before S3.
+ * - The review route is the owner's, with the one 404 of the other snippet
+ *   routes, and a sealed run cannot call it (rule `code-runs`). A row is
+ *   reviewed ONCE: ok / caution / danger are final. Otherwise the request
+ *   CLAIMS the row with one conditional UPDATE (services/mcpSnippets
+ *   claimReview) — two requests at once make one side call; the loser is
+ *   answered 202 { status: 'pending' } — makes the call outside any
+ *   transaction, and stores the outcome only while the row is still pending.
+ *   At most REVIEW_HOUR_LIMIT of a person's snippets start a review in any
+ *   hour (429), and a failed one waits REVIEW_RETRY_S before another try.
+ * - A `danger` review alerts IT once per snippet (lib/alerting, severity
+ *   error): the snippet's id and title, its owner, the verdict and HOW MANY
+ *   concerns — never the code, never the review's text.
+ * - A RUN, with the setting on, needs the person's acknowledgement unless the
+ *   review is ok or caution: body.review_ack 'danger' for a danger review,
+ *   'none' when there is no usable review (never asked, pending, failed).
+ *   Without it: 409, code snippet_review_ack_required, naming the one needed.
+ *   The run's row records review_status and review_ack, and a run of a
+ *   `danger` snippet alerts IT (a person's deliberate override).
+ *
  * CONFIRMING ONE CALL (snippet box S2c; ref/MCP_OAUTH_DESIGN.md §13.4).
  *   POST /api/code-box/runs/:id/confirm { method, path, body_sha256 }
  * A sealed run's request to a route that reaches outside (lib/codeRunRules.js
@@ -146,6 +178,53 @@ async function whyNot(req, row) {
 const paramId = (raw) => (typeof raw === 'string' && SNIPPET_ID_RE.test(raw) ? Number(raw) : null);
 const iso = (v) => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
 
+// ── Casey's read (header: CASEY'S READ) ─────────────────────────────────────
+const REVIEW_ACKS = Object.freeze(['danger', 'none']);
+const REVIEW_ACK_NEEDED = Object.freeze({
+  danger: 'Casey flagged this code. Open the snippet, read the code yourself, and tick the box there to run it anyway.',
+  none: 'Casey could not read this code. Open the snippet, read the code yourself, and tick the box there to run it.',
+});
+const REVIEW_OFF = "Casey's read is switched off.";
+const REVIEW_LIMIT = "Casey has read as many snippets for you as it may in one hour. Read the code yourself, or try again later.";
+/**
+ * Casey's read for the caller's snippet `row`, NOW → { enabled, state }. `state` is the row's review columns.
+ * Not enabled — the setting is '0', or the columns are not there — means: nothing is asked, shown or required.
+ */
+async function reviewFor(req, row) {
+  const reviewer = require('../lib/snippetReview');   // lazy require (convention)
+  if (!(await reviewer.enabled(req.db))) return { enabled: false, state: null };
+  try {
+    return { enabled: true, state: await snippets.reviewOf(req.db, row.id, row.user_id) };
+  } catch (e) {
+    if (snippets.reviewColumnsMissing(e)) return { enabled: false, state: null };
+    throw e;
+  }
+}
+/**
+ * What the owner is shown of a row's review columns, or null (never asked). A final review leaves only after
+ * lib/snippetReview.validate passed the stored text AGAIN and its verdict is the column's; one that does not
+ * pass is shown, and counted for the run, as failed. → { status, verdict, summary, calls, concerns, reviewed_at }
+ * | { status: 'pending' } | { status: 'failed', reviewed_at } | null
+ */
+function shownReview(state) {
+  const st = state ? state.review_status : null;
+  if (st == null) return null;
+  if (st === 'pending') return { status: 'pending' };
+  if (snippets.REVIEW_FINAL.includes(st)) {
+    let parsed;
+    try { parsed = JSON.parse(state.review_json); } catch (_) { parsed = undefined; }
+    const v = require('../lib/snippetReview').validate(parsed);   // lazy require (convention)
+    if (v.ok && v.review.verdict === st) return { status: st, ...v.review, reviewed_at: iso(state.reviewed_at) };
+  }
+  return { status: 'failed', reviewed_at: iso(state.reviewed_at) };
+}
+/** Fire-and-forget: an alert never changes the answer. */
+function alertIt(req, o) {
+  try {
+    Promise.resolve(require('../lib/alerting').alert(req.db, o)).catch(() => {});   // lazy require (convention)
+  } catch (_) { /* the answer stands whatever the alert does */ }
+}
+
 router.get(codeBoxFrame.FRAME_PATH, codeBoxFrame.serve);
 
 router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'staff' }), async (req, res) => {
@@ -153,6 +232,13 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
   // A filed snippet's run: the key's presence decides, whatever its value is.
   const filed = Object.prototype.hasOwnProperty.call(body, 'snippet_id');
   let code = body.code;
+  // The person's acknowledgement of Casey's read (header: CASEY'S READ): a word, or absent. Text before it is
+  // compared: a JSON body can make it an array, and ['danger'] is not the word.
+  const ack = Object.prototype.hasOwnProperty.call(body, 'review_ack') ? body.review_ack : undefined;
+  if (ack !== undefined) {
+    if (!filed) return res.status(400).json({ status: 'error', message: 'review_ack is sent only with snippet_id' });
+    if (typeof ack !== 'string' || !REVIEW_ACKS.includes(ack)) return res.status(400).json({ status: 'error', message: "review_ack must be 'danger' or 'none'" });
+  }
   if (filed) {
     if (Object.prototype.hasOwnProperty.call(body, 'code')) return res.status(400).json({ status: 'error', message: SNIPPET_NO_CODE });
   } else {
@@ -185,6 +271,7 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
       }
     }
     let snippet = null;
+    let reviewed = null;   // { review_status, review_ack } for the run's row, when Casey's read is on
     if (filed) {
       // Only now, after the sealed checks: whoever may not open a sealed run learns nothing about an id.
       // A number, or nothing: "5", [5] and { } are not ids (the engine would read [5] as 5).
@@ -203,13 +290,25 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
             group_key: 'code_box:snippet_hash_mismatch',
             title: 'A filed snippet no longer matches its stored hash — it was not run',
             message: `Snippet ${snippet.id} (owner user ${snippet.user_id}, AI connection ${snippet.grant_id}): the code in mcp_snippets does not match its stored SHA-256. `
-              + 'Its owner pressed Run and the run was refused; nothing ran. A row of that table never changes after it is filed, so find out what wrote to it.',
+              + 'Its owner pressed Run and the run was refused; nothing ran. The code of a row never changes after it is filed, so find out what wrote to it.',
             ref_table: 'mcp_snippets', ref_id: snippet.id,
           })).catch(() => {});
         } catch (_) { /* the refusal below stands whatever the alert does */ }
         return res.status(500).json({ status: 'error', message: 'The snippet could not be verified' });
       }
       code = snippet.code;
+      // Casey's read, when it is on: anything but an ok or caution review needs the person's own word for it.
+      // This ADDS a refusal; every check above already passed and none below is skipped.
+      const rv = await reviewFor(req, snippet);
+      if (rv.enabled) {
+        const shown = shownReview(rv.state);
+        const st = shown ? shown.status : null;
+        const need = st === 'ok' || st === 'caution' ? null : st === 'danger' ? 'danger' : 'none';
+        if (need !== null && ack !== need) {
+          return res.status(409).json({ status: 'error', code: 'snippet_review_ack_required', review_ack: need, message: REVIEW_ACK_NEEDED[need] });
+        }
+        reviewed = { review_status: st, review_ack: ack === undefined ? null : ack };
+      }
     }
     const [result] = await auditAdminAction(req.db, {
       tool: TOOL,
@@ -224,9 +323,21 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
         code,
         ...(sealed ? { mode: 'sealed' } : {}),
         ...(snippet ? { snippet_id: snippet.id, snippet_sha256: snippet.code_sha256 } : {}),
+        ...(reviewed || {}),
         ...(actor ? { target_user_id: req.auth.userId, target_username: req.auth.username } : {}),
       },
     });
+    if (snippet && reviewed && reviewed.review_status === 'danger') {
+      // Not transient, and a person's deliberate act: an error-severity alert per such run (CLAUDE.md, alert severity).
+      alertIt(req, {
+        source: 'app', kind: 'snippet_danger_run', severity: 'error',
+        group_key: 'code_box:snippet_danger_run',
+        title: 'A filed snippet that Casey flagged was run anyway',
+        message: `Snippet ${snippet.id} (owner user ${snippet.user_id}, AI connection ${snippet.grant_id}): Casey's read of its code was "danger". `
+          + `Its owner ticked the box that says they read the code themselves and pressed Run — a deliberate override by a person, not a fault. Run ${result.insertId} in admin_audit_log (tool code_box) holds the code that ran.`,
+        ref_table: 'mcp_snippets', ref_id: snippet.id,
+      });
+    }
     return res.json({
       status: 'success', run_id: result.insertId,
       ...(sealed ? { mode: 'sealed', lifetime_s: RUN_LIFETIME_MIN * 60 } : {}),
@@ -314,8 +425,11 @@ router.get('/api/code-box/snippets/:id', requireAuth({ audience: 'staff' }), asy
     const why = await whyNot(req, row);
     const version = (await snippets.versionsOf(req.db, row.user_id))(row.id);
     const newer = await snippets.newerOf(req.db, row.id, row.user_id);
+    const rv = await reviewFor(req, row);
     return res.json({
       status: 'success',
+      // Casey's read (header: CASEY'S READ). Off: the two keys are absent and the answer is what it was before S3.
+      ...(rv.enabled ? { review_enabled: true, review: shownReview(rv.state) } : {}),
       snippet: {
         id: row.id, title: row.title, purpose: row.purpose, client_name: row.client_name == null ? null : String(row.client_name),
         created_at: iso(row.created_at), version, bytes: Number(row.bytes), sha256: row.code_sha256, code: row.code,
@@ -325,6 +439,63 @@ router.get('/api/code-box/snippets/:id', requireAuth({ audience: 'staff' }), asy
   } catch (err) {
     console.error('[api.codeBox] snippet read failed:', err.message);
     return res.status(500).json({ status: 'error', message: 'The snippet could not be read' });
+  }
+});
+
+// Casey's read of the caller's own snippet: made once, by whichever request claims it (header: CASEY'S READ).
+router.post('/api/code-box/snippets/:id/review', requireAuth({ audience: 'staff' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const row = await ownSnippet(req, paramId(req.params.id));
+    if (!row) return res.status(404).json(SNIPPET_404);
+    const rv = await reviewFor(req, row);
+    if (!rv.enabled) return res.status(409).json({ status: 'error', code: 'snippet_review_off', message: REVIEW_OFF });
+    const had = shownReview(rv.state);
+    if (had && snippets.REVIEW_FINAL.includes(had.status)) return res.json({ status: 'success', review: had });   // reviewed once
+    const why = await whyNot(req, row);
+    if (why) return res.status(409).json({ status: 'error', code: 'snippet_not_runnable', message: NOT_RUNNABLE[why] });
+    if ((await snippets.reviewsLastHour(req.db, row.user_id)) >= snippets.REVIEW_HOUR_LIMIT) {
+      return res.status(429).json({ status: 'error', code: 'snippet_review_limit', message: REVIEW_LIMIT });
+    }
+    if (!(await snippets.claimReview(req.db, row.id, row.user_id))) {
+      // Not ours: another request holds it, it became final meanwhile, or it failed moments ago.
+      const now = shownReview(await snippets.reviewOf(req.db, row.id, row.user_id));
+      if (now && now.status !== 'pending') return res.json({ status: 'success', review: now });
+      return res.status(202).json({ status: 'pending', review: { status: 'pending' } });
+    }
+    // Claimed. The side call runs here, outside any transaction; it does not throw for a provider failure.
+    const reviewer = require('../lib/snippetReview');   // lazy require (convention)
+    let out;
+    try {
+      out = await reviewer.review(req.db, { code: row.code, title: row.title, userId: row.user_id, snippetId: row.id });
+    } catch (e) {
+      console.error(`[api.codeBox] snippet ${row.id}: Casey's read threw:`, e && e.message);
+      out = { status: 'failed', review: null, model: null, reason: 'error' };
+    }
+    if (!snippets.REVIEW_FINAL.includes(out.status)) {
+      if (out.reason !== 'off') console.error(`[api.codeBox] snippet ${row.id}: Casey's read failed (${out.reason})`);
+      out = { status: 'failed', review: null, model: out.model || null, reason: out.reason };
+    }
+    const wrote = await snippets.storeReview(req.db, {
+      id: row.id, userId: row.user_id, status: out.status, json: out.review ? JSON.stringify(out.review) : null, model: out.model,
+    });
+    if (wrote && out.status === 'danger') {
+      // Once per snippet: only the request whose UPDATE made the row final gets here, and dedup_key backs it.
+      alertIt(req, {
+        source: 'app', kind: 'snippet_review_danger', severity: 'error',
+        group_key: 'code_box:snippet_review_danger', dedup_key: `snippet_review_danger:${row.id}`,
+        title: "Casey's read of a filed snippet came back: danger",
+        // No title: it is the filing AI's own text, and inside this sentence it could finish the sentence its own way.
+        message: `Snippet ${row.id} (owner user ${row.user_id}, AI connection ${row.grant_id}): verdict danger, ${out.review.concerns.length} concern(s) listed. `
+          + 'Nothing ran: the review is advice to the owner, who is shown it and must tick a box to run the code anyway. Neither the code nor the review is in this message; the owner sees both at the snippet\'s link.',
+        ref_table: 'mcp_snippets', ref_id: row.id,
+      });
+    }
+    const now = shownReview(await snippets.reviewOf(req.db, row.id, row.user_id));
+    return res.json({ status: 'success', review: now || { status: 'failed', reviewed_at: null } });
+  } catch (err) {
+    console.error('[api.codeBox] snippet review failed:', err.message);
+    return res.status(500).json({ status: 'error', message: 'The snippet could not be reviewed' });
   }
 });
 
@@ -345,3 +516,6 @@ module.exports = router;
 module.exports.CODE_MAX = CODE_MAX;
 module.exports.SNIPPET_404 = SNIPPET_404;
 module.exports.NOT_RUNNABLE = NOT_RUNNABLE;
+module.exports.REVIEW_ACK_NEEDED = REVIEW_ACK_NEEDED;
+module.exports.REVIEW_OFF = REVIEW_OFF;
+module.exports.REVIEW_LIMIT = REVIEW_LIMIT;

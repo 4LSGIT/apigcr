@@ -11,6 +11,9 @@
 //   - what the connecting AI app is told: byte-for-byte the old hand-off note
 //     while the snippet tools are NOT listed, the filed-snippet note when they are;
 //   - the consent wording for `read`, which names filing only while it is on.
+// Casey's read (S3) is OFF in this file — the stub answers casey_snippet_review
+// '0' — so every expectation here is also the proof that, off, the routes are
+// what they were before S3. On: tests/codeBoxSnippetReview.test.js.
 // The SQL predicates and the row types are tests/codeBoxSnippets.mysql.test.js.
 // Hosts are example.test; every value is made up.
 
@@ -50,6 +53,7 @@ function makeDb({ setting = '1', users = { 6: SU_ROW }, snippets, grants, table 
       if (/INSERT INTO jwt_api_audit_log/.test(s)) return [{ affectedRows: 1 }];
       seen.push(s);
       if (/^SELECT `value` FROM app_settings WHERE `key` = \? LIMIT 1$/.test(s)) {
+        if (params[0] === 'casey_snippet_review') return [[{ value: '0' }]];   // Casey's read: off in this file
         if (params[0] !== 'mcp_snippets_enabled') throw new Error('unexpected setting ' + params[0]);
         return [setting === null ? [] : [{ value: setting }]];   // null = no row
       }
@@ -343,7 +347,7 @@ describe('POST /api/code-box/runs with snippet_id', () => {
       // IT hears of it: one alert, severity error (not transient), naming the row — and never carrying the code
       expect(spy.mock.calls).toEqual([[db, { source: 'app', kind: 'snippet_hash_mismatch', severity: 'error', group_key: 'code_box:snippet_hash_mismatch',
         title: 'A filed snippet no longer matches its stored hash — it was not run',
-        message: 'Snippet 5 (owner user 6, AI connection 11): the code in mcp_snippets does not match its stored SHA-256. Its owner pressed Run and the run was refused; nothing ran. A row of that table never changes after it is filed, so find out what wrote to it.',
+        message: 'Snippet 5 (owner user 6, AI connection 11): the code in mcp_snippets does not match its stored SHA-256. Its owner pressed Run and the run was refused; nothing ran. The code of a row never changes after it is filed, so find out what wrote to it.',
         ref_table: 'mcp_snippets', ref_id: 5 }]]);
       expect(JSON.stringify(spy.mock.calls[0][1])).not.toMatch(/apiSend|c\.status/);
       // an alert that fails, either way, changes nothing about the answer

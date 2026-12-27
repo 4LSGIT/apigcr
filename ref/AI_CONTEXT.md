@@ -2290,7 +2290,8 @@ person with `snippet_save` / `snippet_list` / `snippet_withdraw`
 (`services/mcp/snippetTools.js` over `services/mcpSnippets.js`, table
 `mcp_snippets`, sensitive tier), offered only while `mcp_snippets_enabled` is
 `1`. The setting stays off (§13.3 lists what comes first). Invariants: the server never compiles or
-executes the code; rows are immutable but for `withdrawn_at`; the owner is
+executes the code; what was filed never changes (after the INSERT only
+`withdrawn_at` and the `review_*` columns are written); the owner is
 the connection's person, never an argument; a snippet whose filing
 connection is not live reads as withdrawn (`isRunnable`, over
 `mcpOauthTokens.grantIsLive` — the connections page's one test; missing
@@ -2320,6 +2321,27 @@ connection's `api_get` (`lib/caseySensitivity.js`). A new way to open the
 view, or a new caller of these routes, breaks one of these.
 `ref/MCP_OAUTH_DESIGN.md` §13.3, which also lists what is owed before the
 setting may be turned on.
+
+**Casey's read of a filed snippet (snippet box S3):** when the owner opens a
+snippet, a second model reads the code in a side call (`lib/snippetReview.js`:
+`aiService.converse`, no tools, the title and the code between markers that
+carry a per-call random boundary, `logContent:false`, `consumer_ref`
+`assistant_v2:u<user>:c0:snippet:<id>` so it counts toward Casey's monthly
+limit, and no call at the limit) and the view shows its verdict, summary,
+calls and concerns above the code. Setting `casey_snippet_review`, on unless
+exactly `0`, read per request; the `review_*` columns of `mcp_snippets`
+(`scripts/mcpSnippetsS3Migrate.js`) missing reads as off.
+`POST /api/code-box/snippets/:id/review` (owner's staff session; one claim by
+a conditional UPDATE, stored by a second one only while still `pending`;
+20 a person an hour). Invariants: it is ADVICE — it removes, relaxes and
+skips no check, and the only thing it adds is a refusal (a run of a snippet
+whose review is not `ok` / `caution` needs `review_ack`, the person's tick);
+the reviewer's answer is untrusted — validated strictly on the way in AND on
+the way out, drawn as text only, never markup, never acted on; a final
+review is never re-made; neither alert (`snippet_review_danger`,
+`snippet_danger_run`) carries code or review text; no string shown to the
+person says the code is safe. A new consumer of `review_json` validates it
+again and treats it as hostile text. `ref/MCP_OAUTH_DESIGN.md` §13.5.
 
 **Serving invariants (2026-10-05, verified):**
 - *No Authorization persistence:* the login token's one durable place is

@@ -702,6 +702,23 @@ Filing runs nothing.
   alphabets can look exactly like English ones, so two names that look the
   same may be different names. This marking helps you read; it is not a
   guarantee that code is safe.
+- **Casey's read of this code.** Above the code, a second AI says in plain
+  words what the code does: one line with its verdict, a short summary, the
+  calls the code makes, and anything it was unsure or concerned about. It
+  takes a few seconds to appear, and **Run** waits for it. The verdict line
+  is one of: "Casey did not notice a problem.", "Casey is unsure about parts
+  of this code.", "Casey thinks this code may be harmful or is trying to
+  mislead.", or "Casey could not read this code." This is advice from an AI
+  that read the code. Code can be written to fool it, and it can simply be
+  wrong, so it does not replace reading the code yourself: "did not notice a
+  problem" is not a promise that the code is harmless. It checks nothing
+  else, and nothing else is skipped because of it.
+- **When Casey flags the code, or could not read it, you tick a box
+  first.** A box appears beside **Run** saying that you have read the code
+  yourself and want to run it. **Run** stays off until you tick it, and the
+  tick lasts for one run. IT is told when Casey flags a snippet, and again
+  if flagged code is run. If Casey flagged it and you did not expect that,
+  do not run it — ask IT.
 - **Nothing runs until you run it.** Opening the link runs nothing. Click
   **Run**, or use the keyboard: press Tab until **Run** has the focus (it is
   the last stop) and press Enter or Space once. One press is one run — a key

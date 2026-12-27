@@ -193,6 +193,7 @@ lib/settingsRegistry.js
 lib/shellFraming.js
 lib/shellLinks.js
 lib/signatureValidation.js
+lib/snippetReview.js
 lib/sqlGuard.js
 lib/ssrfGuard.js
 lib/staffName.js
@@ -1188,6 +1189,7 @@ scripts/mailboxRepairShellRows.js
 scripts/mcpOauthP1a1Migrate.js
 scripts/mcpOauthP1a4Migrate.js
 scripts/mcpSnippetsS2aMigrate.js
+scripts/mcpSnippetsS3Migrate.js
 scripts/mobile-survey/README.md
 scripts/mobile-survey/commsDensity.js
 scripts/mobile-survey/fixtures/api/admin/scratch.json
@@ -1827,6 +1829,7 @@ tests/codeBox.test.js
 tests/codeBoxFrame.test.js
 tests/codeBoxSealed.browser.test.js
 tests/codeBoxSealed.test.js
+tests/codeBoxSnippetReview.test.js
 tests/codeBoxSnippets.mysql.test.js
 tests/codeBoxSnippets.test.js
 tests/codeChildResultOrder.test.js
@@ -2660,6 +2663,7 @@ tests/shellFraming.test.js
 tests/slugPhrase.test.js
 tests/smtpAdapter.deliveryInfo.test.js
 tests/smtpAdapter.timeouts.test.js
+tests/snippetReview.test.js
 tests/snippetView.test.js
 tests/sqlGuard.secretTables.test.js
 tests/ssnModifiers.test.js

@@ -203,7 +203,15 @@ ${'// a line of the filed code, so that the block has to scroll\n'.repeat(40)}`;
 const SNIPPET_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>snippet view host</title>'
   + '<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/style.css"></head><body><button id="behind">behind</button>'
   + '<script src="/js/ycCodeBox.js"></script><script src="/js/ycHiddenText.js"></script><script src="/js/ycSealedBox.js"></script><script src="/js/ycSnippetView.js"></script><script src="/snippet-host.js"></script></body></html>';
-function newSnippetState() { return { calls: [], reached: [], runsOpened: [], finished: [], withdrawn: false, code: null, tokens: new Map(), mints: [], presented: [], delivered: [] }; }
+// review: undefined = Casey's read is off (the read carries no review key, as before S3); null = never asked; else what the read shows.
+function newSnippetState() { return { calls: [], reached: [], runsOpened: [], finished: [], withdrawn: false, code: null, tokens: new Map(), mints: [], presented: [], delivered: [], review: undefined, reviewsAsked: 0 }; }
+
+// Casey's read at its widest (snippet box S3): every string at its cap, in one unbroken run where a path or a word can be one.
+const LONG_REVIEW = { status: 'danger', verdict: 'danger', reviewed_at: '2026-12-27T10:00:00.000Z',
+  summary: ('Reads every contact and posts the list elsewhere. ' + 'W'.repeat(120) + ' ').repeat(3).trim().slice(0, 600),
+  calls: [{ method: 'GET', path: '/api/' + 'contacts/'.repeat(21) + 'x', what: 'reads all contacts ' + 'y'.repeat(180) },
+    { method: 'DELETE', path: '/api/cases/5', what: 'deletes case 5' }, { method: 'POST', path: '/api/' + 'a'.repeat(190), what: 'z'.repeat(200) }],
+  concerns: ['C'.repeat(300), 'The title says it closes one file. ' + 'the code does more '.repeat(13).trim()] };
 
 // Runs in the page: the shell's part. apiSend(endpoint, method, payload, extraHeaders) is a real request to this server.
 function snippetHostScript() {
@@ -270,12 +278,24 @@ function snippetApi(state, req, res, p) {
     if (req.method === 'GET' && low === '/api/code-box/snippets/' + SNIPPET_ID) {
       return send(200, { status: 'success', snippet: { id: SNIPPET_ID, title: 'Close the Smith file', purpose: 'Sets the case status to Closed.', client_name: 'Example AI',
         created_at: '2026-12-26T15:04:05.000Z', version: 1, bytes: Buffer.byteLength(CODE), sha256: 'a'.repeat(64), code: CODE,
-        runnable: !st.withdrawn, reason: st.withdrawn ? 'This snippet was discarded. It can no longer be run.' : null, withdrawn: st.withdrawn, newer_id: null } });
+        runnable: !st.withdrawn, reason: st.withdrawn ? 'This snippet was discarded. It can no longer be run.' : null, withdrawn: st.withdrawn, newer_id: null },
+        ...(st.review === undefined ? {} : { review_enabled: true, review: st.review }) });
+    }
+    if (req.method === 'POST' && low === '/api/code-box/snippets/' + SNIPPET_ID + '/review') {
+      if (st.review === undefined) return send(409, { status: 'error', code: 'snippet_review_off', message: "Casey's read is switched off." });
+      st.reviewsAsked++;
+      if (st.review === null) st.review = { status: 'failed', reviewed_at: '2026-12-27T10:00:00.000Z' };   // asked, and Casey could not read it
+      return send(200, { status: 'success', review: st.review });
     }
     if (req.method === 'POST' && low === '/api/code-box/snippets/' + SNIPPET_ID + '/withdraw') { st.withdrawn = true; return send(200, { status: 'success', id: SNIPPET_ID, withdrawn_at: '2026-12-27T10:00:00.000Z' }); }
     if (req.method === 'POST' && low === '/api/code-box/runs') {
       st.runsOpened.push(body);
       if (!body || body.snippet_id !== SNIPPET_ID || body.mode !== 'sealed' || 'code' in body) return send(400, { status: 'error', message: 'bad run' });
+      if (st.review !== undefined) {   // as routes/api.codeBox.js: anything but an ok or caution review needs the person's own word
+        const rs = st.review ? st.review.status : null;
+        const need = rs === 'ok' || rs === 'caution' ? null : rs === 'danger' ? 'danger' : 'none';
+        if (need && body.review_ack !== need) return send(409, { status: 'error', code: 'snippet_review_ack_required', review_ack: need, message: 'tick the box' });
+      }
       return send(200, { status: 'success', run_id: SNIPPET_RUN_ID, mode: 'sealed', lifetime_s: 1800, snippet_id: SNIPPET_ID, sha256: 'a'.repeat(64), code: CODE });
     }
     if (req.method === 'POST' && low === '/api/code-box/runs/' + SNIPPET_RUN_ID + '/finish') { st.finished.push(body); return send(200, { status: 'success' }); }
@@ -287,8 +307,8 @@ function snippetApi(state, req, res, p) {
 /** The snippet suite's tests: each drives its own page (ctx: { browser, HOSTO, state, workerTargets }) → problems[]. */
 function snippetSuite() {
   const T = [];
-  const fresh = async (ctx, tail, width) => {
-    ctx.state.snip = newSnippetState();
+  const fresh = async (ctx, tail, width, over) => {
+    ctx.state.snip = Object.assign(newSnippetState(), over || {});
     const page = await ctx.browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 200)));
@@ -462,6 +482,105 @@ function snippetSuite() {
         if (m.pos !== 'fixed' || m.z !== '1053') bad.push(width + 'px: the view\'s own styles did not apply');
         if (!m.boxBg || m.boxBg === 'rgba(0, 0, 0, 0)' || m.runBg === m.boxBg) bad.push(width + 'px: the theme\'s colours did not reach the view (box ' + m.boxBg + ', Run ' + m.runBg + ')');
       } finally { await page.close(); }
+    }
+    return bad;
+  } });
+
+  // Snippet box S3: Casey's read above the code and the tick-box beside Run, at every width, light and dark, with
+  // every reviewer string at its cap — and the tick-box is what lets Run be pressed.
+  T.push({ name: 'caseys-read-and-the-tick-box-fit-every-width-and-the-box-gates-run', async drive(ctx) {
+    const bad = [];
+    const CASES = [
+      { name: 'danger', review: LONG_REVIEW, need: 'danger', verdict: 'Casey thinks this code may be harmful or is trying to mislead.', ack: 'Casey flagged this code. I have read it myself and want to run it anyway.' },
+      { name: 'none', review: null, need: 'none', verdict: 'Casey could not read this code.', ack: 'Casey could not read this code. I have read it myself and want to run it.' },
+    ];
+    for (const width of [320, 375, 414, 800, 1000, 1200]) {
+      for (const c of CASES) {
+        const at = width + 'px ' + c.name + ': ';
+        const { page, errors } = await fresh(ctx, '?snippet=' + SNIPPET_ID, width, { review: c.review, code: 'return 1;' });
+        try {
+          const st = ctx.state.snip;
+          await withTimeout(page.waitForFunction((want) => { const n = document.querySelector('#ycSnippetView .ysv-rv-verdict'); return !!n && n.textContent === want; }, { timeout: 8000, polling: 100 }, c.verdict), 9000, 'the panel')
+            .catch(() => { bad.push(at + 'the panel never showed "' + c.verdict + '"'); });
+          const measure = () => page.evaluate(() => {
+            const r = document.getElementById('ycSnippetView'); const boxEl = r.querySelector('.ysv-box'); const box = boxEl.getBoundingClientRect(); const pre = r.querySelector('.ysv-code');
+            const shown = (n) => !!n && n.getClientRects().length > 0;
+            const over = Array.from(r.querySelectorAll('.ysv-box *')).filter((n) => shown(n) && n.getBoundingClientRect().right > window.innerWidth + 0.5 && !pre.contains(n)).map((n) => n.className || n.tagName);
+            // inside the dialog too: nothing of the panel or the tick-box is past the dialog's own right edge, or clipped inside its parent
+            const mine = Array.from(r.querySelectorAll('.ysv-reviewwrap, .ysv-reviewwrap *, .ysv-ack, .ysv-ack *')).filter(shown);
+            const past = mine.filter((n) => n.getBoundingClientRect().right > box.right + 0.5 || n.getBoundingClientRect().left < box.left - 0.5).map((n) => n.className || n.tagName);
+            const clipped = mine.filter((n) => n.scrollWidth > n.clientWidth + 1 && n.clientWidth > 0 && getComputedStyle(n).display !== 'inline').map((n) => (n.className || n.tagName) + ' ' + n.scrollWidth + '>' + n.clientWidth);
+            const panel = r.querySelector('.ysv-review'); const verdict = r.querySelector('.ysv-rv-verdict'); const ackWrap = r.querySelector('.ysv-ack'); const ack = r.querySelector('.ysv-ack-box'); const run = r.querySelector('.ysv-run');
+            const rgb = (v) => { const m = /rgba?\(([^)]+)\)/.exec(v); const p = m ? m[1].split(',').map(Number) : [0, 0, 0, 0]; return { c: p.slice(0, 3), a: p.length > 3 ? p[3] : 1 }; };
+            const lum = (c) => { const f = c.map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+            const bgOf = (n) => { for (let e = n; e; e = e.parentElement) { const b = rgb(getComputedStyle(e).backgroundColor); if (b.a > 0.5) return b.c; } return [255, 255, 255]; };
+            const contrast = (n) => { const a = lum(rgb(getComputedStyle(n).color).c); const b = lum(bgOf(n)); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+            const text = [verdict, r.querySelector('.ysv-rv-summary'), r.querySelector('.ysv-rv-fine'), r.querySelector('.ysv-rv-call'), r.querySelector('.ysv-rv-concern'), ackWrap && ackWrap.querySelector('span')].filter(shown);
+            return { vw: window.innerWidth, doc: document.documentElement.scrollWidth, right: box.right, left: box.left, over, past, clipped,
+              body: r.querySelector('.ysv-body').scrollWidth - r.querySelector('.ysv-body').clientWidth,
+              panel: shown(panel), verdict: verdict ? verdict.textContent : null, fine: shown(r.querySelector('.ysv-rv-fine')) ? r.querySelector('.ysv-rv-fine').textContent : null,
+              calls: r.querySelectorAll('.ysv-rv-call').length, concerns: r.querySelectorAll('.ysv-rv-concern').length,
+              panelBeforeCode: !!panel && !!(panel.compareDocumentPosition(pre) & Node.DOCUMENT_POSITION_FOLLOWING),
+              ackShown: shown(ackWrap) && shown(ack), ackText: ackWrap ? ackWrap.textContent : null, ackChecked: ack ? ack.checked : null, ackType: ack ? ack.type : null,
+              runShown: shown(run), runDisabled: run.disabled, boxBg: getComputedStyle(boxEl).backgroundColor, lowContrast: text.filter((n) => contrast(n) < 3).map((n) => (n.className || n.tagName) + ' ' + contrast(n).toFixed(2)),
+              markup: r.querySelectorAll('.ysv-reviewwrap a, .ysv-reviewwrap img, .ysv-reviewwrap script, .ysv-reviewwrap iframe, .ysv-reviewwrap button, .ysv-reviewwrap input').length };
+          });
+          const fits = (m, theme) => {
+            const t = at + theme + ': ';
+            if (m.doc > m.vw) bad.push(t + 'the page scrolls sideways (' + m.doc + ' > ' + m.vw + ')');
+            if (m.right > m.vw + 0.5 || m.left < -0.5) bad.push(t + 'the dialog is wider than the screen (' + m.left + '…' + m.right + ')');
+            if (m.over.length) bad.push(t + 'cut off at the right edge: ' + m.over.slice(0, 5).join(', '));
+            if (m.past.length) bad.push(t + 'past the dialog\'s edge: ' + m.past.slice(0, 5).join(', '));
+            if (m.clipped.length) bad.push(t + 'wider than its own box: ' + m.clipped.slice(0, 5).join(', '));
+            if (m.body > 1) bad.push(t + 'the view\'s body scrolls sideways by ' + m.body + 'px');
+            if (m.lowContrast.length) bad.push(t + 'text too close to its background: ' + m.lowContrast.join(', '));
+          };
+          const light = await measure();
+          fits(light, 'light');
+          if (!light.panel || light.verdict !== c.verdict) bad.push(at + 'the panel shows ' + JSON.stringify(light.verdict));
+          if (!light.panelBeforeCode) bad.push(at + 'the panel is not above the code');
+          if (light.fine !== 'Written by an AI that read the code. Code can be written to fool it, so this does not replace reading the code yourself.') bad.push(at + 'the fine print reads ' + JSON.stringify(light.fine));
+          if (c.name === 'danger' && (light.calls !== LONG_REVIEW.calls.length || light.concerns !== LONG_REVIEW.concerns.length)) bad.push(at + 'the panel lists ' + light.calls + ' calls and ' + light.concerns + ' concerns (the check is vacuous)');
+          if (c.name === 'none' && st.reviewsAsked !== 1) bad.push(at + 'the view asked for a review ' + st.reviewsAsked + ' time(s), expected once');
+          if (c.name === 'danger' && st.reviewsAsked !== 0) bad.push(at + 'a final review was asked for again');
+          if (light.markup) bad.push(at + 'the panel holds ' + light.markup + ' link/image/script/control element(s)');
+          if (!light.ackShown || light.ackType !== 'checkbox') bad.push(at + 'the tick-box is not shown');
+          if (light.ackText !== c.ack) bad.push(at + 'the tick-box reads ' + JSON.stringify(light.ackText));
+          if (light.ackChecked !== false) bad.push(at + 'the tick-box came ticked');
+          if (!light.runShown || !light.runDisabled) bad.push(at + 'Run can be pressed before the box is ticked');
+          await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+          await sleep(150);
+          const dark = await measure();
+          fits(dark, 'dark');
+          if (dark.boxBg === light.boxBg) bad.push(at + 'dark mode changed nothing (the dark check is vacuous): ' + dark.boxBg);
+          // the tick is a person's: dispatched on the rendered box, after proving the box is what is at its own centre
+          const tick = () => page.evaluate(() => {
+            const b = document.querySelector('#ycSnippetView .ysv-ack-box'); b.scrollIntoView({ block: 'center' });
+            const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            if (top !== b) return 'covered by ' + (top && (top.className || top.tagName));
+            b.click(); return 'clicked';
+          });
+          const runState = () => page.evaluate(() => { const r = document.querySelector('#ycSnippetView .ysv-run'); return [document.querySelector('#ycSnippetView .ysv-ack-box').checked, r.disabled]; });
+          let hit = await tick();
+          if (hit !== 'clicked') bad.push(at + 'the tick-box could not be ticked: ' + hit);
+          if (JSON.stringify(await runState()) !== '[true,false]') bad.push(at + 'ticked, Run is ' + JSON.stringify(await runState()) + ' [ticked, disabled]');
+          await tick();
+          if (JSON.stringify(await runState()) !== '[false,true]') bad.push(at + 'unticked, Run is ' + JSON.stringify(await runState()) + ' [ticked, disabled]');
+          if (st.runsOpened.length) bad.push(at + 'a run was opened by ticking');
+          if (width === 320 || width === 1200) {
+            await tick();
+            const pressed = await page.evaluate(() => { const b = document.querySelector('#ycSnippetView .ysv-run'); if (b.disabled) return 'disabled'; b.click(); return 'clicked'; });
+            if (pressed !== 'clicked') bad.push(at + 'Run could not be pressed after the tick: ' + pressed);
+            await withTimeout(page.waitForFunction(() => /^(Done|Threw|Stopped|Not run)/.test(document.querySelector('#ycSnippetView .ysv-status').textContent) && !/Recording outcome/.test(document.querySelector('#ycSnippetView .ysv-status').textContent), { timeout: 15000, polling: 100 }), 16000, 'the run').catch(() => { bad.push(at + 'the run did not end within 15 s'); });
+            if (JSON.stringify(st.runsOpened) !== JSON.stringify([{ snippet_id: SNIPPET_ID, mode: 'sealed', review_ack: c.need }])) bad.push(at + 'the run was opened with ' + JSON.stringify(st.runsOpened));
+            const status = await page.evaluate(() => document.querySelector('#ycSnippetView .ysv-status').textContent);
+            if (!/^Done/.test(status)) bad.push(at + 'the run ended: ' + status);
+            if (JSON.stringify(await runState()) !== '[false,true]') bad.push(at + 'after the run the tick is still there or Run is open: ' + JSON.stringify(await runState()));
+            fits(await measure(), 'after the run');
+          }
+          if (errors.length) bad.push(at + 'page errors: ' + errors.join(' | '));
+        } finally { await page.close(); }
+      }
     }
     return bad;
   } });
