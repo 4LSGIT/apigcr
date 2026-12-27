@@ -2157,14 +2157,14 @@ cannot repaint a later run. Execution remains in the top shell. Operator view: m
 **Sealed code runs (snippet box S1; the Code dialog's Sealed switch, superusers only):**
 the same text runs in a locked frame + worker (`public/js/ycSealedBox.js`, frame
 `GET /code-box/frame` from `lib/codeBoxFrame.js`) whose only doors are
-`api` / `ask` / `console`; the page's `apiSend` sends each `api` call with the
+`apiSend(path, method, body)` / `ask` / `console`; the page's `apiSend` sends each call with the
 header `X-YC-Code-Run: <run id>`. Server side that header is judged on EVERY
 request (`lib/codeRunGate.js`, mounted in `server.js` before the routes, and
 called by both staff gates with the token they verified): a never-allowed list
 (`lib/codeRunRules.js`), staff routes only, no API key beside it, and the id must
 be a live sealed run of the caller (`admin_audit_log` row, `details.mode`
 `'sealed'`, status `run`, 30 minutes). The box has no network of its own and
-cannot read the login; what it asks for through `api` is done as the user, sends
+cannot read the login; what it asks for through `apiSend` is done as the user, sends
 included. The SU step-up is per run: a tagged call's `x-su-elevation` is taken
 off the request unless the token was issued in a later second than the run row
 was written (`dropStaleElevation`), so the shell prompts once per run, with a

@@ -49,16 +49,16 @@
  * every fresh draft — the server, not this switch, decides who may open a
  * sealed run). With it on, rules 1–3 hold unchanged and the same text runs
  * NOT as page code but in a locked frame + worker (public/js/ycSealedBox.js):
- * it has api(method, path, body), ask(question) and console, and nothing of
- * the page — no apiSend, no window, no session token, no network of its own.
- * Each api call is sent for it by the shell's apiSend, tagged with the run id,
+ * it has apiSend(path, method, body), ask(question) and console, and nothing of
+ * the page — not the page's apiSend, no window, no session token, no network of its own.
+ * Each call is sent for it by the shell's apiSend, tagged with the run id,
  * and judged by the server before the route runs (lib/codeRunGate.js). The
  * run is posted with mode 'sealed' and runs only when the answer says
  * 'sealed' back. A sealed run CAN be stopped (the Stop button, or its time
  * limit); a request already sent is not unsent. A single expression shows its
  * value as in page mode; a syntax error is reported by the box with the line
  * of the code. Console lines appear here only (not in DevTools).
- * What a sealed run asks for through api is done as the user, sends included.
+ * What a sealed run asks for through apiSend is done as the user, sends included.
  * A draft ticked Sealed is never run as page code: when the switch is
  * withdrawn under it (View-as began), Run refuses until Clear.
  * Page mode — the switch off, and everyone who is not shown it — is exactly
@@ -84,7 +84,7 @@
   var AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   var MAC = /Mac|iPhone|iPad/.test((navigator && navigator.platform) || '');
   var PLACEHOLDER_PAGE = "await apiSend('/api/…')";
-  var PLACEHOLDER_SEALED = "await api('GET', '/api/…')";
+  var PLACEHOLDER_SEALED = "return await apiSend('/api/…')";
 
   var D = null;                    // the DOM, built on first open
   var S = null;                    // draft/run retained until Clear or page reload
@@ -283,7 +283,7 @@
     modeLabel.appendChild(sealed);
     modeLabel.appendChild(el('span', null, 'Sealed'));
     var modeNote = el('span', 'ycb-mode-note',
-      'Runs in a locked box, not as page code. It has api(method, path, body), ask(question) and console — nothing else.');
+      'Runs in a locked box, not as page code. It has apiSend(path, method, body), ask(question) and console — nothing else.');
     modeNote.hidden = true;
     mode.appendChild(modeLabel);
     mode.appendChild(modeNote);

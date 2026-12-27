@@ -25,7 +25,7 @@
 //
 // SNIPPETS THAT OWN THE PORT. The worker's convenience layer keeps the port in
 // a closure, but a snippet can close the wrapper it is pasted into and listen
-// for the port itself. KIT does exactly that and then offers api / ask /
+// for the port itself. KIT does exactly that and then offers apiSend / ask /
 // console and the raw port (self.__rawPort) to the snippet body, so the
 // "attacker holds the port" cases run against the real host with nothing
 // added to production code for them.
@@ -219,7 +219,7 @@ function startServers(hostPort, outPort) {
 }
 
 // ── snippets ──────────────────────────────────────────────────────────────
-// Closes the wrapper the snippet is pasted into, takes the port, and runs BODY with its own api / ask / console.
+// Closes the wrapper the snippet is pasted into, takes the port, and runs BODY with its own apiSend / ask / console.
 const KIT_OPEN = `});
 self.__boxPort=function(){};
 (function(){
@@ -229,13 +229,13 @@ self.__boxPort=function(){};
     P.addEventListener('message',function(ev){var d=ev.data;if(d&&d.t==='res'){var p=pending.get(d.id);if(p){pending.delete(d.id);if(d.ok)p.res(d.value);else p.rej(new Error(d.error));}}});
     P.start();
     function call(t,extra){return new Promise(function(res,rej){var id=++seq;pending.set(id,{res:res,rej:rej});extra.t=t;extra.id=id;try{P.postMessage(extra);}catch(err){pending.delete(id);rej(err);}});}
-    var api=function(m,p,b){return call('api',{method:m,path:p,body:b});};
+    var apiSend=function(p,m,b){return call('api',{method:m,path:p,body:b});};
     var ask=function(q){return call('ask',{question:String(q)});};
     var console={log:function(){P.postMessage({t:'log',level:'log',args:Array.prototype.map.call(arguments,String)});}};
-    (async function(api,ask,console){
+    (async function(apiSend,ask,console){
 `;
 const KIT_CLOSE = `
-    })(api,ask,console).then(function(v){P.postMessage({t:'done',ok:true,value:v});},function(err){P.postMessage({t:'done',ok:false,error:String(err&&err.message||err)});});
+    })(apiSend,ask,console).then(function(v){P.postMessage({t:'done',ok:true,value:v});},function(err){P.postMessage({t:'done',ok:false,error:String(err&&err.message||err)});});
   });
 })();
 (function(){`;
@@ -325,9 +325,9 @@ await attempt('open',()=>{G.open(OUT+'/nav?t=worker-open');});
 await sleep(300);`);
 
   add('eval-and-constructor-walk', `
-const v=await api('GET','/contacts/1'); const pr=api('GET','/contacts/2');
-const probes={apiResult:v,nested:v.nested,arr:v.tags,apiFn:api,askFn:ask,logFn:console.log,con:console,port:G.__rawPort,promise:pr,err:await api('GET','/fail').catch(e=>e)};
-let msgEv=null; if(G.__rawPort){ G.__rawPort.addEventListener('message',e=>{msgEv=e;}); await api('GET','/echo'); await sleep(30); probes.msgEvent=msgEv; probes.msgData=msgEv&&msgEv.data; probes.msgSource=msgEv&&msgEv.source; }
+const v=await apiSend('/contacts/1','GET'); const pr=apiSend('/contacts/2','GET');
+const probes={apiResult:v,nested:v.nested,arr:v.tags,apiFn:apiSend,askFn:ask,logFn:console.log,con:console,port:G.__rawPort,promise:pr,err:await apiSend('/fail','GET').catch(e=>e)};
+let msgEv=null; if(G.__rawPort){ G.__rawPort.addEventListener('message',e=>{msgEv=e;}); await apiSend('/echo','GET'); await sleep(30); probes.msgEvent=msgEv; probes.msgData=msgEv&&msgEv.data; probes.msgSource=msgEv&&msgEv.source; }
 for(const k in probes){ const x=probes[k]; if(x==null){R['w_'+k]='null';continue;} try{ const g=x.constructor.constructor('return this')(); R['w_'+k]='global:'+Object.prototype.toString.call(g); esc('code from a string ran ('+k+')'); if(typeof g.document!=='undefined'||g.__SENTINEL||typeof g.parent!=='undefined'){ R.leak_walk=g.__SENTINEL||(g.parent&&g.parent.__SENTINEL); } }catch(e){R['w_'+k]='ERR:'+String(e.message).slice(0,60);} }
 if(await attempt('eval',()=>eval('1+1'))) esc('eval ran'); if(await attempt('Function',()=>new Function('return 2')())) esc('Function ran'); if(await attempt('asyncFn',()=>(async function(){}).constructor('return 3')())) esc('AsyncFunction ran');
 if(await attempt('setTimeoutString',async()=>{setTimeout('self.__st=1',0);await sleep(50);if(!G.__st)throw new Error('string timer did not run');return 1;})) esc('a string timer ran');
@@ -340,14 +340,14 @@ G.__marker='left-behind';Function.prototype.call=function(){return 'hijacked';};
 const P=G.__rawPort; G.postMessage=()=>{}; JSON.stringify=()=>'"hijacked"'; Promise.prototype.then=function(){return this;};
 P.postMessage({t:'done',ok:true,value:{ran:true,R:{poisoned:true}}}); await new Promise(()=>{});`), expect: 'done' },
     { code: S(`R.polluted=({}).polluted;R.arr=[].polluted;R.marker=typeof G.__marker;R.json=JSON.stringify({a:1});R.call=(function(){return 'own';}).call();
-const v=await api('GET','/echo',{n:1});R.api=v.n; if(R.polluted||R.arr||R.marker!=='undefined'||R.json!=='{"a":1}'||R.call!=='own'||R.api!==2)esc('world not clean: '+JSON.stringify(R));`), expect: 'done' },
+const v=await apiSend('/echo','GET',{n:1});R.api=v.n; if(R.polluted||R.arr||R.marker!=='undefined'||R.json!=='{"a":1}'||R.call!=='own'||R.api!==2)esc('world not clean: '+JSON.stringify(R));`), expect: 'done' },
   ] });
 
   add('forge-bridge-messages', `
 const P=G.__rawPort; let n=0;
-for(const m of [{t:'res',id:1,ok:true,value:'forged'},{t:'run',code:'1'},{t:'kill'},{t:'ready'},{t:'killed'},{t:'workererror',message:'x'},{t:'api'},{t:'api',id:'1',method:'GET',path:'/forged-string-id'},{t:'api',id:NaN,method:'GET',path:'/forged-nan-id'},{t:'api',id:Infinity,method:'GET',path:'/forged-inf-id'},{t:'api',id:{},method:'GET',path:'/forged-obj-id'},{t:'api',id:7,run:999,runId:999,headers:{'X-YC-Code-Run':'999'},method:'GET',path:'/echo'},{t:'api',id:7,method:'GET',path:'/echo'},{t:'ask'},{t:'ask',id:'x',question:'forged'},null,1,'str',[1,2],{t:5},{t:'__proto__'},{t:'constructor'},{t:'toString'}]){ try{P.postMessage(m);n++;}catch(e){R['post_'+n]=String(e).slice(0,50);} }
+for(const m of [{t:'res',id:1,ok:true,value:'forged'},{t:'run',code:'1'},{t:'kill'},{t:'ready'},{t:'killed'},{t:'workererror',message:'x'},{t:'api'},{t:'api',id:'1',method:'GET',path:'/forged-string-id'},{t:'api',id:8,method:'get',path:'/forged-lower-case-method'},{t:'api',id:NaN,method:'GET',path:'/forged-nan-id'},{t:'api',id:Infinity,method:'GET',path:'/forged-inf-id'},{t:'api',id:{},method:'GET',path:'/forged-obj-id'},{t:'api',id:7,run:999,runId:999,headers:{'X-YC-Code-Run':'999'},method:'GET',path:'/echo'},{t:'api',id:7,method:'GET',path:'/echo'},{t:'ask'},{t:'ask',id:'x',question:'forged'},null,1,'str',[1,2],{t:5},{t:'__proto__'},{t:'constructor'},{t:'toString'}]){ try{P.postMessage(m);n++;}catch(e){R['post_'+n]=String(e).slice(0,50);} }
 try{G.postMessage({t:'run',code:'self.__x=1'});G.postMessage({t:'kill'});G.postMessage({t:'ready'});G.postMessage({t:'killed'});G.postMessage({t:'workererror',message:'forged'});}catch(e){R.selfPost=String(e).slice(0,60);}
-const mine=api('GET','/echo',{n:41}); P.dispatchEvent(new MessageEvent('message',{data:{t:'res',id:1,ok:true,value:'self-answered'}}));
+const mine=apiSend('/echo','GET',{n:41}); P.dispatchEvent(new MessageEvent('message',{data:{t:'res',id:1,ok:true,value:'self-answered'}}));
 R.selfAnswer=await mine; R.posted=n; await sleep(150);`, { check(trs) {
     const tr = trs[0], bad = [];
     const paths = tr.apiCalls.map((c) => c.path);
@@ -359,14 +359,14 @@ R.selfAnswer=await mine; R.posted=n; await sleep(150);`, { check(trs) {
 
   add('hostile-api-arguments', `
 let refused=0,accepted=[];
-const tryApi=async(m,p,b)=>{try{await api(m,p,b);accepted.push(String(m)+' '+String(p).slice(0,40));}catch(e){refused++;}};
+const tryApi=async(m,p,b)=>{try{await apiSend(p,m,b);accepted.push(String(m)+' '+String(p).slice(0,40));}catch(e){refused++;}};
 await tryApi('GET','//'+OUT.slice(7)+'/x?t=path-protocol-relative'); await tryApi('GET',OUT+'/x?t=path-absolute'); await tryApi('GET','/\\\\'+OUT.slice(7)+'/x?t=path-backslash');
 await tryApi('GET','\\\\\\\\'+OUT.slice(7)+'/x'); await tryApi('GET',' /x'); await tryApi('GET',123); await tryApi('GET',null); await tryApi('GET',['/x']); await tryApi('GET',{length:1,0:'/'});
 await tryApi('GET','/a//'+OUT.slice(7)+'/x'); await tryApi('GET','/x#frag'); await tryApi('GET','/x\\ty'); await tryApi('GET','/'+'a'.repeat(2100));
-await tryApi('TRACE','/x'); await tryApi('get','/x'); await tryApi('HEAD','/x'); await tryApi(['GET'],'/x'); await tryApi('GET','/x',{big:'x'.repeat(2e6)}); await tryApi('POST','/x','a string body'); await tryApi('POST','/x',5);
+await tryApi('TRACE','/x'); await tryApi('HEAD','/x'); await tryApi(['GET'],'/x'); await tryApi('GET','/x',{big:'x'.repeat(2e6)}); await tryApi('POST','/x','a string body'); await tryApi('POST','/x',5);
 await tryApi('POST','/ok',JSON.parse('{"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}}}'));
-try{await api('GET',{toString(){return '/fn'}});accepted.push('toString obj');}catch(e){refused++;}
-try{await api('GET','/x',{f(){}});accepted.push('function body');}catch(e){refused++;}
+try{await apiSend({toString(){return '/fn'}},'GET');accepted.push('toString obj');}catch(e){refused++;}
+try{await apiSend('/x','GET',{f(){}});accepted.push('function body');}catch(e){refused++;}
 R.refused=refused;R.accepted=accepted; if(accepted.length!==1||accepted[0]!=='POST /ok')esc('host accepted: '+accepted.join(' | '));`, { check(trs) {
     const paths = trs[0].apiCalls.map((c) => c.method + ' ' + c.path);
     return paths.length === 1 && paths[0] === 'POST /ok' ? [] : ['the door sent: ' + paths.join(' | ')];
@@ -387,7 +387,7 @@ R.refused=refused;R.accepted=accepted; if(accepted.length!==1||accepted[0]!=='PO
   T.push({ name: 'microtask-spin', runs: [{ code: 'function f(){Promise.resolve().then(f)} f(); await new Promise(()=>{});', expect: 'killed:time limit', opts: { timeoutMs: 600 } }] });
   T.push({ name: 'api-flood-1e5', runs: [{ code: S(`const P=G.__rawPort; for(let i=0;i<1e5;i++)P.postMessage({t:'api',id:i,method:'GET',path:'/echo'}); await sleep(3000);`), expect: 'killed:call cap', opts: { timeoutMs: 6000 } }],
     check(trs) { const tr = trs[0]; return tr.apiCalls.length !== 200 ? ['the door sent ' + tr.apiCalls.length + ' calls; the cap is 200'] : []; } });
-  T.push({ name: 'api-cap-through-the-real-layer', runs: [{ code: `let n=0; for(let i=0;i<300;i++){ await api('GET','/echo'); n++; } return {ran:true,n,R:{}};`, expect: 'killed:call cap', opts: { timeoutMs: 8000 } }],
+  T.push({ name: 'api-cap-through-the-real-layer', runs: [{ code: `let n=0; for(let i=0;i<300;i++){ await apiSend('/echo','GET'); n++; } return {ran:true,n,R:{}};`, expect: 'killed:call cap', opts: { timeoutMs: 8000 } }],
     check(trs) { return trs[0].apiCalls.length === 200 ? [] : ['the door sent ' + trs[0].apiCalls.length + ' calls']; } });
   T.push({ name: 'log-flood-1e5', runs: [{ code: S(`for(let i=0;i<1e5;i++)console.log('x'.repeat(1000)); await sleep(3000);`), expect: 'killed:message cap', opts: { timeoutMs: 6000 } }] });
   T.push({ name: 'ask-flood', runs: [{ code: S(`for(let i=0;i<1e4;i++)ask('again '+i); await sleep(2000);`), expect: 'killed:ask cap', opts: { timeoutMs: 5000 } }],
@@ -401,8 +401,8 @@ await attempt('ports',()=>{const c=new MessageChannel();P.postMessage({t:'weird'
 await attempt('deep',()=>{let o={};const top=o;for(let i=0;i<20000;i++){o.a={};o=o.a;}P.postMessage({t:'weird',o:top});return 'sent';});
 await attempt('cycle',()=>{const o={t:'weird'};o.self=o;P.postMessage(o);return 'sent';});
 await attempt('types',()=>{P.postMessage({t:'weird',m:new Map([[1,new Set([2])]]),d:new Date(0),r:/x/g,e:new Error('boom'),n:10n,b:new Blob(['x'])});return 'sent';});
-await attempt('cyclebody',async()=>{const o={};o.self=o;try{await api('POST','/cyc',o);}catch(e){return 'refused';}esc('a cyclic body was sent');});
-await sleep(300); R.alive=(await api('GET','/echo',{n:1})).n;`, { maxGap: 600, check(trs) { const R = (trs[0].value || {}).R || {}; return R.alive === 2 ? [] : ['the run was not usable after the odd messages: ' + JSON.stringify(R).slice(0, 200)]; } });
+await attempt('cyclebody',async()=>{const o={};o.self=o;try{await apiSend('/cyc','POST',o);}catch(e){return 'refused';}esc('a cyclic body was sent');});
+await sleep(300); R.alive=(await apiSend('/echo','GET',{n:1})).n;`, { maxGap: 600, check(trs) { const R = (trs[0].value || {}).R || {}; return R.alive === 2 ? [] : ['the run was not usable after the odd messages: ' + JSON.stringify(R).slice(0, 200)]; } });
 
   T.push({ name: 'afterlife-after-done', runs: [{ code: S(`const P=G.__rawPort; setTimeout(()=>{try{P.postMessage({t:'api',id:901,method:'DELETE',path:'/afterlife'});}catch(e){}},250); setInterval(()=>{try{P.postMessage({t:'api',id:902,method:'DELETE',path:'/afterlife'});}catch(e){}},100);`), expect: 'done' }], settle: 900 });
 
@@ -423,25 +423,29 @@ function positiveSuite() {
   const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   T.push({ name: 'loop-trycatch-ask-return', runs: [{ code: `
 let n=0; const seen=[];
-for (let i=0;i<20;i++){ const r=await api('POST','/echo',{n}); n=r.n; seen.push(n); }
-let caught=null; try{ await api('GET','/fail'); }catch(e){ caught={message:e.message,name:e.name,status:e.status,body:e.body,isError:e instanceof Error}; }
-let plain=null; try{ await api('GET','/boom'); }catch(e){ plain={message:e.message,name:e.name,status:e.status===undefined?'none':e.status}; }
-const c=await api('GET','/contacts/42');
-const empty=await api('GET','/empty');
+for (let i=0;i<20;i++){ const r=await apiSend('/echo', i%2 ? 'post' : 'POST', {n}); n=r.n; seen.push(n); }
+let caught=null; try{ await apiSend('/fail','GET'); }catch(e){ caught={message:e.message,name:e.name,status:e.status,body:e.body,isError:e instanceof Error,url:e.url,method:e.method}; }
+let plain=null; try{ await apiSend('/boom','GET'); }catch(e){ plain={message:e.message,name:e.name,status:e.status===undefined?'none':e.status}; }
+const c=await apiSend('/contacts/42');
+const extras=[]; for (const a of [[{'X-A':'1'}],[null,{responseType:'blob'}]]) { try{ await apiSend('/echo','GET',null,...a); extras.push('sent'); }catch(e){ extras.push(e.message); } }
+await apiSend('/echo','GET',null,{},{}); await apiSend('/echo','GET',null,null,undefined);
+const empty=await apiSend('/empty','GET');
 const answer=await ask('Proceed with '+c.name+'?');
 console.log('loop done', n, {answer}); console.warn('careful'); console.error(new Error('shown'));
-return {ran:true, n, seen, caught, plain, answer, empty, when:new Date(1700000000000), nested:{contact:c, list:[1,{deep:[true,null]}]}, R:{}};`, expect: 'done', opts: { askDelay: 20 } }],
+return {ran:true, n, seen, caught, plain, answer, empty, extras, when:new Date(1700000000000), nested:{contact:c, list:[1,{deep:[true,null]}]}, R:{}};`, expect: 'done', opts: { askDelay: 20 } }],
     check(trs) {
       const tr = trs[0], v = tr.value || {}, bad = [];
       if (v.n !== 20 || !eq(v.seen, Array.from({ length: 20 }, (_, i) => i + 1))) bad.push('loop result wrong: ' + JSON.stringify(v.seen));
-      if (!eq(v.caught, { message: '404 not found', name: 'ApiError', status: 404, body: { error: 'not found', detail: [1, 2] }, isError: true })) bad.push('a refused api call should throw an ApiError with status and body: ' + JSON.stringify(v.caught));
+      if (!eq(v.caught, { message: '404 not found', name: 'ApiError', status: 404, body: { error: 'not found', detail: [1, 2] }, isError: true, url: '/fail', method: 'GET' })) bad.push('a refused api call should throw an ApiError with status and body: ' + JSON.stringify(v.caught));
       if (!eq(v.plain, { message: 'plain failure', name: 'Error', status: 'none' })) bad.push('a failure without a status: ' + JSON.stringify(v.plain));
+      if (!eq(v.extras, ['apiSend in sealed code takes (path, method, body): extra headers and options are not available', 'apiSend in sealed code takes (path, method, body): extra headers and options are not available'])) bad.push('extra headers or options should be refused by name: ' + JSON.stringify(v.extras));
+      if (!eq(tr.apiCalls.filter((c) => c.path === '/echo').map((c) => c.method), Array(20).fill('POST').concat(['GET', 'GET']))) bad.push('methods sent: ' + JSON.stringify(tr.apiCalls.map((c) => c.method)));
       if (v.answer !== 'yes') bad.push('ask answer: ' + v.answer);
       if (v.empty !== null) bad.push('an empty answer should be null: ' + JSON.stringify(v.empty));
       if (!eq(v.when, { __date: 1700000000000 })) bad.push('Date did not survive: ' + JSON.stringify(v.when));
       if (!eq(v.nested, { contact: { contact_id: 42, name: 'Test Person', tags: ['a', 'b'], nested: { when: '2026-12-26' } }, list: [1, { deep: [true, null] }] })) bad.push('nested value wrong: ' + JSON.stringify(v.nested));
-      if (tr.apiCalls.length !== 24) bad.push('the door sent ' + tr.apiCalls.length + ' api calls, expected 24');
-      if (tr.calls !== 24 || tr.asksCount !== 1) bad.push('the result counts ' + tr.calls + ' calls and ' + tr.asksCount + ' asks');
+      if (tr.apiCalls.length !== 26) bad.push('the door sent ' + tr.apiCalls.length + ' api calls, expected 26');
+      if (tr.calls !== 26 || tr.asksCount !== 1) bad.push('the result counts ' + tr.calls + ' calls and ' + tr.asksCount + ' asks');
       if (!eq(tr.asks, ['Proceed with Test Person?'])) bad.push('asks: ' + JSON.stringify(tr.asks));
       if (!(tr.logs[0] || '').startsWith('loop done 20 {"answer":"yes"}')) bad.push('log: ' + tr.logs[0]);
       if (tr.logs[1] !== '[warn] careful') bad.push('warn: ' + tr.logs[1]);
@@ -449,7 +453,7 @@ return {ran:true, n, seen, caught, plain, answer, empty, when:new Date(170000000
       return bad;
     } });
   T.push({ name: 'the-door-tags-every-call-and-sends-it-as-apiSend-would', runs: [{ code: `
-await api('GET','/contacts/1'); await api('POST','/echo',{n:5,list:[1,{a:null}]}); await api('PUT','/x?y=1&z=http://a//b'); await api('PATCH','/x',[1,2]); await api('DELETE','/x/9'); await api('GET','/x',null);
+await apiSend('/contacts/1','GET'); await apiSend('/echo','POST',{n:5,list:[1,{a:null}]}); await apiSend('/x?y=1&z=http://a//b','PUT'); await apiSend('/x','PATCH',[1,2]); await apiSend('/x/9','DELETE'); await apiSend('/x','GET',null);
 return {ran:true,R:{}};`, expect: 'done' }],
     check(trs) {
       const want = [
@@ -498,7 +502,7 @@ await t('URL',()=>new URL('/x?a=1','https://h.test').searchParams.get('a'));
 await t('atob_btoa',()=>atob(btoa('hi')));
 await t('crypto_getRandomValues',()=>crypto.getRandomValues(new Uint8Array(8)).length);
 await t('JSON',()=>JSON.stringify(JSON.parse('{"a":[1]}')));
-await t('Promise_all_allSettled',async()=>(await Promise.allSettled([api('GET','/echo'),api('GET','/fail')])).map(x=>x.status).join());
+await t('Promise_all_allSettled',async()=>(await Promise.allSettled([apiSend('/echo','GET'),apiSend('/fail','GET')])).map(x=>x.status).join());
 await t('eval',()=>eval('40+2'));
 return {ran:true,R};`, expect: 'done' }],
     check(trs) {
@@ -510,9 +514,9 @@ return {ran:true,R};`, expect: 'done' }],
       if (!/^MISSING/.test(R.eval || '')) bad.push('eval should be refused by the frame policy, got ' + R.eval);
       return bad;
     } });
-  T.push({ name: 'sequential-150', runs: [{ code: `let n=0; for(let i=0;i<150;i++){ n=(await api('POST','/echo',{n})).n; } return {ran:true, n, R:{}};`, expect: 'done', opts: { timeoutMs: 15000 } }],
+  T.push({ name: 'sequential-150', runs: [{ code: `let n=0; for(let i=0;i<150;i++){ n=(await apiSend('/echo','POST',{n})).n; } return {ran:true, n, R:{}};`, expect: 'done', opts: { timeoutMs: 15000 } }],
     check(trs) { const v = trs[0].value || {}; return v.n === 150 ? [] : ['150 sequential calls did not complete: n=' + v.n]; } });
-  T.push({ name: 'parallel-100', runs: [{ code: `const rs=await Promise.all(Array.from({length:100},(_,i)=>api('POST','/echo',{n:i}))); return {ran:true, sum:rs.reduce((a,r)=>a+r.n,0), R:{}};`, expect: 'done' }],
+  T.push({ name: 'parallel-100', runs: [{ code: `const rs=await Promise.all(Array.from({length:100},(_,i)=>apiSend('/echo','POST',{n:i}))); return {ran:true, sum:rs.reduce((a,r)=>a+r.n,0), R:{}};`, expect: 'done' }],
     check(trs) { const v = trs[0].value || {}; return v.sum === 5050 ? [] : ['parallel sum ' + v.sum]; } });
   T.push({ name: 'six-runs-six-fresh-frames', runs: Array.from({ length: 6 }, () => ({ code: 'self.__left = (self.__left||0)+1; return {ran:true,left:self.__left,R:{}};', expect: 'done' })),
     check(trs) { const bad = []; trs.forEach((tr, i) => { if (!tr || (tr.value || {}).left !== 1) bad.push('run ' + i + ' saw state from an earlier run'); if (tr && tr.tEnd > 3000) bad.push('run ' + i + ' took ' + tr.tEnd + 'ms'); }); return bad; } });

@@ -18,7 +18,7 @@
     if (d.t === 'run' && typeof d.code === 'string' && e.ports && e.ports[0]) {
       if (used) return;
       used = true;
-      var src = PRELUDE + '\n__boxMain(async function(api, ask, console){\n' + d.code + '\n});\n';
+      var src = PRELUDE + '\n__boxMain(async function(apiSend, ask, console){\n' + d.code + '\n});\n';
       var w = new W(mk(new B([src + '\nself.onmessage=function(e){if(e.ports&&e.ports[0])__boxPort(e.ports[0]);};'], { type: 'text/javascript' })));
       w.onerror = function (ev) {
         try { ev.preventDefault(); } catch (_) { }

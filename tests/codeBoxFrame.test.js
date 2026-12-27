@@ -95,9 +95,9 @@ describe('GET /code-box/frame', () => {
     expect(lit).not.toContain('<');
     expect(tpl.replace('__PRELUDE_JSON__', () => lit).replace('__LINES_BEFORE__', () => String(frame.FRAME.linesBefore))).toBe(frame.FRAME.boot);
     // the line a worker error reports is counted from the snippet's own first line
-    const before = prelude + '\n__boxMain(async function(api, ask, console){\n';
+    const before = prelude + '\n__boxMain(async function(apiSend, ask, console){\n';
     expect(frame.FRAME.linesBefore).toBe(before.split('\n').length - 1);
-    expect(frame.FRAME.boot).toContain("'\\n__boxMain(async function(api, ask, console){\\n'");
+    expect(frame.FRAME.boot).toContain("'\\n__boxMain(async function(apiSend, ask, console){\\n'");
   });
 
   test('a build whose bootstrap could end its own script element is refused', () => {
@@ -208,5 +208,79 @@ describe('the bootstrap: whose message it obeys, and how often', () => {
     expect(f.workers).toEqual([]);
     f.send(RUN(), f.parent, [{}]);
     expect(f.workers).toHaveLength(1);
+  });
+});
+
+// The worker's convenience layer, run in a bare vm with a stand-in port. The
+// real-browser suite (tests/codeBoxSealed.browser.test.js) proves the same
+// contract end to end but needs Chromium, which CI does not have; this is the
+// part of it CI can hold: the box's apiSend is written like the page's.
+describe('the prelude: apiSend(path, method, body) as the page spells it', () => {
+  const vm = require('vm');
+  const preludeSrc = fs.readFileSync(path.join(__dirname, '..', 'views', 'codeBoxFrame', 'prelude.js'), 'utf8');
+  function box(body) {
+    const sent = [];
+    const port = { postMessage: (m) => sent.push(m), onmessage: null };
+    const self = {};
+    vm.runInNewContext(preludeSrc, { self, Map, Promise, JSON, Object, Array, String, Error });
+    const done = new Promise((resolve) => {
+      const push = port.postMessage;
+      port.postMessage = (m) => { push(m); if (m && m.t === 'done') resolve(m); };
+    });
+    self.__boxMain(body);
+    self.__boxPort(port);
+    const answer = (id, res) => port.onmessage({ data: Object.assign({ t: 'res', id }, res) });
+    const tick = () => new Promise((r) => setImmediate(r));
+    return { sent, done, answer, tick, calls: () => sent.filter((m) => m.t === 'api') };
+  }
+
+  test('path first, method second, body third; the method defaults to GET and is upper-cased', async () => {
+    const b = box(async (apiSend) => {
+      const p = [apiSend('/api/contacts/1'), apiSend('/api/tasks', 'post', { title: 'x' }), apiSend('/api/x', 'DELETE'), apiSend('/api/y', 'GET', null, {}, {})];
+      return Promise.all(p);
+    });
+    await b.tick();
+    expect(b.calls().map((m) => [m.method, m.path, m.body])).toEqual([
+      ['GET', '/api/contacts/1', undefined], ['POST', '/api/tasks', { title: 'x' }], ['DELETE', '/api/x', undefined], ['GET', '/api/y', null]]);
+    b.calls().forEach((m, i) => b.answer(m.id, { ok: true, value: i }));
+    expect(await b.done).toMatchObject({ ok: true, value: [0, 1, 2, 3] });
+  });
+
+  test('a method that is not text reaches the host as it was given, for the host to refuse', async () => {
+    const b = box(async (apiSend) => { apiSend('/api/x', 5); apiSend('/api/x', ['GET']); apiSend('/api/x', null); return 1; });
+    await b.tick();
+    expect(b.calls().map((m) => m.method)).toEqual([5, ['GET'], null]);
+  });
+
+  test('the refusal of extras is a rejected promise, never a throw at the call', async () => {
+    const b = box(async (apiSend) => {
+      let p;
+      try { p = apiSend('/api/x', 'GET', null, { a: 1 }); } catch (e) { return 'threw at the call'; }
+      return p.then(() => 'sent', () => 'rejected');
+    });
+    expect((await b.done).value).toBe('rejected');
+  });
+
+  test('extra headers or options are refused by name and nothing is sent', async () => {
+    const b = box(async (apiSend) => {
+      const out = [];
+      for (const extra of [[{ 'X-A': '1' }], [null, { responseType: 'blob' }], ['text'], [undefined, 1]]) {
+        try { await apiSend('/api/x', 'GET', null, ...extra); out.push('sent'); } catch (e) { out.push(e.message); }
+      }
+      return out;
+    });
+    const done = await b.done;
+    expect(done.value).toEqual(Array(4).fill('apiSend in sealed code takes (path, method, body): extra headers and options are not available'));
+    expect(b.calls()).toEqual([]);
+  });
+
+  test('a refused call throws an ApiError carrying status, body, url and method, as the page\'s does', async () => {
+    const b = box(async (apiSend) => {
+      try { await apiSend('/api/fail', 'post', { a: 1 }); return 'no throw'; }
+      catch (e) { return { name: e.name, message: e.message, status: e.status, body: e.body, url: e.url, method: e.method, isError: e instanceof Error }; }
+    });
+    await b.tick();
+    b.answer(b.calls()[0].id, { ok: false, error: 'not found', status: 404, body: { error: 'not found' }, method: 'POST', path: '/api/fail' });
+    expect((await b.done).value).toEqual({ name: 'ApiError', message: 'not found', status: 404, body: { error: 'not found' }, url: '/api/fail', method: 'POST', isError: true });
   });
 });

@@ -2221,9 +2221,20 @@ a root-relative path of this origin in one spelling, a body that survives JSON
 under a size cap, and caps of 200 calls, 5 questions and 3000 messages per
 run, with a 10-minute wall clock. The port is closed when the run is done.
 
-**The door.** The snippet has `api(method, path, body)`, `ask(question)` and
-`console`. An accepted `api` call is sent by the shell's own `apiSend` with
-the header `X-YC-Code-Run: <run id>`, so re-login behaves as for any call.
+**The door.** The snippet has `apiSend(path, method, body)`, `ask(question)`
+and `console`. The box's `apiSend` has the name, argument order and answers of
+the page's own (method optional and in either case, a refused call throws an
+`ApiError` with `status`, `body`, `url` and `method`), so a snippet that only
+calls `apiSend(path, method, body)` runs sealed unchanged. It differs from the
+page's in these ways: no extra headers and no options (refused by name, so no
+blob or text answers); the method is one of `GET`, `POST`, `PUT`, `PATCH`,
+`DELETE`; a body is an object or an array of plain data; the path rules are
+stricter (no `#`, no `//` inside the path, 2000 characters); what the host
+refuses is a plain `Error('Refused: …')`, not the page's message; the error's
+`url` is the path as given, without a query string the page would add, and it
+has no `statusText`; a network failure is a plain `Error`. An accepted call is
+sent by the shell's own `apiSend` with the header `X-YC-Code-Run: <run id>`,
+so re-login and the closed-office confirmation behave as for any call.
 JSON only: a sealed run has no upload path. `ask` opens a shell prompt that
 shows the question as text and says the running code is asking. SweetAlert
 shows one popup at a time, so an `ask` never fires over an open one: it waits
@@ -2338,7 +2349,7 @@ that must fail).
 **What S1 does not do.**
 
 - A sealed run acts with the person's whole login. The box has no network of
-  its own and cannot read the session; whatever it asks for through `api` is
+  its own and cannot read the session; whatever it asks for through `apiSend` is
   done as the person, and that can include sending an email, a text or a
   stored automation.
 - The never-allowed list covers credentials, sessions and the routes that

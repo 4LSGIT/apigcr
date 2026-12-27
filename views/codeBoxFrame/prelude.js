@@ -1,5 +1,8 @@
 // views/codeBoxFrame/prelude.js — what a sealed snippet is given, INSIDE the
-// worker: api(method, path, body), ask(question) and console. This is a
+// worker: apiSend(path, method, body), ask(question) and console. apiSend has
+// the name, argument order and answers of the page's own apiSend, so a snippet
+// written for the page runs here unchanged; it takes no extra headers and no
+// options, and says so. This is a
 // convenience layer in untrusted territory: the snippet can replace any of it,
 // and nothing on the host relies on it. The host (public/js/ycSealedBox.js)
 // checks every message for itself.
@@ -42,15 +45,25 @@
       pending.delete(d.id);
       if (d.ok) return p.res(d.value);
       var err = new Error(String(d.error));
-      if (d.status != null) { err.name = 'ApiError'; err.status = d.status; err.body = d.body; err.method = d.method; err.path = d.path; }
+      if (d.status != null) { err.name = 'ApiError'; err.status = d.status; err.body = d.body; err.method = d.method; err.path = d.path; err.url = d.path; }
       p.rej(err);
     };
     port.postMessage({ t: 'started' });
-    var api = function (method, path, body) { return call('api', { method: method, path: path, body: body }); };
+    var apiSend = function (path, method, body, headers, opts) {
+      for (var i = 3; i < 5; i++) {
+        var x = i === 3 ? headers : opts;
+        if (x != null && !(typeof x === 'object' && Object.keys(x).length === 0)) {
+          return Promise.reject(new Error('apiSend in sealed code takes (path, method, body): extra headers and options are not available'));
+        }
+      }
+      if (method === undefined) method = 'GET';
+      if (typeof method === 'string') method = method.toUpperCase();
+      return call('api', { method: method, path: path, body: body });
+    };
     var ask = function (q) { return call('ask', { question: String(q) }); };
     var con = {};
     ['log', 'info', 'warn', 'error', 'debug'].forEach(function (k) { con[k] = logger(k); });
-    Promise.resolve().then(function () { return main(api, ask, con); }).then(function (v) {
+    Promise.resolve().then(function () { return main(apiSend, ask, con); }).then(function (v) {
       try { port.postMessage({ t: 'done', ok: true, value: v }); }
       catch (e) { port.postMessage({ t: 'done', ok: false, error: 'The result could not leave the box: ' + (e && e.message) }); }
     }, function (err) { port.postMessage({ t: 'done', ok: false, error: errorText(err) }); });

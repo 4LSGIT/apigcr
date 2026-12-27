@@ -344,9 +344,9 @@ describe('the Code dialog, Sealed switch', () => {
     const page = t.q('textarea').placeholder;
     t.seal();
     expect(t.q('.ycb-mode-note').hidden).toBe(false);
-    expect(t.q('.ycb-mode-note').textContent).toBe('Runs in a locked box, not as page code. It has api(method, path, body), ask(question) and console — nothing else.');
+    expect(t.q('.ycb-mode-note').textContent).toBe('Runs in a locked box, not as page code. It has apiSend(path, method, body), ask(question) and console — nothing else.');
     expect(t.q('textarea').placeholder).not.toBe(page);
-    expect(t.q('textarea').placeholder).toMatch(/api\(/);
+    expect(t.q('textarea').placeholder).toMatch(/apiSend\(/);
     t.seal(false);
     expect(t.q('.ycb-mode-note').hidden).toBe(true);
     expect(t.q('textarea').placeholder).toBe(page);
@@ -397,7 +397,7 @@ describe('the Code dialog, Sealed switch', () => {
     t = boot();
     t.w.openCodeBox();
     t.seal();
-    const code = "window.__log.push(['ran as page code']);\nconst c = await api('GET', '/api/cases/5');\nreturn c;";
+    const code = "window.__log.push(['ran as page code']);\nconst c = await apiSend('/api/cases/5', 'GET');\nreturn c;";
     t.type(code);
     t.q('.ycb-run').click();
     await t.flush();
@@ -428,11 +428,11 @@ describe('the Code dialog, Sealed switch', () => {
     t = boot();
     t.w.openCodeBox();
     t.seal();
-    t.type("api('GET', '/api/users/me') // who");
+    t.type("apiSend('/api/users/me', 'GET') // who");
     t.q('.ycb-run').click();
     await t.flush();
-    expect(t.log[0][3]).toEqual({ code: "api('GET', '/api/users/me') // who", mode: 'sealed' });   // the record holds what was typed
-    expect(t.runs[0].code).toBe("return (api('GET', '/api/users/me') // who\n);");
+    expect(t.log[0][3]).toEqual({ code: "apiSend('/api/users/me', 'GET') // who", mode: 'sealed' });   // the record holds what was typed
+    expect(t.runs[0].code).toBe("return (apiSend('/api/users/me', 'GET') // who\n);");
   });
 
   test.each([

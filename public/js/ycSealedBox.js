@@ -22,7 +22,7 @@
  *   - the code never runs in the frame itself, only in a worker the bootstrap
  *     starts from a blob; it has no document, no storage of this origin, no
  *     session token and no network of its own;
- *   - its only doors are api(method, path, body), ask(question) and console.
+ *   - its only doors are apiSend(path, method, body), ask(question) and console.
  *
  * THE BRIDGE. Per run this file makes a MessageChannel and posts
  * {t:'run', code} with one port to the frame (target origin '*': the frame's
@@ -36,14 +36,14 @@
  * frame's window channel carries only ready / workererror / killed from the
  * bootstrap and is read only when event.source is that frame.
  *
- * THE DOOR. An accepted api call is sent by the shell's own apiSend with the
+ * THE DOOR. An accepted call is sent by the shell's own apiSend with the
  * header X-YC-Code-Run: <run id> and nothing else of the box's choosing — so
  * the re-login works as for any call, and the server (lib/codeRunGate.js)
  * judges and records every request of the run. The server honours a superuser
  * step-up on such a call only when the password was confirmed after the run
  * was opened, so the shell's password prompt appears once per run (and says
  * the sealed code asked: public/index.html elevatePrompt). What the code asks
- * for through api is done as the user: that can include a route that sends an
+ * for through apiSend is done as the user: that can include a route that sends an
  * email, a text or a stored automation. JSON bodies only; no uploads.
  * ask() opens a prompt in the shell that shows the question as text and says
  * it comes from the running code. It never fires over an open popup (shellAsk).

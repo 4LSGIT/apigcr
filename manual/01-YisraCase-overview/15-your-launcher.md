@@ -531,17 +531,20 @@ switch off, and nothing about that has changed.
 
 With **Sealed** on, the same text does not run as page code. It runs in a
 locked box that cannot see the page, your login or the browser's storage, and
-has no network of its own. Whatever it asks for through `api` is done as you,
+has no network of its own. Whatever it asks for through `apiSend` is done as you,
 and that can include sending an email, a text or a stored automation. The code
 is given three things and nothing else:
 
-- `api(method, path, body)` makes one request to YisraCase as you and returns
-  the answer, for example `await api('GET', '/api/contacts/123')` or
-  `await api('POST', '/api/tasks', { … })`. The method is `GET`, `POST`,
-  `PUT`, `PATCH` or `DELETE`; the path starts with `/`; the body, if any, is
-  plain data. A refused request throws an error that carries the `status`
-  and the answer's `body`, so `try` / `catch` works as usual. Files cannot be
-  uploaded from a sealed run.
+- `apiSend(path, method, body)` makes one request to YisraCase as you and
+  returns the answer, for example `await apiSend('/api/contacts/123')` or
+  `await apiSend('/api/tasks', 'POST', { … })`. It is written the same way as
+  `apiSend` with the switch off, so code that only calls `apiSend` this way
+  runs with the switch on or off.
+  The path starts with `/`; the method is `GET` (the default), `POST`, `PUT`,
+  `PATCH` or `DELETE`; the body, if any, is an object or a list. A refused
+  request throws an error that carries the `status` and the answer's `body`,
+  so `try` / `catch` works as usual. Extra headers and options are not
+  available here, and files cannot be uploaded from a sealed run.
 - `ask(question)` shows you the question and returns what you typed, or
   `null` if you gave no answer. The prompt says that the running code is
   asking, not YisraCase. Never type a password into it. A question never
@@ -554,7 +557,7 @@ is given three things and nothing else:
 
 Things to know about a sealed run:
 
-- **It still runs as you.** A request made with `api` can do whatever your
+- **It still runs as you.** A request made with `apiSend` can do whatever your
   login can do. Sealing keeps the code from reading your login and gives it
   no network of its own; it does not make a request you would regret any
   safer. A request can send an email or a text, or start an automation, and
