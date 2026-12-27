@@ -2240,8 +2240,9 @@ staff route that is not a GET is `never`, `confirm` or `ordinary`
 (`lib/codeRunRules.js` `classify`; `CONFIRM` is the list of labelled rules).
 **The default is to ask:** `ordinary` is an explicit "no need to ask" list
 (`lib/codeRunOrdinary.js`, one route per line, read at run time; its header
-says what a line claims and names the one deliberate exception, saving
-definitions), and a write
+says what a line claims; the routes that save a definition — a workflow,
+sequence, rule, hook, template, report — are its second list, `DEFINITIONS`,
+asked about as kind `definition`), and a write
 route on none of the three lists is `confirm`, kind `unlisted`, with a
 generic label. `CONFIRM` wins over the list, and the list is never read for a
 path sent with a percent-escape (Express matches the raw path, the list the

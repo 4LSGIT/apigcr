@@ -632,10 +632,9 @@ Things to know about a sealed run:
   for example adding a note, marking mail as read, changing a contact's
   postal address or a case's docket number. If your firm has a rule that
   reacts to such a change, the rule still runs, as it would had you made the
-  change by hand. **Saving an automation, a rule or a template is not asked
-  about either**, and what it does later, when it runs, is not shown here:
-  read code that saves one with particular care. (Publishing a workflow or
-  a sequence is asked about.)
+  change by hand. **Saving or publishing an automation, a rule, a template
+  or a report is asked about**, but what it will do later, when it runs, is
+  not shown in the window: read code that saves one with particular care.
   For code authors: a declined request throws with `status` 428 and
   `body.code` `'code_run_declined'`.
 - **Your superuser password is asked for again in each sealed run.** A route

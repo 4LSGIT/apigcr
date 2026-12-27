@@ -2562,12 +2562,14 @@ Before the setting is turned on anywhere — it is off, and stays off:
 - **The table of §13.4** (`scripts/codeRunConfirmS2cMigrate.js --apply`).
   Until it exists no confirm-class call of a sealed run goes through.
 - **What a confirmation does not cover** (§13.4, "What stays ordinary"): a
-  ruling on whether filed code may write records that stored rules react to,
-  and stored definitions, without being asked.
+  ruling on whether filed code may write records that stored rules react to
+  without being asked. (Saving a definition is asked about.)
 - **The superuser step-up bound to the run.** A password confirmation asked
   for by filed code must serve that run only.
 - **The outside-hosts door.** The routes of §13.5 that can make YisraCase
   contact an address a stored definition names need their ruling first.
+  Saving such a definition is asked about (§13.4); whether a run may save
+  one at all is the part still open.
 - A person who approved a connection while the setting was off never saw the
   consent sentence about filing; turning it on gives their connection the
   tools. Whether those people are asked again is a ruling.
@@ -2593,7 +2595,7 @@ outside see, (e) change who or where later messages go, (f) change a firm
 setting. The whole list was read against that on 2026-12-27 (it had been
 carried over from an older "everything else" bucket, and 121 of its 309 lines
 did not hold up or could not be vouched for; they were taken out and ask).
-Two things stay on it knowingly; see "What stays ordinary" below.
+One thing stays on it knowingly; see "What stays ordinary" below.
 **A write route that nobody has listed asks**: it is
 confirm-class, kind `unlisted`, and the person is told "make a change that
 nobody has yet marked as staying inside YisraCase". A route added tomorrow is
@@ -2802,7 +2804,7 @@ extension, an injected script): for those the confirmation is no barrier, and
 neither is anything else here. It is a guard on sealed code, not on the page.
 
 **What stays ordinary, and so is not asked about** (every line of
-`lib/codeRunOrdinary.js` is in one of its four groups; 188 lines).
+`ORDINARY` in `lib/codeRunOrdinary.js`; 104 lines, in three groups).
 
 - A person's own lists and marks and staff-only bookkeeping: saved queries,
   alerts acknowledged, read marks, mail views, notes in the log, a follow-up
@@ -2817,20 +2819,15 @@ neither is anything else here. It is a guard on sealed code, not on the page.
   afterwards is the rule's.
 - Reads, renders and dry runs sent as a POST: previews, test-match and
   test-transform, a hook's dry-run test, a report run, the resolver.
-- **Saving a definition — a deliberate exception, awaiting the owner's
-  ruling.** Workflows, sequences, trigger rules, hooks and their targets,
-  ingest rules, e-sign templates, email designs, reports, shared values.
-  Nothing is sent when they are saved, but what is saved acts later, on real
-  events, and may reach outside then: a run that may save a definition can
-  arrange an outside call it was never asked about. This is the
-  "outside-hosts door" of §13.3, and `mcp_snippets_enabled` stays off until the
-  ruling is made. A definition route that ACTS while it is answered is not in
-  this group: a live test, a start, and **publish** of a workflow or a
-  sequence (its option to move runs already in flight onto the new version
-  changes what those runs do) all ask. Capture mode on a hook, workflow or
-  sequence stays here as a mode of the definition, though it changes what
-  the next real run does.
 - A contact's booking link, read or made (not a secret).
+
+**Saving a definition is asked about** (kind `definition`, its own label;
+`lib/codeRunOrdinary.js` `DEFINITIONS`): workflows, sequences, trigger rules,
+hooks and their targets, ingest rules, e-sign templates, email designs,
+reports, shared values, capture mode, and publishing a workflow or a
+sequence. Nothing is sent when one is saved, but what is saved acts later, on
+real events, and may reach outside then. The window shows the request that
+saves it, not what the definition will do when it runs.
 
 NOT ordinary any more, each because it was read and does one of (a)–(f) or
 could not be vouched for: firm settings and closed days; credentials, sending
@@ -2888,6 +2885,7 @@ Deferred to those slices, and needed before filed code may be run at all
 (the setting of §13.2) or sealed mode is offered beyond superusers:
 
 - A run can still write a stored definition (a workflow, a hook, a trigger
-  rule, a tool), and a definition can name an outside address; starting one
-  and creating a scheduled job are confirmed per call (§13.4), saving one is
-  not. Whether a run may write them at all is a ruling for that slice.
+  rule, a tool), and a definition can name an outside address; saving one,
+  starting one and creating a scheduled job are each confirmed per call
+  (§13.4), but the window shows the request, not what the definition will
+  do later. Whether a run may write them at all is a ruling for that slice.

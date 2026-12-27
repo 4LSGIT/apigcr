@@ -56,12 +56,10 @@
 //     document or form changed). The firm's own trigger rules may answer
 //     such an event with an automation; whom that reaches is the rule's
 //     choice, not the request's;
-//   - SAVING A DEFINITION, a deliberate exception awaiting the owner's
-//     ruling: a workflow, sequence, hook, trigger rule, ingest rule,
-//     template, email design, e-sign template, report or shared value saved
-//     from a run acts later and may reach outside then. A definition route
-//     that acts while it is answered is not ordinary;
 //   - a contact's booking link (not a secret: CLAUDE.md), read or made.
+// SAVING A DEFINITION (a workflow, sequence, hook, trigger rule, ingest rule,
+// template, email design, e-sign template, report or shared value) is NOT
+// ordinary: it is asked about, kind `definition` (owner's ruling 2026-12-27).
 // Those are named in ref/MCP_OAUTH_DESIGN.md §13.4 ("What stays ordinary").
 //
 // GET: a plain GET route that sends something would be a finding of its own;
@@ -160,6 +158,7 @@ const CONFIRM_ROUTES = Object.freeze({
   runner: [
     '_ALL /mailbox-ingest', 'POST /process-domain-event/:id', 'POST /process-hook-execution/:id', 'POST /process-job/:id', '_ALL /process-jobs',
   ],
+  definition: [...require('../lib/codeRunOrdinary').DEFINITIONS],   // saving an automation, template, rule or report: the list lives in the module
   job: [
     'POST /scheduled-jobs', 'PATCH /scheduled-jobs/:id', 'PATCH /scheduled-jobs/:id/active',
   ],
@@ -238,13 +237,13 @@ describe('every staff route that is not a plain GET is in exactly one class', ()
         + `  in two classes: ${JSON.stringify(shadowed)}\n${FIX}`);
     }
     expect(Object.isFrozen(ORDINARY_ROUTES)).toBe(true);
-    expect(ORDINARY_ROUTES.length).toBeGreaterThan(150);
+    expect(ORDINARY_ROUTES.length).toBeGreaterThan(90);
   });
 
   test('the file holds one route per line, and the list is what the gate reads', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'codeRunOrdinary.js'), 'utf8');
     const lines = src.split('\n').filter((l) => /^\s*'(GET|POST|PUT|PATCH|DELETE) \//.test(l));
-    expect(lines.length).toBe(ORDINARY_ROUTES.length);
+    expect(lines.length).toBe(ORDINARY_ROUTES.length + ordinary.DEFINITIONS.length);
     for (const l of lines) expect(l).toMatch(/^  '[A-Z]+ \/[^']*',$/);
     for (const k of ORDINARY_ROUTES) expect(k).toMatch(/^(POST|PUT|PATCH|DELETE) \//);
   });
@@ -281,6 +280,28 @@ describe('every staff route that is not a plain GET is in exactly one class', ()
 });
 
 describe('the default: a write route nobody has listed asks', () => {
+  test('saving a definition is asked about under its own label, escaped or not, and never rides the ordinary list', () => {
+    const DEF = 'save, change or publish an automation, template, rule or report, which can send messages or act later on its own';
+    expect(DEF.length).toBeLessThanOrEqual(120);
+    expect(ordinary.DEFINITIONS.length).toBeGreaterThan(80);
+    expect(Object.isFrozen(ordinary.DEFINITIONS)).toBe(true);
+    expect(ordinary.DEFINITIONS.filter((k) => ORDINARY_ROUTES.includes(k))).toEqual([]);
+    for (const k of ['PUT /workflows/:id', 'POST /api/hooks', 'PUT /api/triggers/rules/:id', 'POST /sequences/templates/:id/steps', 'PUT /api/email-designs/:id', 'POST /workflows/:id/publish']) {
+      expect([k, ordinary.DEFINITIONS.includes(k)]).toEqual([k, true]);
+    }
+    for (const k of ordinary.DEFINITIONS) {
+      const m = k.slice(0, k.indexOf(' '));
+      const p = concreteOf(k.slice(k.indexOf(' ') + 1));
+      expect([k, rules.classify(m, p)]).toEqual([k, { verdict: 'confirm', kind: 'definition', label: DEF, path: p.toLowerCase() }]);
+      expect([k, ordinary.listed(m, p)]).toEqual([k, false]);
+    }
+    expect(rules.confirmFor('PUT', '/workflows/7', false)).toEqual({ kind: 'definition', label: DEF });
+    expect(rules.confirmFor('PUT', '/workflows/7')).toEqual({ kind: 'definition', label: DEF });
+    expect(rules.confirmFor('GET', '/workflows/7', true)).toBe(null);
+    expect(ordinary.definition('PUT', '/workflows/7/8/9')).toBe(false);
+    expect(ordinary.definition(null, '/workflows/7')).toBe(false);
+  });
+
   test('a route on no list is confirm-class, kind unlisted, in plain words; the same path by GET is not', () => {
     expect(rules.classify('POST', '/api/a-route-added-tomorrow')).toEqual({ verdict: 'confirm', kind: 'unlisted', label: UNLISTED, path: '/api/a-route-added-tomorrow' });
     for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) expect([m, rules.confirmFor(m, '/api/a-route-added-tomorrow/7')]).toEqual([m, { kind: 'unlisted', label: UNLISTED }]);
@@ -326,7 +347,7 @@ describe('the order: never, then CONFIRM, then the ordinary list', () => {
   function rulesWithAList(listed) {
     let r;
     jest.isolateModules(() => {
-      jest.doMock('../lib/codeRunOrdinary', () => ({ ORDINARY: Object.freeze([]), listed }));
+      jest.doMock('../lib/codeRunOrdinary', () => ({ ...jest.requireActual('../lib/codeRunOrdinary'), ORDINARY: Object.freeze([]), listed }));
       r = require('../lib/codeRunRules');
     });
     return r;
@@ -422,7 +443,7 @@ describe('the CONFIRM rules themselves', () => {
     expect(rules.classify('post', '/api/mail/send').verdict).toBe('confirm');
     expect(rules.classify('POST', '/api/mail/sendx')).toMatchObject({ verdict: 'confirm', kind: 'unlisted' });   // not the route, and on no list
     // a neighbour that is not the route, and is on the ordinary list (or a GET)
-    for (const [m, p] of [['GET', '/api/mail/send'], ['PATCH', '/api/tasks/7/delete'], ['PATCH', '/api/campaigns/segments/7'], ['POST', '/api/feature-requests/7/vote'], ['POST', '/api/issue-reports/resolve'], ['POST', '/api/log']]) {
+    for (const [m, p] of [['GET', '/api/mail/send'], ['PATCH', '/api/tasks/7/delete'], ['PATCH', '/api/mail/views/7'], ['POST', '/api/feature-requests/7/vote'], ['POST', '/api/issue-reports/resolve'], ['POST', '/api/log']]) {
       expect([m, p, rules.classify(m, p).verdict]).toEqual([m, p, 'ordinary']);
     }
   });
