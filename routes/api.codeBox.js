@@ -43,6 +43,35 @@
  * A run stops being live for the gate when it is finished here, or
  * lib/codeRunGate RUN_LIFETIME_MIN minutes after it was opened.
  *
+ * FILED SNIPPETS (snippet box S2b; ref/MCP_OAUTH_DESIGN.md §13.3). A connected
+ * AI app files code for its person (services/mcp/snippetTools.js); these are
+ * the routes that person's own shell uses (public/js/ycSnippetView.js):
+ *   GET  /api/code-box/snippets/:id            the snippet, with its code
+ *   POST /api/code-box/snippets/:id/withdraw   the owner discards it
+ *   POST /api/code-box/runs { snippet_id, mode: 'sealed' }   opens its run
+ * - OWNER ONLY, and the owner is the token's own user id. Every other case is
+ *   ONE answer (SNIPPET_404, the same status and body): an id that is not a
+ *   whole number above zero, no such snippet, another person's, the setting
+ *   mcp_snippets_enabled not '1' (the switch is a real kill switch: off, no
+ *   snippet is shown, discarded or run), the table not there, View-as, a
+ *   connected AI app's token. Nothing here says whether an id exists.
+ * - A snippet runs SEALED only, and only its owner opens the run. The code
+ *   comes FROM THE ROW: a body that carries `code` beside `snippet_id` is
+ *   refused, so what runs and what is recorded is the filed text and the
+ *   page cannot put another in its place. The row is checked against its
+ *   stored SHA-256 first; a mismatch is a 500, nothing runs, and IT is
+ *   alerted (lib/alerting, severity error, without the code). details gains snippet_id and snippet_sha256, and
+ *   the answer hands the code back with the run id.
+ * - Runnable is asked NOW (services/mcpSnippets isRunnable): not withdrawn,
+ *   and the connection that filed it still live. Otherwise 409 with the
+ *   reason in words — to the owner, who may read the snippet anyway.
+ * - Everything else about the run is the sealed run above, unchanged:
+ *   superuser by the stored row, never View-as, never a connection.
+ * - No route here tells a connection anything: nothing is written that a
+ *   tool reads, and lib/caseySensitivity.js closes /api/code-box to Casey
+ *   and to a connection's api_get. A sealed run cannot call them either
+ *   (lib/codeRunRules.js `code-runs`).
+ *
  * GET /code-box/frame — the sealed frame's document (lib/codeBoxFrame.js):
  * fixed bytes, no user data, no login, served with the policy that locks it.
  */
@@ -55,27 +84,71 @@ const { auditAdminAction } = require('../lib/auth.superuser');
 const codeBoxFrame = require('../lib/codeBoxFrame');
 const { RUN_LIFETIME_MIN } = require('../lib/codeRunGate');
 const { getClientIp } = require('../lib/rateLimiter');
+const snippets = require('../services/mcpSnippets');
 
 const TOOL = 'code_box';      // admin_audit_log tag
 const CODE_MAX = 65536;       // characters; public/js/ycCodeBox.js CODE_MAX
 const SEALED_REFUSED = 'Sealed runs are not open to your account.';
+const SNIPPET_404 = Object.freeze({ status: 'error', message: 'Snippet not found' });
+const SNIPPET_SEALED_ONLY = "A filed snippet runs sealed only: send mode 'sealed'";
+const SNIPPET_NO_CODE = 'code is not sent with snippet_id: the filed code is what runs';
+const SNIPPET_ID_RE = /^[1-9]\d{0,15}$/;
+// Why a snippet is not offered to run, in the owner's words.
+const NOT_RUNNABLE = Object.freeze({
+  withdrawn: 'This snippet was discarded. It can no longer be run.',
+  connection: 'The AI connection that filed this snippet is no longer active. It can no longer be run.',
+});
+
+/**
+ * The caller's OWN snippet `id` (a whole number above zero), or null. Null is every "no" there is — see the
+ * header — and the caller answers SNIPPET_404 for all of them. Throws only on a database fault.
+ */
+async function ownSnippet(req, id) {
+  if (req.auth.viewAs || req.auth.impersonator || req.auth.mcpGrant) return null;
+  // The token's own user id, as a number or nothing (a token may carry it as text).
+  const sub = req.auth.userId;
+  const userId = typeof sub === 'number' ? sub : (typeof sub === 'string' && SNIPPET_ID_RE.test(sub) ? Number(sub) : null);
+  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(userId) || userId < 1) return null;
+  try {
+    if (!(await snippets.enabled(req.db))) return null;
+    return await snippets.readOwned(req.db, id, userId);
+  } catch (e) {
+    if (snippets.tableMissing(e)) return null;
+    throw e;
+  }
+}
+/** → 'withdrawn' | 'connection' | null (runnable now). */
+async function whyNot(req, row) {
+  const { currentJwtVersion } = require('../services/mcpOauthTokens'); // lazy require (convention)
+  return snippets.whyNotRunnable(row, await snippets.grantOf(req.db, row.grant_id), currentJwtVersion());
+}
+const paramId = (raw) => (typeof raw === 'string' && SNIPPET_ID_RE.test(raw) ? Number(raw) : null);
+const iso = (v) => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
 
 router.get(codeBoxFrame.FRAME_PATH, codeBoxFrame.serve);
 
 router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'staff' }), async (req, res) => {
-  const code = req.body && req.body.code;
-  if (typeof code !== 'string' || !code.trim()) {
-    return res.status(400).json({ status: 'error', message: 'code must be a non-empty string' });
-  }
-  if (code.length > CODE_MAX) {
-    return res.status(400).json({ status: 'error', message: `code is longer than ${CODE_MAX} characters` });
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  // A filed snippet's run: the key's presence decides, whatever its value is.
+  const filed = Object.prototype.hasOwnProperty.call(body, 'snippet_id');
+  let code = body.code;
+  if (filed) {
+    if (Object.prototype.hasOwnProperty.call(body, 'code')) return res.status(400).json({ status: 'error', message: SNIPPET_NO_CODE });
+  } else {
+    if (typeof code !== 'string' || !code.trim()) {
+      return res.status(400).json({ status: 'error', message: 'code must be a non-empty string' });
+    }
+    if (code.length > CODE_MAX) {
+      return res.status(400).json({ status: 'error', message: `code is longer than ${CODE_MAX} characters` });
+    }
   }
   // typeof first: a JSON body can make `mode` an array, and ['sealed'] is not the word.
-  const mode = req.body.mode;
+  const mode = body.mode;
   if (mode !== undefined && mode !== 'page' && mode !== 'sealed') {
     return res.status(400).json({ status: 'error', message: "mode must be 'page' or 'sealed'" });
   }
   const sealed = mode === 'sealed';
+  if (filed && !sealed) return res.status(400).json({ status: 'error', message: SNIPPET_SEALED_ONLY });
   const actor = req.auth.impersonator || null;   // View-as: the real person at the keyboard
   try {
     if (sealed) {
@@ -90,6 +163,33 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
         return res.status(403).json({ status: 'error', message: SEALED_REFUSED });
       }
     }
+    let snippet = null;
+    if (filed) {
+      // Only now, after the sealed checks: whoever may not open a sealed run learns nothing about an id.
+      // A number, or nothing: "5", [5] and { } are not ids (the engine would read [5] as 5).
+      snippet = await ownSnippet(req, typeof body.snippet_id === 'number' ? body.snippet_id : null);
+      if (!snippet) return res.status(404).json(SNIPPET_404);
+      const why = await whyNot(req, snippet);
+      if (why) return res.status(409).json({ status: 'error', code: 'snippet_not_runnable', message: NOT_RUNNABLE[why] });
+      // The filed text, exactly, or nothing: a row that no longer matches its own hash is not run.
+      if (typeof snippet.code !== 'string' || !snippet.code || snippets.sha256Of(snippet.code) !== snippet.code_sha256) {
+        console.error(`[api.codeBox] snippet ${snippet.id}: the stored code does not match its stored SHA-256 — not run`);
+        // Not transient, and nobody would otherwise hear of it: an error-severity alert (CLAUDE.md, alert severity).
+        // Fire-and-forget, after the decision; it names the row and never carries the code.
+        try {
+          Promise.resolve(require('../lib/alerting').alert(req.db, {   // lazy require (convention)
+            source: 'app', kind: 'snippet_hash_mismatch', severity: 'error',
+            group_key: 'code_box:snippet_hash_mismatch',
+            title: 'A filed snippet no longer matches its stored hash — it was not run',
+            message: `Snippet ${snippet.id} (owner user ${snippet.user_id}, AI connection ${snippet.grant_id}): the code in mcp_snippets does not match its stored SHA-256. `
+              + 'Its owner pressed Run and the run was refused; nothing ran. A row of that table never changes after it is filed, so find out what wrote to it.',
+            ref_table: 'mcp_snippets', ref_id: snippet.id,
+          })).catch(() => {});
+        } catch (_) { /* the refusal below stands whatever the alert does */ }
+        return res.status(500).json({ status: 'error', message: 'The snippet could not be verified' });
+      }
+      code = snippet.code;
+    }
     const [result] = await auditAdminAction(req.db, {
       tool: TOOL,
       userId: actor ? actor.userId : req.auth.userId,
@@ -102,12 +202,14 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
       details: {
         code,
         ...(sealed ? { mode: 'sealed' } : {}),
+        ...(snippet ? { snippet_id: snippet.id, snippet_sha256: snippet.code_sha256 } : {}),
         ...(actor ? { target_user_id: req.auth.userId, target_username: req.auth.username } : {}),
       },
     });
     return res.json({
       status: 'success', run_id: result.insertId,
       ...(sealed ? { mode: 'sealed', lifetime_s: RUN_LIFETIME_MIN * 60 } : {}),
+      ...(snippet ? { snippet_id: snippet.id, sha256: snippet.code_sha256, code } : {}),
     });
   } catch (err) {
     console.error('[api.codeBox] audit write failed:', err.message);
@@ -143,5 +245,42 @@ router.post('/api/code-box/runs/:id/finish', markViewAsControl, requireAuth({ au
   }
 });
 
+// ── filed snippets, for their owner (header: FILED SNIPPETS) ────────────────
+router.get('/api/code-box/snippets/:id', requireAuth({ audience: 'staff' }), async (req, res) => {
+  try {
+    const row = await ownSnippet(req, paramId(req.params.id));
+    if (!row) return res.status(404).json(SNIPPET_404);
+    const why = await whyNot(req, row);
+    const version = (await snippets.versionsOf(req.db, row.user_id))(row.id);
+    const newer = await snippets.newerOf(req.db, row.id, row.user_id);
+    return res.json({
+      status: 'success',
+      snippet: {
+        id: row.id, title: row.title, purpose: row.purpose, client_name: row.client_name == null ? null : String(row.client_name),
+        created_at: iso(row.created_at), version, bytes: Number(row.bytes), sha256: row.code_sha256, code: row.code,
+        runnable: why === null, reason: why === null ? null : NOT_RUNNABLE[why], withdrawn: row.withdrawn_at != null, newer_id: newer,
+      },
+    });
+  } catch (err) {
+    console.error('[api.codeBox] snippet read failed:', err.message);
+    return res.status(500).json({ status: 'error', message: 'The snippet could not be read' });
+  }
+});
+
+router.post('/api/code-box/snippets/:id/withdraw', requireAuth({ audience: 'staff' }), async (req, res) => {
+  try {
+    const row = await ownSnippet(req, paramId(req.params.id));
+    if (!row) return res.status(404).json(SNIPPET_404);
+    const done = await snippets.withdrawOwned(req.db, { id: row.id, userId: row.user_id });
+    if (!done) return res.status(404).json(SNIPPET_404);
+    return res.json({ status: 'success', id: done.id, withdrawn_at: iso(done.withdrawn_at) });
+  } catch (err) {
+    console.error('[api.codeBox] snippet withdraw failed:', err.message);
+    return res.status(500).json({ status: 'error', message: 'The snippet could not be discarded' });
+  }
+});
+
 module.exports = router;
 module.exports.CODE_MAX = CODE_MAX;
+module.exports.SNIPPET_404 = SNIPPET_404;
+module.exports.NOT_RUNNABLE = NOT_RUNNABLE;

@@ -487,6 +487,7 @@ public/js/ycNoTranscribe.js
 public/js/ycPager.js
 public/js/ycSealedBox.js
 public/js/ycSettingRows.js
+public/js/ycSnippetView.js
 public/js/ycSubTab.js
 public/leads.html
 public/mailboxAdmin.html
@@ -1815,6 +1816,8 @@ tests/codeBox.test.js
 tests/codeBoxFrame.test.js
 tests/codeBoxSealed.browser.test.js
 tests/codeBoxSealed.test.js
+tests/codeBoxSnippets.mysql.test.js
+tests/codeBoxSnippets.test.js
 tests/codeChildResultOrder.test.js
 tests/codeRunGate.test.js
 tests/codeRunRules.test.js
@@ -2641,6 +2644,7 @@ tests/shellFraming.test.js
 tests/slugPhrase.test.js
 tests/smtpAdapter.deliveryInfo.test.js
 tests/smtpAdapter.timeouts.test.js
+tests/snippetView.test.js
 tests/sqlGuard.secretTables.test.js
 tests/ssnModifiers.test.js
 tests/staffGreetings.test.js

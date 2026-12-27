@@ -20,6 +20,9 @@
  *      typing or pasting it. Close preserves that draft in memory; only Clear
  *      or a page reload discards it. A remotely pre-filled box is one click from a link, i.e.
  *      a cross-user attack; the console has no such door, and neither may this.
+ *      Code that an AI connection FILED for its person is shown by another module,
+ *      public/js/ycSnippetView.js — the one, separate door for filed code: read-only,
+ *      sealed only, its owner only. It never fills this window.
  *   2. Run is the user's own act: the Run button or Ctrl/⌘+Enter, never on
  *      paste or on open.
  *   3. Audited first: the code is posted to /api/code-box/runs
@@ -664,6 +667,8 @@
     isOpen: function () { return !!S && !D.root.hidden; },
     _compile: compile,
     _format: format,
+    _formatError: formatError,          // these two: public/js/ycSnippetView.js shows a sealed run the same way
+    _stopText: Object.freeze(STOP_TEXT),
     CODE_MAX: CODE_MAX,
   });
   window.openCodeBox = function openCodeBox() { open(); };

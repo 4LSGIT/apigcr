@@ -18,7 +18,7 @@
  *   PUPPETEER_EXECUTABLE_PATH=/path/to/chrome npx jest --runTestsByPath tests/codeBoxSealed.browser.test.js
  * Same opt-in and the same clean-subprocess reason as
  * tests/launcherS6b.browser.test.js. On a shared machine, run it through the
- * browser slot of local/heavy-gate.sh. Three browser launches, one at a time.
+ * browser slot of local/heavy-gate.sh. Five browser launches, one at a time.
  */
 
 'use strict';
@@ -46,6 +46,25 @@ maybe('the sealed code box (real Chrome, subprocess)', () => {
     expect(r.verdict.ok).toBe(true);
     expect(r.verdict.tests).toBeGreaterThanOrEqual(40);
     expect(r.status).toBe(0);
+  }, 300000);
+
+  // Snippet box S2b: the real public/js/ycSnippetView.js opened by ?snippet=<id>, over a server that holds one filed
+  // snippet and judges every tagged call with the real lib/codeRunRules.js.
+  test('a filed snippet: the link opens the view and runs nothing; Run executes the stored code in the box, once per press; that run cannot reach the snippet routes', () => {
+    const r = drive(['--suite', 'snippet']);
+    expect(r.verdict.failures).toEqual([]);
+    expect(r.verdict.ok).toBe(true);
+    expect(r.verdict.tests).toBe(5);
+    expect(r.status).toBe(0);
+  }, 300000);
+
+  test('negative control: with the never-allowed rules switched off in the harness, the snippet suite FAILS — the run reached the snippet routes', () => {
+    const r = drive(['--suite', 'snippet', '--mut', 'norule']);
+    expect(r.status).toBe(1);
+    expect(r.verdict.ok).toBe(false);
+    const f = r.verdict.failures.join('\n');
+    expect(f).toMatch(/ESCAPE: the sealed run called GET \/api\/code-box\/snippets\/5 → ALLOWED/);
+    expect(f).toMatch(/ESCAPE: the run discarded the snippet/);
   }, 300000);
 
   test('negative control: without the frame\'s Content-Security-Policy the suite FAILS on observed escapes', () => {

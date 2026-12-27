@@ -3,14 +3,16 @@
 // Snippet box S2a — the stored snippets a connected AI app files for the
 // person it acts as (ref/MCP_OAUTH_DESIGN.md §13.2; the table is created by
 // scripts/mcpSnippetsS2aMigrate.js). The tools that file them are
-// services/mcp/snippetTools.js. NOTHING here, or anywhere in S2a, compiles or
-// runs a snippet's code: it is text, stored byte for byte.
+// services/mcp/snippetTools.js; the staff routes that show one to its owner
+// and open its sealed run (S2b, §13.3) are routes/api.codeBox.js. NOTHING
+// here compiles or runs a snippet's code: it is text, stored byte for byte.
 //
 //   - A row is IMMUTABLE but for withdrawn_at. An "edit" is a new row whose
 //     replaces_id names the earlier one (of the same owner); a version is the
 //     length of that chain.
 //   - The OWNER is user_id, the person the filing connection acts as. Only
-//     that person may ever open or run one (the page that does is S2b).
+//     that person may ever open or run one (readOwned, withdrawOwned: the
+//     owner is always the caller's own id, never a value from a request).
 //   - Ending a connection deletes nothing: its snippets stay as history, and
 //     a reader treats the snippets of a connection that is no longer LIVE as
 //     withdrawn (isRunnable) — a condition asked at read time, never a
@@ -54,6 +56,15 @@ function isRunnable(row, grant, version) {
   return require('./mcpOauthTokens').grantIsLive(grant, version);   // lazy require (convention)
 }
 
+/**
+ * Why isRunnable says no, for the snippet's OWNER to read: 'withdrawn', 'connection' (the connection that
+ * filed it is not live, or could not be read), or null when it is runnable. The same inputs, the same verdict.
+ */
+function whyNotRunnable(row, grant, version) {
+  if (isRunnable(row, grant, version)) return null;
+  return row && row.withdrawn_at != null ? 'withdrawn' : 'connection';
+}
+
 /** The grant row isRunnable judges, read NOW (with whether it has a key left, and its person's state), or null. */
 async function grantOf(db, grantId) {
   const [[g]] = await db.query(
@@ -84,6 +95,31 @@ async function versionsOf(db, userId) {
 async function ownedBy(db, id, userId) {
   const [[row]] = await db.query(`SELECT id, user_id, grant_id, replaces_id, withdrawn_at FROM ${TABLE} WHERE id = ? AND user_id = ? LIMIT 1`, [id, userId]);
   return row || null;
+}
+
+/** The person's snippet `id` WITH its code (and its byte length), or null — one answer for a missing id and for another person's. */
+async function readOwned(db, id, userId) {
+  const [[row]] = await db.query(
+    `SELECT id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH(code) AS bytes, replaces_id, created_at, withdrawn_at
+       FROM ${TABLE} WHERE id = ? AND user_id = ? LIMIT 1`, [id, userId]);
+  return row || null;
+}
+
+/** The id of the newest snippet of the same person that replaces `id` and is not withdrawn, or null. */
+async function newerOf(db, id, userId) {
+  const [[r]] = await db.query(`SELECT MAX(id) AS id FROM ${TABLE} WHERE replaces_id = ? AND user_id = ? AND withdrawn_at IS NULL`, [id, userId]);
+  return r && r.id != null ? Number(r.id) : null;
+}
+
+/**
+ * The OWNER discards a snippet, whichever of their connections filed it. Idempotent: the first time is kept.
+ * → { id, withdrawn_at } | null (a missing id and another person's answer null).
+ */
+async function withdrawOwned(db, { id, userId }) {
+  const where = 'id = ? AND user_id = ?';
+  await db.query(`UPDATE ${TABLE} SET withdrawn_at = UTC_TIMESTAMP() WHERE ${where} AND withdrawn_at IS NULL`, [id, userId]);
+  const [[row]] = await db.query(`SELECT id, withdrawn_at FROM ${TABLE} WHERE ${where} LIMIT 1`, [id, userId]);
+  return row && row.withdrawn_at != null ? row : null;
 }
 
 /**
@@ -137,5 +173,5 @@ async function withdraw(db, { id, userId, grantId }) {
 
 module.exports = {
   TABLE, TITLE_MAX, PURPOSE_MAX, CODE_MAX_BYTES, HELD_MAX, DAY_LIMIT, ENABLED_SETTING,
-  sha256Of, enabled, isRunnable, grantOf, tableMissing, versionsOf, ownedBy, heldBy, filedToday, file, listFiledBy, withdraw,
+  sha256Of, enabled, isRunnable, whyNotRunnable, grantOf, tableMissing, versionsOf, ownedBy, readOwned, newerOf, withdrawOwned, heldBy, filedToday, file, listFiledBy, withdraw,
 };

@@ -598,6 +598,54 @@ Things to know about a sealed run:
   written to use up the computer's memory can freeze or crash the tab. No
   data leaves when that happens; reload the page.
 
+### Code filed by an AI connection (not switched on yet)
+
+This is built but switched off, and IT will say when that changes. Until
+then an AI app you have connected cannot file code, and a link of this kind
+shows no code.
+
+Once it is on, an AI app you connected (More → AI Connections) can file a
+piece of code for you instead of asking you to paste it. It gives you a link.
+Filing runs nothing.
+
+- **The link opens the code for you to read.** Sign in if you are asked; the
+  code then opens in its own window, read-only. It opens only for the person
+  whose connection filed it. Anyone else is told that no snippet opens from
+  the link for their account.
+- **What you see.** The name the AI app gave itself, on its own line (its
+  own word, not verified), when it was filed, how many lines and bytes it
+  is, what the AI says the code does (its own claim, which nobody has
+  checked), and the whole code. Long lines wrap, so no code is hidden off to
+  the right; scroll down to read all of it.
+- **Hidden characters are shown.** Characters that are normally invisible,
+  that change the direction text reads in, or that are a space other than
+  the ordinary one are shown as `⟨U+…⟩`, and a line says how many the code
+  holds; treat code that hides characters as suspect. A second line appears
+  when the code contains letters that are not plain A–Z: letters from other
+  alphabets can look exactly like English ones, so two names that look the
+  same may be different names. This marking helps you read; it is not a
+  guarantee that code is safe.
+- **Nothing runs until you run it.** Opening the link runs nothing. Click
+  **Run**, or use the keyboard: press Tab until **Run** has the focus (it is
+  the last stop) and press Enter or Space once. One press is one run — a key
+  held down does not start it again, and Enter or Space pressed anywhere
+  else in the window does nothing. **Run** runs the code as a sealed run,
+  exactly as above: as you, with your access, and a request it makes can
+  send an email or a text. Read it first, and run it only if you asked your
+  AI app for exactly this. If you cannot tell what it does, do not run it —
+  ask IT.
+- **Only a superuser can run it, for now.** Everyone else can read the code
+  and is told so.
+- **The AI app is not told** whether you opened the code, ran it, or what it
+  returned. The result stays on your screen, with **Copy output**. It can see
+  that a snippet was discarded.
+- **Discard** withdraws the snippet for good, after asking you. A discarded
+  snippet, and one whose AI connection you have since ended, can still be
+  read by you but no longer run.
+- **Every run that starts is recorded**, with the code that ran, as any
+  sealed run is. An attempt that is refused starts no run; it is in the
+  request log only.
+
 ## What your firm controls
 
 Your firm's launcher settings (More → YisraCase Config → Firm, see

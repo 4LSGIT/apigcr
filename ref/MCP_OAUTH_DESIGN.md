@@ -2389,16 +2389,15 @@ that must fail).
 
 ### 13.2 S2a — filing (built)
 
-A connection can FILE a snippet for the person it acts as. Nothing runs in
-S2a: no page opens a snippet yet, so nobody can read or run a filed one, and
-the server never compiles, parses or executes the code.
+A connection can FILE a snippet for the person it acts as. Filing runs
+nothing: it stores text, and the server never compiles, parses or executes
+the code. What the person then sees and may do with it is §13.3.
 
 - **Off unless switched on, and it stays off.** The three tools are offered
   only while the setting `mcp_snippets_enabled` is exactly `1` (a superuser's
   to set; a missing row is off). Off, they are absent from the tool list and
   from `whoami`, and a call by name is a `refused` row answered in words. The
-  page that opens a filed snippet is not built, so the setting is left off
-  until the list at the end of this section is done.
+  setting is left off until the list at the end of §13.3 is done.
 - **The table `mcp_snippets`** (`scripts/mcpSnippetsS2aMigrate.js`; sensitive
   tier in `lib/sqlGuard.js`): the owner (`user_id`, the person the filing
   connection acts as), the connection (`grant_id`), the app's name when it
@@ -2427,7 +2426,7 @@ the server never compiles, parses or executes the code.
 - **The link** is `https://<host>/?snippet=<id>`, where the host is the
   `mcp_grants.host` of the filing connection: the app host the person
   approved it on, which the gate has just matched against the request (§4.4).
-  Until the page of S2b ships the link opens nothing.
+  What it opens is §13.3.
 - **Limits**, all per person, across all of their connections, and all
   judged under the one lock of the hourly budget: 30 saves per rolling hour,
   counted in `mcp_call_log` like every act-tool budget; at most 500 held —
@@ -2459,27 +2458,131 @@ the server never compiles, parses or executes the code.
   hand-off note carries (`NEVER_WRITE` in `services/mcp/actTools.js`, one
   text in both places).
 
-Before the setting is turned on anywhere:
+### 13.3 S2b — the link and the view (built)
 
-- S2b has shipped: the link opens a page that shows a snippet to its owner.
-- The connect-time instructions and the hand-off note
-  (`instructionsFor`, `HANDOFF_NOTE` in `services/mcp/grantTools.js`) are
-  reconciled with the filed-snippet contract. Today they say a change is
-  handed over only as code the person pastes into the Code window.
-- The consent screen's wording for `read` names filing.
-- Rulings: the level (`read` today, by the constant), and whether a
-  connection may learn that its snippet ran.
+The link of §13.2 opens ONE view in the shell, for the snippet's owner: the
+code, read-only, with a **Run** button. It is the only way filed code reaches
+a run, and it is a different module from the Code window on purpose — the
+Code window still takes its text from the person's own typing or paste and
+from nowhere else (`public/js/ycCodeBox.js` rule 1).
 
-### 13.3 Not built
+- **The one door.** `public/js/ycSnippetView.js` reads `?snippet=<digits>`
+  from the page's own address when the shell loads, and keeps the number in
+  the module, in memory — not in browser storage, where a later user of the
+  browser could find it. `public/index.html` calls `openPending()`, which
+  takes no argument, once the person is signed in (sign-in is a dialog on the
+  same page, so the number is still there); the parameter is taken out of
+  the address bar then. Signing out calls `forget()`: the number is dropped
+  and an open view is closed. A sign-in as a different person than the one
+  whose token was there (the session ran out and someone else typed their
+  name) closes an open view too (`login()` in `public/index.html`). Anything but one all-digit value is ignored.
+  No launcher action, button, pane or message opens the view, and nothing
+  can hand it code.
+- **Owner only, and the server decides.** `GET /api/code-box/snippets/:id`
+  and `POST /api/code-box/snippets/:id/withdraw` (`routes/api.codeBox.js`)
+  take a staff sign-in only. The owner is the token's own user id. Every
+  other case is one identical 404: an id that is not a whole number above
+  zero, no such snippet, another person's, the setting not `1`, the table
+  not there, View as, a connected AI app's token. With the setting off no
+  filed snippet can be opened, discarded or run.
+- **Never run by opening, and one act is one run.** Opening makes one read
+  and shows text. A run starts from the person's click on **Run**, or from
+  Enter or Space pressed while that button has the focus — which it gets only
+  from their own Tab presses (it is the last stop) or their click, never from
+  the view. The key is handled by the view and the browser's own button
+  activation is cancelled: a held key starts nothing, and when a run starts
+  the focus moves to the dialog, so a key pressed during or after a run does
+  not land on Run. Elsewhere in the view those keys do nothing, and there is
+  no shortcut. A second press while a run is going, and "Open the newer
+  version" during a run, do nothing.
+- **Shown as text.** Title, the app's name and its account of what the code
+  does are written as text, never as markup. The app's name stands alone on
+  its own line, labelled as its own word, unverified, so no sentence of the
+  page is built around it; its account is labelled as a claim nobody
+  checked. In all of them and in the code, these are shown as `⟨U+XXXX⟩`
+  (by code point, so one mark is one character): control characters, the
+  direction controls, zero-width and other invisible characters, fillers,
+  variation selectors, tag characters, and every space that is not the
+  ordinary one. The code keeps its tabs and its line breaks (`\n`, `\r\n`);
+  a carriage return on its own is shown. One line says how many such
+  characters the code holds, and a second, separate line says when the code
+  holds letters outside A–Z, because letters of other alphabets can make two
+  different names look alike. The code wraps, so none of it lies off to the
+  right, and the facts line gives its line count beside its size. All of
+  this is an aid to the reader. It is not a check that code is harmless, and
+  nothing here says so.
+- **The code that runs is the row's.** Run posts `{ snippet_id, mode:
+  'sealed' }` to `POST /api/code-box/runs` and no code; a body carrying
+  `code` beside `snippet_id` is refused, and so is any mode but `sealed`.
+  The server reads the row, checks it against its stored SHA-256, records
+  the run with that text, the snippet's id and its hash in
+  `admin_audit_log`, and hands the text back with the run id. A row that
+  does not match its hash is a 500, nothing runs, and IT gets an
+  error-severity alert that names the row and holds no code
+  (`snippet_hash_mismatch`). The view runs what the server returned, and
+  only if it is exactly the text it showed; when the answer fails that check
+  the view closes the run it opened as an error. `snippet_id` is a JSON
+  number or it is nothing. A run that was opened is recorded this way; a
+  refused attempt writes no run row and is in the request log only.
+- **Runnable is asked at Run, not at filing.** `whyNotRunnable` (over
+  `isRunnable`, §13.2): a discarded snippet, or one whose filing connection
+  is no longer live, is refused with the reason in words, to the owner, who
+  can still read it. A newer version that replaces it is offered by a line
+  and a button.
+- **Sealed, and superusers only.** The run is the sealed run of §13.1,
+  unchanged: a superuser by the stored row, never View as, never a
+  connection's token. Everyone else can read their snippet and is told that
+  running is limited to superusers for now; that check is the server's, and
+  the view only chooses which line to show.
+- **Discard** asks first, then sets `withdrawn_at` once — the owner's, for a
+  snippet filed through any of their connections.
+- **No run goes back to the AI.** No tool reads whether a snippet was
+  opened or run, or what a run returned; the output stays in the view, with
+  **Copy output**. One thing does show: `snippet_list` gives each snippet's
+  `withdrawn`, and the owner's Discard sets it.
+- **Closed to everything else that calls routes.** A sealed run cannot call
+  `/api/code-box` at all (`lib/codeRunRules.js`, `code-runs`), so filed code
+  can neither read, discard nor start a snippet. Casey's cards and a
+  connection's `api_get` cannot name it either
+  (`lib/caseySensitivity.js` `NEVER_PROPOSABLE`).
+- **What the AI app is told** follows its tool list. While `snippet_save` is
+  listed for the connection, the connect-time note is `FILED_NOTE`
+  (`services/mcp/grantTools.js`): file the code and give the person the
+  link; the paste-into-the-Code-window hand-over is what is left when it
+  cannot be filed or the person cannot run it there. Otherwise the note is
+  `HANDOFF_NOTE`, byte for byte as before. `routes/mcp.js` asks `readyFor`
+  for the `initialize` message only. The consent screen adds, to the `read`
+  level and only while the setting is `1`, that the app can file code, that
+  nothing runs when it does, and that running is limited to superusers for
+  now.
 
-The link that opens a filed snippet, the page that shows it to its owner and
-runs it, the plain-words summary of each call, and Casey's review of the code
-before the person runs it. The Sealed switch reaching staff who are not superusers is a ruling for
+Before the setting is turned on anywhere — it is off, and stays off:
+
+- **A confirmation per call for the send-class routes.** A sealed run's
+  request to send mail or a text, to start a stored automation, or to hand
+  back a link for someone outside passes today as an ordinary call. For code
+  the person did not write, each of those needs the person's own yes, shown
+  with what would be sent and to whom.
+- **The superuser step-up bound to the run.** A password confirmation asked
+  for by filed code must serve that run only.
+- **The outside-hosts door.** The routes of §13.4 that can make YisraCase
+  contact an address a stored definition or job names need their ruling
+  first.
+- A person who approved a connection while the setting was off never saw the
+  consent sentence about filing; turning it on gives their connection the
+  tools. Whether those people are asked again is a ruling.
+- The level the tools ride (`read`, by the constant `SNIPPET_LEVEL`) is
+  confirmed.
+
+### 13.4 Not built
+
+The plain-words summary of each call, and Casey's review of the code
+before the person runs it. Sealed runs reaching staff who are not superusers is a ruling for
 that slice, as is the question of which routes join the never-allowed list
 beyond credentials, sessions and named addresses.
 
-Deferred to those slices, and needed before sealed mode is offered beyond
-code a superuser pasted themselves:
+Deferred to those slices, and needed before filed code may be run at all
+(the setting of §13.2) or sealed mode is offered beyond superusers:
 
 - The send-class routes (mail, SMS, the campaign test send) and the routes
   that hand back a link for someone outside need a confirmation per call, or

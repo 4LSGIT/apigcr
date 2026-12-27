@@ -164,7 +164,9 @@ router.post("/mcp", mcpAuth, async (req, res) => {
   // A JSON-RPC BATCH (an array body) would run up to 100 calls at once past the limiter (review r1 S1); protocol
   // 2025-06-18 dropped batching and Claude Code sends none. One message per request.
   if (Array.isArray(req.body)) return res.status(400).json({ jsonrpc: '2.0', error: { code: -32600, message: 'One JSON-RPC message per request — batches are not accepted' }, id: null });
-  const server = new Server(SERVER_INFO, { capabilities: { tools: {} }, ...(grant ? { instructions: grantTools.instructionsFor(req.auth) } : {}) });
+  // The connect-time words follow the connection's tool list: asked only for the one message that carries them.
+  const filing = !!grant && !!req.body && req.body.method === 'initialize' && (await grantTools.readyFor(grantCtx(req))).has('snippet_save');
+  const server = new Server(SERVER_INFO, { capabilities: { tools: {} }, ...(grant ? { instructions: grantTools.instructionsFor(req.auth, { filing }) } : {}) });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: grant ? grantTools.definitionsFor(req.auth, await grantTools.readyFor(grantCtx(req))) : mcpTools.definitionsFor(req.auth) }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => (grant
     ? grantTools.callFor(req.auth, grantCtx(req), r.params.name, r.params.arguments)

@@ -17,8 +17,9 @@
 // RULES
 //   - OFFERED only while the setting mcp_snippets_enabled is exactly '1'
 //     (`available`): otherwise absent from the list, and a call by name is a
-//     `refused` row answered in words. The page that opens a snippet's link
-//     is the next slice; until it ships the link opens nothing.
+//     `refused` row answered in words. The link opens the shell's view of
+//     the snippet for its owner (public/js/ycSnippetView.js over
+//     routes/api.codeBox.js), which the same setting switches off.
 //   - The OWNER is the person the connection acts as (ctx.auth.userId) —
 //     never an argument. A connection lists and withdraws only what IT filed;
 //     `replaces` may name any snippet of the same person. A missing id,
@@ -51,7 +52,7 @@ const NOT_FOUND = 'NOT_FOUND: Snippet not found. A connection sees only the snip
 const SAVE_FAILED = 'The snippet could not be saved. It may or may not have been filed: look with snippet_list before trying again, and tell the person.';
 const READ_FAILED = 'The snippets could not be read. Nothing was changed. Tell the person.';
 const WITHDRAW_FAILED = 'The snippet could not be withdrawn. It may or may not have been: look with snippet_list, and tell the person.';
-const SAVED_NOTE = 'Filed. NOTHING HAS RUN. Give the person this link and say in plain words what the code will do. It runs only if they open the link in YisraCase, read it and press Run themselves — as them, in the sealed box.';
+const SAVED_NOTE = 'Filed. NOTHING HAS RUN. Give the person this link and say in plain words what the code will do. It runs only if they open the link in YisraCase, read it and press Run themselves — as them, in the sealed box. For now only a superuser can run it there; anyone else can read it. You are not told whether it ran.';
 
 // What the AI reads about where the code will run — the sealed box's contract (views/codeBoxFrame/prelude.js).
 const BOX = 'The code runs LATER, and only if the person opens the link in YisraCase and presses Run: as that person, with their access, inside a sealed box whose only doors are '

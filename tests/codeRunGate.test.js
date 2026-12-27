@@ -247,6 +247,8 @@ describe('routes a tagged request never reaches', () => {
     ['POST', '/api/impersonation/mode', 'view-as'],
     ['POST', '/api/code-box/runs', 'code-runs'],
     ['POST', '/api/code-box/runs/41/finish', 'code-runs'],
+    ['GET', '/api/code-box/snippets/5', 'code-runs'],
+    ['POST', '/api/code-box/snippets/5/withdraw', 'code-runs'],
     ['GET', '/api/readonly-keys', 'keys'],
     ['POST', '/API/Auth/Change-Password/', 'own-account'],
     ['GET', '/%61uth/validate', 'sign-in'],

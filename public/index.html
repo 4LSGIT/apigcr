@@ -3556,6 +3556,11 @@
   <!-- The sealed box: the Code dialog's other way to run the same text, in a
        locked frame + worker (window.ycSealedBox; the dialog's Sealed switch). -->
   <script src="/js/ycSealedBox.js"></script>
+  <!-- The view of ONE code snippet an AI connection filed for the signed-in
+       person: read-only, sealed only, never run on open. It reads its own id
+       from ?snippet=<digits> when it loads; loadUserContext() opens it after
+       sign-in (window.ycSnippetView.openPending — no arguments, no other way in). -->
+  <script src="/js/ycSnippetView.js"></script>
 
   <div id="tabBills" class="tab-main">
     <h1><i class="fa-solid fa-file-invoice-dollar"></i> Billing <i class="fa-solid fa-file-invoice-dollar"></i></h1>
@@ -8490,6 +8495,16 @@ async function login(username, password) {
         throw new Error(data.error || "Login failed");
       }
 
+      // A filed snippet on screen belongs to whoever opened it: a sign-in
+      // as anyone else (the session ran out and another person typed their
+      // name) closes it. A link nobody has opened yet is left alone — it is
+      // for whoever signs in, and the server answers only its owner.
+      try {
+        if (window.ycSnippetView && window.ycSnippetView.isOpen()) {
+          const was = getJwtPayload(AUTH_STATE.jwt), now = getJwtPayload(data.token);
+          if (!was || !now || was.view_as === true || String(was.sub) !== String(now.sub)) window.ycSnippetView.forget();
+        }
+      } catch (_) { try { window.ycSnippetView.forget(); } catch (__) { } }
       // Cache username for next login's prefill; password is never stored.
       AUTH_STATE.username = username;
       AUTH_STATE.jwt = data.token;
@@ -8834,6 +8849,12 @@ async function initAuth() {
         // after workspace restoration so a prefilled link keeps its `open=`
         // target and the context chip snapshots the finished workspace.
         if (assistantUrlDraft) openCasey();
+        // ?snippet=<digits>: a snippet an AI connection filed for THIS person
+        // (public/js/ycSnippetView.js). The module read the id from the
+        // address when it loaded and holds it; here, signed in, it takes the
+        // parameter out of the bar and shows the snippet. Nothing runs.
+        try { if (window.ycSnippetView) window.ycSnippetView.openPending(); }
+        catch (err) { console.error("[snippet] open failed:", err); }
       })();
       if (params.tasks) {
         // Preload the tasks iframe (old behaviour preloaded the table data).
@@ -8916,6 +8937,11 @@ async function initAuth() {
       } catch (_) { }
       try {
         clearViewAsStorage();
+      } catch (_) { }
+      // A filed snippet on screen, or one a link named and nobody opened yet,
+      // is the person's who just left: never the next sign-in's.
+      try {
+        if (window.ycSnippetView) window.ycSnippetView.forget();
       } catch (_) { }
 
       if (window.AUTH_STATE) {
@@ -9318,6 +9344,10 @@ async function initAuth() {
                        AFTER the ?open= restore, so it wins over ?open=tabMore~…
          tasks, clients, cases, log
                        truthiness only (preload a list); their value is unused
+         snippet       digits only, read by public/js/ycSnippetView.js itself
+                       when it loads (never from `params`); opened after
+                       sign-in by ycSnippetView.openPending(), which shows
+                       the person's own filed snippet and runs nothing
        Every one-shot param is dropped from the bar by the first sync.
 
        Side-effects worth knowing about, both good:

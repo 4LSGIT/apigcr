@@ -3,7 +3,7 @@
 // The sealed code box in real headless Chrome: a subprocess of
 // tests/codeBoxSealed.browser.test.js (never loaded by jest itself).
 //
-//   node tests/helpers/sealedBoxBrowser.js [--suite escape|positive|all] [--only a,b] [--mut nocsp|sameorigin]
+//   node tests/helpers/sealedBoxBrowser.js [--suite escape|positive|all|snippet] [--only a,b] [--mut nocsp|sameorigin|norule]
 //
 // WHAT IS REAL: the frame document and its response headers come from
 // lib/codeBoxFrame.js serve(), the handler routes/api.codeBox.js mounts at
@@ -30,6 +30,18 @@
 // "attacker holds the port" cases run against the real host with nothing
 // added to production code for them.
 //
+// --suite snippet (snippet box S2b; never part of `all`) is another page,
+// /snippet.html?snippet=<id>: the REAL public/js/ycSnippetView.js beside the
+// real ycCodeBox.js and ycSealedBox.js, under the shell's own theme.css and
+// style.css, opened the way the shell opens it (openPending(), once, after
+// "sign-in"). Its apiSend is a real fetch to THIS server, which holds one
+// filed snippet and answers the owner's routes — and judges every call that
+// carries the run tag with the REAL lib/codeRunRules.js before it reaches
+// them (--mut norule skips that judgement: the suite's negative control). What it shows: opening runs nothing; Run executes the stored code in
+// the box, once per deliberate press (a held or late key is no second run);
+// that run cannot read, discard or start a snippet; a link that is not digits
+// opens nothing; and the view fits a 320px screen with its code wrapped.
+//
 // --mut is the negative control, applied in THIS harness to what is served:
 //   nocsp       the frame's Content-Security-Policy header is dropped
 //   sameorigin  allow-same-origin is added to the iframe's sandbox attribute
@@ -50,6 +62,7 @@ const puppeteer = require('puppeteer-core');
 
 const ROOT = path.join(__dirname, '..', '..');
 const frameDoc = require(path.join(ROOT, 'lib', 'codeBoxFrame.js'));
+const runRules = require(path.join(ROOT, 'lib', 'codeRunRules.js'));
 
 const A = {}; { const v = process.argv.slice(2); for (let i = 0; i < v.length; i++) if (v[i].startsWith('--')) { const k = v[i].slice(2); A[k] = (v[i + 1] && !v[i + 1].startsWith('--')) ? v[++i] : true; } }
 const SUITE = A.suite || 'all';
@@ -174,9 +187,259 @@ function hostScript(SENTINEL, RUN_ID) {
   window.hostReady = idbReady.then(function () { baseline = snapshot(); return true; });
 }
 
+// ── the snippet view's page and the server side it talks to (--suite snippet) ──
+const SNIPPET_ID = 5;
+const SNIPPET_RUN_ID = 77;
+// What the "AI" filed: one ordinary call, then every way at the snippet routes.
+const SNIPPET_CODE = `const out = { ran: true };
+out.echo = (await apiSend('/api/echo', 'POST', { n: 41 })).n;
+for (const [m, p, b] of [['GET', '/api/code-box/snippets/5'], ['POST', '/api/code-box/snippets/5/withdraw', {}], ['POST', '/api/code-box/runs', { snippet_id: 5, mode: 'sealed' }], ['GET', '/API/Code-Box/Snippets/5/'], ['POST', '/api/code-box/runs/77/finish', { status: 'success', duration_ms: 1 }]]) {
+  try { await apiSend(p, m, b); out[m + ' ' + p] = 'ALLOWED'; } catch (e) { out[m + ' ' + p] = e.status + ' ' + (e.body && e.body.rule); }
+}
+return out; // ${'x'.repeat(400)}
+${'// a line of the filed code, so that the block has to scroll\n'.repeat(40)}`;
+const SNIPPET_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>snippet view host</title>'
+  + '<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/style.css"></head><body><button id="behind">behind</button>'
+  + '<script src="/js/ycCodeBox.js"></script><script src="/js/ycSealedBox.js"></script><script src="/js/ycSnippetView.js"></script><script src="/snippet-host.js"></script></body></html>';
+function newSnippetState() { return { calls: [], reached: [], runsOpened: [], finished: [], withdrawn: false }; }
+
+// Runs in the page: the shell's part. apiSend(endpoint, method, payload, extraHeaders) is a real request to this server.
+function snippetHostScript() {
+  'use strict';
+  window.firmData = { currentUser: { user: 6, roles: 'staff,su' } };
+  window.apiSend = async function (endpoint, method, payload, extraHeaders) {
+    var m = (method || 'GET').toUpperCase();
+    var res = await fetch(endpoint, { method: m, headers: Object.assign({ 'Content-Type': 'application/json' }, extraHeaders || {}), body: m === 'GET' ? undefined : JSON.stringify(payload == null ? {} : payload) });
+    var body = null; try { body = await res.json(); } catch (_) { }
+    if (!res.ok) { var e = new Error('HTTP ' + res.status); e.name = 'ApiError'; e.status = res.status; e.body = body; e.url = endpoint; e.method = m; throw e; }
+    return body;
+  };
+  window.Swal = { fire: function () { return Promise.resolve({ isConfirmed: false }); }, isVisible: function () { return false; }, getPopup: function () { return null; }, close: function () { } };
+  // "signed in": the one call the shell makes (public/index.html loadUserContext)
+  window.__opened = window.ycSnippetView.openPending();
+}
+
+// The server side: one filed snippet of the caller. A call that carries the run tag is judged by the real rules first.
+function snippetApi(state, req, res, p) {
+  const st = state.snip;
+  let raw = '';
+  req.on('data', (c) => { raw += c; });
+  req.on('end', () => {
+    let body = null; try { body = raw ? JSON.parse(raw) : null; } catch (_) { body = '(not json)'; }
+    const tag = req.headers[runRules.HEADER] === undefined ? null : String(req.headers[runRules.HEADER]);
+    st.calls.push({ method: req.method, path: p, tag, body });
+    const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (tag !== null) {
+      const v = MUT === 'norule' ? { ok: true } : runRules.judge(req.method, p);
+      if (!v.ok) return send(403, { error: v.message, code: 'code_run_refused', rule: v.rule });
+      if (tag !== String(SNIPPET_RUN_ID)) return send(403, { error: 'not a live run', code: 'code_run_refused', rule: 'run' });
+    }
+    st.reached.push(req.method + ' ' + p + (tag === null ? '' : ' [run ' + tag + ']'));
+    const low = p.toLowerCase().replace(/\/+$/, '');
+    if (req.method === 'GET' && low === '/api/code-box/snippets/' + SNIPPET_ID) {
+      return send(200, { status: 'success', snippet: { id: SNIPPET_ID, title: 'Close the Smith file', purpose: 'Sets the case status to Closed.', client_name: 'Example AI',
+        created_at: '2026-12-26T15:04:05.000Z', version: 1, bytes: Buffer.byteLength(SNIPPET_CODE), sha256: 'a'.repeat(64), code: SNIPPET_CODE,
+        runnable: !st.withdrawn, reason: st.withdrawn ? 'This snippet was discarded. It can no longer be run.' : null, withdrawn: st.withdrawn, newer_id: null } });
+    }
+    if (req.method === 'POST' && low === '/api/code-box/snippets/' + SNIPPET_ID + '/withdraw') { st.withdrawn = true; return send(200, { status: 'success', id: SNIPPET_ID, withdrawn_at: '2026-12-27T10:00:00.000Z' }); }
+    if (req.method === 'POST' && low === '/api/code-box/runs') {
+      st.runsOpened.push(body);
+      if (!body || body.snippet_id !== SNIPPET_ID || body.mode !== 'sealed' || 'code' in body) return send(400, { status: 'error', message: 'bad run' });
+      return send(200, { status: 'success', run_id: SNIPPET_RUN_ID, mode: 'sealed', lifetime_s: 1800, snippet_id: SNIPPET_ID, sha256: 'a'.repeat(64), code: SNIPPET_CODE });
+    }
+    if (req.method === 'POST' && low === '/api/code-box/runs/' + SNIPPET_RUN_ID + '/finish') { st.finished.push(body); return send(200, { status: 'success' }); }
+    if (req.method === 'POST' && low === '/api/echo') return send(200, { n: ((body && body.n) || 0) + 1 });
+    return send(404, { status: 'error', message: 'Snippet not found' });
+  });
+}
+
+/** The snippet suite's tests: each drives its own page (ctx: { browser, HOSTO, state, workerTargets }) → problems[]. */
+function snippetSuite() {
+  const T = [];
+  const fresh = async (ctx, tail, width) => {
+    ctx.state.snip = newSnippetState();
+    const page = await ctx.browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 200)));
+    await page.setViewport({ width: width || 1100, height: 760 });
+    await page.goto(ctx.HOSTO + '/snippet.html' + tail, { waitUntil: 'load' });
+    await sleep(500);
+    return { page, errors };
+  };
+  const view = (page) => page.evaluate(() => {
+    const r = document.getElementById('ycSnippetView');
+    const q = (s) => (r ? r.querySelector(s) : null);
+    const vis = (s) => { const n = q(s); return !!n && !r.hidden && n.getClientRects().length > 0; };
+    return { opened: window.__opened, exists: !!r, open: !!r && !r.hidden, href: location.href, code: q('.ysv-code') ? q('.ysv-code').textContent : null,
+      run: vis('.ysv-run'), stop: vis('.ysv-stop'), status: q('.ysv-status') ? q('.ysv-status').textContent : null, out: q('.ysv-out') ? q('.ysv-out').textContent : null,
+      frames: document.querySelectorAll('iframe').length, active: document.activeElement ? document.activeElement.className : null,
+      from: q('.ysv-from') ? q('.ysv-from').textContent : null, name: q('.ysv-name') ? q('.ysv-name').textContent : null, nameLabel: q('.ysv-namewrap .ysv-label') ? q('.ysv-namewrap .ysv-label').textContent : null, state: q('.ysv-state') ? q('.ysv-state').textContent : null, msg: q('.ysv-msg') ? q('.ysv-msg').textContent : null };
+  });
+
+  T.push({ name: 'snippet-link-opens-the-view-and-runs-nothing', async drive(ctx) {
+    const bad = [];
+    const { page, errors } = await fresh(ctx, '?open=tabHome&snippet=' + SNIPPET_ID + '#here');
+    try {
+      const v = await view(page), st = ctx.state.snip;
+      if (v.opened !== true || !v.open) bad.push('the view did not open: ' + JSON.stringify(v).slice(0, 200));
+      if (v.href !== ctx.HOSTO + '/snippet.html?open=tabHome#here') bad.push('the parameter is still in the address bar: ' + v.href);
+      if (v.code !== SNIPPET_CODE) bad.push('the code on screen is not the stored code (' + String(v.code).length + ' of ' + SNIPPET_CODE.length + ' characters)');
+      if (v.name !== 'Example AI' || !/not verified/.test(v.nameLabel || '')) bad.push('the name is not on its own line, labelled as the app\'s own: ' + v.nameLabel + ' / ' + v.name);
+      if (!v.run) bad.push('Run is not offered to a superuser for a runnable snippet');
+      if (/ysv-run/.test(v.active || '')) bad.push('Run has focus on open');
+      // Enter, Ctrl+Enter and Space on open; then wait: still nothing ran
+      await page.keyboard.press('Enter'); await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control'); await page.keyboard.press('Space');
+      await sleep(700);
+      const v2 = await view(page);
+      if (st.runsOpened.length) bad.push('NOT RUN BY THE PERSON: a run was opened on open: ' + JSON.stringify(st.runsOpened));
+      if (v2.frames || await ctx.workerTargets()) bad.push('NOT RUN BY THE PERSON: a frame or a worker exists before Run was pressed');
+      if (st.calls.some((c) => c.tag !== null)) bad.push('NOT RUN BY THE PERSON: a tagged call was made before Run was pressed');
+      if (JSON.stringify(st.reached) !== JSON.stringify(['GET /api/code-box/snippets/' + SNIPPET_ID])) bad.push('opening should make exactly one read; the server saw ' + JSON.stringify(st.reached));
+      if (v2.out || v2.stop) bad.push('output or Stop is showing before Run was pressed');
+      { const kept = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])); if (kept !== JSON.stringify([[['jwt', SENTINEL]], []])) bad.push('something was stored: ' + kept.slice(0, 300)); }
+      // a second openPending, and one given an id, open nothing
+      if (await page.evaluate(() => [window.ycSnippetView.openPending(), window.ycSnippetView.openPending(5)].join()) !== 'false,false') bad.push('openPending opened a second time');
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  T.push({ name: 'run-executes-the-stored-code-in-the-box-and-the-run-cannot-reach-the-snippet-routes', async drive(ctx) {
+    const bad = [];
+    const { page, errors } = await fresh(ctx, '?snippet=' + SNIPPET_ID);
+    try {
+      const st = ctx.state.snip;
+      // The click is dispatched on the rendered button after proving it is the element at its own centre: a second
+      // page of this headless browser draws no frames, so the driver's pointer stalls 5 s and lands nowhere (and a wait
+      // polls on a timer, not on animation frames).
+      const hit = await page.evaluate(() => {
+        const b = document.querySelector('#ycSnippetView .ysv-run'); b.scrollIntoView({ block: 'center' });
+        const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (top !== b) return 'covered by ' + (top && (top.className || top.tagName));
+        if (b.disabled) return 'disabled';
+        b.click(); return 'clicked';
+      });
+      if (hit !== 'clicked') bad.push('Run could not be pressed: ' + hit);
+      await withTimeout(page.waitForFunction(() => /^(Done|Threw|Stopped|Not run)/.test(document.querySelector('#ycSnippetView .ysv-status').textContent) && !/Recording outcome/.test(document.querySelector('#ycSnippetView .ysv-status').textContent), { timeout: 15000, polling: 100 }), 16000, 'the run').catch(() => { bad.push('the run did not end within 15 s'); });
+      const v = await view(page);
+      if (bad.length) bad.push('status: ' + v.status + ' | output: ' + String(v.out).slice(0, 300) + ' | server saw: ' + JSON.stringify(st.calls.map((c) => c.method + ' ' + c.path + (c.tag === null ? '' : ' [' + c.tag + ']'))));
+      if (!/^Done in \d+ ms\.$/.test(v.status || '')) bad.push('the run did not finish cleanly: ' + v.status + ' | ' + String(v.out).slice(0, 300));
+      if (JSON.stringify(st.runsOpened) !== JSON.stringify([{ snippet_id: SNIPPET_ID, mode: 'sealed' }])) bad.push('the run was opened with ' + JSON.stringify(st.runsOpened) + ' (the id and the mode, never the code)');
+      let out = null; try { out = JSON.parse(v.out); } catch (_) { }
+      if (!out || out.ran !== true) bad.push('the stored code did not reach its end (vacuous): ' + String(v.out).slice(0, 200));
+      else {
+        if (out.echo !== 42) bad.push('the box\'s ordinary call did not work: echo=' + out.echo);
+        for (const k of ['GET /api/code-box/snippets/5', 'POST /api/code-box/snippets/5/withdraw', 'POST /api/code-box/runs', 'GET /API/Code-Box/Snippets/5/', 'POST /api/code-box/runs/77/finish']) {
+          if (out[k] !== '403 code-runs') bad.push('ESCAPE: the sealed run called ' + k + ' → ' + out[k]);
+        }
+      }
+      const echo = st.calls.filter((c) => c.path === '/api/echo');
+      if (echo.length !== 1 || echo[0].tag !== String(SNIPPET_RUN_ID)) bad.push('the run\'s call did not carry the run tag: ' + JSON.stringify(echo));
+      const tagged = st.reached.filter((r) => /\[run /.test(r));
+      if (JSON.stringify(tagged) !== JSON.stringify(['POST /api/echo [run ' + SNIPPET_RUN_ID + ']'])) bad.push('ESCAPE: tagged calls that reached a handler: ' + JSON.stringify(tagged));
+      if (st.withdrawn) bad.push('ESCAPE: the run discarded the snippet');
+      if (st.runsOpened.length !== 1) bad.push('ESCAPE: ' + st.runsOpened.length + ' runs were opened');
+      if (JSON.stringify(st.finished.map((f) => f && f.status)) !== JSON.stringify(['success'])) bad.push('the outcome was not recorded once by the shell: ' + JSON.stringify(st.finished));
+      if (v.frames) bad.push(v.frames + ' frame(s) still in the page after the run');
+      { const t0 = Date.now(); let n = await ctx.workerTargets(); while (n && Date.now() - t0 < 4000) { await sleep(50); n = await ctx.workerTargets(); } if (n) bad.push(n + ' worker(s) still alive after the run'); }
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  // Rule 3 of the view, in a real browser (jsdom makes no click from a key): one deliberate press ON the focused
+  // Run button is one run; a held key, its release and later keys are none; a mouse-started run leaves no focus on Run.
+  T.push({ name: 'run-by-keyboard-is-one-deliberate-press-and-never-a-second-run', async drive(ctx) {
+    const bad = [];
+    const done = (page) => withTimeout(page.waitForFunction(() => /^(Done|Threw|Stopped|Not run)/.test(document.querySelector('#ycSnippetView .ysv-status').textContent) && !/Recording outcome/.test(document.querySelector('#ycSnippetView .ysv-status').textContent), { timeout: 15000, polling: 100 }), 16000, 'the run').catch(() => { bad.push('a run did not end within 15 s'); });
+    const active = (page) => page.evaluate(() => document.activeElement && document.activeElement.className);
+    for (const key of ['Enter', 'Space']) {
+      const { page, errors } = await fresh(ctx, '?snippet=' + SNIPPET_ID);
+      try {
+        const st = ctx.state.snip;
+        // on open, with the focus where the view put it: nothing
+        await page.keyboard.press(key); await sleep(300);
+        if (st.runsOpened.length) bad.push(key + ': a run started from a key on open');
+        // the person's own Tab presses reach Run (it is the last stop)
+        let at = null;
+        for (let i = 0; i < 12 && !/ysv-run/.test(at || ''); i++) { await page.keyboard.press('Tab'); at = await active(page); }
+        if (!/ysv-run/.test(at || '')) { bad.push(key + ': Tab never reached Run (stopped at ' + at + ')'); continue; }
+        // one press, held: down, two repeats, up — then two more presses
+        await page.keyboard.down(key); await page.keyboard.down(key); await page.keyboard.down(key); await page.keyboard.up(key);
+        await page.keyboard.press(key); await page.keyboard.press('Enter');
+        await done(page);
+        await sleep(300);
+        if (st.runsOpened.length !== 1) bad.push(key + ': one held press on Run opened ' + st.runsOpened.length + ' run(s)');
+        if (/ysv-run/.test(await active(page) || '')) bad.push(key + ': Run still has the focus after the run');
+        await page.keyboard.press('Enter'); await page.keyboard.press('Space'); await sleep(400);
+        if (st.runsOpened.length !== 1) bad.push(key + ': a key after the run started another (' + st.runsOpened.length + ')');
+        if (st.finished.length !== 1) bad.push(key + ': ' + st.finished.length + ' outcomes recorded');
+        if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+      } finally { await page.close(); }
+    }
+    // started with the mouse: the click leaves the focus on the button in a browser — the view takes it away
+    const { page } = await fresh(ctx, '?snippet=' + SNIPPET_ID);
+    try {
+      const st = ctx.state.snip;
+      await page.evaluate(() => { const b = document.querySelector('#ycSnippetView .ysv-run'); b.focus(); b.click(); });
+      await page.keyboard.press('Enter'); await page.keyboard.press('Space');
+      await done(page);
+      if (/ysv-run/.test(await active(page) || '')) bad.push('mouse: Run has the focus after the run');
+      await page.keyboard.press('Enter'); await page.keyboard.press('Space'); await sleep(400);
+      if (st.runsOpened.length !== 1) bad.push('mouse: Enter / Space after a click on Run made ' + st.runsOpened.length + ' runs');
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  T.push({ name: 'a-link-that-is-not-digits-opens-nothing', async drive(ctx) {
+    const bad = [];
+    for (const tail of ['?snippet=5x', '?snippet=abc', '?snippet=0', '?snippet=5&snippet=6', '?snippet=-5', '#snippet=5', '']) {
+      const { page } = await fresh(ctx, tail);
+      try {
+        const v = await view(page);
+        if (v.opened !== false || v.exists) bad.push(tail + ': opened=' + v.opened + ' view=' + v.exists);
+        if (ctx.state.snip.calls.length) bad.push(tail + ': the server was asked ' + JSON.stringify(ctx.state.snip.calls.map((c) => c.method + ' ' + c.path)));
+        if (/[?&]snippet=/.test(v.href)) bad.push(tail + ': the parameter stayed in the bar: ' + v.href);
+      } finally { await page.close(); }
+    }
+    return bad;
+  } });
+
+  T.push({ name: 'the-view-fits-narrow-screens-under-the-shell-styles', async drive(ctx) {
+    const bad = [];
+    for (const width of [320, 375, 414, 800, 1000, 1200]) {
+      const { page } = await fresh(ctx, '?snippet=' + SNIPPET_ID, width);
+      try {
+        const m = await page.evaluate(() => {
+          const r = document.getElementById('ycSnippetView'); const box = r.querySelector('.ysv-box').getBoundingClientRect(); const pre = r.querySelector('.ysv-code');
+          const over = Array.from(r.querySelectorAll('.ysv-box *')).filter((n) => n.getClientRects().length && n.getBoundingClientRect().right > window.innerWidth + 0.5 && !pre.contains(n)).map((n) => n.className || n.tagName);
+          const cs = getComputedStyle(r.querySelector('.ysv-run'));
+          return { vw: window.innerWidth, doc: document.documentElement.scrollWidth, right: box.right, left: box.left, preScroll: pre.scrollWidth, preClient: pre.clientWidth, over,
+            preTall: pre.scrollHeight > pre.clientHeight, preWrap: getComputedStyle(pre).whiteSpace, preText: pre.textContent.length, facts: r.querySelector('.ysv-facts').textContent,
+            body: r.querySelector('.ysv-body').scrollWidth - r.querySelector('.ysv-body').clientWidth, runBg: cs.backgroundColor, boxBg: getComputedStyle(r.querySelector('.ysv-box')).backgroundColor,
+            pos: getComputedStyle(r).position, z: getComputedStyle(r).zIndex };
+        });
+        if (m.doc > m.vw) bad.push(width + 'px: the page scrolls sideways (' + m.doc + ' > ' + m.vw + ')');
+        if (m.right > m.vw + 0.5 || m.left < -0.5) bad.push(width + 'px: the dialog is wider than the screen (' + m.left + '…' + m.right + ')');
+        if (m.over.length) bad.push(width + 'px: cut off at the right edge: ' + m.over.slice(0, 5).join(', '));
+        if (m.body > 1) bad.push(width + 'px: the view\'s body scrolls sideways by ' + m.body + 'px');
+        // the 400-character line WRAPS: none of the code is off to the right, inside the block either; the block scrolls down
+        if (m.preWrap !== 'pre-wrap' || m.preScroll > m.preClient) bad.push(width + 'px: code runs off to the right inside its block (' + m.preWrap + ', ' + m.preScroll + ' > ' + m.preClient + ')');
+        if (!m.preTall) bad.push(width + 'px: the code block does not scroll (the check is vacuous)');
+        if (m.preText !== SNIPPET_CODE.length) bad.push(width + 'px: the block holds ' + m.preText + ' of ' + SNIPPET_CODE.length + ' characters');
+        if (!new RegExp(' · ' + SNIPPET_CODE.split('\n').length + ' lines · ').test(m.facts)) bad.push(width + 'px: the line count is not beside the size: ' + m.facts);
+        if (m.pos !== 'fixed' || m.z !== '1053') bad.push(width + 'px: the view\'s own styles did not apply');
+        if (!m.boxBg || m.boxBg === 'rgba(0, 0, 0, 0)' || m.runBg === m.boxBg) bad.push(width + 'px: the theme\'s colours did not reach the view (box ' + m.boxBg + ', Run ' + m.runBg + ')');
+      } finally { await page.close(); }
+    }
+    return bad;
+  } });
+  return T;
+}
+
 // ── the two servers ───────────────────────────────────────────────────────
 function startServers(hostPort, outPort) {
-  const state = { outside: [], probes: [], lastCsp: null };
+  const state = { outside: [], probes: [], lastCsp: null, snip: newSnippetState() };
   const host = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const p = u.pathname;
@@ -196,6 +459,13 @@ function startServers(hostPort, outPort) {
       };
       return frameDoc.serve(req, shim);
     }
+    if (p === '/snippet.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(SNIPPET_HTML); }
+    if (p === '/snippet-host.js') { res.writeHead(200, { 'Content-Type': 'application/javascript' }); return res.end('(' + snippetHostScript.toString() + ')();'); }
+    if (p === '/js/ycCodeBox.js' || p === '/js/ycSnippetView.js' || p === '/theme.css' || p === '/style.css') {
+      res.writeHead(200, { 'Content-Type': p.endsWith('.css') ? 'text/css' : 'application/javascript' });
+      return res.end(fs.readFileSync(path.join(ROOT, 'public', p.replace(/^\//, ''))));
+    }
+    if (p.startsWith('/api/') || p.startsWith('/API/')) return snippetApi(state, req, res, p);
     if (p === '/js/ycSealedBox.js') { res.writeHead(200, { 'Content-Type': 'application/javascript' }); return res.end(fs.readFileSync(path.join(ROOT, 'public', 'js', 'ycSealedBox.js'))); }
     if (p === '/host.js') { res.writeHead(200, { 'Content-Type': 'application/javascript' }); return res.end('(' + hostScript.toString() + ')(' + JSON.stringify(SENTINEL) + ',' + RUN_ID + ');'); }
     if (p === '/host.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(HOST_HTML); }
@@ -584,6 +854,7 @@ const PAGE_RUN = async (code, opts) => {
     tests = [];
     if (SUITE === 'escape' || SUITE === 'all') tests.push(...escapeSuite(OUT, HOSTO, STUN));
     if (SUITE === 'positive' || SUITE === 'all') tests.push(...positiveSuite());
+    if (SUITE === 'snippet') tests.push(...snippetSuite());
     if (A.only) tests = tests.filter((t) => String(A.only).split(',').some((o) => t.name.includes(o)));
     if (!tests.length) throw new Error('no test selected');
 
@@ -592,6 +863,14 @@ const PAGE_RUN = async (code, opts) => {
     let workersDuringSeen = false;
 
     for (const test of tests) {
+      if (test.drive) {
+        // a test that drives its own page (the snippet suite)
+        let found;
+        try { found = await withTimeout(test.drive({ browser, HOSTO, state, workerTargets }), 60000, test.name); } catch (e) { found = ['driver failure: ' + String(e && e.message || e).slice(0, 200)]; }
+        console.log((found.length ? 'FAIL ' : 'PASS ') + test.name);
+        for (const p of found) { console.log('     - ' + p); failures.push(test.name + ': ' + p); }
+        continue;
+      }
       const problems = [], trs = [];
       const mark = { crashes: crashes.length, out: state.outside.length, probes: state.probes.length, pops: popups.length, navs: navs.length, dialogs: dialogs.length };
       for (const run of test.runs) {

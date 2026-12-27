@@ -58,6 +58,10 @@ const BIN_COLUMNS = [
   ['mcp_auth_requests', 'resource'],
   ['mcp_auth_requests', 'state'],
   ['mcp_grants',        'redirect_uri'],
+  // Snippet box (scripts/mcpSnippetsS2aMigrate.js): the code is stored and
+  // compared byte for byte, and its SHA-256 is what a run is checked against.
+  ['mcp_snippets',      'code'],
+  ['mcp_snippets',      'code_sha256'],
   ['mcp_grants',        'resource'],
   ['mcp_tokens',        'token_hash'],
   // Court document filing (ref/migrations/2026-12-24_court_docs_tables.sql):

@@ -105,6 +105,14 @@ const LEVEL_TEXT = Object.freeze({
   read: { label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm\'s own addresses and its YisraCase mailboxes, each under your name.' },
 });
 
+// Said for `read` ONLY while filing is switched on (the setting mcp_snippets_enabled, read per request): the
+// snippet tools ride the read level (services/mcp/snippetTools.js SNIPPET_LEVEL). Off, the text above is whole.
+const READ_FILING = ' It can also file a piece of code for you: nothing runs when it does — you open it in YisraCase, read it, and run it yourself or not. Running it is limited to superusers for now.';
+/** Is filing on? Anything that cannot be read is off. */
+async function filingOn(db) {
+  try { return await require('../services/mcpSnippets').enabled(db) === true; } catch (_) { return false; }   // lazy require (convention)
+}
+
 const GONE = 'This sign-in request has expired or was already answered. Start again from your AI app.';
 const SIGN_IN_AGAIN = 'Your password has changed since you signed in. Sign out of YisraCase, sign in again, then start again from your AI app.';
 const RESET_FIX = 'Your forgotten-password link is emailed to an address YisraCase itself reads. '
@@ -183,6 +191,7 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
     let clientHost = null;
     try { clientHost = new URL(r.clientId).hostname; } catch (_) { /* shown as unknown */ }
     const loopback = (u) => /^http:\/\/(localhost|127\.0\.0\.1)(?=[:/])/.test(String(u));
+    const filing = await filingOn(req.db);
     return res.json({
       status: 'ok',
       request: {
@@ -195,7 +204,10 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
         appHost: r.host,
       },
       user: { username: gate.user.username, email: gate.user.email || null },
-      levels: CONSENT_LEVELS.map((id) => ({ id, ...(LEVEL_TEXT[id] || { label: id, text: '' }) })),
+      levels: CONSENT_LEVELS.map((id) => {
+        const t = LEVEL_TEXT[id] || { label: id, text: '' };
+        return { id, label: t.label, text: t.text + (filing && id === 'read' ? READ_FILING : '') };
+      }),
       // The app asked for the developer level. It is never ticked here; the pane says where it is added — to its holder only.
       devLater: String(r.scope || '').split(' ').includes(mcpLevels.DEV) && mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(gate.user),
       reset: { inside, to: resetAddressOf(gate.user) || null, refused: inside && rowIsSuperuser(gate.user), fix: inside && rowIsSuperuser(gate.user) ? RESET_FIX : null },
@@ -357,4 +369,4 @@ router.post('/api/mcp-oauth/consent-dev', staff, async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports._test = { LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED };
+module.exports._test = { READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED };

@@ -32,6 +32,11 @@ describe('never-allowed routes', () => {
     ['GET', '/.well-known/oauth-authorization-server', 'ai-connector'],
     ['POST', '/api/code-box/runs', 'code-runs'],
     ['POST', '/api/code-box/runs/7/finish', 'code-runs'],
+    // filed snippets (S2b): a run cannot read, discard or start one
+    ['GET', '/api/code-box/snippets/5', 'code-runs'],
+    ['POST', '/api/code-box/snippets/5/withdraw', 'code-runs'],
+    ['GET', '/API/Code-Box/Snippets/5/', 'code-runs'],
+    ['GET', '/api/code-box/snippets', 'code-runs'],
     ['GET', '/code-box/frame', 'code-runs'],
     ['POST', '/api/readonly-keys', 'keys'],
     ['GET', '/api/readonly-keys', 'keys'],

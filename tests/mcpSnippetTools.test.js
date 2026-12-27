@@ -188,7 +188,9 @@ describe('the setting gate (mcp_snippets_enabled)', () => {
   test('the registry row: a system switch, a superuser\'s to set, 1 or 0', () => {
     const e = registry.get('mcp_snippets_enabled');
     expect([e.kind, e.home, e.section, e.type, e.edit]).toEqual(['system', 'system', 'switches', 'bool', 'console']);
-    expect(e.desc).toMatch(/Filing runs nothing, and the page that opens a filed snippet is NOT BUILT YET: leave this off until it is/);
+    expect(e.desc).toMatch(/Filing runs nothing: the person follows a link, reads the code and may run it themselves in the sealed box \(running is limited to superusers\)\. NOT READY TO SWITCH ON: .* leave this off until IT says that is done\./);
+    expect(e.desc).toMatch(/missing = off: the tools are not offered and no filed snippet can be opened, discarded or run\./);
+    expect(e.desc).not.toMatch(/NOT BUILT/);
     expect(e.desc).not.toMatch(/reads it and runs it/);
   });
 });
@@ -251,6 +253,7 @@ describe('snippet_save: what is filed, returned and logged', () => {
     expect(Object.keys(out)).toEqual(['id', 'version', 'link', 'note']);
     expect([out.id, out.version, out.link]).toEqual([100, 1, 'https://firm-two.example.test/?snippet=100']);
     expect(out.note).toMatch(/NOTHING HAS RUN/);
+    expect(out.note).toMatch(/ For now only a superuser can run it there; anyone else can read it\. You are not told whether it ran\.$/);
     expect(db.snippets[0]).toMatchObject({ user_id: ME, grant_id: MY_GRANT, client_name: 'Example AI', title: GOOD.title, purpose: GOOD.purpose, code: GOOD.code, code_sha256: sha(GOOD.code), replaces_id: null, withdrawn_at: null });
     expect(db.calls[0].outcome).toBe('ok');
   });
