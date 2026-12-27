@@ -118,8 +118,7 @@ const CONFIRM_ROUTES = Object.freeze({
     'POST /api/issue-reports/:id/respond',
   ],
   task: [
-    'POST /api/followups/:id(\\d+)/flag', 'POST /api/followups/:id(\\d+)/task', 'POST /api/followups/report', 'POST /api/tasks',
-    'PATCH /api/tasks/:id(\\d+)', 'PATCH /api/tasks/:id(\\d+)/complete', 'PATCH /api/tasks/:id(\\d+)/reopen', 'PATCH /api/tasks/:id(\\d+)/transfer',
+    'POST /api/followups/:id(\\d+)/flag', 'POST /api/followups/:id(\\d+)/task', 'POST /api/followups/report',
   ],
   publish: [
     'POST /api/pages', 'PATCH /api/pages/:id', 'POST /api/portal-cards-admin/cards', 'PUT /api/portal-cards-admin/cards/:id', 'POST /api/redirects',
@@ -437,13 +436,13 @@ describe('the CONFIRM rules themselves', () => {
   });
 
   test('the spellings Express would dispatch to a confirm route are all confirm: case, a trailing slash', () => {
-    for (const p of ['/api/mail/send', '/API/Mail/Send', '/api/mail/send/', '/Api/Tasks', '/workflows/12/START/']) {
+    for (const p of ['/api/mail/send', '/API/Mail/Send', '/api/mail/send/', '/Api/Appts', '/workflows/12/START/']) {
       expect([p, rules.classify('POST', p).verdict]).toEqual([p, 'confirm']);
     }
     expect(rules.classify('post', '/api/mail/send').verdict).toBe('confirm');
     expect(rules.classify('POST', '/api/mail/sendx')).toMatchObject({ verdict: 'confirm', kind: 'unlisted' });   // not the route, and on no list
     // a neighbour that is not the route, and is on the ordinary list (or a GET)
-    for (const [m, p] of [['GET', '/api/mail/send'], ['PATCH', '/api/tasks/7/delete'], ['PATCH', '/api/mail/views/7'], ['POST', '/api/feature-requests/7/vote'], ['POST', '/api/issue-reports/resolve'], ['POST', '/api/log']]) {
+    for (const [m, p] of [['GET', '/api/mail/send'], ['PATCH', '/api/tasks/7/delete'], ['POST', '/api/tasks'], ['PATCH', '/api/tasks/7'], ['PATCH', '/api/tasks/7/complete'], ['PATCH', '/api/tasks/7/reopen'], ['PATCH', '/api/tasks/7/transfer'], ['PATCH', '/api/mail/views/7'], ['POST', '/api/feature-requests/7/vote'], ['POST', '/api/issue-reports/resolve'], ['POST', '/api/log']]) {
       expect([m, p, rules.classify(m, p).verdict]).toEqual([m, p, 'ordinary']);
     }
   });

@@ -607,9 +607,9 @@ Things to know about a sealed run:
     all". A run is ended after 20 of these windows; a query in the database
     console counts as one of them.
   The requests you are asked about: sending an email or a text; a message
-  to IT or to the people who run YisraCase; creating, changing, reopening,
-  handing over or completing a task (the person it is for can be emailed or
-  texted); booking, cancelling, moving or changing an appointment; a
+  to IT or to the people who run YisraCase; turning a follow-up into a task
+  or a flag, or sending the follow-up report; booking, cancelling, moving or
+  changing an appointment; a
   calendar event; applying a court notice; starting an automation,
   submitting a saved form draft, or changing a scheduled job; a bulk send; a
   document for signature; a file, folder or upload link that works for

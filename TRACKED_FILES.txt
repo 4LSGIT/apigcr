@@ -2702,6 +2702,7 @@ tests/taskEventLinks.test.js
 tests/taskQueue.accel.test.js
 tests/taskService.status.test.js
 tests/taskService.test.js
+tests/tasksCodeRunStaffOnly.test.js
 tests/tasksEmailLink.mysql.test.js
 tests/tasksEmailLink.test.js
 tests/tasksUi.boot.test.js

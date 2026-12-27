@@ -187,7 +187,7 @@ beforeAll(async () => {
     return res.json({ status: 'success', stand_in: true });
   });
   // answers that are NOT one of the two questions: none gives a token back
-  app2.post('/api/tasks', jwtOrApiKey, (req, res) => {
+  app2.post('/api/followups/:id/task', jwtOrApiKey, (req, res) => {
     acted.push(['task', req.body]);
     const as = req.body && req.body.answer;
     if (as === 'opted_out') return res.status(409).json({ status: 'error', code: 'opted_out' });
@@ -214,10 +214,10 @@ const acted = [];              // what the stand-in routes of the second app wen
 beforeEach(() => { db = makeDb(); db.runs.set(41, 2); leftOn.length = 0; acted.length = 0; });
 
 // A confirm-class call of run 41 (user 2): a task for somebody.
-const TARGET = '/api/tasks';
+const TARGET = '/api/followups/7/task';   // a staff task itself (POST /api/tasks) is on the no-need-to-ask list
 const BODY = { title: 'Call the client back', to: 3 };
 const NEED = (label, code = 'code_run_confirm_required') => ({ status: 428, body: { error: rules.CONFIRM_NEEDED, code, label } });
-const TASK_LABEL = 'create, change, reopen or hand over a task, which can email or text the person it is for';
+const TASK_LABEL = 'make a task or a flag from a follow up item, or send the follow up report, which can email or text staff';
 const UNLISTED_LABEL = 'make a change that nobody has yet marked as staying inside YisraCase';
 const mintBody = (over = {}) => ({ method: 'POST', path: TARGET, body_sha256: sha(JSON.stringify(BODY)), ...over });
 const mint = (over, headers = bearer(), runId = 41) => call('POST', `/api/code-box/runs/${runId}/confirm`, headers, mintBody(over));
@@ -336,8 +336,8 @@ describe('the token: minted for exactly one request, good once', () => {
     expect((await send(tok)).status).not.toBe(428);
   });
   test('wrong method', async () => {
-    const tok = await freshToken({ method: 'PATCH', path: '/api/tasks/7/transfer' });
-    await refused(tok, { url: '/api/tasks/7/complete', method: 'PATCH' });
+    const tok = await freshToken({ method: 'POST', path: '/api/followups/7/flag' });
+    await refused(tok, { url: '/api/followups/8/flag', method: 'POST' });
     const post = await freshToken({ method: 'PATCH', path: '/api/events/7' });
     await refused(post, { url: '/api/events', method: 'POST' });
   });
@@ -570,12 +570,12 @@ describe('a confirmed request with no content', () => {
   // Exactly what the shell's apiSend puts on the wire for `apiSend(path, 'POST', null, headers)`: the JSON content
   // type, and a length of 0 (the browser's own). The JSON parser hands the route `{}` for it.
   const asTheShellSendsNothing = { type: 'application/json', bytes: '' };
-  const URL_ = '/api/tasks/7/complete';
-  const sendEmpty = (tok) => call('PATCH', URL_, { ...bearer(), ...tag(41), ...(tok ? { [CONFIRM]: tok } : {}) }, undefined, asTheShellSendsNothing);
+  const URL_ = '/api/followups/7/flag';
+  const sendEmpty = (tok) => call('POST', URL_, { ...bearer(), ...tag(41), ...(tok ? { [CONFIRM]: tok } : {}) }, undefined, asTheShellSendsNothing);
 
   test('the shell\'s empty POST goes through: asked, minted for the hash of nothing, sent, the route reached — once', async () => {
     expect(await sendEmpty()).toEqual(NEED(TASK_LABEL));
-    const tok = await freshToken({ method: 'PATCH', path: URL_, body_sha256: sha('') });
+    const tok = await freshToken({ method: 'POST', path: URL_, body_sha256: sha('') });
     const r = await sendEmpty(tok);
     await settle();
     expect(r.status).not.toBe(428);
@@ -587,20 +587,20 @@ describe('a confirmed request with no content', () => {
 
   test('no body, a zero-length JSON body and `{}` are one bound value — and no other body is', async () => {
     const ways = {
-      'no body at all': (tok) => call('PATCH', URL_, { ...bearer(), ...tag(41), [CONFIRM]: tok }),
+      'no body at all': (tok) => call('POST', URL_, { ...bearer(), ...tag(41), [CONFIRM]: tok }),
       'JSON type, length 0': (tok) => sendEmpty(tok),
-      'the text {}': (tok) => call('PATCH', URL_, { ...bearer(), ...tag(41), [CONFIRM]: tok }, {}),
+      'the text {}': (tok) => call('POST', URL_, { ...bearer(), ...tag(41), [CONFIRM]: tok }, {}),
     };
     for (const [name, go] of Object.entries(ways)) {
-      const tok = await freshToken({ method: 'PATCH', path: URL_, body_sha256: confirms.EMPTY_SHA });
+      const tok = await freshToken({ method: 'POST', path: URL_, body_sha256: confirms.EMPTY_SHA });
       expect([name, (await go(tok)).status === 428]).toEqual([name, false]);
     }
     // a token for "nothing" is not a token for something, and the other way round
-    const none = await freshToken({ method: 'PATCH', path: URL_, body_sha256: confirms.EMPTY_SHA });
-    expect((await call('PATCH', URL_, { ...bearer(), ...tag(41), [CONFIRM]: none }, { a: 1 })).body.code).toBe('code_run_confirm_invalid');
-    expect((await call('PATCH', URL_, { ...bearer(), ...tag(41), [CONFIRM]: none }, [])).body.code).toBe('code_run_confirm_invalid');
-    const braces = await freshToken({ method: 'PATCH', path: URL_, body_sha256: sha('{}') });   // the old, wrong value for an empty object
-    expect((await call('PATCH', URL_, { ...bearer(), ...tag(41), [CONFIRM]: braces }, {})).body.code).toBe('code_run_confirm_invalid');
+    const none = await freshToken({ method: 'POST', path: URL_, body_sha256: confirms.EMPTY_SHA });
+    expect((await call('POST', URL_, { ...bearer(), ...tag(41), [CONFIRM]: none }, { a: 1 })).body.code).toBe('code_run_confirm_invalid');
+    expect((await call('POST', URL_, { ...bearer(), ...tag(41), [CONFIRM]: none }, [])).body.code).toBe('code_run_confirm_invalid');
+    const braces = await freshToken({ method: 'POST', path: URL_, body_sha256: sha('{}') });   // the old, wrong value for an empty object
+    expect((await call('POST', URL_, { ...bearer(), ...tag(41), [CONFIRM]: braces }, {})).body.code).toBe('code_run_confirm_invalid');
   });
 
   // ONE table for both sides: what the server binds for a parsed body, and what the shell hashes for the text it sends.
@@ -700,11 +700,11 @@ describe('a confirmed request the route answers with a question for the person',
 
   test.each(['opted_out', 'closed-200', 'closed-500', 'elevation-403', 'plain-401', 'not-json'])('no other answer gives a token back (%s): the route ran, the token stays spent', async (answer) => {
     const body = { title: 'x', to: 3, answer };
-    const tok = await mint2('/api/tasks', body);
-    await go('/api/tasks', tok, body);
+    const tok = await mint2(TARGET, body);
+    await go(TARGET, tok, body);
     expect(acted).toEqual([['task', body]]);
     expect([used(), db.unspends]).toEqual([[true], []]);
-    expect((await go('/api/tasks', tok, body)).body.code).toBe('code_run_confirm_invalid');
+    expect((await go(TARGET, tok, body)).body.code).toBe('code_run_confirm_invalid');
     expect(acted).toHaveLength(1);
   });
 

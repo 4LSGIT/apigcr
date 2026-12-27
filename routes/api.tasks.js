@@ -112,6 +112,19 @@ router.get('/api/tasks/:id(\\d+)/history', jwtOrApiKey, async (req, res) => {
   }
 });
 
+// A sealed code run (lib/codeRunGate.js sets req.codeRun) is not asked before these routes, on the ground that a
+// task's notice goes to staff. The service takes any `users` row, a disabled one included, so for a run the route
+// holds that ground itself: every person the request names is active staff, or the request is refused.
+async function runNamesOnlyStaff(req, ids) {
+  if (!req.codeRun) return;
+  for (const v of ids) {
+    if (v === undefined) continue;
+    const ok = (typeof v === 'number' || typeof v === 'string') && /^\d{1,10}$/.test(String(v))
+      && await taskService.findAssignableStaff(req.db, Number(v));
+    if (!ok) throw Object.assign(new Error('Code that is running can give a task only to an active staff member.'), { status: 400 });
+  }
+}
+
 // ─── CREATE ───────────────────────────────────────────────────────────────────
 router.post('/api/tasks', jwtOrApiKey, async (req, res) => {
   const { to, title } = req.body;
@@ -121,6 +134,7 @@ router.post('/api/tasks', jwtOrApiKey, async (req, res) => {
 
   try {
     await assertEmailLinkReadable(req, req.body.link_type, req.body.link_id);
+    await runNamesOnlyStaff(req, [req.body.to]);
     // Optional `Idempotency-Key` header: a repeat of the same key replays the
     // first create's result instead of making a second task. A caller that
     // sends no key is unaffected (lib/requestIdempotency.js).
@@ -164,6 +178,7 @@ router.patch('/api/tasks/:id(\\d+)', jwtOrApiKey, async (req, res) => {
       const cur = await taskService.getTask(req.db, req.params.id);
       if (cur && cur.link && cur.link.type === 'email') await assertEmailLinkReadable(req, 'email', req.body.task_link_id);
     }
+    await runNamesOnlyStaff(req, [req.body && req.body.task_to, req.body && req.body.task_from]);
     const task = await taskService.updateTask(req.db, req.params.id, req.body, req.auth?.userId);
     res.json({ status: 'success', title: 'Updated', message: 'Task updated', data: task });
   } catch (err) {
@@ -235,11 +250,13 @@ router.patch('/api/tasks/:id(\\d+)/transfer', jwtOrApiKey, async (req, res) => {
   }
 
   try {
+    await runNamesOnlyStaff(req, [to]);
     const task = await taskService.transferTask(req.db, req.params.id, to, req.auth?.userId);
     res.json({ status: 'success', title: 'Transferred', message: `Task transferred to ${task.to.name}.`, data: task });
   } catch (err) {
     console.error('PATCH /api/tasks/:id/transfer error:', err);
-    const status = err.message.includes('not found') ? 404
+    const status = Number.isInteger(err.status) && err.status < 500 ? err.status
+                 : err.message.includes('not found') ? 404
                  : err.message.includes('Cannot transfer') ? 400
                  : 500;
     res.status(status).json({ status: 'error', message: err.message });

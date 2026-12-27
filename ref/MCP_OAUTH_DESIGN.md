@@ -2596,7 +2596,16 @@ outside see, (e) change who or where later messages go, (f) change a firm
 setting. The whole list was read against that on 2026-12-27 (it had been
 carried over from an older "everything else" bucket, and 121 of its 309 lines
 did not hold up or could not be vouched for; they were taken out and ask).
-One thing stays on it knowingly; see "What stays ordinary" below.
+One thing stays on it knowingly; see "What stays ordinary" below. And the
+five staff task routes (`/api/tasks` create, change, complete, reopen,
+transfer) are on it by ruling (Fred, 2026-12-27) although a task emails or
+texts the person it is for, and creating one returns the task's own
+complete-or-cancel link: for a run, `routes/api.tasks.js` refuses the request
+unless every person it names (`to`, `task_to`, `task_from`) is active staff
+(`taskService.findAssignableStaff`) — the service alone takes any `users` row,
+a disabled one included. Nothing bounds how many tasks one run makes except
+the run's own limits (200 calls, 10 minutes); the connection's `task_create`
+tool is held to 20 an hour.
 **A write route that nobody has listed asks**: it is
 confirm-class, kind `unlisted`, and the person is told "make a change that
 nobody has yet marked as staying inside YisraCase". A route added tomorrow is
@@ -2622,7 +2631,7 @@ comes from the request or from a record the request names:
 |---|---|---|
 | send | "send an email" / "send a text message" | mailbox send and scheduled send, the attachments notice, the sending-account test, an action link by email or text, a phone line's SMS and its test, the internal SMS send |
 | notify | "send a message to IT or the people who run YisraCase" | feature requests (file, change, comment), issue reports (file, respond) |
-| task | "create, change, reopen or hand over a task, which can email or text the person it is for" | create, change (its person and its reminder can change), reopen, transfer and complete a task; a follow-up turned into a task, flagged or reported |
+| task | "make a task or a flag from a follow up item, or send the follow up report, which can email or text staff" | a follow-up turned into a task, flagged or reported. A staff task itself — create, change, complete, reopen, transfer (`/api/tasks`) — is NOT asked about (Fred, 2026-12-27): a `read` connection makes a task unasked (§12 P1d), and for a run the route lets its notice go only to active staff. |
 | appointment | "book, cancel, move or change an appointment, which can notify the client" | create, cancel, reschedule, no-show, and the plain change of an appointment (its time, client and status by another door) |
 | event | "create or change a calendar event, which can notify the people it names" | events (one, a batch, a change, a cancel, which also takes it off the outside calendar) and the Google Calendar event routes |
 | court | "apply a court notice, which can book an appointment and notify people" | the court review and preview routes that apply or re-run a notice |
@@ -2805,7 +2814,8 @@ extension, an injected script): for those the confirmation is no barrier, and
 neither is anything else here. It is a guard on sealed code, not on the page.
 
 **What stays ordinary, and so is not asked about** (every line of
-`ORDINARY` in `lib/codeRunOrdinary.js`; 104 lines, in three groups).
+`ORDINARY` in `lib/codeRunOrdinary.js`; 109 lines, in three groups; the five
+staff task routes are among them, above).
 
 - A person's own lists and marks and staff-only bookkeeping: saved queries,
   alerts acknowledged, read marks, mail views, notes in the log, a follow-up
