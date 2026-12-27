@@ -2,21 +2,23 @@
 # Last updated: 2026-09-14 — compressed to skeleton form (~900 lines from ~3,100); §0 deltas folded into body; per-column facts moved to schema COMMENTs in ref/database.sql
 
 <!-- ================= CURRENCY ================= -->
-<!-- Reviewed-through: c0c97bc (docs review #4, 2026-11-15). This doc is a   -->
+<!-- Reviewed-through: ffe3101 (docs review #5, 2026-12-27). This doc is a   -->
 <!-- SKELETON: what each subsystem is + the non-guessable invariants +       -->
 <!-- pointers. Depth lives in manual/, schema truth in ref/database.sql      -->
 <!-- (read its COMMENTs), route truth in ref/routes.md, working rules in     -->
 <!-- CLAUDE.md, deferred work in ref/plans.md.                               -->
-<!-- KNOWN MISSING SECTIONS (debt: docs/20260914_coverage_gaps): e-sign,     -->
+<!-- KNOWN MISSING SECTIONS (no debt key holds these; this is the list): e-sign, -->
 <!-- portal, YisraForms/templates, reports, pipeline engine, document sync,  -->
 <!-- booking landings. manual/ is authoritative for those meanwhile.        -->
-<!-- CONSCIOUS DEFERRALS (review #4): §0's mailbox (S2/S3/S-PH) entries stay  -->
-<!-- until their arc closes (tier 2; the Ask Casey v1 A*/P*/R* entries went  -->
-<!-- when v1 retired at Casey v2 S6, 2026-11-24 — §33 is the stub); the court -->
-<!-- NEF, forms/sync-bus (11-11..14) and Sept (G2/G4/W1/DBKQ/FIL1/Manage/   -->
-<!-- SYNC-1) entries wait for the sections above. Custom fields, CTA links   -->
-<!-- and recipient consent got sections 36-38 in review #4; YisraMail C*/T*  -->
-<!-- folded into §17.                                                        -->
+<!-- CONSCIOUS DEFERRALS (review #5): §0 holds 82 entries (~1,950 lines) and -->
+<!-- was NOT folded — a fold that size needs Fred's eyes. Candidates, their  -->
+<!-- arcs closed or quiet: Casey v2 S0–S15 (into §33, today a stub), Brands  -->
+<!-- BR1–BR14b (a new section), hosts / front door / host_routes (a new      -->
+<!-- section), AUTO_UI (into §6 / §12). The mailbox (S2/S3/S5/S-PH) and comms -->
+<!-- entries stay while migadu-native is open; the court NEF, forms/sync-bus -->
+<!-- (11-11..14) and Sept (G2/G4/W1/DBKQ/FIL1/Manage/SYNC-1) entries wait    -->
+<!-- for the sections above. Sections 39 (follow-ups) and 40 (tenant spine)  -->
+<!-- were added by their arcs since review #4.                               -->
 <!-- Doc-debt queue: scratch ns=docs. File doc≠code divergences there at    -->
 <!-- discovery; each arc fixes its own before it closes (CLAUDE.md,         -->
 <!-- Living documentation). A DOCS_REVIEW.md run, on request, updates this. -->
@@ -176,11 +178,12 @@ body. Governing migrations in `ref/migrations/`.*
   `portal`, so `enforce` serves it. Like the landing gate, it does not exist before the first
   successful host load (invariant 2). The allowlist is `portalAllowed`; a new same-origin URL in
   `public/portal/*` fails `tests/pageLanding.portalAssets.test.js` until it is on it. The portal
-  still answers on the app host as before. NO portal row exists in production; its rollout
+  still answers on the app host as before. The first portal row is live
+  (`portal.virtualmediationcenter.com`, `hosts` row 6, brand 1, since 2026-12-19); its rollout
   is `scripts/frontDoor.js` `host --portal` / `check` / `prove` and the runbook's "A portal host"
-  (the rollout tooling, below), rehearsed and never run against the real account.
+  (the rollout tooling, below).
 - **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08) + the Worker
-  `cloudflare/front-door/` (S4b1, 12-08; built, NOT deployed):** the one place that decides
+  `cloudflare/front-door/` (S4b1, 12-08; deployed as `yc-front-door` by the rollout tooling, below):** the one place that decides
   whether a request came through the firm's own proxy, and so which of its headers are believed.
   The proxy (the Cloudflare Worker) proves itself with a shared secret in the
   header `x-yc-front-door`, compared in constant time against `front_door_secret` /
@@ -368,8 +371,8 @@ body. Governing migrations in `ref/migrations/`.*
   `CLOUDFLARE_ACCOUNT_ID` (a ✗ if the token sees it there), and reads `FRONT_DOOR_CF_ZONE_TOKEN` before the other two token
   variables — masked, kept from every child (`ALL_TOKEN_VARS`; `scripts/ensure-sql-proxy.js` strips it too) and fake-only in a
   rehearsal, like them; a DNS-only `CNAME` at the zone's apex in both the export and the list is flattened, so it is compared at
-  the API only (a `!`). A CLIENT's own hostname (hosts-routes S5b; built and rehearsed against the stand-in
-  only, never run against the real account; the platform zone is not in the platform's account yet; runbook, "A client's own hostname
+  the API only (a `!`). A CLIENT's own hostname (hosts-routes S5b; run against the real accounts since 2026-12-17 —
+  `michtax.net` added, proven and removed that day, the firm's own two hosts adopted 12-19; runbook, "A client's own hostname
   (Cloudflare for SaaS)") is a custom hostname on the platform zone (`FRONT_DOOR_PLATFORM_ZONE`, whose route `*/*` names the
   Worker) and a `public` row that also carries Cloudflare's id, `hosts.cf_custom_hostname_id`
   (`scripts/hostsS5bCustomHostname.js`, then `scripts/hostsS5eAdoptedAt.js` for `hosts.cf_adopted_at` — each CHECK / `--apply`; every stage
@@ -751,7 +754,8 @@ body. Governing migrations in `ref/migrations/`.*
 - **Casey looks things up on the web as a SIDE CALL (Casey v2 S9, 12-03; §33 /
   ref/CASEY_V2_DESIGN.md §9 S9):** the `web_lookup` tool
   (`services/casey/tools/web_lookup.js`, offered only while `casey_web_lookup`
-  is not `'0'` — seeded `'0'`, so dark until the firm flips it; a flip changes
+  is not `'0'` — seeded `'0'`, so dark until a firm flips it (4LSG's is `'1'`
+  since 2026-12-03); a flip changes
   the tool list and so the prompt signature) runs `lib/caseyWebLookup.js`: a
   separate NON-STREAMING `aiService.converse` (new `stream:false` option) whose
   whole context is a fixed system text and the one question, with Anthropic's

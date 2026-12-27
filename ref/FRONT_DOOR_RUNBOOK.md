@@ -1382,9 +1382,11 @@ Below, `<host>` is the client's hostname and `<pz>` the platform zone.
 "Client" and "tenant" mean the same here; the firm itself is the first one
 ("The firm's own hosts (4lsg.com, www)").
 
-Built and rehearsed against a stand-in API only: no stage of this section
-has run against the real account, and the platform zone is not in the
-platform's account yet. Every Cloudflare fact below was read in
+Rehearsed against a stand-in API, then run against the real accounts: the
+platform zone is set up, an apex (`michtax.net`) was added, proven and
+removed on 2026-12-17, and the firm's own two hosts were adopted on
+2026-12-19 ("The firm's own hosts (4lsg.com, www)"). Not run against the
+real accounts: `hostname release`, and the fallback. Every Cloudflare fact below was read in
 Cloudflare's documentation on 2026-12-10 — the apex, TXT validation and
 what applies to a client whose own zone is at Cloudflare on 2026-12-16 —
 unless it is marked UNVERIFIED.

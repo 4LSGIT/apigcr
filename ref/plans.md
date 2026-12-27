@@ -805,8 +805,8 @@ amendments, which bind every slice that touches hosts:
 
 ### Front door, hosts and routes (Fred, 2026-11-29)
 
-To be built in **v2**, while each piece can be proven. Nothing here is built
-yet. Order: (1) 4lsg first — routes, hosts, then the Cloudflare crossover,
+Being built in **v2**, while each piece can be proven. What is built, and
+what has run on production, is said under each item below. Order: (1) 4lsg first — routes, hosts, then the Cloudflare crossover,
 which is rehearsed and reversible so nothing of 4lsg's breaks; (2) then a
 fake second tenant on its own database in the same Cloud SQL instance. Step 2
 needs the P0 phases above (resolver, `getDb`, firmConfig tenanting, token
@@ -858,25 +858,20 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   (`routes/pageLanding.js`); `lib/frontDoor.kindOfHost` calls it `portal`, so
   `enforce` serves it; `lib/hostBrand.js` answers whose host a request came
   for, public or portal. `scripts/hostsS4dPortalRoleComment.js` (CHECK /
-  `--apply`, after the S4a one) corrects the `hosts.role` column comment — not
-  yet run on production. NO portal row exists in production. The rollout is
-  built and rehearsed (hosts-routes S4d-2), and has NEVER run against the real
-  account: `scripts/frontDoor.js` `host --portal [--brand <id>]`, `check` and
+  `--apply`, after the S4a one) corrected the `hosts.role` column comment —
+  applied on production. The first portal host is live:
+  `portal.virtualmediationcenter.com` (`hosts` row 6, brand 1, since
+  2026-12-19; `check` and `prove` read GO on it). The rollout (hosts-routes
+  S4d-2) is `scripts/frontDoor.js` `host --portal [--brand <id>]`, `check` and
   `prove` for a portal row, and `ref/FRONT_DOOR_RUNBOOK.md` "A portal host".
   The portal's branding and its login code follow the host's brand
   (`lib/portalBrand.brandIdOf`); `prove` reads that from
-  `/api/portal/branding`'s `Cache-Control`. Still to do:
-  - **The first portal host.** By the runbook section, in its order: the
-    "Before the row" look at the live `portal_cards` links and the
-    `portal_*_url` / `fe-firm_logo_url` settings (a site-relative value is
-    answered on a portal host only under `/portal/`, or sent to the public
-    host when it is a short link or a migrated public path), the row, the
-    Cache Rule, the Custom Domain or `<host>/*`, `check`, `prove`, the browser.
-  - **UNVERIFIED until that run:** how Cloudflare passes the encoded path
-    `prove` sends (`/api/portal/..%2f..%2findex.html`) — a refusal or a rewrite
-    by Cloudflare would be a false NO-GO naming that path; what a Custom
-    Domain does past the account's daily request limit; whether the zone's
-    route list is paged.
+  `/api/portal/branding`'s `Cache-Control`. Still open:
+  - **Still UNVERIFIED after the first portal host:** what a Custom Domain
+    does past the account's daily request limit; whether the zone's route
+    list is paged. (`prove` read GO through Cloudflare, so the encoded path it
+    sends, `/api/portal/..%2f..%2findex.html`, was not refused or rewritten
+    into a false NO-GO.)
   - **Two limits of the script's route judgement, known and left.** A host
     in a zone delegated below its last two labels is judged from the parent
     zone's routes (`cloudflareTriggers` takes the zone as the host's last two
@@ -889,7 +884,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     as an unknown host — the whole app — exactly as a landing host is;
     `enforce` answers 421. `prove` cannot see it (the runbook says so); it
     ends with `enforce`.
-- **Built, not deployed (hosts-routes S4b1; contract in AI_CONTEXT §0 "Front
+- **Built and deployed (hosts-routes S4b1; contract in AI_CONTEXT §0 "Front
   door", `cloudflare/front-door/README.md`):** the Worker. It forwards every
   request to `ORIGIN_URL` with the secret, `x-original-host` and
   `x-yc-client-ip` (the visitor's address, from the incoming
@@ -900,23 +895,20 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   ingest, the legacy RingCentral alert) key on `getClientIp`. Proven in jest
   on node's `Request` / `fetch` against the real middleware — NOT on
   Cloudflare.
-- **Built and rehearsed, never run (hosts-routes S5b; AI_CONTEXT §0 "Front
-  door", rollout tooling):** a client's own hostname by API — Cloudflare for
+- **Built, and run against the real accounts (hosts-routes S5b–S5f;
+  AI_CONTEXT §0 "Front door", rollout tooling):** a client's own hostname by API — Cloudflare for
   SaaS custom hostnames. `scripts/frontDoor.js` `platform` and `hostname add |
   status | remove | release`, `check` / `prove` for such a row, the migration
   `scripts/hostsS5bCustomHostname.js` (`hosts.cf_custom_hostname_id`, the
   `pending` status in the `hosts.status` comment — applied on
   production), and `ref/FRONT_DOOR_RUNBOOK.md` "A client's own hostname
-  (Cloudflare for SaaS)". Proven against the stand-in API and a scratch MySQL
-  only: NO stage has run against the real account, and the platform zone is
-  not in the platform's account yet. Still to do:
-  - **The platform zone and the first client hostname.** By the runbook
-    section: the zone, Cloudflare for SaaS enabled, the fallback origin, the
-    CNAME target, the Cache Rule, the route `*/*`, the migration, `platform`,
-    then one hostname end to end. The section's UNVERIFIED list is what that
-    first run settles — above all whether the `hostname` list filter is
-    exact, what a refused token's answer looks like, and whether the zone's
-    Cache Rule applies to a custom hostname's requests.
+  (Cloudflare for SaaS)". Rehearsed against the stand-in API and a scratch
+  MySQL, then run for real: the platform zone is set up (2026-12-17); an apex
+  (`michtax.net`) was added, proven and removed that day (`hosts` row 5,
+  `off`); and the firm's own `www.4lsg.com` and `4lsg.com` are adopted client
+  hostnames since 2026-12-19 (runbook, "The firm's own hosts (4lsg.com,
+  www)"). NOT run against the real accounts: `hostname release`, and the
+  fallback. Still to do:
   - **Nothing polls.** `hostname status --apply` is run by hand until
     Cloudflare reports ready, and nothing notices a hostname Cloudflare later
     reports moved or deleted until `check` or `hostname status` is run: the

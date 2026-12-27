@@ -5,7 +5,8 @@
 One place for the images and files the firm reuses — email headers, logos,
 letterhead graphics, anything that needs a stable URL to point at.
 
-**More → Asset Manager.** Upload, tag, group into collections, search, replace.
+**More → Asset Manager.** Upload, title, tag, group into collections, search. There is no replace:
+to change a file, upload the new one and point at its URL.
 The picker in the communication tools reads from here, so an image uploaded once
 is available everywhere.
 
@@ -45,8 +46,7 @@ through `storageService`, rows through `assetService`. All routes are under
 
 **The legacy shims are gone.** `POST /api/upload` and the `/api/image-library`
 family existed until the communication screens moved to the shared picker; they
-no longer exist as routes. The file header in `routes/api.assets.js` still lists
-them — treat that comment as stale.
+no longer exist as routes.
 
 ### The picker
 
@@ -59,6 +59,10 @@ there is one asset store rather than a picker per screen.
 
 `assetService` reads and writes `image_library` — the name predates the asset
 store and was kept rather than migrated. There is no `assets` table.
+
+`image_library.visibility` (`public` / `private`) is stored and never used: no
+route sets it and none reads it, so every row is `public` and every asset is
+served at its public URL. Do not rely on `private` to hide a file.
 
 ### Upload size handling
 

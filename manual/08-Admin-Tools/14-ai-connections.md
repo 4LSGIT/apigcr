@@ -22,17 +22,20 @@ A superuser can tick **Show everyone's connections** and end anyone's (with the 
 
 ## What a connection can do
 
-A connection looks things up: cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also do three things, each under your name:
+A connection looks things up: cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also do four things, each under your name:
 
 - **Make a task** for you or any active staff member. The task is from you, and whoever gets it is emailed, and texted if they allow texts, as for any task. Its robot chip reads **AI connection**, and each line of its history ends **via AI connection**. The AI app can later change, hand over, complete, reopen or delete the tasks made through your connections — nobody else's, and not the tasks you made yourself in YisraCase. Handing a task to someone emails (and texts) them too. Up to 20 new or handed-over tasks an hour, and 60 other task changes an hour.
 - **Alert IT** by email. The email says it is from you, through an AI connection. Up to 5 an hour.
 - **Send a plain-text email**, if the firm has set this up. It goes from one address the firm keeps for this, never from your own. It can go only to active staff, to addresses on the firm's own domains, to YisraCase mailboxes, and to addresses a superuser has listed. Anyone else is refused and nothing is sent. Every email begins and ends with a line saying you sent it through an AI connection. Up to 5 recipients an email, and 20 emails or 50 recipients an hour.
+- **File a piece of code for you to run**, if the firm has switched this on. When you ask the AI app to change something it cannot change itself, it writes a short piece of code, files it under your name and gives you a link. Filing runs nothing. The link opens the code in YisraCase, for you only, to read; above it is what Casey says the code does. It runs only if you press **Run** — as you, with your access, in a sealed box that can do nothing but send requests to YisraCase. Before a request that reaches outside YisraCase, and before most changes, you are shown the request and must press **Send it**; making or changing a staff task does not ask. If Casey flagged the code or could not read it, you must tick a box before **Run**, and IT is alerted. For now only a superuser can run filed code; you can discard any of yours. The AI app can list and withdraw what it filed, and is never told whether you opened or ran it, or what it returned. Up to 30 filed an hour and 100 a day, and 500 kept at a time.
 
 The AI app is told to do these only when you ask it to. That is an instruction to the AI, not something YisraCase can enforce: YisraCase cannot see what you asked. What it does enforce is everything else above — who may be written to, the hourly limits, your name on each one — and it logs every call under your name.
 
 A connection changes no record directly: no case, contact or appointment, and it cannot email a client or anyone else outside the firm unless a superuser has listed that address for it. What it does do is recorded like anything else. A task it makes is an ordinary task. An email it sends is in the sent-mail log; and one sent to a firm address that YisraCase reads is logged like any firm email, can be filed to a case its subject names, and is handled by the inbound email rules like any other message.
 
 **Setting up the email (superusers).** Two settings, changed in the DB console: `mcp_email_from` is the sending address, which must already be one of the firm's sending addresses (Email credentials) and not a bulk one; `mcp_email_extra_recipients` is a comma-separated list of further addresses a connection may write to. While `mcp_email_from` is empty, no connection can send email.
+
+**Switching on filed code (superusers).** The setting `mcp_snippets_enabled`, changed in the DB console: filing and the link's page work only while it is exactly `1`. `casey_snippet_review` (Config → System, the Casey section) turns Casey's reading of filed code off when set to `0`.
 
 ---
 
