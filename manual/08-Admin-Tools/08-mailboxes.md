@@ -1,11 +1,13 @@
-# Mailboxes (SU)
+# Channels (SU): mailboxes and phone lines
 
 The email addresses YisraCase reads over IMAP — and, when a send credential is
 attached, sends from — plus **who may use each one**. This is the foundation of
 the comms hub (design: `ref/MAILBOX_SYSTEM_DESIGN.md`).
 
-**Where:** Admin → **Mailboxes**. Adding and editing mailboxes is SU only and
-asks for [elevation](README.md) like the other SU tools.
+**Where:** Admin → **Channels**. The page has two tabs: **Mailboxes**, where it
+opens, and **Phone lines** ([below](#the-lines--admin--channels--phone-lines)).
+Adding and editing is SU only and asks for [elevation](README.md) like the other
+SU tools; looking at either list does not.
 
 > **Polling, reading and sending are live (S1–S3).** Every active mailbox with
 > **Ingest enabled** is read over IMAP every 2 minutes and stored in
@@ -65,7 +67,7 @@ The table only says whether one is **set** or **missing**.
 A mailbox can have more than one login. When YisraCase signs in with the
 person's own password, changing that password stops YisraCase from reading and
 sending. For a mailbox hosted at **Migadu**, a superuser can give YisraCase a
-login of its own instead: Admin → Mailboxes → **Edit** → Connection →
+login of its own instead: Admin → Channels → **Edit** → Connection →
 **Give YisraCase its own login**. It asks first, then takes up to a minute or
 two. (Boxes at other hosts, and send-as addresses, do not show the button.)
 
@@ -131,7 +133,7 @@ The password a person types into their phone or mail program can be changed
 from YisraCase, for a mailbox hosted at **Migadu** that YisraCase reads with
 [its own login](#yisracases-own-login).
 
-- **Superusers:** Admin → Mailboxes → **Edit** → Connection →
+- **Superusers:** Admin → Channels → **Edit** → Connection →
   **Change password…**
 - **Anyone with Manage on the mailbox** ([Access](#access)): More →
   Settings → Manage access → **Change password…** on the mailbox's card.
@@ -608,7 +610,7 @@ Comms](#phone-lines--comms), below).
   carries a small tag saying where it is — **Sent**, **Archived**, or the
   folder name. Each mailbox has its own
   colour (the stripe on the left of a message and the dot on its mailbox
-  tag), the same for everyone — chosen in Admin → Mailboxes (Colour, above).
+  tag), the same for everyone — chosen in Admin → Channels (Colour, above).
   Narrow it with the **mailbox picker** (tick
   any combination of boxes — say shoshana@ and billing@ together — or click a
   box's name to read just that one; click that name again for every box), the
@@ -966,7 +968,7 @@ send as one of those addresses, give that address its **own box** — a
 
 1. Connections → Email Senders: the address must already be a Google sender
    there (it@4lsg.com, billing@4lsg.com … are).
-2. Admin → Mailboxes → **Add** → pick **Send-as address of an existing
+2. Admin → Channels → **Add** → pick **Send-as address of an existing
    box**: Address = that address (e.g. it@4lsg.com); **Of mailbox** =
    Stuart's box; **Gmail label** = the label the account's Gmail filter puts
    on this address's mail (exact spelling — `IT`, `Rena` …; one of the
@@ -992,7 +994,7 @@ What that gives:
   email starts from a real mailbox.
 - It is never checked for mail — its mail is in Stuart's box. The copy of
   what it sends lands there too (Google files it under Sent), already marked
-  read for the sender. In Admin → Mailboxes it shows as a **send-as** row
+  read for the sender. In Admin → Channels it shows as a **send-as** row
   naming its box and label; its own row carries no password or ingest. To
   point it at a different box, **Edit** it and choose another **Of
   mailbox** (its connection follows; mailboxes are never deleted, so this is
@@ -1030,7 +1032,7 @@ fred@ as a second address of an office@ mailbox:
   it, and the mailbox's login may not send as it).
 - **Connections → Email Senders**: a sender for the address that signs in
   as the address itself, with that password.
-- **Admin → Mailboxes → Add → Send-as address of an existing box**: Of
+- **Admin → Channels → Add → Send-as address of an existing box**: Of
   mailbox = the real mailbox; **Gmail label** blank; Send credential = the
   new sender.
 - **The real mailbox must list its Sent folder under Folders** (Emit to
@@ -1168,8 +1170,8 @@ lines alike (design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.4, slice S-PH).
   soon"; one the archive does not hold at all still says **Attachment — not
   shown here yet** (and "Attachment" in the list).
 - **Not shown:** texts and calls the spam filters caught (suppressed), and
-  numbers on the phone system that are not set up as a line in Connections →
-  Phone Lines. To make such a number readable, add it there — leave it
+  numbers on the phone system that are not set up as a line in Admin → Channels →
+  Phone lines. To make such a number readable, add it there — leave it
   **inactive** if it should never be texted from (an inactive line can be
   read and granted, never sent from, and stays out of every "From" list).
   For **texts** that alone is not enough: the hooks that receive them carry
@@ -1180,10 +1182,20 @@ lines alike (design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.4, slice S-PH).
   group text under its first recipient.
 - No unread counts on phone yet.
 
-### Who can read and send — Connections → Phone Lines → Access
+### The lines — Admin → Channels → Phone lines
+
+Superusers. Each line shows its number, name, provider, how many people have been
+given access (and "+ everyone"), and two ticks that save at once: **Active** and
+**MMS**. **Edit** shows the rest (the provider's ID for the number and the
+credential it works through), **+ Add Line** makes a new one, **Test SMS** sends a
+text from it. The list opens without a password; Edit, + Add Line, the ticks and
+Test SMS ask for it. If you cancel the prompt, nothing is changed. A line is never
+deleted: untick **Active**.
+
+### Who can read and send — Admin → Channels → Phone lines → Access
 
 Phone-line access works like mailbox access: click **Access** on a line in
-**Connections → Phone Lines** (superusers).
+**Admin → Channels → Phone lines** (superusers).
 
 | Flag | Means |
 |---|---|
@@ -1212,11 +1224,11 @@ Phone-line access works like mailbox access: click **Access** on a line in
   **Read**: the list behind that screen holds the lines a person reads, so a
   send- or manage-only grant does not show there (no one holds one today).
 
-### Do-not-transcribe — Connections → Phone Lines, or Comms → Phone
+### Do-not-transcribe — Admin → Channels → Phone lines, or Comms → Phone
 
 **Do-not-transcribe** opens the list of numbers whose calls are archived but
 never sent for transcription. It sits in two places, and both open the same
-list: on **Connections → Phone Lines**, left of **+ Add Line** (superusers),
+list: on **Admin → Channels → Phone lines**, left of **+ Add Line** (superusers),
 and in **Comms → Phone**, at the right end of the Email / Phone / Team tabs —
 shown only to archive admins, and only while Phone is selected (on a phone it
 is just its icon). What it does, and who it belongs to:

@@ -46,7 +46,6 @@ async function boot() {
     if (method === 'PUT' && url === '/api/credentials/5') return { status: 'success' };
     if (method === 'POST' && url === '/api/credentials') return { status: 'success', id: 6 };
     if (method === 'GET' && url === '/api/email-credentials') return { email_credentials: [] };
-    if (method === 'GET' && url === '/api/phone-lines/admin') return { phone_lines: [], providers: {} };
     throw new Error(`unexpected ${method} ${url}`);
   };
   const { bodyHtml, inline } = inlineScripts(CONN);

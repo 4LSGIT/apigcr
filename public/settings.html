@@ -340,7 +340,7 @@
     <!-- ── Manage access (settings arc) ───────────────────────── -->
     <!-- Only for a NON-superuser holding can_manage on at least one mailbox or
          phone line: that channel's grants, edited through the same routes
-         Admin → Mailboxes and Connections → Phone Lines use. -->
+         Admin → Channels uses. -->
     <div class="section collapsed" id="manageAccessSection" hidden>
       <div class="sec-head"><h2><span class="chev">▸</span>Manage access</h2><span class="hint" id="mgHint"></span></div>
       <div class="sec-body">
@@ -671,14 +671,14 @@ async function saveFreebusyCals() {
    Manage access: for a NON-superuser holding can_manage on at least one
    channel. The role bypass never grants manage, so that flag always means a
    real grant row. One card per such channel, holding the Access screen Admin →
-   Mailboxes and Connections → Phone Lines use too (js/channelAccess.js; a
+   Channels uses too (js/channelAccess.js; a
    manager writes through the grant, no step-up). A change to one's own access,
    or to Everyone's, reads both sections again; after a refused one My access is
    read again. A superuser manages grants in Admin, never here.
 
    A mailbox card also offers "Change password…" when the read says
    provider_password (the box is at a mail host YisraCase can drive and has a
-   login of its own there): js/mailboxPassword.js, the dialog Admin → Mailboxes
+   login of its own there): js/mailboxPassword.js, the dialog Admin → Channels
    uses. The route takes the same can_manage grant. */
 
 const ACC_KINDS = {
@@ -774,7 +774,7 @@ async function loadMyAccess(tableOnly = false) {
 
   if (su) {
     E('maHint').textContent = 'superuser';
-    E('maBody').innerHTML = '<p class="note" id="maSu">You are a <b>superuser</b>: you can read, send from and manage every mailbox and phone line without a grant. Grants are managed in <b>Admin → Mailboxes</b> and <b>Admin → Connections → Phone Lines</b>.</p>';
+    E('maBody').innerHTML = '<p class="note" id="maSu">You are a <b>superuser</b>: you can read, send from and manage every mailbox and phone line without a grant. Grants are managed in <b>Admin → Channels</b>.</p>';
   } else {
     const fail = (what, r) => `<div class="yc-flabel">${what}</div><p class="status err">Couldn't load your ${what.toLowerCase()}: ${esc(r.reason?.message || r.reason)}</p>`;
     E('maHint').textContent = accPlural(boxes.length, 'mailbox', 'mailboxes') + ' · ' + accPlural(lines.length, 'phone line', 'phone lines');

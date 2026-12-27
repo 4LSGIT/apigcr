@@ -30,8 +30,8 @@ run, so a change takes effect within 2 minutes.
   AssemblyAI. If it is unrestricted later, it is transcribed on the next run.
   A call restricted after it was already sent is still saved, but its
   transcript is hidden exactly like the call.
-- **Numbers on the do-not-transcribe list.** Manage it from **Connections →
-  Phone Lines → Do-not-transcribe** (the button left of **+ Add Line**), or
+- **Numbers on the do-not-transcribe list.** Manage it from **Admin → Channels →
+  Phone lines → Do-not-transcribe** (the button left of **+ Add Line**), or
   from **Comms → Phone → Do-not-transcribe** (the button at the right end of
   the tabs, shown only while Phone is selected). Type
   the number (any US format — punctuation is ignored and a leading `1` is

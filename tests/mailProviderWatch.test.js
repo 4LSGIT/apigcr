@@ -40,7 +40,7 @@ describe('conditionsOf: what is wrong in one domain', () => {
     expect(more).toEqual([]);
     expect(c).toMatchObject({ key: 'mailprov:dns:firm1.test', kind: 'dns_failing', severity: 'warning', domain: 'firm1.test', title: 'firm1.test: DNS checks failing at MailHost (spf, dkim)' });
     expect(c.message).toContain('spf = x; dkim = y');
-    expect(c.message).toContain('Admin → Mailboxes → At the mail provider');
+    expect(c.message).toContain('Admin → Channels → At the mail provider');
   });
 
   test('a forward: blocked at once; waiting only after more than 3 days; confirmed and switched off never', () => {

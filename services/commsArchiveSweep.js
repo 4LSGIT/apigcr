@@ -623,7 +623,7 @@ async function _rowAlerts(db, { goneIds, failedIds, stuckIds, mismatchIds, noLin
         `Comms archive: line ${line} is not a phone line — its recordings wait`,
         `RingCentral call(s) on ${line} have no phone_lines row, so no credential to fetch with. ` +
         `They stay pending (6 h backoff, no attempt charged) and archive on their own once the line ` +
-        `is added under Connections → Phone Lines. comms_media ids: ${ids.slice(0, 50).join(', ')}.`,
+        `is added under Admin → Channels → Phone lines. comms_media ids: ${ids.slice(0, 50).join(', ')}.`,
         { line, media_ids: ids.slice(0, 200) });
     }
   } catch (err) {

@@ -180,8 +180,9 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
 **Settings surfaces (settings arc).** Settings' My access and Manage access
 as the staff persona (`tab:tabSettings:my-access` / `:manage-access` — a
 Manage grant, an attorney *via role* row, an inactive box, the card's grants
-from `mailboxes/1/grants.json`) and the mailbox password dialog opened from the
-card (`:mailbox-password`; its twin in Admin → Mailboxes is
+from `mailboxes/1/grants.json`; the card's Access without a person, the Everyone
+entry or the Add row is a failure) and the mailbox password dialog opened from the
+card (`:mailbox-password`; its twin in Admin → Channels is
 `panel:mailboxesDiv:password-<i>` — no button is a failure); a mailbox's Access on
 that page, open to Everyone and with a long-named person (`panel:mailboxesDiv:access`,
 from `mailboxes/1/grants.json` — the Everyone entry, its hint or that person not
@@ -191,7 +192,12 @@ section of that page with one domain shown (`panel:mailboxesDiv:provider`, from
 table or "not at the provider" row that is not showing is a failure) and the "Add to
 YisraCase" question opened from its row there in its longest form (the fixture says `first_on_domain`
 though it has mailboxes there, on purpose) (`:provider-add`, and `:provider-add-failed` with a
-refusal's done / not done, drawn by the page, nothing sent); the Firm tab's setting History
+refusal's done / not done, drawn by the page, nothing sent); that page's Phone lines
+tab (`panel:mailboxesDiv:phone-lines`, from `phone-lines/readable` — an overlong name, an
+inactive line, a line open to Everyone; `:phone-access`, from `phone-lines/1/grants` and `users`;
+`:phone-editor`, from `phone-lines/admin` and `credentials`; `:phone-no-transcribe`, from
+`comms-archive/no-transcribe` — a long note, an unbroken one), each a failure when it did not draw;
+the Firm tab's setting History
 (`panel:caseConfigDiv:firm-setting-history`); every other Config sub-tab as
 the holder (`panel:caseConfigDiv:<id>` — Contact Roles, Lists, System and the
 vocabulary tabs; a tab that does not open is a failure); the vocabulary tabs
@@ -255,11 +261,7 @@ the two-step confirm box all draw,
 (`calendar-range` — one row per action-cell shape, surveyed as
 `tab:tabCalendar:list`; Grid is `tab:tabCalendar:grid`, against an empty
 `calendar-feed`), the
-Connections phone-line Access editor (`phone-lines/admin`,
-`phone-lines/1/grants`, `users`; `panel:connectionsDiv:phone-access` — no person, Everyone entry or Add row showing
-is a failure) and its
-Do-not-transcribe dialog (`comms-archive/no-transcribe` — a long note, an
-unbroken one; `panel:connectionsDiv:phone-no-transcribe`), the
+Connections → Phone Lines pointer to Channels (`panel:connectionsDiv:phone-pointer`), the
 Scratch Browser list (`admin/scratch` — an unbroken overlong key, a stale and
 an oversized row; plus `admin/scratch/fred/demo_state` for opening a value by
 hand), the Shared values list (`shared` — a 64-character name, an unbroken

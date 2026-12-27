@@ -3,7 +3,7 @@
 /**
  * The do-not-transcribe dialog (comms archive, design §0 R9 / P6) — ONE copy,
  * hosted by every pane that offers it:
- *   - public/connections.html — Phone Lines → Do-not-transcribe (SU-only page);
+ *   - public/mailboxAdmin.html — Channels → Phone lines → Do-not-transcribe (SU-only page);
  *   - public/comms.html — the Phone tab's admin-tools slot (archive admins).
  *
  *   window.ycNoTranscribe.open({ api, firmData })

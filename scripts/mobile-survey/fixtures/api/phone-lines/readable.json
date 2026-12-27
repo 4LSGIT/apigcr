@@ -13,7 +13,9 @@
    "mms_capable": true,
    "can_read": true,
    "can_send": true,
-   "can_manage": true
+   "can_manage": true,
+   "grant_count": 3,
+   "grant_everyone": true
   },
   {
    "id": 2,
@@ -24,7 +26,10 @@
    "mms_capable": false,
    "can_read": true,
    "can_send": false,
-   "can_manage": false
+   "can_manage": true,
+   "grant_count": 1,
+   "grant_everyone": false
   }
- ]
+ ],
+ "managed_lines": []
 }

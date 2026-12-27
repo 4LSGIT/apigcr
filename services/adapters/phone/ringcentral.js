@@ -18,7 +18,7 @@
 //
 // SELF-DESCRIBING METADATA: displayName, credentialRequirements, and
 // formHints are read by phoneService.getProviderMetadata() and surfaced
-// to the Connections > Phone Lines admin UI. Adding fields here
+// to the admin UI (Admin → Channels → Phone lines). Adding fields here
 // auto-propagates to the frontend without route or template edits.
 
 const Bottleneck = require('bottleneck');

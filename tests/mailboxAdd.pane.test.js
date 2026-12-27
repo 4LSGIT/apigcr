@@ -1,7 +1,7 @@
 // tests/mailboxAdd.pane.test.js
 //
 /**
- * "Add to YisraCase" on Admin → Mailboxes (public/mailboxAdmin.html), booted in
+ * "Add to YisraCase" on Admin → Channels (public/mailboxAdmin.html), booted in
  * jsdom against a mocked shell apiSend. Every action is dispatched on the
  * rendered control. The answers of the POST are the ones
  * tests/mailboxAdd.test.js pins on the real service. Mutation-checked by exit code.

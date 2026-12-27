@@ -5,7 +5,7 @@
  * Manage a mailbox or a phone line), alone in a bare page over a stand-in for
  * the grant routes that a test can hold, refuse, or lose the answer of. Driven
  * by pressing the rendered controls. The pages that mount it:
- * tests/channelEveryone.pane.test.js (mailboxAdmin.html, connections.html),
+ * tests/channelEveryone.pane.test.js (mailboxAdmin.html, both kinds),
  * tests/mySettings.test.js (settings.html, against the real routers).
  *
  * jsdom applies no layout: that a row stacks on a phone and nothing runs off a
@@ -299,6 +299,24 @@ describe.each(Object.entries(KINDS))('%s', (kind, K) => {
     up = true;
     await h.reload(); await t.settle();
     expect([t.msg(), t.pick().options.length, t.add().disabled]).toEqual(['', 3, false]);
+  });
+
+  test('the users known, then not readable once: said, and they stay on offer; the person chosen stays chosen through it and through the next good read', async () => {
+    const t = make({ 3: [RENA()] });
+    let read = () => USERS;
+    const h = await t.mount({ users: async () => read() });
+    t.pick().value = '31';
+    const now = () => [t.msg(), [...t.pick().options].map((o) => o.value), t.pick().value, t.add().disabled];
+    const offered = ['9', String(ME), '31'];
+    read = () => { throw new Error('nope'); };
+    await h.reload(); await t.settle();
+    expect(now()).toEqual(["Couldn't load users: nope", offered, '31', false]);
+    read = () => USERS;
+    await h.reload(); await t.settle();
+    expect(now()).toEqual(['', offered, '31', false]);
+    read = () => USERS.slice(0, 3); // the person chosen is gone
+    await h.reload(); await t.settle();
+    expect(now()).toEqual(['', ['9', String(ME)], '9', false]);
   });
 
   // ── On its way ──

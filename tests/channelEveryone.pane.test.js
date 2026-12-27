@@ -2,8 +2,8 @@
 //
 /**
  * "Everyone (all staff)" on the two admin Access screens (E1a): a mailbox's in
- * public/mailboxAdmin.html, a phone line's in public/connections.html — the
- * real pages in jsdom over a stateful stand-in for the grant routes (answers
+ * public/mailboxAdmin.html (Channels), a phone line's on its Phone lines tab —
+ * the real page in jsdom over a stateful stand-in for the grant routes (answers
  * shaped as mailboxService.shapeGrant shapes them), driven by clicking the
  * rendered boxes. My access / Manage access in settings: tests/mySettings.test.js,
  * against the real routers.
@@ -35,7 +35,8 @@ const box = (id, over = {}) => ({
   send_credential_id: null, send_credential_email: null, ingest_enabled: true, ingest_folders: {}, ingest_state: null, active: true,
   grant_count: 0, grant_everyone: false, access: { can_read: true, can_send: true, can_manage: true, su: true }, ...over,
 });
-const LINE = { id: 3, phone_number: '2489655355', display_name: 'Rena', provider: 'quo', provider_id: 'PN3', credential_id: 2, active: 1, mms_capable: 0, credential_name: 'Quo', credential_type: 'api_key' };
+// GET /api/phone-lines/readable, as mailboxService.listLinesFor answers a superuser
+const LINE = { id: 3, phone_number: '2489655355', display_name: 'Rena', provider: 'quo', active: true, mms_capable: false, can_read: true, can_send: true, can_manage: true, grant_count: 0, grant_everyone: false, unread: 0 };
 
 // The one Access screen (public/js/channelAccess.js), as both pages draw it.
 const SCREEN = {
@@ -49,9 +50,9 @@ const PAGES = {
     empty: 'No grants — only superusers can use this mailbox.',
     title: 'Access — box3@firm.test', question: "Remove Rena's access to box3@firm.test?",
   },
-  'a phone line (connections.html)': {
-    html: pub('connections.html'), libs: [pub('js/channelAccess.js')], grants: '/api/phone-lines/3/grants',
-    open: 'tr[data-id="3"] button[data-action="access"]',
+  'a phone line (mailboxAdmin.html)': {
+    html: pub('mailboxAdmin.html'), libs: [pub('js/mailboxColor.js'), pub('js/channelAccess.js')], grants: '/api/phone-lines/3/grants',
+    tab: '#tab-phones', open: '#phone-list tr[data-id="3"] button[data-action="access"]',
     empty: 'No grants — only superusers (and, read-only, attorneys) can use this line.',
     title: 'Access — Rena (248) 965-5355', question: "Remove Rena's access to the Rena line?",
   },
@@ -98,9 +99,9 @@ async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)], m
       return answer({ status: 'success' });
     }
     if (url === P.grants.replace('/3/', '/4/')) return { grants: [] }; // the other channel: nobody
-    if (S.listFail && ['/api/mailboxes', '/api/email-credentials', '/api/phone-lines/admin'].includes(url)) refuse(500, S.listFail);
+    if (S.listFail && ['/api/mailboxes', '/api/email-credentials', '/api/phone-lines/readable'].includes(url)) refuse(500, S.listFail);
     if (url === '/api/mailboxes') return { mailboxes, viewer: { su } };
-    if (url === '/api/phone-lines/admin') return { phone_lines: [{ ...LINE, ...S.line }, { ...LINE, id: 4, phone_number: '2489655356', display_name: 'Spare' }], providers: {} };
+    if (url === '/api/phone-lines/readable') return { viewer: { su }, lines: [{ ...LINE, ...S.line }, { ...LINE, id: 4, phone_number: '2489655356', display_name: 'Spare' }], unread_total: 0, managed_lines: [] };
     if (url === '/api/users' && S.usersFail) refuse(500, S.usersFail);
     if (url === '/api/users') return { users: [{ user: 8, user_name: 'Gone', user_auth: 'disabled' }, { user: 0, username: 'automations' }, { user: 22, user_name: 'Rena', user_auth: 'authorized' }, { user: 9, user_name: 'Nobody', user_auth: 'authorized' }] };
     if (/^\/api\/credentials/.test(url)) return { credentials: [] };
@@ -115,6 +116,7 @@ async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)], m
   for (const src of [...P.libs, inline[0]]) { const s = doc.createElement('script'); s.textContent = src; doc.body.appendChild(s); }
   await settle(window);
   const E = (sel) => doc.querySelector(sel);
+  if (P.tab) { await settle(window); E(P.tab).click(); await settle(window); }
   return {
     window, doc, E, S, writes, errors, asked,
     open: async (id = 3) => { doc.querySelector(P.open.replace('"3"', `"${id}"`)).click(); await settle(window); },
@@ -516,23 +518,39 @@ describe('mailboxAdmin.html', () => {
   });
 });
 
-describe('connections.html', () => {
-  const P = PAGES['a phone line (connections.html)'];
+describe('the Phone lines tab of mailboxAdmin.html', () => {
+  const P = PAGES['a phone line (mailboxAdmin.html)'];
 
   test('Access is not drawn again with the list of lines: the keyboard, and the person chosen to add, stay', async () => {
     const t = await boot(P, { grants: [RENA] });
     await t.open();
     const screen = t.E('.yc-acc'); const row = t.E('#phone-list tr[data-id="3"]');
     t.E(P.send).focus();
-    await t.window.eval('loadPhone()');
+    await t.press('#phone-refresh');
     expect([t.E('#phone-list tr[data-id="3"]') === row, t.E('.yc-acc') === screen, t.doc.activeElement === t.E(P.send)]).toEqual([false, true, true]);
-    t.S.line = { display_name: 'Front desk', active: 0 }; // renamed and switched off, by someone else
-    await t.window.eval('loadPhone()');
+    t.S.line = { display_name: 'Front desk', active: false }; // renamed and switched off, by someone else
+    await t.press('#phone-refresh');
     expect(t.text(t.E('.yc-acc-title'))).toBe('Access — Front desk (248) 965-5355 inactive');
     t.S.listFail = 'down';
-    await t.window.eval('loadPhone()');
+    await t.press('#phone-refresh');
     expect(t.E('.yc-acc')).toBe(screen);
   });
+
+  test('who has access changed: the list says so — people, and "+ everyone" beside them, wide and on a phone', async () => {
+    const t = await boot(P, { grants: [RENA] });
+    const said = () => { const tr = t.E('#phone-list tr[data-id="3"]'); return [tr.querySelector('td.num').textContent, t.text(tr.querySelector('.sub-phone'))]; };
+    t.S.line = { grant_count: 1 };
+    await t.press('#phone-refresh');
+    expect(said()).toEqual(['1', 'quo · 1 grant']);
+    await t.open();
+    t.S.line = { grant_count: 1, grant_everyone: true };
+    await t.press(P.read);
+    expect([t.writes.length, said()]).toEqual([1, ['1 + everyone', 'quo · 1 grant + everyone']]);
+  });
+});
+
+describe('connections.html', () => {
+  const P = { html: pub('connections.html'), libs: [], grants: '/api/phone-lines/3/grants' };
 
   test('Email Senders: a failed read\'s words go with the next good one, but not the editor\'s own', async () => {
     const t = await boot(P);

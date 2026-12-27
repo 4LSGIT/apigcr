@@ -3004,7 +3004,7 @@ Active surfaces with known next steps.
   - **Suppressed-events viewer** and an **orphan view** (events on numbers that are not `phone_lines` rows — 976 live rows at ship, 538 of them inbound calls to one RingCentral number; registering a number as an INACTIVE line makes it readable without making it sendable).
   - **SU step-up asymmetry:** the hub's `POST /api/phone-lines/:id/sms` asks an SU for step-up (the mail-send rule); the staff `/internal/sms|mms/send` path does not (S-PH kept that path's behaviour and added only the grant check). Align one way or the other if it matters.
   - **Grants UI for non-SU managers:** phone-line Access lives on the SU-only Connections pane; a `can_manage` holder can use the API but has no screen (same gap the mailbox grants had).
-  - **Admin access for non-SU archive admins** (comms archive NOTX, 2026-10-15 — Fred undecided beyond the first step). Done: the do-not-transcribe dialog is one module (`public/js/ycNoTranscribe.js`) opened from Connections → Phone Lines (SU-only) AND from comms.html's admin-tools slot (`#commsAdminTools`, the tabs row's right end, Phone tab, archive admins via `GET /api/comms-archive/admin` — a soft gate; the routes are the real one), so SS (roles admin,staff,attorney — not su) now has the screen through Comms. Still open for the other admin surfaces (mailbox / phone-line access, the mail tools): (1) keep them SU-only; (2) an admin tab — or more slot buttons — in comms.html: the slot is where this grows, one `ADMIN_TOOLS` registry entry per tool (a tool with another gate adds its flag), and it tears out in a handful of deletions (recipe above the registry); (3) open selected SU pages (Connections, Users) to admins, never the irreversible ones (the DB console) — needs an SU / admin / IT tier map; (4) a new small admin page with basic settings. The module can be hosted on any of them.
+  - **Admin access for non-SU archive admins** (comms archive NOTX, 2026-10-15 — Fred undecided beyond the first step). Done: the do-not-transcribe dialog is one module (`public/js/ycNoTranscribe.js`) opened from Admin → Channels → Phone lines (SU-only) AND from comms.html's admin-tools slot (`#commsAdminTools`, the tabs row's right end, Phone tab, archive admins via `GET /api/comms-archive/admin` — a soft gate; the routes are the real one), so SS (roles admin,staff,attorney — not su) now has the screen through Comms. Still open for the other admin surfaces (mailbox / phone-line access, the mail tools): (1) keep them SU-only; (2) an admin tab — or more slot buttons — in comms.html: the slot is where this grows, one `ADMIN_TOOLS` registry entry per tool (a tool with another gate adds its flag), and it tears out in a handful of deletions (recipe above the registry); (3) open selected SU pages (Connections, Users) to admins, never the irreversible ones (the DB console) — needs an SU / admin / IT tier map; (4) a new small admin page with basic settings. The module can be hosted on any of them.
 
 - **Inter-office chat (design v0, 2026-10-12)** → `ref/CHAT_DESIGN.md` (living doc; design-only, nothing built). Staff messaging anchored to cases/contacts/tasks, hosted as the comms hub's third tab; part of the clean-surface restart. Build gated on the Cloud SQL cutover settling; DM privacy (OQ1) and the pulse audit exemption (OQ4) await rulings.
 
@@ -4380,6 +4380,9 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   a config under another type and one switching the type, could each pass the
   gates. Fix: ask them again on the merged row, under the lock, as
   `PATCH /scheduled-jobs/:id` does. From reading; not reproduced.
+- **"mailboxes" no longer finds its page in the command palette.** The tile is
+  Admin → Channels since E2c; the palette matches labels only, and the registry has
+  no field for other names of an item.
 - **Connections: a list that failed to load keeps its error after a good load.**
   API Credentials (`loadCreds`, `state.creds.error` in `public/connections.html`)
   still does what Email Senders did until E2a: the words stay above the good list
@@ -4504,7 +4507,7 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).
-- **Usage is neither shown nor watched** (Admin → Mailboxes; `services/mailProviderWatchService.js`).
+- **Usage is neither shown nor watched** (Admin → Channels; `services/mailProviderWatchService.js`).
   Measured 2026-12-25: one domain reports outgoing 1 / incoming 2 / storage 18
   while its ten mailboxes sum to outgoing 0 / incoming 2 / storage 0; the figures
   are not realtime; the units are not documented; and no cap is set on any domain

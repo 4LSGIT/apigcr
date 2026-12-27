@@ -3,7 +3,7 @@
  *
  * tests/commsNoTranscribe.pane.test.js — the do-not-transcribe dialog (comms
  * archive R9): ONE module, public/js/ycNoTranscribe.js, hosted by
- *   - public/connections.html — Phone Lines → Do-not-transcribe (left of "+ Add Line");
+ *   - public/mailboxAdmin.html (Channels) — Phone lines → Do-not-transcribe (left of "+ Add Line");
  *   - public/comms.html — the Phone tab's admin-tools slot (archive admins, a
  *     soft gate; the slot itself: tests/commsAdminTools.pane.test.js).
  * Each host is booted in jsdom against a stub shell apiSend (the
@@ -31,7 +31,7 @@ const { JSDOM } = require('jsdom');
 
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
-const CONN = read('public/connections.html');
+const CHANNELS = read('public/mailboxAdmin.html');
 const COMMS = read('public/comms.html');
 const NOTX = read('public/js/ycNoTranscribe.js');
 const PURIFY = read('public/js/vendor/purify-3.4.16.min.js');
@@ -59,17 +59,21 @@ const ENTRIES = [
 
 /** Each host: its page, the libs its <script src> tags load, its own routes, and how its button opens the dialog. */
 const HOSTS = {
-  connections: {
-    url: 'https://app.4lsg.com/connections.html',
-    html: CONN,
-    libs: [NOTX],
+  mailboxAdmin: {
+    url: 'https://app.4lsg.com/mailboxAdmin.html',
+    html: CHANNELS,
+    libs: [COLOR, NOTX],
     routes(u) {
-      if (u === '/api/credentials?system=1' || u === '/api/credentials') return { credentials: [] };
+      if (u === '/api/mailboxes') return { viewer: { su: true }, mailboxes: [] };
+      if (u === '/api/mail-provider') return { provider: null };
+      if (u === '/api/users') return { users: [] };
       if (u === '/api/email-credentials') return { email_credentials: [] };
-      if (u === '/api/phone-lines/admin') return { phone_lines: [], providers: {} };
+      if (u === '/api/phone-lines/readable') return { viewer: { su: true }, lines: [], unread_total: 0, managed_lines: [] };
       return undefined;
     },
     async open(env) {
+      env.doc.getElementById('tab-phones').click();
+      await tick(env.window, 60);
       env.doc.getElementById('phone-notx').click();
       await tick(env.window, 60);
     },
@@ -169,9 +173,9 @@ const openDialog = (env) => env.host.open(env);
 const rowsText = (doc) => [...doc.querySelectorAll('#noTxBody tr')].map((tr) => [...tr.cells].map((td) => td.textContent.trim()));
 const listCalls = (calls) => calls.filter((c) => c.url.startsWith('/api/comms-archive/no-transcribe'));
 
-describe('connections.html — the Phone Lines button', () => {
+describe('mailboxAdmin.html (Channels) — the button on Phone lines', () => {
   test('sits left of "+ Add Line"; nothing list-shaped is fetched until it is clicked', async () => {
-    const env = await boot('connections', { handler: listHandler({ entries: fresh(ENTRIES) }) });
+    const env = await boot('mailboxAdmin', { handler: listHandler({ entries: fresh(ENTRIES) }) });
     const btn = env.doc.getElementById('phone-notx');
     expect(btn.textContent).toBe('Do-not-transcribe');
     expect(btn.nextElementSibling.id).toBe('phone-new');
@@ -322,7 +326,7 @@ describe.each(Object.keys(HOSTS))('%s.html — the do-not-transcribe dialog', (h
 
 describe('public/js/ycNoTranscribe.js — one copy, scoped CSS', () => {
   test('both hosts load the module by <script src>, and neither keeps a copy of the dialog', () => {
-    for (const [name, html] of [['connections.html', CONN], ['comms.html', COMMS]]) {
+    for (const [name, html] of [['mailboxAdmin.html', CHANNELS], ['comms.html', COMMS]]) {
       expect([name, pageParts(html).srcs.includes('/js/ycNoTranscribe.js')]).toEqual([name, true]);
       expect([name, /noTxDialog|noTxAdd|noTxRenderList|#noTx/.test(html)]).toEqual([name, false]);
     }

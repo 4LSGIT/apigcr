@@ -80,7 +80,7 @@ const DOCS = [
 ];
 const SCHEDULED = [
   { id: 5, send_at: '2026-12-10T14:30:00.000Z', status: 'pending', outcome: null, mailbox: { id: 1, address: 'billing@firm.test' }, to: [{ email: 'c@x.test', name: 'Client' }], cc: [], bcc: [], subject: 'Hello', in_reply_to_message_fk: null, case_id: null, attachments: [{ document_id: 1, name: 'One.pdf', status: 'active' }], acknowledged_optout: false, created_at: '2026-11-16T10:00:00.000Z' },
-  { id: 6, send_at: '2026-11-15T14:00:00.000Z', status: 'failed', outcome: { state: 'failed', status: 409, message: 'This mailbox is switched off (Admin → Mailboxes).' }, mailbox: { id: 1, address: 'billing@firm.test' }, to: [{ email: 'd@x.test', name: null }], cc: [], bcc: [], subject: 'Old', in_reply_to_message_fk: null, case_id: null, attachments: [], acknowledged_optout: false, created_at: '2026-11-14T10:00:00.000Z' },
+  { id: 6, send_at: '2026-11-15T14:00:00.000Z', status: 'failed', outcome: { state: 'failed', status: 409, message: 'This mailbox is switched off (Admin → Channels).' }, mailbox: { id: 1, address: 'billing@firm.test' }, to: [{ email: 'd@x.test', name: null }], cc: [], bcc: [], subject: 'Old', in_reply_to_message_fk: null, case_id: null, attachments: [], acknowledged_optout: false, created_at: '2026-11-14T10:00:00.000Z' },
 ];
 const fresh = (v) => JSON.parse(JSON.stringify(v));
 

@@ -4,6 +4,7 @@ YisraCase's "Connections" system manages firm-wide credentials used by outbound 
 
 Hosted at `/connections.html`, loaded as a lazy iframe from the Admin tab in
 `index.html` (the **Connections (SU)** button). Admin-only — non-SU users get "Admin only" on load.
+Phone lines are on Admin → **Channels** ([chapter](../08-Admin-Tools/08-mailboxes.md#the-lines--admin--channels--phone-lines)); the **Phone Lines** tab here only opens that page.
 
 ## What it stores
 

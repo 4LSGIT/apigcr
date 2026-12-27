@@ -13,7 +13,7 @@ Two pipelines, identical in shape:
 
 | | Email | Phone |
 |---|---|---|
-| Fed by | the mailbox worker, in-process (every mailbox as `mailbox-imap` — Admin → Mailboxes); HTTP adapters through `POST /api/email/ingest` | RingCentral / Quo phone events |
+| Fed by | the mailbox worker, in-process (every mailbox as `mailbox-imap` — Admin → Channels); HTTP adapters through `POST /api/email/ingest` | RingCentral / Quo phone events |
 | Forensic record | `email_log` | `phone_event_log` |
 | Management UI | More → Automations → **Email Ingest** | More → Automations → **Phone Ingest** |
 

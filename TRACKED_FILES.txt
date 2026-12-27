@@ -1802,6 +1802,7 @@ tests/channelAccess.pane.test.js
 tests/channelEveryone.mysql.test.js
 tests/channelEveryone.pane.test.js
 tests/channelEveryoneComment.mysql.test.js
+tests/channelsPhone.pane.test.js
 tests/checklistView.autoGrow.test.js
 tests/checklistView.sync.test.js
 tests/checklists.s1notes.test.js

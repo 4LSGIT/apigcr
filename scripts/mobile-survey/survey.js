@@ -236,6 +236,13 @@ const VISIBLE_TAB_FRAME = `(() => {
   return t && [...t.querySelectorAll('iframe')].find(f => f.offsetParent && f.src);
 })()`;
 
+/** In a frame: the Access screen (public/js/channelAccess.js) under `host` shows a person, the Everyone entry and the Add row. */
+const accessDrawn = (host) => {
+  const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
+  const s = document.querySelector(`${host} .yc-acc`);
+  return !!s && tall(s.querySelector('tr[data-grant]')) && tall(s.querySelector('[data-acc-act="add"]')) && tall(s.querySelector('.yc-acc-all'));
+};
+
 /** Click a page's "Change password…" and wait for js/mailboxPassword.js's dialog; throws when either is not showing. */
 async function openPasswordDialog(fr, sel, where) {
   const clicked = await fr.evaluate((sel) => {
@@ -331,6 +338,8 @@ async function walk(page, W, record) {
           }, sec); await sleep(500);
           const m = await measure(page, sf);
           if (!opened) m.boxes = [{ sel: `#${sec} (did not open for the staff persona)`, missing: true }];
+          // Opened is not drawn: the managed card's Access screen (public/js/channelAccess.js) has to show.
+          if (key === 'manage-access' && !await sf.evaluate(accessDrawn, '#manageAccessSection')) throw new Error('tabSettings: Manage access did not draw a person, the Everyone entry and the Add row');
           await record(`tab:tabSettings:${key}`, m, await shot('tab_settings_' + key));
         }
         // …and "Change password…" on the managed card (mailboxes.staff.json provider_password).
@@ -622,22 +631,16 @@ async function walk(page, W, record) {
       await page.evaluate((hub, id) => document.querySelector(`#${hub} > [data-target="${id}"]`).click(), hub, id); await sleep(2000);
       const fr = await frameOf(page, `document.querySelector('#${id} iframe')`);
       await record(`panel:${id}`, await measure(page, fr), await shot('panel_' + id));
-      // Connections → Phone Lines → Access (S-PH grants editor), fixtures/api/phone-lines/{admin,1/grants}
+      // Connections → Phone Lines: the sentence and button that send the reader to Channels
       if (id === 'connectionsDiv' && fr) {
-        await fr.evaluate(() => { const t = document.querySelector('.tab[data-tab="phone"]'); if (t) t.click(); }); await sleep(800);
-        await fr.evaluate(() => { const b = document.querySelector('tr[data-id] button[data-action="access"]'); if (b) b.click(); }); await sleep(1500);
-        // Not drawn with a person, the Everyone entry and the Add row is a failure (public/js/channelAccess.js).
-        const phoneAccess = await fr.evaluate(() => {
+        const pointer = await fr.evaluate(() => {
+          document.querySelector('.tab[data-tab="phone"]').click();
           const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
-          const s = document.querySelector('#phone-access-host .yc-acc');
-          return !!s && tall(s.querySelector('tr[data-grant]')) && tall(s.querySelector('[data-acc-act="add"]')) && tall(s.querySelector('.yc-acc-all'));
+          return tall(document.querySelector('#panel-phone p')) && tall(document.getElementById('phone-open-channels'));
         });
-        if (!phoneAccess) throw new Error('connectionsDiv: Access did not draw a person, the Everyone entry and the Add row');
-        await record('panel:connectionsDiv:phone-access', await measure(page, fr), await shot('panel_connections_phone_access'));
-        // … → Do-not-transcribe (comms archive R9), fixtures/api/comms-archive/no-transcribe — a long note, an unbroken one
-        await fr.evaluate(() => { const b = document.getElementById('phone-notx'); if (b) b.click(); }); await sleep(1500);
-        await record('panel:connectionsDiv:phone-no-transcribe', await measure(page, fr), await shot('panel_connections_phone_no_transcribe'));
-        await fr.evaluate(() => { const d = document.getElementById('noTxDialog'); if (d && d.open) d.close(); });
+        if (!pointer) throw new Error('connectionsDiv: the Phone Lines tab does not show its sentence and the button to Channels');
+        await sleep(300);
+        await record('panel:connectionsDiv:phone-pointer', await measure(page, fr), await shot('panel_connections_phone_pointer'));
       }
       // YisraVideo → an open video's editor, then the Views tab, fixtures/api/videos*. Clicked
       // bare: a tab that has gone away must fail the run, not pass as an unmeasured surface.
@@ -806,6 +809,38 @@ async function walk(page, W, record) {
         await sleep(300);
         await record('panel:mailboxesDiv:provider-add-failed', await measure(page, fr), await shot('panel_mailboxes_provider_add_failed'));
         await fr.evaluate(() => closeAdd());
+        // The Phone lines tab: the list (fixtures/api/phone-lines/readable.json — an overlong name, an inactive
+        // line), a line's Access (1/grants), the editor (admin, ../credentials) and Do-not-transcribe
+        // (comms-archive/no-transcribe — a long note, an unbroken one). Each is pressed on the rendered
+        // button, and one that did not draw is a failure.
+        await fr.evaluate(() => document.getElementById('tab-phones').click()); await sleep(1000);
+        const lines = await fr.evaluate(() => {
+          const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
+          const rows = [...document.querySelectorAll('#phone-list tr[data-id]')].filter(tall);
+          return {
+            rows: rows.length >= 2,
+            longName: rows.some((r) => tall(r.querySelector('.sub')) && r.querySelector('.sub').textContent.length > 45),
+            inactive: rows.some((r) => tall(r.querySelector('[data-toggle="active"]')) && !r.querySelector('[data-toggle="active"]').checked),
+            everyone: /\+ everyone/.test(rows.map((r) => r.innerText).join(' ')),
+          };
+        });
+        if (!Object.values(lines).every(Boolean)) throw new Error(`mailboxesDiv: the Phone lines tab did not draw its lines (${JSON.stringify(lines)})`);
+        await record('panel:mailboxesDiv:phone-lines', await measure(page, fr), await shot('panel_mailboxes_phone_lines'));
+        await fr.evaluate(() => document.querySelector('#phone-list tr[data-id="1"] [data-action="access"]').click()); await sleep(1500);
+        if (!await fr.evaluate(accessDrawn, '#phone-access-host')) throw new Error('mailboxesDiv: a line\'s Access did not draw a person, the Everyone entry and the Add row');
+        await record('panel:mailboxesDiv:phone-access', await measure(page, fr), await shot('panel_mailboxes_phone_access'));
+        await fr.evaluate(() => { document.querySelector('#phone-access-host [data-acc-act="close"]').click(); document.querySelector('#phone-list tr[data-id="1"] [data-action="edit"]').click(); }); await sleep(1000);
+        const lineForm = await fr.evaluate(() => {
+          const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
+          return tall(document.querySelector('#pl-backdrop .modal')) && document.getElementById('phone-number').value === '5555550100'
+            && tall(document.getElementById('phone-credential-id')) && document.getElementById('phone-provider').options.length === 2;
+        });
+        if (!lineForm) throw new Error('mailboxesDiv: the phone line editor did not open with its line, providers and credential');
+        await record('panel:mailboxesDiv:phone-editor', await measure(page, fr), await shot('panel_mailboxes_phone_editor'));
+        await fr.evaluate(() => { document.getElementById('pl-cancel').click(); document.getElementById('phone-notx').click(); }); await sleep(1500);
+        if (!await fr.evaluate(() => { const d = document.getElementById('noTxDialog'); return !!d && d.open && d.querySelectorAll('#noTxBody button').length >= 2; })) throw new Error('mailboxesDiv: Do-not-transcribe did not open with its fixture numbers');
+        await record('panel:mailboxesDiv:phone-no-transcribe', await measure(page, fr), await shot('panel_mailboxes_phone_no_transcribe'));
+        await fr.evaluate(() => { document.getElementById('noTxDialog').close(); document.getElementById('tab-mailboxes').click(); });
       }
       // Manuals (manuals-ui S1): the real routes/manuals.js serves the repo's
       // manual/ (server.js), so these are real chapters. The pane's whole body

@@ -96,14 +96,14 @@ describe('GET /api/credentials', () => {
   test('the pages that need every credential ask for it; the pickers do not', () => {
     const fs = require('fs');
     const pub = (f) => fs.readFileSync(require('path').join(__dirname, '..', 'public', f), 'utf8');
-    // Connections: the credential table asks for every credential; its sender and
-    // phone-line dropdowns take the plain list (a system-only credential works neither)
+    // Connections: the credential table asks for every credential; its sender dropdown,
+    // and Channels' phone-line one, take the plain list (a system-only credential works neither)
     const conn = pub('connections.html');
     expect(conn.match(/apiSend\('\/api\/credentials\?system=1'\)/g)).toHaveLength(1);
-    expect(conn.match(/apiSend\('\/api\/credentials'\)/g)).toHaveLength(2);
-    for (const cache of ['state.email.credentialsCache', 'state.phone.credentialsCache']) {
-      expect(conn).toContain(`const r = await P.apiSend('/api/credentials');\n    ${cache} = r.credentials || [];`);
-    }
+    expect(conn.match(/apiSend\('\/api\/credentials'\)/g)).toHaveLength(1);
+    expect(conn).toContain("const r = await P.apiSend('/api/credentials');\n    state.email.credentialsCache = r.credentials || [];");
+    expect(pub('mailboxAdmin.html').match(/api\('\/api\/credentials'/g)).toHaveLength(1);
+    expect(pub('mailboxAdmin.html')).not.toMatch(/credentials\?system/);
     expect(pub('js/ycSettingRows.js')).toMatch(/path: '\/api\/credentials\?system=1'/);
     for (const f of ['apiTester.html', 'automation/workflows.html', 'automation/sequences.html', 'automation/scheduledJobs.html', 'automation/hooks.html']) {
       expect(pub(f)).toMatch(/\/api\/credentials['"]/);
@@ -123,8 +123,9 @@ describe('every page that reads the credential list is known', () => {
     'apiTester.html', 'automation/emailIngest.html', 'automation/hooks.html', 'automation/phoneIngest.html',
     'automation/scheduledJobs.html', 'automation/sequences.html', 'automation/triggers.html', 'automation/workflows.html',
   ];
-  const OTHER = [     // not a step picker: the credential table itself, and the settings picker (keeps an unknown id: tests/ycSettingRows.test.js)
-    'connections.html', 'js/ycSettingRows.js',
+  const OTHER = [     // not a step picker: the credential table itself, the settings picker (keeps an unknown id: tests/ycSettingRows.test.js),
+    // and a phone line's (a stored id it cannot list has to be replaced by hand — Save refuses: tests/channelsPhone.pane.test.js)
+    'connections.html', 'js/ycSettingRows.js', 'mailboxAdmin.html',
   ];
   const MENTIONS = [  // the word in prose or a comment only — no list is read
     'caseconfig/system.html', 'toolManager.html',

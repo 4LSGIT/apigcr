@@ -184,12 +184,12 @@ const GMAIL_ID_RE = /^[0-9a-f]{1,16}$/;
 const QUOTE_STYLE = 'margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex';
 
 const REASON_TEXT = Object.freeze({
-  inactive: 'This mailbox is switched off (Admin → Mailboxes).',
-  no_send_credential: 'Read-only: this mailbox has no send credential (a superuser sets one in Admin → Mailboxes).',
-  credential_missing: 'This mailbox\'s send credential no longer exists (a superuser re-points it in Admin → Mailboxes).',
+  inactive: 'This mailbox is switched off (Admin → Channels).',
+  no_send_credential: 'Read-only: this mailbox has no send credential (a superuser sets one in Admin → Channels).',
+  credential_missing: 'This mailbox\'s send credential no longer exists (a superuser re-points it in Admin → Channels).',
   unsupported_provider: 'This mailbox sends through Pabbly, which cannot send replies or Cc/Bcc — a superuser re-points it to an SMTP or Gmail credential.',
-  credential_mismatch: 'This mailbox\'s Google sender is for a different address — Gmail would send the mail under its own address instead. A superuser re-points it (Admin → Mailboxes) to the sender whose address is the mailbox\'s.',
-  bulk_transport: 'This mailbox\'s send credential is a marketing (bulk) transport, which never sends staff mail — a superuser re-points it (Admin → Mailboxes).',
+  credential_mismatch: 'This mailbox\'s Google sender is for a different address — Gmail would send the mail under its own address instead. A superuser re-points it (Admin → Channels) to the sender whose address is the mailbox\'s.',
+  bulk_transport: 'This mailbox\'s send credential is a marketing (bulk) transport, which never sends staff mail — a superuser re-points it (Admin → Channels).',
 });
 
 
@@ -1057,7 +1057,7 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn, opts = {}) {
         if (!r.appended) {
           warnings.push({ code: 'append_skipped', message: r.reason === 'no_sent_folder'
             ? 'Sent, but the mailbox has no Sent folder, so no copy was saved there.'
-            : 'Sent, but no copy was saved to Sent: YisraCase never writes into a Google mailbox. Give this box its Google sender (Admin → Mailboxes) and Google files what it sends.' });
+            : 'Sent, but no copy was saved to Sent: YisraCase never writes into a Google mailbox. Give this box its Google sender (Admin → Channels) and Google files what it sends.' });
         }
       } catch (err) {
         append.reason = 'error';

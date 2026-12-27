@@ -16,7 +16,7 @@
  *     where the line grants can_send (and is active, and the number is
  *     textable), send → POST /api/phone-lines/:id/sms + a pending bubble until
  *     the webhook echo arrives, New text, stacked navigation on phones;
- *   - public/connections.html Phone Lines → Access: the grants editor round
+ *   - public/mailboxAdmin.html (Channels) → Phone lines → Access: the grants editor round
  *     trip (list, add, tick, remove) on /api/phone-lines/:id/grants;
  *   - public/js/phoneSendable.js: the From-picker filter communicate.html and
  *     both sending forms run (and that they DO run it).
@@ -31,7 +31,7 @@ const { JSDOM } = require('jsdom');
 
 const ROOT = path.join(__dirname, '..');
 const COMMS = fs.readFileSync(path.join(ROOT, 'public/comms.html'), 'utf8');
-const CONN = fs.readFileSync(path.join(ROOT, 'public/connections.html'), 'utf8');
+const CHANNELS = fs.readFileSync(path.join(ROOT, 'public/mailboxAdmin.html'), 'utf8');
 const PURIFY = fs.readFileSync(path.join(ROOT, 'public/js/vendor/purify-3.4.16.min.js'), 'utf8');
 const RENDER = fs.readFileSync(path.join(ROOT, 'public/js/mailRender.js'), 'utf8');
 const COLOR = fs.readFileSync(path.join(ROOT, 'public/js/mailboxColor.js'), 'utf8');
@@ -1439,19 +1439,21 @@ describe('comms.html — Phone search by reference number', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// connections.html — Phone Lines → Access
+// mailboxAdmin.html (Channels) — Phone lines → Access
 // ─────────────────────────────────────────────────────────────────────────────
 
-const ADMIN_LINES = [
-  { id: 1, phone_number: '2485592400', display_name: 'Stuart', provider: 'ringcentral', provider_id: null, credential_id: 1, active: 1, mms_capable: 1, credential_name: 'RC', credential_type: 'oauth2' },
-  { id: 3, phone_number: '2489655355', display_name: 'Rena', provider: 'quo', provider_id: 'PN3', credential_id: 2, active: 1, mms_capable: 0, credential_name: 'Quo', credential_type: 'api_key' },
+const MANAGED = { active: true, can_read: true, can_send: true, can_manage: true, grant_count: 1, grant_everyone: false, unread: 0 };
+const CHANNEL_LINES = [
+  { id: 1, phone_number: '2485592400', display_name: 'Stuart', provider: 'ringcentral', mms_capable: true, ...MANAGED },
+  { id: 3, phone_number: '2489655355', display_name: 'Rena', provider: 'quo', mms_capable: false, ...MANAGED },
 ];
 
-function connHandler(state) {
+function channelsHandler(state) {
   return (url, method, payload) => {
-    if (url === '/api/credentials?system=1' || url === '/api/credentials') return { credentials: [] };
+    if (url === '/api/mailboxes') return { viewer: { su: true }, mailboxes: [] };
+    if (url === '/api/mail-provider') return { provider: null };
     if (url === '/api/email-credentials') return { email_credentials: [] };
-    if (url === '/api/phone-lines/admin') return { phone_lines: fresh(ADMIN_LINES), providers: {} };
+    if (url === '/api/phone-lines/readable') return { viewer: { su: true }, lines: fresh(CHANNEL_LINES), unread_total: 0, managed_lines: [] };
     if (url === '/api/users') return { users: [{ user: 0, username: 'automations' }, { user: 22, user_name: 'Rena', user_auth: 'authorized' }, { user: 9, user_name: 'Nobody', user_auth: 'authorized' }, { user: 4, user_name: 'Gone', user_auth: 'disabled' }] };
     let m;
     if ((m = /^\/api\/phone-lines\/(\d+)\/grants$/.exec(url)) && method === 'GET') return { grants: fresh(state.grants) };
@@ -1473,13 +1475,20 @@ function connHandler(state) {
   };
 }
 
-describe('connections.html — phone line Access editor', () => {
+describe('mailboxAdmin.html (Channels) — phone line Access editor', () => {
+  const bootLines = async (state) => {
+    const env = await bootPage({ url: 'https://app.4lsg.com/mailboxAdmin.html', html: CHANNELS, libs: [COLOR, ACCESS], handler: channelsHandler(state) });
+    env.doc.getElementById('tab-phones').click();
+    await tick(env.window, 40);
+    return env;
+  };
+
   test('Access → users + grants; tick PATCHes one flag; Add POSTs; Remove DELETEs; the list is the server\'s', async () => {
     const state = { grants: [{ id: 50, user: 22, user_name: 'Rena', user_auth: 'authorized', channel_type: 'phone_line', channel_id: 3, can_read: true, can_send: true, can_manage: false, granted_by: 6, granted_by_username: 'IT' }] };
-    const env = await bootPage({ url: 'https://app.4lsg.com/connections.html', html: CONN, libs: [ACCESS], handler: connHandler(state) });
+    const env = await bootLines(state);
     const { doc, window, calls, errors } = env;
     expect(errors).toEqual([]);
-    doc.querySelector('tr[data-id="3"] button[data-action="access"]').click();
+    doc.querySelector('#phone-list tr[data-id="3"] button[data-action="access"]').click();
     await tick(window, 60);
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(expect.arrayContaining(['GET /api/users', 'GET /api/phone-lines/3/grants']));
     expect(doc.querySelector('.yc-acc-title').textContent).toMatch(/Access — Rena/);
@@ -1521,12 +1530,12 @@ describe('connections.html — phone line Access editor', () => {
 
   test('the editor survives a list refresh and Close removes it', async () => {
     const state = { grants: [] };
-    const env = await bootPage({ url: 'https://app.4lsg.com/connections.html', html: CONN, libs: [ACCESS], handler: connHandler(state) });
+    const env = await bootLines(state);
     const { doc, window } = env;
-    doc.querySelector('tr[data-id="1"] button[data-action="access"]').click();
+    doc.querySelector('#phone-list tr[data-id="1"] button[data-action="access"]').click();
     await tick(window, 60);
     expect(doc.querySelector('[data-acc-people]').textContent).toMatch(/No grants/);
-    await window.eval('loadPhone()');
+    doc.getElementById('phone-refresh').click();
     await tick(window, 40);
     expect(doc.querySelector('.yc-acc')).not.toBeNull();
     doc.querySelector('[data-acc-act="close"]').click();

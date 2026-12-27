@@ -855,7 +855,7 @@ describe('My access', () => {
   test('a superuser: one line instead of tables, and no Manage access (Admin owns their grant edits)', async () => {
     const t = await boot(SU);
     expect(t.$('#maBody table')).toBe(null);
-    expect(t.text('#maBody')).toBe('You are a superuser: you can read, send from and manage every mailbox and phone line without a grant. Grants are managed in Admin → Mailboxes and Admin → Connections → Phone Lines.');
+    expect(t.text('#maBody')).toBe('You are a superuser: you can read, send from and manage every mailbox and phone line without a grant. Grants are managed in Admin → Channels.');
     expect(t.text('#maHint')).toBe('superuser');
     expect(t.$('#manageAccessSection').hidden).toBe(true);
     expect(t.calls.filter((c) => /\/grants/.test(c.endpoint))).toEqual([]);

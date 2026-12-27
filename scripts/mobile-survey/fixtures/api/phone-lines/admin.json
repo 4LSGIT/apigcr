@@ -1,11 +1,43 @@
 {
  "status": "success",
- "providers": {},
+ "providers": {
+  "ringcentral": {
+   "displayName": "RingCentral",
+   "capabilities": {
+    "sms": true,
+    "mms": true
+   },
+   "credentialRequirements": {
+    "type": "oauth2",
+    "oauth_status": "connected"
+   },
+   "formHints": {
+    "provider_id": {
+     "help": "RingCentral extension ID. Usually left blank on single-extension accounts."
+    }
+   }
+  },
+  "quo": {
+   "displayName": "Quo",
+   "capabilities": {
+    "sms": true,
+    "mms": false
+   },
+   "credentialRequirements": {
+    "type": "api_key"
+   },
+   "formHints": {
+    "provider_id": {
+     "help": "OpenPhone phone number ID (e.g. 'PNAkKuagWX'). Required by the Quo adapter to identify which OpenPhone number to send from."
+    }
+   }
+  }
+ },
  "phone_lines": [
   {
    "id": 1,
    "phone_number": "5555550100",
-   "display_name": "Main Line",
+   "display_name": "Main Line \u2014 front desk intake (overlong display name)",
    "provider": "ringcentral",
    "provider_id": null,
    "credential_id": 1,
@@ -21,7 +53,7 @@
    "provider": "quo",
    "provider_id": "PNsynthetic",
    "credential_id": 2,
-   "active": 1,
+   "active": 0,
    "mms_capable": 0,
    "credential_name": "Quo (synthetic)",
    "credential_type": "api_key"

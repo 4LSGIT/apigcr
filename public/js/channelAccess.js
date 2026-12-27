@@ -3,8 +3,8 @@
 // YCChannelAccess.mount(host, opts) → { reload(), close(), isBusy(), rename(head) }
 //
 // Who may Read / Send / Manage one mailbox or phone line, with the Everyone
-// (all staff) entry: the ONE Access screen, used by mailboxAdmin.html,
-// connections.html (Phone Lines) and settings.html (Manage access).
+// (all staff) entry: the ONE Access screen, used by mailboxAdmin.html (Channels:
+// both kinds) and settings.html (Manage access).
 // Routes: /api/mailboxes/:id/grants[/:grantId], /api/phone-lines/:id/grants[/:grantId]
 // (services/mailboxService.js decides; a route pins its channel from the URL).
 //
@@ -302,7 +302,7 @@
         failed = wordsOf(err);
       }
       if (closed || mine !== asks) return;
-      users = list;
+      if (list) users = list; // a failed read takes nothing away: what was known, and the person chosen, stay
       usersError = failed;
       keepingFocus(() => { drawPicker(); drawMsg(); }); // not the people: a tick may be on its way
     }

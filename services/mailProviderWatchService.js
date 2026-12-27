@@ -85,7 +85,7 @@ const MAX_SHOWN = 10;      // failing DNS checks spelled out in one alert
 const MAX_NAMES = 50;      // and named in its context
 
 const NOT_AUTHORIZED = ['PROVIDER_UNAUTHORIZED', 'PROVIDER_NOT_AUTHORIZED'];
-const WHERE = 'Look in Admin → Mailboxes → At the mail provider';
+const WHERE = 'Look in Admin → Channels → At the mail provider';
 
 const asTime = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -159,7 +159,7 @@ function conditionsOf({ domain, checks, mailboxes, absent }, { now, provider, wa
 
   const cannotRead = (id, address, why) => add(groupKey('read', id), 'cannot_read', 'error',
     `${address}: YisraCase cannot read this mailbox at ${provider}`,
-    `YisraCase is set to read ${address} (mailbox #${id}), but ${why}. New mail there does not reach YisraCase. Put it right at ${provider}, or switch off reading for the mailbox in Admin → Mailboxes. ${WHERE}, ${domain}.`,
+    `YisraCase is set to read ${address} (mailbox #${id}), but ${why}. New mail there does not reach YisraCase. Put it right at ${provider}, or switch off reading for the mailbox in Admin → Channels. ${WHERE}, ${domain}.`,
     { mailbox_id: id, address }, { table: 'mailboxes', id });
   for (const m of absent) cannotRead(m.id, m.address, `${provider} does not have it as a mailbox`);
   for (const m of mailboxes) {

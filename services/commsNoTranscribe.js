@@ -3,7 +3,7 @@
 /**
  * The do-not-transcribe list — comms_no_transcribe (ref/COMMS_ARCHIVE_DESIGN.md
  * §0 R9, P6). Routes: routes/api.commsArchive.js (`/api/comms-archive/no-transcribe`,
- * archive admins only); UI: public/connections.html Phone Lines → Do-not-transcribe.
+ * archive admins only); UI: public/js/ycNoTranscribe.js, opened from Admin → Channels → Phone lines and Comms → Phone.
  *
  * What the list does is decided elsewhere and only at SUBMIT time: the
  * transcription sweep (services/commsTranscribeSweep.js `_onNoTranscribe`)

@@ -3,16 +3,18 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Mailboxes</title>
+<title>Channels</title>
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
 <script src="/js/mailboxColor.js"></script>
 <script src="/js/mailboxPassword.js"></script>
 <script src="/js/channelAccess.js"></script>
+<script src="/js/ycNoTranscribe.js"></script>
 <style>
-  /* Mailboxes (SU) — Admin-tab pane. Mailbox-system arc, slice S0.
+  /* Channels (SU) — Admin-tab pane, two tabs: Mailboxes and Phone lines.
      Spec: ref/MAILBOX_SYSTEM_DESIGN.md (§3 schema, §4.4 grant admin, D6) ·
-     API: routes/api.mailboxes.js · service: services/mailboxService.js.
+     API: routes/api.mailboxes.js, routes/api.phoneComms.js (the list of lines),
+     routes/api.phoneLines.js (changing one) · service: services/mailboxService.js.
      Component shapes follow ctaManager.html (list table, .btn, badges, modal,
      toast, inline errors). Access: js/channelAccess.js, the one screen for
      mailboxes and phone lines. */
@@ -23,6 +25,13 @@
     font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
     font-size: 13px;
   }
+  .tabs { display: flex; flex-wrap: wrap; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .tab {
+    background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted);
+    padding: 10px 16px; font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--text); border-bottom-color: var(--accent); }
   .panel { padding: 14px 16px; }
   [hidden] { display: none !important; }
   code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -86,6 +95,7 @@
   .sub { display: block; font-size: 11px; font-weight: 400; color: var(--text-muted); margin-top: 2px; word-break: break-word; }
   .num { font-variant-numeric: tabular-nums; }
   .sub-phone { display: none; }
+  .switches { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
   .acts { display: flex; gap: 6px; justify-content: flex-end; }
 
   .badge {
@@ -119,11 +129,12 @@
   .fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 16px; margin-bottom: 12px; }
   .fld { min-width: 0; }
   .fld input[type="text"], .fld input[type="number"], .fld input[type="password"],
-  .fld input[type="email"], .fld select {
+  .fld input[type="email"], .fld select, .fld textarea {
     width: 100%; min-width: 0; background: var(--surface-2); color: var(--text);
     border: 1px solid var(--border); border-radius: 4px; padding: 7px 9px; font-size: 13px; font-family: inherit;
   }
-  .fld input:focus, .fld select:focus { outline: none; border-color: var(--accent); }
+  .fld textarea { min-height: 60px; resize: vertical; }
+  .fld input:focus, .fld select:focus, .fld textarea:focus { outline: none; border-color: var(--accent); }
   .req { color: var(--danger); font-weight: 700; }
   .form-section > h4 {
     margin: 0 0 8px; padding-top: 10px; border-top: 1px solid var(--border);
@@ -217,7 +228,12 @@
 </head>
 <body>
 
-<div class="panel">
+<div class="tabs" role="tablist" aria-label="Channels" id="tabs">
+  <button type="button" class="tab active" role="tab" id="tab-mailboxes" data-sec="mailboxes" aria-controls="sec-mailboxes" aria-selected="true">Mailboxes</button>
+  <button type="button" class="tab" role="tab" id="tab-phones" data-sec="phones" aria-controls="sec-phones" aria-selected="false">Phone lines</button>
+</div>
+
+<div class="panel" id="sec-mailboxes" role="tabpanel" aria-labelledby="tab-mailboxes">
 
   <details class="instructions">
     <summary>How mailboxes work</summary>
@@ -294,6 +310,35 @@
     <div id="mp-body"></div>
   </div>
 
+</div>
+
+<!-- ── Phone lines. Read each time the tab is opened (loadLines). ── -->
+<div class="panel" id="sec-phones" role="tabpanel" aria-labelledby="tab-phones" hidden>
+  <div class="toolbar">
+    <h2>Phone lines</h2>
+    <button class="btn" type="button" id="phone-refresh">Refresh</button>
+    <button class="btn" type="button" id="phone-notx" title="Numbers whose calls are archived but never transcribed">Do-not-transcribe</button>
+    <button class="btn primary" type="button" id="phone-new">+ Add Line</button>
+  </div>
+  <div id="phone-error"></div>
+  <div class="table-box">
+    <table class="list">
+      <thead>
+        <tr>
+          <th>Line</th>
+          <th class="col-wide">Provider</th>
+          <th class="num col-wide">Grants</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="phone-list">
+        <tr class="empty-row"><td colspan="5">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <!-- Access to one line; not drawn again with the list -->
+  <div id="phone-access-host"></div>
 </div>
 
 <!-- ── Add a mailbox that exists at the mail provider (openAdd() fills it) ── -->
@@ -434,6 +479,73 @@
   </div>
 </div>
 
+<!-- ── Add / edit phone line ── -->
+<div class="modal-backdrop" id="pl-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pl-title">
+    <h3 id="pl-title">Phone line</h3>
+    <div class="modal-err" id="pl-msg" role="alert"></div>
+    <div class="fgrid">
+      <div class="fld">
+        <label class="yc-flabel" for="phone-number">Phone number</label>
+        <input type="text" id="phone-number" maxlength="14" placeholder="10 digits, e.g. 2485551234">
+        <span class="yc-hint">Stored as 10 digits. Non-digits stripped; a leading US "1" is dropped.</span>
+      </div>
+      <div class="fld">
+        <label class="yc-flabel" for="phone-display-name">Display name</label>
+        <input type="text" id="phone-display-name" maxlength="50" placeholder="(optional)">
+      </div>
+      <div class="fld">
+        <label class="yc-flabel" for="phone-provider">Provider</label>
+        <select id="phone-provider"></select>
+      </div>
+      <div class="fld">
+        <label class="yc-flabel" for="phone-provider-id">Provider ID</label>
+        <input type="text" id="phone-provider-id" maxlength="50">
+        <span class="yc-hint" id="phone-provider-id-helper"></span>
+      </div>
+      <div class="fld">
+        <label class="yc-flabel" for="phone-credential-id">Credential</label>
+        <div id="phone-credential-host"></div>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="phone-mms-capable"> MMS capable</label>
+    <span class="yc-hint">Lets this line send texts with a picture or a file. A new line starts with it on when its provider can do that.</span>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="phone-active"> Active</label>
+    <span class="yc-hint">An inactive line cannot send and is not offered as a number to send from. Its texts and calls can still be read in Comms.</span>
+    <div class="modal-actions">
+      <button class="btn" type="button" id="pl-cancel">Cancel</button>
+      <button class="btn primary" type="button" id="pl-save">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Test SMS ── -->
+<div class="modal-backdrop" id="sms-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sms-title">
+    <h3 id="sms-title">Send test SMS</h3>
+    <div class="modal-err" id="sms-msg" role="alert"></div>
+    <div class="fgrid">
+      <div class="fld">
+        <span class="yc-flabel">From</span>
+        <span id="sms-from"></span>
+      </div>
+      <div class="fld">
+        <label class="yc-flabel" for="sms-to">To</label>
+        <input type="text" id="sms-to" placeholder="2485551234 or +12485551234">
+      </div>
+    </div>
+    <div class="fld">
+      <label class="yc-flabel" for="sms-text">Message</label>
+      <textarea id="sms-text"></textarea>
+    </div>
+    <span class="yc-hint" id="sms-done" role="status"></span>
+    <div class="modal-actions">
+      <button class="btn" type="button" id="sms-cancel">Cancel</button>
+      <button class="btn primary" type="button" id="sms-send">Send Test</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -464,6 +576,17 @@ const state = {
   providerLabel: '', // the mail provider's name once it has answered
   providerLoad: 0,   // counts loadProvider() calls: only the last one draws
   adding: null,      // the open "Add to YisraCase" dialog: {address, domain, senderId, firstOnDomain, contactEmail, url, reload, focus, busy}
+  phone: {
+    rows: [], failed: false, // the lines, as the last read left them; failed: nothing is known
+    load: 0,                 // counts loadLines() calls: only the last one draws
+    su: false,
+    providers: {},           // what each provider can do; known once a line was opened (GET …/admin)
+    creds: [],               // GET /api/credentials, for the open editor
+    opening: false,          // the editor is being fetched (the password prompt may be up)
+    line: null,              // the open editor: { original: the stored row, null = a new line; saving }
+    test: null,              // the open test dialog: { id, from, sending }
+    accessFor: null, access: null,
+  },
 };
 
 function esc(s) {
@@ -1266,6 +1389,13 @@ async function saveForm() {
 }
 
 // ── Access (js/channelAccess.js) ────────────────────────────
+/** The people an Add row may offer. */
+async function accessUsers() {
+  if (!state.refsLoaded) await loadRefs();
+  if (state.usersError) throw state.usersError;
+  return state.users.filter((u) => u.user_auth !== 'disabled');
+}
+
 function openAccess(row) {
   const me = P.firmData?.currentUser || P.user || {};
   state.accessFor = row;
@@ -1274,11 +1404,7 @@ function openAccess(row) {
     kind: 'mailbox',
     channelId: row.id,
     title: row.address,
-    users: async () => {
-      if (!state.refsLoaded) await loadRefs();
-      if (state.usersError) throw state.usersError;
-      return state.users.filter((u) => u.user_auth !== 'disabled');
-    },
+    users: accessUsers,
     viewer: { userId: me.user, su: state.su },
     toast,
     // the list says who has access; a refusal nobody could read behind says nothing about it
@@ -1294,8 +1420,391 @@ function closeAccess() {
   renderList();
 }
 
+// ── Tabs ────────────────────────────────────────────────────
+function showSection(name) {
+  for (const t of E('tabs').children) {
+    const on = t.dataset.sec === name;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', String(on));
+    E(t.getAttribute('aria-controls')).hidden = !on;
+  }
+  if (name === 'phones') loadLines();
+}
+
+// ── Phone lines ─────────────────────────────────────────────
+// The list is GET /api/phone-lines/readable, which asks for no password. Every
+// change, and opening the editor (the provider ID, the credential and what each
+// provider can do are only there), goes through /api/phone-lines/admin, which does.
+const LINES = '/api/phone-lines/admin';
+
+/** The password prompt was cancelled: nothing was sent, so there is nothing to report. */
+const declined = (err) => !!(err && err.body && err.body.code === 'elevation_required');
+
+function phoneError(msg, fromList = false) {
+  state.phone.listError = fromList && !!msg;
+  E('phone-error').innerHTML = msg ? `<div class="inline-error">${esc(msg)}</div>` : '';
+}
+
+/** 2485592400 → (248) 559-2400 */
+function lineNumber(n) {
+  const s = String(n || '');
+  return s.length === 10 ? `(${s.slice(0, 3)}) ${s.slice(3, 6)}-${s.slice(6)}` : s;
+}
+
+async function loadLines() {
+  const ph = state.phone;
+  const mine = ++ph.load;
+  let rows = [];
+  let su = false;
+  let failed = '';
+  try {
+    const data = await api('/api/phone-lines/readable', 'GET');
+    if (!Array.isArray(data && data.lines)) throw new Error('the answer had no list of lines');
+    su = !!(data.viewer && data.viewer.su);
+    // `lines` holds what the viewer reads (every line for a superuser), `managed_lines`
+    // what they manage without reading.
+    rows = data.lines.filter((l) => l.can_manage).concat(data.managed_lines || []).sort((a, b) => a.id - b.id);
+  } catch (err) {
+    failed = err.message || 'unknown error';
+  }
+  if (mine !== ph.load) return;
+  Object.assign(ph, { rows, su, failed: !!failed });
+  renderLines();
+  // A good read takes back only what a read said: a refused tick may have been said meanwhile.
+  if (failed) phoneError(`Couldn't load phone lines: ${failed}`, true);
+  else if (ph.listError) phoneError('');
+  const fresh = ph.accessFor && rows.find((r) => r.id === ph.accessFor.id);
+  if (fresh) { ph.accessFor = fresh; ph.access.rename(lineAccessHead(fresh)); }
+}
+
+function renderLines() {
+  const ph = state.phone;
+  E('phone-list').innerHTML = ph.rows.map(lineRow).join('')
+    || `<tr class="empty-row"><td colspan="5">${ph.failed ? '—' : 'No phone lines yet — click "+ Add Line" to add one.'}</td></tr>`;
+}
+
+function lineRow(r) {
+  const name = `line ${lineNumber(r.phone_number)}`;
+  const grants = `${r.grant_count}${r.grant_everyone === true ? ' + everyone' : ''}`;
+  // Turning MMS on is blocked where the provider is known not to carry it; turning
+  // it off never is. Until a line has been opened that is not known, and the server decides.
+  const cannotMms = lacksMms(r.provider);
+  const sel = state.phone.accessFor && state.phone.accessFor.id === r.id ? ' class="selected"' : '';
+  return `<tr data-id="${esc(r.id)}"${sel}>
+      <td class="name-cell">${esc(lineNumber(r.phone_number) || '—')}${r.display_name ? `<span class="sub">${esc(r.display_name)}</span>` : ''}<span class="sub sub-phone">${esc(`${r.provider} · ${grants.replace(/^\d+/, (n) => `${n} grant${n === '1' ? '' : 's'}`)}`)}</span></td>
+      <td class="col-wide">${esc(r.provider)}</td>
+      <td class="num col-wide">${esc(grants)}</td>
+      <td><div class="switches">
+        <label class="check"><input type="checkbox" data-toggle="active" aria-label="Active: ${esc(name)}"${r.active ? ' checked' : ''}> Active</label>
+        <label class="check"${cannotMms ? ` title="Provider '${esc(r.provider)}' does not support MMS"` : ''}><input type="checkbox" data-toggle="mms" aria-label="MMS: ${esc(name)}"${r.mms_capable ? ' checked' : ''}${cannotMms && !r.mms_capable ? ' disabled' : ''}> MMS</label></div>
+      </td>
+      <td class="actions-cell"><div class="acts">
+        <button class="btn small" type="button" data-action="access" title="Who can read this line's texts and calls in Comms, and send from it">Access</button>
+        <button class="btn small" type="button" data-action="edit">Edit</button>
+        <button class="btn small" type="button" data-action="test">Test SMS</button></div>
+      </td>
+    </tr>`;
+}
+
+/** True when the providers are known and this one carries no MMS. */
+function lacksMms(provider) {
+  const all = state.phone.providers;
+  return Object.keys(all).length > 0 && !(all[provider] && all[provider].capabilities && all[provider].capabilities.mms === true);
+}
+
+const TOGGLES = {
+  active: { path: 'active', field: 'active', said: (id, on) => `Line #${id} ${on ? 'activated' : 'deactivated'}.` },
+  mms: { path: 'mms-capable', field: 'mms_capable', said: (id, on) => `Line #${id} MMS ${on ? 'enabled' : 'disabled'}.` },
+};
+async function toggleLine(id, input) {
+  const t = TOGGLES[input.dataset.toggle];
+  const on = input.checked;
+  phoneError('');
+  input.disabled = true;
+  try {
+    await api(`${LINES}/${id}/${t.path}`, 'PATCH', { [t.field]: on ? 1 : 0 });
+    toast(t.said(id, on));
+    await loadLines();
+  } catch (err) {
+    input.checked = !on;
+    if (!declined(err)) phoneError(`Toggle failed: ${err.message}`);
+  } finally {
+    input.disabled = false;
+  }
+}
+
+// ── Phone line: Access ──
+/** What the Access screen calls a line. */
+function lineAccessHead(l) {
+  const pn = lineNumber(l.phone_number);
+  return {
+    title: l.display_name || pn, sub: l.display_name ? pn : '', inactive: !l.active,
+    named: `the ${l.display_name || l.phone_number} line`,
+  };
+}
+
+function openLineAccess(row) {
+  const ph = state.phone;
+  ph.accessFor = row;
+  ph.access = YCChannelAccess.mount(E('phone-access-host'), {
+    ...lineAccessHead(row),
+    apiSend: api,
+    kind: 'phone_line',
+    channelId: row.id,
+    users: accessUsers,
+    viewer: { userId: P.firmData?.currentUser?.user, su: ph.su },
+    toast,
+    onChanged: (c) => { if (!c.refused || c.read) loadLines(); }, // the list says who has access
+    onClosed: () => { ph.access = ph.accessFor = null; renderLines(); },
+  });
+  renderLines();
+}
+
+// ── Phone line: add / edit ──
+function lineError(msg) {
+  E('pl-msg').textContent = msg || '';
+  E('pl-msg').classList.toggle('show', !!msg);
+}
+
+/** id null = a new line. The stored rows are read first: this is where the password is asked for. */
+async function openLine(id) {
+  const ph = state.phone;
+  if (ph.opening) return;
+  ph.opening = true;
+  phoneError('');
+  try {
+    const data = await api(LINES, 'GET');
+    ph.providers = data.providers || {};
+    renderLines(); // what a provider cannot do is known now
+    const row = id == null ? null : (data.phone_lines || []).find((r) => Number(r.id) === id);
+    if (row === undefined) { phoneError('Phone line not found in current list — refresh and try again.'); return; }
+    let credsError = '';
+    try {
+      ph.creds = await readLineCreds();
+    } catch (err) {
+      ph.creds = [];
+      credsError = `Could not load credentials: ${err.message}`;
+    }
+    if (E('sec-phones').hidden) return; // left for the other tab meanwhile: nothing opens over it
+    ph.line = { original: row, saving: false, credsError };
+    drawLine();
+    lineError(credsError);
+    E('pl-backdrop').classList.add('open');
+    E('phone-number').focus();
+  } catch (err) {
+    if (!declined(err)) phoneError(`Couldn't open the line: ${err.message}`);
+  } finally {
+    ph.opening = false;
+  }
+}
+
+/** The plain list: a system-only credential cannot work a phone line. */
+async function readLineCreds() {
+  return (await api('/api/credentials', 'GET')).credentials || [];
+}
+
+/** Back on the page with the editor open: a credential added meanwhile can be picked. */
+async function refreshLineCreds() {
+  const { line } = state.phone;
+  let creds;
+  try { creds = await readLineCreds(); } catch (_) { return; } // the list it has still serves
+  if (state.phone.line !== line) return;
+  const at = E('phone-credential-id');
+  // No list to pick from was drawn (the first read failed): the stored one stands.
+  const chosen = at ? Number(at.value) || null : line.original && line.original.credential_id;
+  state.phone.creds = creds;
+  drawLineCreds(chosen);
+  if (line.credsError && E('pl-msg').textContent === line.credsError) lineError('');
+}
+
+function drawLine() {
+  const { providers, line: { original: row } } = state.phone;
+  E('pl-title').textContent = row ? `Edit phone line #${row.id}` : 'New phone line';
+  // The providers are the server's (services/adapters/phone/), never named here.
+  const provider = (row && row.provider) || Object.keys(providers)[0] || '';
+  E('phone-provider').innerHTML = Object.entries(providers)
+    .map(([key, p]) => `<option value="${esc(key)}">${esc(p.displayName || key)}</option>`).join('');
+  E('phone-provider').value = provider;
+  E('phone-number').value = row ? row.phone_number || '' : '';
+  E('phone-display-name').value = row ? row.display_name || '' : '';
+  E('phone-provider-id').value = row ? row.provider_id || '' : '';
+  E('phone-mms-capable').checked = !!(row && row.mms_capable);
+  E('phone-active').checked = row ? !!row.active : true;
+  syncLineProvider();
+}
+
+/** What follows from the provider picked: its ID's hint, the credentials that fit it, MMS. */
+function syncLineProvider() {
+  const { providers, line: { original: row } } = state.phone;
+  const provider = E('phone-provider').value;
+  const hints = providers[provider] && providers[provider].formHints;
+  E('phone-provider-id-helper').textContent = (hints && hints.provider_id && hints.provider_id.help) || '';
+  drawLineCreds(row ? row.credential_id : null);
+  const mms = E('phone-mms-capable');
+  mms.disabled = lacksMms(provider);
+  mms.title = mms.disabled ? `Provider '${provider}' does not support MMS.` : '';
+  if (mms.disabled) mms.checked = false;
+  else if (!row) mms.checked = true; // a new line has what its provider can do; a stored one keeps its tick
+}
+
+/** Mirrors phoneService.credentialMatchesRequirements: every required column, exactly. */
+function credentialFits(cred, needs) {
+  return !!needs && Object.entries(needs).every(([k, v]) => cred[k] === v);
+}
+
+function drawLineCreds(selected) {
+  const provider = E('phone-provider').value;
+  const meta = state.phone.providers[provider];
+  const fit = state.phone.creds.filter((c) => credentialFits(c, meta && meta.credentialRequirements));
+  const host = E('phone-credential-host');
+  if (!fit.length) {
+    host.innerHTML = `<span class="yc-hint warn">No credentials match the requirements for ${esc((meta && meta.displayName) || provider || 'this provider')}. Create one in Connections → API Credentials.</span>`;
+    return;
+  }
+  // A credential that does not fit (the provider was changed) is not kept: one must be picked, or Save refuses.
+  const known = selected != null && fit.some((c) => Number(c.id) === Number(selected));
+  host.innerHTML = `<select id="phone-credential-id">${known ? '' : '<option value="">— select credential —</option>'}${
+    fit.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (#${esc(c.id)})</option>`).join('')}</select>`;
+  E('phone-credential-id').value = known ? String(selected) : '';
+}
+
+function closeLine() {
+  const ph = state.phone;
+  if (!ph.line || ph.line.saving) return; // the answer would have nowhere to go
+  ph.line = null;
+  E('pl-backdrop').classList.remove('open');
+}
+
+async function saveLine() {
+  const { line } = state.phone;
+  if (!line || line.saving) return;
+  lineError('');
+  // As the server does it, so a wrong number is said before the trip.
+  const digits = E('phone-number').value.replace(/\D/g, '');
+  const phone_number = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  if (phone_number.length !== 10) return lineError('Phone number must be 10 digits.');
+  const picked = E('phone-credential-id');
+  if (!picked || !picked.value) return lineError('Select a credential for this line.');
+  const fields = {
+    phone_number,
+    provider: E('phone-provider').value,
+    display_name: E('phone-display-name').value.trim() || null,
+    provider_id: E('phone-provider-id').value.trim() || null,
+    credential_id: Number(picked.value),
+    mms_capable: E('phone-mms-capable').checked ? 1 : 0,
+    active: E('phone-active').checked ? 1 : 0,
+  };
+  const row = line.original;
+  let body = fields;
+  if (row) { // only what changed
+    const was = { ...row, display_name: row.display_name || null, provider_id: row.provider_id || null, mms_capable: row.mms_capable ? 1 : 0, active: row.active ? 1 : 0 };
+    body = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v !== was[k]));
+    if (!Object.keys(body).length) return closeLine();
+  }
+  line.saving = true;
+  E('pl-save').disabled = true;
+  E('pl-save').textContent = 'Saving…';
+  try {
+    if (row) await api(`${LINES}/${row.id}`, 'PUT', body);
+    else await api(LINES, 'POST', body);
+    line.saving = false;
+    closeLine();
+    toast('Saved.');
+    loadLines();
+  } catch (err) {
+    if (!declined(err)) lineError(err.message || 'Save failed');
+  } finally {
+    line.saving = false;
+    E('pl-save').disabled = false;
+    E('pl-save').textContent = 'Save';
+  }
+}
+
+// ── Phone line: test SMS ──
+function smsError(msg) {
+  E('sms-msg').textContent = msg || '';
+  E('sms-msg').classList.toggle('show', !!msg);
+}
+
+function openTest(row) {
+  state.phone.test = { id: row.id, from: row.phone_number || '', sending: false };
+  E('sms-from').textContent = row.phone_number || '';
+  E('sms-to').value = '';
+  E('sms-text').value = 'Test from YisraCase admin connections page.';
+  E('sms-done').textContent = '';
+  smsError('');
+  E('sms-backdrop').classList.add('open');
+  E('sms-to').focus();
+}
+
+function closeTest() {
+  const { test } = state.phone;
+  if (!test || test.sending) return;
+  state.phone.test = null;
+  E('sms-backdrop').classList.remove('open');
+}
+
+async function sendTest() {
+  const { test } = state.phone;
+  if (!test || test.sending) return;
+  const to = E('sms-to').value.trim();
+  const message = E('sms-text').value.trim();
+  E('sms-done').textContent = '';
+  smsError(!to ? 'Recipient required.' : !message ? 'Message required.' : '');
+  if (!to || !message) return;
+  const btn = E('sms-send');
+  test.sending = true;
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  try {
+    await api(`${LINES}/${test.id}/test-sms`, 'POST', { to, message });
+    E('sms-done').textContent = `Test SMS sent from ${test.from} to ${to}.`;
+  } catch (err) {
+    if (!declined(err)) smsError(`Send failed: ${err.message}`);
+  } finally {
+    test.sending = false;
+    btn.disabled = false;
+    btn.textContent = 'Send Test';
+  }
+}
+
+function initPhones() {
+  const rowAt = (e) => {
+    const tr = e.target.closest('tr[data-id]');
+    return tr && state.phone.rows.find((r) => String(r.id) === tr.dataset.id);
+  };
+  E('phone-refresh').addEventListener('click', () => { phoneError(''); loadLines(); });
+  E('phone-notx').addEventListener('click', () => window.ycNoTranscribe.open({ api, firmData: P.firmData }));
+  E('phone-new').addEventListener('click', () => openLine(null));
+  E('phone-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-action]');
+    const row = b && rowAt(e);
+    if (!row) return;
+    if (b.dataset.action === 'access') openLineAccess(row);
+    else if (b.dataset.action === 'edit') openLine(row.id);
+    else openTest(row);
+  });
+  E('phone-list').addEventListener('change', (e) => {
+    const row = e.target.dataset.toggle && rowAt(e);
+    if (row) toggleLine(row.id, e.target);
+  });
+  E('phone-provider').addEventListener('change', syncLineProvider);
+  E('pl-save').addEventListener('click', saveLine);
+  E('sms-send').addEventListener('click', sendTest);
+  for (const [box, cancel, close] of [['pl-backdrop', 'pl-cancel', closeLine], ['sms-backdrop', 'sms-cancel', closeTest]]) {
+    E(cancel).addEventListener('click', close);
+    E(box).addEventListener('click', (e) => { if (e.target === E(box)) close(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  }
+}
+
 // ── Wiring ──────────────────────────────────────────────────
 function init() {
+  E('tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('.tab');
+    if (b) showSection(b.dataset.sec);
+  });
+  initPhones();
   E('f-q').addEventListener('input', renderList);
   E('refresh-btn').addEventListener('click', () => loadList());
   E('new-btn').addEventListener('click', () => openForm(null));
@@ -1370,6 +1879,10 @@ window.ycBecameVisible = () => {
   if (E('mb-backdrop').classList.contains('open')) return;
   loadList({ silent: true });
   if (state.access) state.access.reload();
+  if (state.phone.line) return refreshLineCreds();
+  if (E('sec-phones').hidden) return;
+  loadLines();
+  if (state.phone.access) state.phone.access.reload();
 };
 
 // ── Boot ────────────────────────────────────────────────────

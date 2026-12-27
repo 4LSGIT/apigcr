@@ -64,7 +64,7 @@ async function validateBulkState(db, { id, provider, smtp_host, smtp_user }, st)
     if (id != null) {
       const [[box]] = await db.query('SELECT id, address FROM mailboxes WHERE send_credential_id = ? LIMIT 1', [selfId]);
       if (box) {
-        return { status: 400, message: `Mailbox ${box.id} (${box.address}) sends through this sender — re-point it (Admin → Mailboxes) before marking it bulk` };
+        return { status: 400, message: `Mailbox ${box.id} (${box.address}) sends through this sender — re-point it (Admin → Channels) before marking it bulk` };
       }
     }
   } else {

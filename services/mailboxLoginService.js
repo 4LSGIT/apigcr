@@ -4,7 +4,7 @@
  * YisraCase's own login on a mailbox (ref/MAILBOX_SYSTEM_DESIGN.md D3 / S5).
  *
  *   adoptProviderLogin(db, mailboxId, actor)  the whole act behind Admin →
- *       Mailboxes → "own login": make a login at the mail host with a password
+ *       Channels → "own login": make a login at the mail host with a password
  *       nobody sees, prove it works, store it, remove the ones made before.
  *   writeLogin(conn, {...})                   the DB half on its own: a
  *       mailbox's IMAP login + secret and its sender's SMTP login + password,
@@ -571,7 +571,7 @@ async function adopt(db, mailboxId, actor, { pauseMs, timeoutMs, retireDelayMs }
     unsaved: 'The new login could not be saved.',
     doubt: (code) => ({
       alert: `YisraCase could not confirm whether its new login was saved (${code}). It signs in either as ${login} (new) or as ${box.imap_user} (before). `
-        + `Both were left at ${driver.label}. Open the mailbox in Admin → Mailboxes to see which one it shows; the other may be unused.`,
+        + `Both were left at ${driver.label}. Open the mailbox in Admin → Channels to see which one it shows; the other may be unused.`,
       context: { previous: box.imap_user },
       message: 'YisraCase could not confirm whether the new login was saved. Reload the page and open this mailbox again '
         + `to see which login it shows: ${login} is the new one, ${box.imap_user} the one before.`,
@@ -779,7 +779,7 @@ async function add(db, { address, local, domain }, actor, { pauseMs, timeoutMs }
     find,
     unsaved: 'The mailbox could not be saved in YisraCase.',
     doubt: (code) => ({
-      alert: `YisraCase could not confirm whether it was added (${code}). If it is in Admin → Mailboxes, it was, and signs in as ${login}. `
+      alert: `YisraCase could not confirm whether it was added (${code}). If it is in Admin → Channels, it was, and signs in as ${login}. `
         + `If it is not, that login at ${driver.label} is unused: YisraCase tries to remove it when the mailbox is added.`,
       context: {},
       message: `YisraCase could not confirm whether ${address} was added. Reload the page: if it is in the list of mailboxes, it was added; if not, press the button again.`,
@@ -900,7 +900,7 @@ async function changePassword(db, mailboxId, password, actor, { su, pauseMs, tim
     const who = !su ? user.row
       : `${user.row} (${user.address})${user.login ? `, through the extra login ${user.login},` : ''}`;
     throw httpError(409, `${PASSWORD_KEPT} YisraCase signs in with this mailbox's password for ${who} and would stop working there. `
-      + 'Give YisraCase its own login first: a superuser does that in Admin → Mailboxes (senders: Connections → Email Senders).');
+      + 'Give YisraCase its own login first: a superuser does that in Admin → Channels (senders: Connections → Email Senders).');
   }
 
   let doubt = null;                  // why the outcome cannot be told

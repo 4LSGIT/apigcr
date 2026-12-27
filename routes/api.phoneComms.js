@@ -66,8 +66,8 @@
  *   POST   /api/phone-lines/:id/sms                  can_send (SU: + step-up) {to, message}
  *
  * Auto-mounted (server.js readdirSync); req.db injected. Pane:
- * public/comms.html (Phone tab); grants editor: public/connections.html
- * (Phone Lines → Access). The SU admin CRUD stays in routes/api.phoneLines.js
+ * public/comms.html (Phone tab); grants editor: public/mailboxAdmin.html
+ * (Phone lines → Access). The SU admin CRUD stays in routes/api.phoneLines.js
  * (/api/phone-lines/admin/*) and GET /api/phone-lines (routes/api.sending.js)
  * stays the minimal active-lines picker — neither changed here. No path here
  * overlaps theirs (mount order between route files is readdir order).

@@ -1606,7 +1606,7 @@ body. Governing migrations in `ref/migrations/`.*
     `users` finds no such user. Design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.2.
   - **One Access screen for both channels: `public/js/channelAccess.js`**
     (`YCChannelAccess.mount(host, opts)`; options in its header), mounted by
-    `mailboxAdmin.html`, `connections.html` (Phone Lines) and `settings.html`
+    `mailboxAdmin.html` (both kinds) and `settings.html`
     (one per Manage access card). It owns the grant routes, their words and its
     own styles (`yc-acc-`); a page gives it `apiSend`, the channel, the people
     Add may offer, who is looking, and what to read again after a change
@@ -1617,6 +1617,15 @@ body. Governing migrations in `ref/migrations/`.*
     giving up your own Manage asks first unless you are a superuser. A rule about
     grants on screen goes there, never into a page
     (`tests/channelAccess.pane.test.js`).
+  - **Admin → Channels is `mailboxAdmin.html`** (registry key `adminMailboxes`,
+    panel `mailboxesDiv`: users' stored layouts name the key), superusers only,
+    two tabs. Its lists ask for no step-up: the phone lines come from
+    `GET /api/phone-lines/readable` (a superuser's are all in `lines`, with
+    `grant_count` / `grant_everyone`; `managed_lines` is then empty), and
+    `/api/phone-lines/admin` is read only when the editor opens. A cancelled
+    prompt (`err.body.code` `elevation_required`) is not an error to show
+    (`tests/channelsPhone.pane.test.js`). The Phone Lines tab of
+    `connections.html` only opens this page.
   - **A staff login needs Send on the mailbox behind a From, outside Comms too**
     (`mailboxService.staffEmailSendGate`): `POST /internal/email/send`, an
     operational email campaign (create and resume), a live
@@ -2839,7 +2848,7 @@ trailing colons. Set in four places that must move together: style.css
 `.tk-dlg-grid`, and pane-local copies on theme.css-only Admin panes
 (ctaManager.html, caseconfig/firm.html, caseconfig/contactRoles.html and
 settings.html's My access / Manage access sections declare
-`.yc-flabel`/`.yc-hint` with these values, connections.html scoped to its
+`.yc-flabel`/`.yc-hint` with these values, `js/ycNoTranscribe.js` scoped to its
 `#noTxDialog`, and `js/channelAccess.js` scoped to its `.yc-acc` — style.css and scripts.js don't load there). Known divergences:
 toolManager.html styles labels as `.field label` and portaladmin/portalSettings.html
 as plain `label` + `.hint` (uppercase 11px `--text-muted`), and settings.html's
@@ -4339,7 +4348,7 @@ mirroring email.
 The firm line an SMS belongs to (`phone_event_log.line_number`, which drives
 the Comms phone views and the comms archive's credential) is picked by the
 hook's code transform, not by app code — and each transform carries its own
-HARDCODED line map. **Adding a line in Connections → Phone Lines is not
+HARDCODED line map. **Adding a line in Admin → Channels → Phone lines is not
 enough: add it to the provider's map too.**
 - `rc-message-in` (hook 21): `LINES` — RC numbers; the first `to[]` entry in
   the map is the line, else `to[0]`.

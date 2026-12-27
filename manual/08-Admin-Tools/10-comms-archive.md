@@ -84,7 +84,7 @@ its conversation and the transcript at that moment.
 - **Access follows the phone line.** Anyone who can read a line in Comms can
   listen to its recordings, voicemails and files — superusers and attorneys
   everywhere, everyone else on the lines granted to them
-  ([Phone-line access](08-mailboxes.md#who-can-read-and-send--connections--phone-lines--access)).
+  ([Phone-line access](08-mailboxes.md#who-can-read-and-send--admin--channels--phone-lines--access)).
 - **Restricted** items are seen only by **archive admins** (below). Everyone
   else sees the call or text as if nothing had been recorded — not a lock.
 - A voicemail RingCentral recorded without saying which number it was left on
@@ -138,7 +138,7 @@ A warning never emails on its own; one that repeats becomes an error, which does
 | `comms_archive_no_auth:<n>` | The phone system's connection (credential `n`) refused the archive. Re-connect it in Connections; nothing was charged. |
 | `comms_archive_storage` | The archive bucket could not be reached or written. Items wait; tell IT. |
 | `comms_archive_adapter:<provider>` | A code or deploy problem: the archive cannot reach that phone system's fetch functions at all, so nothing from it is being archived. Tell IT at once — RingCentral recordings are lost after 90 days. |
-| `comms_archive_no_line:<line>` | Calls on a number that is not set up in Connections → Phone Lines. Add the line; until then those calls wait. |
+| `comms_archive_no_line:<line>` | Calls on a number that is not set up in Admin → Channels → Phone lines. Add the line; until then those calls wait. |
 | `comms_archive_quo_forbidden:<line>` | Quo refuses that line's recordings, voicemails or files. They wait, re-checked once a day, and turn `failed` after 30 days. See *When Quo refuses a line* below. |
 | `comms_archive_quo_not_yet` | A Quo recording is still "not ready" a day after the call. Usually clears by itself. |
 | `comms_archive_shape_drift`, `comms_archive_session_mismatch`, `comms_archive_quo_status_drift`, `comms_archive_rc_vm_listing_drift` | A phone system answered in a shape the archive does not expect. The items wait, nothing is charged; tell IT. |

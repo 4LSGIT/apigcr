@@ -1,7 +1,7 @@
 // tests/mailboxPassword.pane.test.js
 //
 /**
- * "Change password…" in Admin → Mailboxes (public/mailboxAdmin.html) and the
+ * "Change password…" in Admin → Channels (public/mailboxAdmin.html) and the
  * dialog both pages share (public/js/mailboxPassword.js), booted in jsdom
  * against a mocked shell apiSend. Every action is dispatched on the rendered
  * control. The Settings card's half is tests/mySettings.test.js.

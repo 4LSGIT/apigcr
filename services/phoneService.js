@@ -50,7 +50,7 @@ const ADAPTERS = {
 };
 
 // Frozen list of provider keys. Exported for admin route validation
-// (Connections > Phone Lines tab). Single source of truth for what
+// (Admin → Channels → Phone lines). Single source of truth for what
 // counts as a valid provider in the system.
 const VALID_PROVIDERS = Object.freeze(Object.keys(ADAPTERS));
 
@@ -312,7 +312,7 @@ module.exports = {
   credentialMatchesRequirements,
   getAdapter,
 
-  // Exposed for the admin Phone Lines tab: VALID_PROVIDERS for route
+  // Exposed for the admin Phone lines tab: VALID_PROVIDERS for route
   // validation. Read-only — do not mutate.
   VALID_PROVIDERS,
 

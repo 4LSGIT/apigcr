@@ -1,7 +1,7 @@
 // tests/mailProviderView.pane.test.js
 //
 /**
- * Admin → Mailboxes, "At the mail provider" (public/mailboxAdmin.html), booted in
+ * Admin → Channels, "At the mail provider" (public/mailboxAdmin.html), booted in
  * jsdom against a mocked shell apiSend. Every action is dispatched on the
  * rendered control. The answers are the survey's fixtures, whose shape is checked
  * against the real service at the foot. Mutation-checked by exit code.

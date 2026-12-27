@@ -2,7 +2,7 @@
 //
 /**
  * What exists at the mail provider, lined up with YisraCase's mailboxes: the
- * superuser's panel (its reads) in Admin → Mailboxes (ref/MAILBOX_SYSTEM_DESIGN.md S5).
+ * superuser's panel (its reads) in Admin → Channels (ref/MAILBOX_SYSTEM_DESIGN.md S5).
  *
  *   overview(db)            null when no provider credential is chosen, else
  *        {provider: label, domains: [listDomains…]}               one provider call

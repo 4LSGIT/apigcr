@@ -1,7 +1,7 @@
 // tests/mailboxLogin.pane.test.js
 //
 /**
- * Admin → Mailboxes, "YisraCase's own login" (public/mailboxAdmin.html), booted
+ * Admin → Channels, "YisraCase's own login" (public/mailboxAdmin.html), booted
  * in jsdom against a mocked shell apiSend. Every action is dispatched on the
  * rendered control. Mutation-checked by exit code.
  */

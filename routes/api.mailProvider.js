@@ -1,7 +1,7 @@
 // routes/api.mailProvider.js
 //
 /**
- * What exists at the mail provider — the panel under Admin → Mailboxes — and
+ * What exists at the mail provider — the panel under Admin → Channels — and
  * "Add to YisraCase", its one write.
  *
  *   GET /api/mail-provider                  → {status, provider: null}   none is set up

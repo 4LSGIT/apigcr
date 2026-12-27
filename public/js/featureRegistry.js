@@ -393,7 +393,7 @@ window.FEATURE_REGISTRY = {
     hoverAnim: 'fa-spin', styleVars: '--fa-animation-duration:3s',
   },
   adminMailboxes: {
-    label: 'Mailboxes (SU)', icon: 'envelope-open-text', target: 'mailboxesDiv', group: 'admin',
+    label: 'Channels (SU)', icon: 'envelope-open-text', target: 'mailboxesDiv', group: 'admin',
     gate: 'su',
     hoverAnim: 'fa-bounce', styleVars: '--fa-animation-duration:1.2s',
   },

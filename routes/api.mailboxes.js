@@ -43,7 +43,7 @@
  *                                              mail host; stored nowhere (S5)
  *
  * Auto-mounted (server.js readdirSync); req.db injected. UI:
- * public/mailboxAdmin.html (Admin → Mailboxes). Spec:
+ * public/mailboxAdmin.html (Admin → Channels). Spec:
  * ref/MAILBOX_SYSTEM_DESIGN.md §3, §4.4, §5 (S0), D6.
  *
  * ENFORCEMENT SEAT (D6): grant checks live HERE, on interactive routes — never

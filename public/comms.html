@@ -213,7 +213,7 @@
 
   /* ── Mailbox colours ─────────────────────────────────────────
      Each box's STORED colour (mailboxes.color — picked or randomly assigned
-     when the box was added, Admin → Mailboxes), the same for everyone.
+     when the box was added, Admin → Channels), the same for everyone.
      paint() sets --mbc-l / --mbc-d inline on the element from
      YCMailboxColor.variants(): the stored value wherever it already clears
      3:1 (a dot / stripe is a non-text graphic) on that theme's surfaces,
@@ -4847,7 +4847,7 @@ async function phoneLoad({ append = false, silent = false } = {}) {
     ph.next = null;
     E('ph-status').textContent = '';
     E('ph-list').replaceChildren(h('li', { className: 'empty' },
-      'No phone lines are shared with you yet. Ask whoever manages a line to give you access (Admin → Connections → Phone Lines → Access).'));
+      'No phone lines are shared with you yet. Ask whoever manages a line to give you access (Admin → Channels → Phone lines → Access).'));
     return;
   }
   if (!append && !silent) E('ph-status').textContent = 'Loading…';
