@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-28T00:58:55.679Z
+-- Generated: 2026-12-28T01:53:01.365Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:6fe791ce14955a53886119288f42a737
+-- Fingerprint: sha256:b53cf8e15f7018e3c7ae7ec5e0835f9a
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -728,7 +728,7 @@ CREATE TABLE `cases` (
   `bk_outcome` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `bk_followup_email` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `bk_7steps_course` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this case belongs to; NULL = the firm. Set by staff on the case, never derived. Read by sends about the case that have no appointment of their own, and offered as the brand of an appointment made on the case. No FK: brands are deactivated, never deleted',
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this case belongs to; NULL = the firm. Set by staff on the case, or STAMPED at creation from the booking view whose booking created the case (booking_views.brand_id, leads L1c); never derived at read time, and a lead a booking joins keeps its own. Read by sends about the case that have no appointment of their own, and offered as the brand of an appointment made on the case. No FK: brands are deactivated, never deleted',
   `staff_user` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention): the staff member who carries this case; NULL = nobody set. Set by staff on the case, never derived. Read as {{staff.*}} by a message about the case that has no appointment of its own (an appointment''s person is appts.appt_with)',
   `custom` json NOT NULL DEFAULT (json_object()) COMMENT 'Custom-field values (ref/CUSTOM_FIELDS_DESIGN.md). Keys are field_defs.field_key (cf_*, entity=case). Written ONLY by caseService.updateCase: per-key JSON_SET/JSON_REMOVE in the same UPDATE as core columns, never read-modify-write. NEVER read or compare custom->>''$.k'' in SQL (the S3 virtual column is the only comparison surface). Never store JSON null (clear = JSON_REMOVE). Excluded by name from event envelopes, resolver and reports.',
   `cf_clio_matter` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci GENERATED ALWAYS AS (json_value(`custom`, _utf8mb4'$.cf_clio_matter' returning char(255) character set utf8mb4)) VIRTUAL,

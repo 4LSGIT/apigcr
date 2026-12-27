@@ -3288,6 +3288,19 @@ transport: rate window) → RESERVE (`sending`) → (marketing: token, render,
 post-render assert) → send → `sent` + checkCompletion (finalizes
 sent/failed/partial_fail; `sending` is not done, `unknown` counts like
 failed).
+**A stored body is HTML anybody with a staff login or key wrote**, stored byte for
+byte (placeholders resolve at send; marketing adds its footer and tracking), so
+`campaign.html` never gives one to a node in the page: Dup and HTML Code → Rich Text go
+through `setRichText` (Quill's `clipboard.convert`, then `setContents`), or the body stays
+in HTML Code — on failure, when nothing of it would show, and for Dup whenever Rich Text
+would drop a tag, an attribute or a comment. `convert` parses in an inert document, with one
+exception in 2.0.2: for a Word document (`<html xmlns:w=…>`) it builds list items with
+`innerHTML` on nodes of the live one, so `setRichText` refuses such a body before `convert`
+sees it. Re-check both on any Quill upgrade. Quill fires no `text-change` when the editor was
+empty and still is: code that fills it writes `#html-editor`, which is what is sent, itself.
+Preview is a `sandbox=""` frame. A new place that shows a
+body uses one of those; `quill.root.innerHTML = …` fails `tests/campaignBody.pane.test.js`.
+SweetAlert's `title` is markup too: escape an error text that can quote the body.
 **Class (YisraMail C1, ref/YISRAMAIL_DESIGN.md §6.1 / §6.4 "As built (C1)"):**
 `campaigns.class` operational (default) | marketing, enforced in
 `createCampaign` (API keys reach it). Operational: email asks NO consent

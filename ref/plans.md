@@ -4561,3 +4561,13 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   `api_get` results, decide whether a staff user may still ask Casey for a date
   of birth, and pin both tools in one test. The MCP connector's `api_get` runs
   the same redaction (`services/mcp/grantTools.js`), so one fix covers both.
+
+## Bullet lists made in Rich Text may arrive numbered (found 2026-12-27)
+
+- The campaign editor (Quill 2) writes every bullet list as
+  `<ol><li data-list="bullet">`, and the body is stored and mailed that way: nothing in
+  `services/`, `lib/` or `routes/` converts it. A mail client has no Quill stylesheet, so
+  the reader likely sees 1. 2. 3. instead of bullets. Inferred from the markup, not yet
+  seen in a mail client: test one first. `quill.getSemanticHTML()` writes real `<ul>`
+  lists and is the likely fix; the body then differs from the editor's own markup, so
+  the HTML Code → Rich Text comparison and Dup (`setRichText`) must be looked at with it.

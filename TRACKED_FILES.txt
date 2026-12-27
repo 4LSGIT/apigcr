@@ -1735,6 +1735,7 @@ tests/calendarEvents.event.test.js
 tests/calendarEvents.registry.test.js
 tests/calendarTypeService.test.js
 tests/calendarUi.sync.test.js
+tests/campaignBody.pane.test.js
 tests/campaignC1.mysql.test.js
 tests/campaignC1.routes.test.js
 tests/campaignC1.test.js

@@ -463,6 +463,9 @@ describe('U: campaign.html', () => {
         // The change event is ASYNC in the real editor (a mutation observer): it lands after the caller's next lines.
         set: (v) => { held = /<(?:html|table|style|div)\b/i.test(v) ? '<p><br></p>' : v; w.setTimeout(() => { for (const h of q.handlers) h(); }, 0); },
       });
+      // What setRichText asks of it: the reader's delta, and nodes made from it (tests/campaignBody.pane.test.js).
+      q.clipboard = { convert: ({ html }) => ({ ops: [{ insert: html }] }) };
+      q.setContents = (d) => { q.root.innerHTML = (d.ops || d).map((o) => o.insert).join('').replace(/<p><\/p>$/, ''); };   // less the line of the page's end mark
       return q;
     };
     w.Quill.import = () => class { static create() { return {}; } static value() { return {}; } };

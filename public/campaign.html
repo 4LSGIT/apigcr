@@ -489,7 +489,8 @@ class EmailImage extends BaseImage {
       if (value.width) node.setAttribute('width', value.width);
       if (value.alt)   node.setAttribute('alt', value.alt);
       // Email-safe inline styles
-      node.setAttribute('style',
+      // ('' = an image that came without one, in a body reopened by setRichText)
+      if (value.style !== '') node.setAttribute('style',
         value.style || 'display:block; max-width:100%; height:auto; border:0; outline:none;'
       );
     }
@@ -1158,6 +1159,91 @@ function onOpenCompose() {
   }
 }
 
+/**
+ * Put an HTML body into Rich Text. The body may be one somebody else stored, and
+ * quill.root is in this page: HTML assigned to it runs (an <img onerror>). So it goes
+ * through Quill's own reader, which parses in an inert document (DOMParser) and hands
+ * over only the formats Quill knows; the page's nodes are made from those.
+ * → false, with the editor emptied, when that did not work, when nothing of the body came
+ * through or, with `whole`, when Rich Text would drop a tag, an attribute or a comment of
+ * it (richTextLoses): the caller shows the body in HTML Code, which is text. There is no
+ * innerHTML to fall back to. → true: the HTML box holds what Rich Text shows.
+ */
+function setRichText(html, whole) {
+  const SPACE = '\uE000', TAB = '\uE001', END = '\uE002';   // private characters, see below
+  const parse = (h) => new DOMParser().parseFromString(h, 'text/html');
+  const box = document.getElementById('html-editor');
+  try {
+    const source = String(html || '');
+    const doc = parse(source);
+    if (/[\uE000-\uE002]/.test(doc.body.textContent)) throw new Error('it holds a private character');
+    doc.querySelectorAll('script').forEach(x => x.remove());   // the reader would make text of one
+    // The reader folds spaces and tabs, the editor keeps them: they cross as SPACE and TAB.
+    // White space that only sets one block apart from the next is not text, and stays behind.
+    const block = (n) => !!n && /^(?:address|article|aside|blockquote|caption|center|col|colgroup|d[dlt]|details|div|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|t(?:able|body|foot|head|[dhr])|ul)$/.test(n.localName);
+    const texts = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    const all = [];
+    while (texts.nextNode()) all.push(texts.currentNode);
+    for (const t of all) {
+      const before = t.previousSibling, after = t.nextSibling;
+      if (/^[ \t\r\n\f]*$/.test(t.data) && (!before || block(before)) && (!after || block(after)) && (before || after)) t.remove();
+      else if (!t.data.includes('\n')) t.data = t.data.replace(/ /g, SPACE).replace(/\t/g, TAB);
+    }
+    // The reader drops the last line break, so an empty last line would go: END stands after it.
+    doc.body.appendChild(doc.createElement('p')).textContent = END;
+    const given = doc.body.innerHTML;
+    // For this one Quill builds list items in the page's own document. (It reads `given` as we do here.)
+    if (parse(given).documentElement.hasAttribute('xmlns:w')) throw new Error('it would be read as a Word document');
+    const delta = quill.clipboard.convert({ html: given });
+    for (const op of delta.ops) {
+      if (typeof op.insert === 'string') { op.insert = op.insert.replaceAll(SPACE, ' ').replaceAll(TAB, '\t').replace(END, ''); continue; }
+      // An email body embeds images. A frame would load somebody's page in this one.
+      if (!op.insert.image) throw new Error('it holds something other than text and images');
+      if (op.insert.image.style == null) op.insert.image.style = '';
+    }
+    quill.setContents(delta);
+    // Not left to the change event: an editor that was empty and still is fires none.
+    const shown = box.value = quill.root.innerHTML;
+    if (source.trim() && source !== shown && delta.ops.every(op => /^\n*$/.test(op.insert))) throw new Error('nothing of it would show');
+    const lost = whole && richTextLoses(parse(source), parse(shown));
+    if (lost) throw new Error(`it would lose ${lost.slice(0, 80)}`);
+    return true;
+  } catch (err) {
+    console.warn('[campaign] not opened in Rich Text:', err.message);
+    try { quill.setContents([]); } catch (_) { /* no editor: nothing is shown */ }
+    return false;
+  }
+}
+
+/**
+ * The first tag, attribute or comment there are fewer of in `after` than in `before`
+ * (two parsed documents), or undefined. Not a loss: the order of a style's declarations or
+ * of class names, another spelling of a colour, <b> <i> <strike> for <strong> <em> <s>, and
+ * a <span> with nothing on it.
+ */
+function richTextLoses(before, after) {
+  const NAMES = { b: 'strong', i: 'em', strike: 's' };
+  const probe = before.createElement('i');
+  const declaration = (d) => { probe.style.cssText = d; return probe.style.cssText; };
+  const value = ({ name, value: v }) => name === 'style' ? v.split(';').map(d => d.trim()).filter(Boolean).map(declaration).sort().join(' ')
+    : name === 'class' ? v.split(/\s+/).filter(Boolean).sort().join(' ') : v;
+  const parts = (doc) => {
+    const out = [];
+    const nodes = doc.createTreeWalker(doc, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT);
+    while (nodes.nextNode()) {
+      const n = nodes.currentNode;
+      if (n.nodeType === 8) { out.push('a comment'); continue; }
+      const tag = NAMES[n.localName] || n.localName;
+      if (tag !== 'span' || n.attributes.length) out.push(`<${tag}>`);
+      for (const a of n.attributes) out.push(`${tag} ${a.name}=${value(a)}`);
+    }
+    return out;
+  };
+  const left = new Map();
+  for (const x of parts(after)) left.set(x, (left.get(x) || 0) + 1);
+  return parts(before).find(x => { const n = left.get(x) || 0; left.set(x, n - 1); return n < 1; });
+}
+
 function toggleEditorMode() {
   const mode = document.getElementById('c-editor-mode').value;
   const quillWrap = document.getElementById('quill-wrap');
@@ -1204,13 +1290,16 @@ function toggleEditorMode() {
         confirmButtonText: 'Switch',
         cancelButtonText: 'Stay in HTML'
       }).then(result => {
-        if (result.isConfirmed) {
-          quill.root.innerHTML = htmlEditor.value;
+        const html = htmlEditor.value;
+        const opened = result.isConfirmed && setRichText(html);
+        if (opened) {
           quillWrap.style.display = '';
           htmlEditor.style.display = 'none';
         } else {
           // Stay in HTML — show it explicitly: coming from Designer, neither
           // editor is visible yet.
+          htmlEditor.value = html;
+          if (result.isConfirmed) Toast.fire({ icon: 'warning', title: 'Rich Text could not open this body — it stays in HTML Code' });
           document.getElementById('c-editor-mode').value = 'html';
           currentEditorMode = 'html';
           quillWrap.style.display = 'none';
@@ -1513,7 +1602,7 @@ async function previewCampaign() {
       }
     });
   } catch (err) {
-    Toast.fire({ icon: 'error', title: err.message || 'Preview failed' });
+    Toast.fire({ icon: 'error', title: esc(err.message || 'Preview failed') });
   }
 }
 
@@ -1541,7 +1630,7 @@ async function sendMarketingTest() {
     const r = await P.apiSend('/api/campaigns/test-send', 'POST', payload);
     Toast.fire({ icon: 'success', title: `Test sent to ${r && r.to ? r.to : 'you'}` });
   } catch (err) {
-    Toast.fire({ icon: 'error', title: err.message || 'Test send failed' });
+    Toast.fire({ icon: 'error', title: esc(err.message || 'Test send failed') });
   }
 }
 
@@ -2279,6 +2368,7 @@ function needsHtmlMode(body) {
 async function duplicateCampaign(id) {
   try {
     const campaign = await P.apiSend(`/api/campaigns/${id}`, 'GET');
+    let unopened = false;   // Rich Text could not take the whole body in
 
     // Set channel (triggers onChannelChange which shows/hides correct sections)
     document.getElementById('f-channel').value = campaign.type;
@@ -2313,9 +2403,11 @@ async function duplicateCampaign(id) {
       // block) opens in HTML Code and never passes through Quill: Quill keeps
       // only what it can edit, and its change event copies that remainder over
       // the HTML box — the copy came up empty.
-      const asHtml = needsHtmlMode(campaign.body);
-      if (!asHtml) quill.root.innerHTML = campaign.body || '';
-      document.getElementById('html-editor').value = campaign.body || '';
+      // So does one Rich Text could take in only in part (setRichText).
+      const layout = needsHtmlMode(campaign.body);
+      const asHtml = layout || !setRichText(campaign.body, true);
+      unopened = asHtml && !layout;
+      if (asHtml) document.getElementById('html-editor').value = campaign.body || '';
       document.getElementById('c-editor-mode').value = asHtml ? 'html' : 'richtext';
       document.getElementById('quill-wrap').style.display = asHtml ? 'none' : '';
       document.getElementById('html-editor').style.display = asHtml ? 'block' : 'none';
@@ -2350,7 +2442,8 @@ async function duplicateCampaign(id) {
     document.getElementById('c-send-now').checked = true;
     toggleSchedule();
 
-    Toast.fire({ icon: 'info', title: 'Campaign duplicated — select contacts and send' });
+    if (unopened) Toast.fire({ icon: 'warning', title: 'Campaign duplicated — Rich Text cannot hold all of its body, so it is in HTML Code' });
+    else Toast.fire({ icon: 'info', title: 'Campaign duplicated — select contacts and send' });
     showTab('tab-select');
   } catch (err) {
     Toast.fire({ icon: 'error', title: 'Failed to duplicate' });
