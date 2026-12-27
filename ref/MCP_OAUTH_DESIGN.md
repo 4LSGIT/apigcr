@@ -294,7 +294,7 @@ the grant rule.
 
 | Level | Consent screen wording | Opens | Who may tick it |
 |---|---|---|---|
-| `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm's own addresses and its YisraCase mailboxes, each under your name." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs`; and the three things it may do (§12 P1d): the `task_` tools, `alert_it`, and `email_send` where a sending address is set | any staff user |
+| `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm's own addresses and its YisraCase mailboxes, each under your name." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs`; and the three things it may do (§12 P1d): the `task_` tools, `alert_it`, and `email_send` where a sending address is set; `snippet_save` / `snippet_list` / `snippet_withdraw` while `mcp_snippets_enabled` is on (§13.2 — filing runs nothing) | any staff user |
 | `write` | "Make ordinary changes as you: notes, tasks, edits. Each one is logged under your name. Some Claude modes do this without asking you first." | `api_write` for T1 (P3) | any staff user |
 | `send` | "Prepare messages, deletions and bulk changes. Nothing happens until you approve it inside YisraCase." | proposing T2/T3 actions into the queue (P4) | any staff user |
 | `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — and the scratch notes, which it can also write. It can read the system settings, and read, write and delete scratch notes in any namespace. It lasts 30 days from when you confirm it with your password; you can renew it or remove it here at any time." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_get` / `scratch_put` / `scratch_delete`, `casey_review_list` / `casey_review_chat` (P1c: §12 P1c-3a, offered since P1c-3b); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** — on the connections page, never on the consent screen |
@@ -2387,11 +2387,94 @@ that must fail).
 - A Sealed draft is never run as page code: when the switch is withdrawn (View
   as begins), Run refuses until the draft is cleared.
 
-### 13.2 Not built
+### 13.2 S2a — filing (built)
 
-Filing a snippet from a connection, the link that opens it, the plain-words
-summary of each call, and Casey's review of the code before the person runs
-it. The Sealed switch reaching staff who are not superusers is a ruling for
+A connection can FILE a snippet for the person it acts as. Nothing runs in
+S2a: no page opens a snippet yet, so nobody can read or run a filed one, and
+the server never compiles, parses or executes the code.
+
+- **Off unless switched on, and it stays off.** The three tools are offered
+  only while the setting `mcp_snippets_enabled` is exactly `1` (a superuser's
+  to set; a missing row is off). Off, they are absent from the tool list and
+  from `whoami`, and a call by name is a `refused` row answered in words. The
+  page that opens a filed snippet is not built, so the setting is left off
+  until the list at the end of this section is done.
+- **The table `mcp_snippets`** (`scripts/mcpSnippetsS2aMigrate.js`; sensitive
+  tier in `lib/sqlGuard.js`): the owner (`user_id`, the person the filing
+  connection acts as), the connection (`grant_id`), the app's name when it
+  was filed, a title, the AI's own account of what the code does (`purpose`,
+  an unverified claim), the code, its SHA-256, `replaces_id`, and
+  `withdrawn_at`. A row never changes but for `withdrawn_at`. An edit is a new
+  row naming the one it replaces, and the version is the length of that chain.
+- **The tools** (`services/mcp/snippetTools.js`, over
+  `services/mcpSnippets.js`), at the level named by ONE constant,
+  `SNIPPET_LEVEL` (`read`):
+  - `snippet_save {title, purpose, code, replaces?}` → `{id, version, link}`.
+    Every field is checked to be text before anything else reads it. Title 1–120
+    characters and purpose 1–2000, both trimmed and held to the free-text
+    rules of the act tools; code 1–100,000 bytes, well-formed text, stored
+    exactly as sent. `replaces` is the id of a snippet of the same person,
+    filed through any of their connections; `null` is the same as leaving it
+    out.
+  - `snippet_list {limit?}` → the snippets THIS connection filed, newest
+    first, without code or purpose.
+  - `snippet_withdraw {id}` → sets `withdrawn_at` once on a snippet this
+    connection filed.
+- **Ownership never comes from an argument.** The owner and the connection
+  are the call's own (`ctx.auth`). A missing id, another person's snippet
+  and, for list and withdraw, another connection's are answered in the same
+  words.
+- **The link** is `https://<host>/?snippet=<id>`, where the host is the
+  `mcp_grants.host` of the filing connection: the app host the person
+  approved it on, which the gate has just matched against the request (§4.4).
+  Until the page of S2b ships the link opens nothing.
+- **Limits**, all per person, across all of their connections, and all
+  judged under the one lock of the hourly budget: 30 saves per rolling hour,
+  counted in `mcp_call_log` like every act-tool budget; at most 500 held —
+  not withdrawn, on a connection not marked ended (`revoked_at`); and at most
+  100 filed in any 24 hours, counted from `mcp_snippets.created_at` whatever
+  became of them, which bounds the rows a person's connections can add.
+  `replaces` is looked up only after all three, so a call that is over a
+  limit is answered the same for every id it could name.
+- **The call log holds no code.** A `snippet_save` row keeps the title, the
+  purpose's length, the code's byte length and its SHA-256.
+- **A connection that is no longer live deletes nothing.** Its snippets stay
+  as history. A reader asks `isRunnable(row, grant, version)`
+  (`services/mcpSnippets.js`; `grantOf` reads the grant row it needs): false
+  for a withdrawn snippet and for one whose filing connection is not live.
+  Live is `grantIsLive` in `services/mcpOauthTokens.js`, the one test the
+  connections page makes: not ended, a key left, not signed out everywhere
+  since (`JWT_VERSION`), its person still authorized. A grant row that lacks
+  a field, or a version that was not passed, is not runnable. The cap of 500
+  is narrower on purpose and goes by `revoked_at` alone: the snippets of a
+  lapsed or signed-out connection still count as held. WHO is asking is the
+  reader's own check: only the owner may open or run one.
+- **No tool reports a run.** Nothing says whether a snippet was opened, run,
+  or what it returned.
+- **What the AI is told** (the tool descriptions): the code runs later, only
+  if the person opens the link and presses Run, as that person, in the sealed
+  box of §13.1 with its three doors; file one only because the person asked
+  in this conversation; give them the link and say in plain words what the
+  code will do; and what such code must never be for — the same list the
+  hand-off note carries (`NEVER_WRITE` in `services/mcp/actTools.js`, one
+  text in both places).
+
+Before the setting is turned on anywhere:
+
+- S2b has shipped: the link opens a page that shows a snippet to its owner.
+- The connect-time instructions and the hand-off note
+  (`instructionsFor`, `HANDOFF_NOTE` in `services/mcp/grantTools.js`) are
+  reconciled with the filed-snippet contract. Today they say a change is
+  handed over only as code the person pastes into the Code window.
+- The consent screen's wording for `read` names filing.
+- Rulings: the level (`read` today, by the constant), and whether a
+  connection may learn that its snippet ran.
+
+### 13.3 Not built
+
+The link that opens a filed snippet, the page that shows it to its owner and
+runs it, the plain-words summary of each call, and Casey's review of the code
+before the person runs it. The Sealed switch reaching staff who are not superusers is a ruling for
 that slice, as is the question of which routes join the never-allowed list
 beyond credentials, sessions and named addresses.
 

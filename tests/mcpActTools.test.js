@@ -85,7 +85,7 @@ describe('the tools', () => {
   test('they sit after the read tools and before the developer ones, at the read level, with closed schemas and a log that keeps no body', () => {
     const names = G.TOOLS.map((t) => t.name);
     expect(names.slice(0, 15)).toEqual(['whoami', 'lookup_routes', 'read_source', 'search_docs', 'api_get', 'sql_read', ...ACT]);
-    expect(names[15]).toBe('readonly_sql');
+    expect(names.slice(15, 19)).toEqual(['snippet_save', 'snippet_list', 'snippet_withdraw', 'readonly_sql']);   // the snippet tools (S2a) are read-level too
     expect(A.ACT_TOOLS.map((t) => t.name)).toEqual(ACT);
     for (const t of A.ACT_TOOLS) {
       expect([t.name, t.level, typeof t.run, typeof t.validate, typeof t.logArgs, t.input_schema.additionalProperties]).toEqual([t.name, 'read', 'function', 'function', 'function', false]);

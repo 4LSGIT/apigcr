@@ -2204,6 +2204,20 @@ row (the header is in `headers`; a refusal's `auth_status` is
 `code_run_refused`). Design, residuals and the log query:
 `ref/MCP_OAUTH_DESIGN.md` §13.
 
+**Filed snippets (snippet box S2a):** a connected AI app files code for its
+person with `snippet_save` / `snippet_list` / `snippet_withdraw`
+(`services/mcp/snippetTools.js` over `services/mcpSnippets.js`, table
+`mcp_snippets`, sensitive tier), offered only while `mcp_snippets_enabled` is
+`1`. Nothing runs and no page opens one yet, so the setting stays off
+(§13.2 lists what comes first). Invariants: the server never compiles or
+executes the code; rows are immutable but for `withdrawn_at`; the owner is
+the connection's person, never an argument; a snippet whose filing
+connection is not live reads as withdrawn (`isRunnable`, over
+`mcpOauthTokens.grantIsLive` — the connections page's one test; missing
+inputs are not runnable), never deleted; `replaces` is looked up after every
+limit; the call log holds the SHA-256, not the code.
+`ref/MCP_OAUTH_DESIGN.md` §13.2.
+
 **Serving invariants (2026-10-05, verified):**
 - *No Authorization persistence:* the login token's one durable place is
   localStorage `jwt`; the shell also holds two tab-scoped sessionStorage

@@ -214,6 +214,19 @@ async function revokeOne(db, grantId, who) {
   }, { retries: 1 }));
 }
 
+/**
+ * Can this grant still be used NOW? ONE test, for the connections page (listGrants) and for whatever asks
+ * whether a connection is live without presenting a token (services/mcpSnippets.js isRunnable). `g` holds the
+ * grant's revoked_at and jwt_version, has_key (HAS_KEY_SQL) and its person's users.user_auth; `version` is
+ * currentJwtVersion() — a whole number, or null when the switch is unset. Not ended, a key left, not signed
+ * out everywhere since, its person still authorized: the tests a token request makes (grantProblem).
+ * FAILS CLOSED: a field that was not read, or a `version` that was not passed (undefined), is not live.
+ */
+function grantIsLive(g, version) {
+  if (!g || (version !== null && !Number.isInteger(version))) return false;
+  return !g.revoked_at && !!Number(g.has_key) && (version === null || Number(g.jwt_version) === version) && String(g.user_auth || '').startsWith('authorized');
+}
+
 const LIST_ENDED_DAYS = 30;
 const LIST_MAX = 200;
 
@@ -280,7 +293,7 @@ async function listGrants(db, userId = null) {
     lastUsedAt: r.last_used_at,
     endedAt: r.revoked_at,
     endedReason: r.revoked_reason,
-    live: !r.revoked_at && !!r.has_key && (version === null || Number(r.jwt_version) === version) && String(r.user_auth || '').startsWith('authorized'),
+    live: grantIsLive(r, version),
     lapsed: !r.revoked_at && !r.has_key,
     levels: levels.filter((l) => l.grant_id === r.id && (l.level !== mcpLevels.DEV || mayDev(r))).map((l) => ({ level: String(l.level), expiresAt: l.expires_at })),
     dev: devOf(r.id),
@@ -902,7 +915,7 @@ async function declineRequest(db, p) {
 module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
-  kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
+  kindOfToken, pkceOk, decideRefresh, currentJwtVersion, grantIsLive, HAS_KEY_SQL,
   devState, ownGrant, tickDev, removeLevel,
   DEV_WARN_DAYS, DEV_WARN_BATCH, devExpiring, claimDevWarning, releaseDevWarning,
   exchangeCode, refresh, revokeByToken, resolveAccess, revokeGrant, revokeUserGrants, replacePassword, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,

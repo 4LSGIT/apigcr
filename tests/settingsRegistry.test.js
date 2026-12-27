@@ -117,6 +117,7 @@ describe('classification snapshot', () => {
     "mcp_oauth_redirect_uris": "system system switches console json_array",
     "mcp_email_extra_recipients": "system system switches console csv",
     "mcp_email_from": "system system switches console email",
+    "mcp_snippets_enabled": "system system switches console bool",
     "mcp_oauth_client_hosts": "system system switches console json_array",
     "followup_digest_default_days": "firm firm followups ui csv",
     "followup_digest_default_time": "firm firm followups ui string",

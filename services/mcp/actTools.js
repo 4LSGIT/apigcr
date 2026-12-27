@@ -101,6 +101,14 @@ const EMAIL_EXTRA_SETTING = 'mcp_email_extra_recipients';
 const NOT_SET_UP_TASKS = 'NOT_SET_UP: tasks through an AI connection are not set up on this system yet (a database update is owed). Nothing was created or changed. Tell the person; IT can finish the setup.';
 const NOT_SET_UP_EMAIL = 'NOT_SET_UP: sending email is not set up for AI connections on this system. Nothing was sent. A superuser sets the sending address up; until then use the hand-off (the Code window) or ask the person to send it.';
 
+// What code written for the person to run must never be for — said once, to the AI, wherever it is told how
+// to write such code: the hand-off note (grantTools.js HANDOFF_NOTE) and snippet_save (snippetTools.js).
+const NEVER_WRITE = 'Never write one for a route lookup_routes marks proposable:false or auth "su", nor for passwords, sign-in, users\' access, keys, credentials, '
+  + 'settings, View-as, the database console, or automations and hooks: say that has to be done on its own page in YisraCase. '
+  + 'Never write one that changes what a connected AI app may do — this connection or any other: what it is allowed, ending it, the connector\'s settings. '
+  + 'That is done only on the AI connections page, by the person. '
+  + 'Never put a password, key or token in it or have it show one.';
+
 class Bad extends Error {}
 const bad = (m) => { throw new Bad(m); };
 /**
@@ -770,7 +778,8 @@ const EMAIL_TOOL = {
 const ACT_TOOLS = [...TASK_TOOLS, ALERT_TOOL, EMAIL_TOOL];
 
 module.exports = {
-  ACT_TOOLS, withBudget,
+  ACT_TOOLS, withBudget, NEVER_WRITE,
+  guarded, checked, closed, bad, callerOf, brief, lengthOf,   // the same checks for a sibling tool file (snippetTools.js)
   TASK_CREATE_LIMIT, TASK_WRITE_LIMIT, LOCK_WAIT_MS, UNCERTAIN, COUNT_PAGE, plainText, noBlankRun, recipientsLogged, ALERT_LIMIT, EMAIL_LIMIT, EMAIL_RECIPIENT_LIMIT, EMAIL_TO_MAX,
   EMAIL_FROM_SETTING, EMAIL_EXTRA_SETTING, NOT_SET_UP_TASKS, NOT_SET_UP_EMAIL,
   plainAddress, extraRecipients, checkExtraRecipientsSetting, emailFrom, recipientsFor, recipientClass, judgeRecipients, lastLine,

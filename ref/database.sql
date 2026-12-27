@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-26T22:49:33.998Z
+-- Generated: 2026-12-27T04:08:12.695Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:4562e610b77f4ec1b1e444ebc5e501ef
+-- Fingerprint: sha256:0799259b27babef3e617a853eb816ec2
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3209,6 +3209,27 @@ CREATE TABLE `mcp_grants` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `mcp_snippets`
+--
+
+DROP TABLE IF EXISTS `mcp_snippets`;
+CREATE TABLE `mcp_snippets` (
+  `id` int NOT NULL,
+  `user_id` tinyint NOT NULL COMMENT 'users.user — the OWNER: the staff member the filing connection acts as. Only this person may ever open or run the snippet',
+  `grant_id` int NOT NULL COMMENT 'mcp_grants.id of the connection that filed it. A snippet whose connection is no longer live (ended, lapsed, signed out, its person de-authorised) is kept as history and read as withdrawn (services/mcpSnippets.js isRunnable) — never deleted, never cascaded',
+  `client_name` varchar(200) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'the connected app''s name (mcp_clients.client_name) when it was filed — a snapshot, and UNVERIFIED: the name the app gives itself',
+  `title` varchar(120) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'one line, written by the AI. Longer is REFUSED by the writer, never stored cut',
+  `purpose` text COLLATE utf8mb4_general_ci NOT NULL COMMENT 'what the AI SAYS the code does, in plain words (at most 2000 chars, checked by the writer). An UNVERIFIED claim: nothing checked it against the code — show it as the AI''s claim, never as a description of what the code does',
+  `code` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'the JavaScript, EXACTLY as filed: no trim, no normalisation, at most 100,000 bytes (checked by the writer). Text only — never compiled or run by the server; it runs in the person''s sealed box, if they choose',
+  `code_sha256` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'SHA-256 (hex) of the code''s UTF-8 bytes, as filed — what the call log holds in place of the code',
+  `replaces_id` int DEFAULT NULL COMMENT 'the earlier snippet OF THE SAME OWNER this one is a new version of (mcp_snippets.id; no foreign key). NULL = a first filing. Version = the length of this chain',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when it was filed (UTC)',
+  `withdrawn_at` datetime DEFAULT NULL COMMENT 'set once, when the filing connection (later: the person) withdraws it (UTC). A withdrawn snippet is never offered to run. The only column that changes after the INSERT'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box (ref/MCP_OAUTH_DESIGN.md §13): code a connected AI app filed for the person it acts as, to read and run themselves. Rows are immutable but for withdrawn_at; an edit is a new row (replaces_id). Only the owner (user_id) may open or run one. Sensitive tier (lib/sqlGuard)';
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `mcp_tokens`
 --
 
@@ -5902,6 +5923,14 @@ ALTER TABLE `mcp_grants`
   ADD KEY `idx_mcp_grants_client` (`mcp_client_id`);
 
 --
+-- Indexes for table `mcp_snippets`
+--
+ALTER TABLE `mcp_snippets`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `idx_mcp_snippets_user` (`user_id`,`created_at`),
+  ADD KEY `idx_mcp_snippets_grant` (`grant_id`);
+
+--
 -- Indexes for table `mcp_tokens`
 --
 ALTER TABLE `mcp_tokens`
@@ -7110,6 +7139,12 @@ ALTER TABLE `mcp_grants`
   MODIFY `id` int NOT NULL AUTO_INCREMENT;
 
 --
+-- AUTO_INCREMENT for table `mcp_snippets`
+--
+ALTER TABLE `mcp_snippets`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
 -- AUTO_INCREMENT for table `mcp_tokens`
 --
 ALTER TABLE `mcp_tokens`
@@ -7633,6 +7668,12 @@ ALTER TABLE `mcp_grant_levels`
 --
 ALTER TABLE `mcp_grants`
   ADD CONSTRAINT `fk_mcp_grants_client` FOREIGN KEY (`mcp_client_id`) REFERENCES `mcp_clients` (`id`);
+
+--
+-- Constraints for table `mcp_snippets`
+--
+ALTER TABLE `mcp_snippets`
+  ADD CONSTRAINT `fk_mcp_snippets_grant` FOREIGN KEY (`grant_id`) REFERENCES `mcp_grants` (`id`);
 
 --
 -- Constraints for table `mcp_tokens`
