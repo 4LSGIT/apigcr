@@ -18,7 +18,7 @@
  *   PUPPETEER_EXECUTABLE_PATH=/path/to/chrome npx jest --runTestsByPath tests/codeBoxSealed.browser.test.js
  * Same opt-in and the same clean-subprocess reason as
  * tests/launcherS6b.browser.test.js. On a shared machine, run it through the
- * browser slot of local/heavy-gate.sh. Five browser launches, one at a time.
+ * browser slot of local/heavy-gate.sh. Seven browser launches, one at a time.
  */
 
 'use strict';
@@ -58,13 +58,32 @@ maybe('the sealed code box (real Chrome, subprocess)', () => {
     expect(r.status).toBe(0);
   }, 300000);
 
-  test('negative control: with the never-allowed rules switched off in the harness, the snippet suite FAILS — the run reached the snippet routes', () => {
+  test('negative control: with the server\'s judgement of a tagged call switched off in the harness, the snippet suite FAILS — the run reached the snippet routes', () => {
     const r = drive(['--suite', 'snippet', '--mut', 'norule']);
     expect(r.status).toBe(1);
     expect(r.verdict.ok).toBe(false);
     const f = r.verdict.failures.join('\n');
     expect(f).toMatch(/ESCAPE: the sealed run called GET \/api\/code-box\/snippets\/5 → ALLOWED/);
     expect(f).toMatch(/ESCAPE: the run discarded the snippet/);
+  }, 300000);
+
+  // Snippet box S2c: a call that reaches outside is confirmed by the person. The real ycSealedBox.js + ycHiddenText.js
+  // under the real snippet view; the server judges with the real lib/codeRunRules.js and keeps one-use confirmations.
+  // Also here, in real Chrome: long content keeps "Send it" off until it is scrolled to its end (by keyboard); a call
+  // posted while the dialog is open is not sent until the answer; a write route on no list asks first.
+  test('a call that reaches outside: declining rejects it and the run goes on; accepting sends the shown request once, only after it was scrolled to its end; the box cannot confirm, forge or skip; nothing else is sent while the dialog is open; an unlisted write route asks; the dialog fits six widths', () => {
+    const r = drive(['--suite', 'confirm']);
+    expect(r.verdict.failures).toEqual([]);
+    expect(r.verdict.ok).toBe(true);
+    expect(r.verdict.tests).toBe(6);
+    expect(r.status).toBe(0);
+  }, 300000);
+
+  test('negative control: a server that does not ask for the confirmation FAILS the confirm suite — the request went out with nobody asked', () => {
+    const r = drive(['--suite', 'confirm', '--mut', 'noconfirm']);
+    expect(r.status).toBe(1);
+    expect(r.verdict.ok).toBe(false);
+    expect(r.verdict.failures.join('\n')).toMatch(/decline-rejects-the-call-and-the-run-goes-on: SENT WITHOUT THE PERSON: no confirmation was shown and the route was reached 1 time/);
   }, 300000);
 
   test('negative control: without the frame\'s Content-Security-Policy the suite FAILS on observed escapes', () => {

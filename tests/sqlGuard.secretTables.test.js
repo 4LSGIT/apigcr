@@ -17,7 +17,7 @@ describe("sqlGuard.touchesSecretTable", () => {
     // Adding a table here is an access decision — review the consumers.
     // SEC-3 split the old list in two (ACCESS_CONTROL_DESIGN §5.7).
     expect(SECRET_TABLES).toEqual(["app_settings", "app_settings_versions", "email_ingest_sources", "mcp_tokens", "mcp_auth_requests", "user_secrets"]);
-    expect(SENSITIVE_TABLES).toEqual(["jwt_api_audit_log", "ai_calls", "comms_transcripts", "comms_no_transcribe", "comms_summary_guides", "admin_audit_log", "readonly_query_log", "casey_chats", "casey_messages", "casey_cards", "casey_card_steps", "assistant_chats", "assistant_chat_messages", "comm_consent_events", "followup_items", "followup_events", "cta_links", "cta_executions", "mcp_grants", "mcp_grant_levels", "mcp_call_log", "mcp_snippets"]);
+    expect(SENSITIVE_TABLES).toEqual(["jwt_api_audit_log", "ai_calls", "comms_transcripts", "comms_no_transcribe", "comms_summary_guides", "admin_audit_log", "readonly_query_log", "casey_chats", "casey_messages", "casey_cards", "casey_card_steps", "assistant_chats", "assistant_chat_messages", "comm_consent_events", "followup_items", "followup_events", "cta_links", "cta_executions", "mcp_grants", "mcp_grant_levels", "mcp_call_log", "mcp_snippets", "code_run_confirms"]);
   });
 
   test.each([

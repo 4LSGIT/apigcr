@@ -196,7 +196,7 @@ describe('ycSealedBox validators', () => {
     expect(Object.isFrozen(w.ycSealedBox.LIMITS)).toBe(true);
     expect(w.ycSealedBox.HEADER.toLowerCase()).toBe(require('../lib/codeRunRules').HEADER);
     expect(w.ycSealedBox.FRAME_URL).toBe(require('../lib/codeBoxFrame').FRAME_PATH);
-    expect(JSON.parse(JSON.stringify(w.ycSealedBox.LIMITS))).toEqual({ calls: 200, asks: 5, messages: 3000, path: 2000, body: 1000000,
+    expect(JSON.parse(JSON.stringify(w.ycSealedBox.LIMITS))).toEqual({ calls: 200, asks: 5, messages: 3000, confirms: 20, path: 2000, body: 1000000,
       question: 500, logArgs: 50, errorText: 4000, wallMs: 600000, readyMs: 8000 });
     // the client's time limit ends a run before the server stops honouring its tag
     expect(w.ycSealedBox.LIMITS.wallMs).toBeLessThan(RUN_LIFETIME_MIN * 60 * 1000);
@@ -719,7 +719,8 @@ function host({ swal = true } = {}) {
   const logs = [];
   const start = (opts = {}) => {
     const r = w.ycSealedBox.run('return 1;', Object.assign({ runId: 9, onLog: (level, args) => logs.push([level, args]) }, opts));
-    const frame = w.document.querySelector('iframe.yc-sealed-frame');
+    const frames = w.document.querySelectorAll('iframe.yc-sealed-frame');
+    const frame = frames[frames.length - 1];      // this run's: the one just added
     const toFrame = [];
     frame.contentWindow.postMessage = (msg, origin, transfer) => { toFrame.push({ msg, origin, transfer }); };
     let result = null;
@@ -729,7 +730,7 @@ function host({ swal = true } = {}) {
     const fromBox = (ch, data) => { if (ch.port1.onmessage) ch.port1.onmessage({ data }); };
     return { r, frame, toFrame, fromWindow, ready, fromBox, result: () => result };
   };
-  return { w, S, calls, logs, channels, start, advance, tick, close: () => w.close() };
+  return { w, S, calls, logs, channels, start, advance, tick, now: () => now, close: () => w.close() };
 }
 
 describe('the sealed host: what it sends for a call the box asks for', () => {
@@ -970,6 +971,960 @@ describe('the sealed host: ask', () => {
 // the shell's side of a step-up asked for by a sealed call: the real apiSend,
 // elevateBlocking and elevatePrompt of public/index.html, lifted into a vm;
 // fetch, the dialog and the token store are fakes.
+
+// ─────────────────────────────────────────────────────────────────────────
+// the sealed host: a call that reaches outside is confirmed by the person (S2c)
+// ─────────────────────────────────────────────────────────────────────────
+// The server's side of this is tests/codeRunConfirm.test.js (+ the .mysql
+// twin). Here the server is a stand-in that answers as lib/codeRunGate.js
+// does, and the subject is the host: what it shows, what counts as a yes, what
+// it sends afterwards, and that nothing the box says can stand in for any of it.
+
+describe('the sealed host: confirming a call that reaches outside', () => {
+  const nodeCrypto = require('crypto');
+  const HIDDEN_SRC = fs.readFileSync(path.join(ROOT, 'public/js/ycHiddenText.js'), 'utf8');
+  const VIEW_SRC = fs.readFileSync(path.join(ROOT, 'public/js/ycSnippetView.js'), 'utf8');
+  const sha = (s) => nodeCrypto.createHash('sha256').update(s, 'utf8').digest('hex');
+  const RUN = 'X-YC-Code-Run', CONFIRM = 'X-YC-Code-Confirm';
+  const need = (label = 'send an email', code = 'code_run_confirm_required') => Object.assign(new Error('This call reaches outside YisraCase. It is sent only after you confirm it.'),
+    { status: 428, body: { error: 'This call reaches outside YisraCase. It is sent only after you confirm it.', code, label } });
+  let h;
+  afterEach(() => { if (h) h.close(); h = null; });
+
+  /** host() + the shared hidden-text module, Web Crypto, a clock Date.now follows, and a programmable server. */
+  function confirmHost({ hidden = true, digest = true, outside = (p) => /^\/api\/mail\/send/.test(p), label = 'send an email', onSend, onMint } = {}) {
+    const x = host();
+    if (hidden) x.w.eval(HIDDEN_SRC);
+    if (digest) {
+      Object.defineProperty(x.w, 'crypto', { value: nodeCrypto.webcrypto, configurable: true });
+      x.w.TextEncoder = TextEncoder;
+    }
+    x.w.Date.now = x.now;
+    x.sent = [];            // every apiSend, in order: [path, method, body, headers?]
+    x.mints = () => x.sent.filter((a) => /\/confirm$/.test(a[0]));
+    x.confirmed = () => x.sent.filter((a) => a[3] && CONFIRM in a[3]);
+    let n = 0;
+    x.w.apiSend = function () {
+      const a = Array.prototype.slice.call(arguments);
+      x.sent.push(a);
+      const [p, , , headers] = a;
+      if (/^\/api\/code-box\/runs\/\d+\/confirm$/.test(p)) return onMint ? onMint(a, x.mints().length) : Promise.resolve({ status: 'success', token: 'tok-' + (++n), expires_in_s: 120 });
+      if (headers && CONFIRM in headers) return onSend ? onSend(a, x.confirmed().length) : Promise.resolve({ status: 'success', delivered: true });
+      if (outside(p)) return Promise.reject(need(typeof label === 'function' ? label(p) : label));
+      return Promise.resolve({ plain: true });
+    };
+    x.dialog = () => x.w.document.getElementById('ycSealedConfirm');
+    x.el = (sel) => x.dialog().querySelector(sel);
+    // Real turns of the event loop (the digest is not a microtask), bounded.
+    x.until = async (cond, what = 'the condition') => {
+      for (let i = 0; i < 300 && !cond(); i++) { await new Promise((r) => setImmediate(r)); await x.tick(); }
+      if (!cond()) throw new Error(what + ' never came');
+    };
+    x.shown = () => x.until(() => !!x.dialog(), 'the confirmation');
+    x.arm = () => x.advance(x.w.ycSealedBox.ARM_MS);
+    x.key = (target, key, extra = {}) => { const e = new x.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra }); target.dispatchEvent(e); return e; };
+    return x;
+  }
+  const MAIL = { to: 'someone@example.test', subject: 'Hello', body: 'Made up.' };
+  const ask = (s, ch, id, body = MAIL, p = '/api/mail/send', method = 'POST') => s.fromBox(ch, { t: 'api', id, method, path: p, body: body === null ? undefined : h.w.JSON.parse(JSON.stringify(body)) });
+  const replies = (ch) => ch.toBox.filter((m) => m.t === 'res');
+
+  test('one definition of "hidden character": the snippet view and the sealed host both use the shared module and hold no list of their own', () => {
+    for (const src of [SEALED_SRC, VIEW_SRC]) {
+      expect(src).toContain('window.ycHiddenText');
+      expect(src).not.toMatch(/\\u202[a-e]|\\u200[b-f]|\\ufeff/i);
+      expect(src).not.toMatch(/codePointAt/);
+    }
+    expect(HIDDEN_SRC).toMatch(/\\u2028-\\u202f/);
+    const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+    const at = (name) => html.indexOf(`<script src="/js/${name}"></script>`);
+    expect(at('ycHiddenText.js')).toBeGreaterThan(-1);
+    expect(at('ycHiddenText.js')).toBeLessThan(at('ycSealedBox.js'));
+    expect(html.split('/js/ycHiddenText.js').length).toBe(2);
+  });
+
+  test('the 428 opens ONE dialog that says what the server said, shows the request as text, and has sent nothing', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    const T = h.w.ycSealedBox._confirmText;
+    const box = h.el('.ysc-box');
+    expect([box.getAttribute('role'), box.getAttribute('aria-modal')]).toEqual(['alertdialog', 'true']);
+    expect(h.el('h2').textContent).toBe('The code you are running wants to reach outside YisraCase');
+    expect(h.el('.ysc-what').textContent).toBe('It asks to send an email.');
+    expect(h.el('.ysc-how').textContent).toBe('Nothing has been sent, and the code is waiting for your answer. Below is the request it will send if you agree. Read it before you choose.');
+    expect(h.el('.ysc-req').textContent).toBe('POST /api/mail/send');
+    expect(h.el('pre.ysc-content').textContent).toBe(JSON.stringify(MAIL, null, 2));
+    expect(h.el('.ysc-warn').hidden).toBe(true);
+    expect(h.el('.ysc-note').textContent).toBe('Asked by the running code, not by YisraCase. Confirmation 1 of at most 20 in this run.');
+    expect(Array.from(h.dialog().querySelectorAll('button')).map((b) => [b.textContent, b.type, b.disabled])).toEqual([['Don\u2019t send', 'button', false], ['Send it', 'button', true]]);
+    expect([T.no, T.yes]).toEqual(['Don\u2019t send', 'Send it']);
+    // the default focus is the refusal
+    expect(h.w.document.activeElement).toBe(h.el('.ysc-no'));
+    // nothing went out but the one refused attempt; no "allow all" control exists
+    expect(h.sent).toHaveLength(1);
+    expect(Object.keys(h.sent[0][3])).toEqual([RUN]);
+    expect(h.dialog().querySelectorAll('input, select, textarea, a, form').length).toBe(0);
+    expect(replies(ch)).toEqual([]);
+    expect(h.w.document.querySelectorAll('#ycSealedConfirm').length).toBe(1);
+  });
+
+  test('everything from the code and the server is TEXT: markup makes no element, wherever it is put', async () => {
+    const evil = '<img src=x onerror="window.__pwn=1"><b>bold</b><script>window.__pwn=2</script>';
+    h = confirmHost({ outside: () => true, label: evil });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, { html: evil, [evil]: 1 }, '/api/mail/send?x=' + encodeURIComponent(evil) + '&y=<b>');
+    await h.shown();
+    const count = h.dialog().querySelectorAll('*').length;
+    expect(h.dialog().querySelectorAll('img, b, script, i, a, iframe').length).toBe(0);
+    expect(h.el('.ysc-what').textContent).toBe(`It asks to ${evil}.`);
+    expect(h.el('pre.ysc-content').textContent).toContain(evil.replace(/"/g, '\\"'));
+    expect(h.el('.ysc-req').textContent).toContain('&y=<b>');
+    expect(h.w.__pwn).toBeUndefined();
+    h.el('.ysc-no').click();
+    await h.until(() => !h.dialog());
+    // a plain request with two parameters draws exactly as many elements
+    ask(s, ch, 2, MAIL, '/api/mail/send?x=1&y=2');
+    await h.shown();
+    expect(h.dialog().querySelectorAll('*').length).toBe(count);
+  });
+
+  test('hidden and direction-changing characters are pointed out, by the same function the snippet view uses', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    const body = { to: 'someone@example.test', subject: 'Invoice\u202Efdp.exe', body: 'a\u200Bb\u00A0c' };
+    ask(s, ch, 1, body, '/api/mail/send?x=\u2066y');
+    await h.shown();
+    const HT = h.w.ycHiddenText;
+    const pretty = JSON.stringify(body, null, 2);
+    expect(h.el('pre.ysc-content').textContent).toBe(HT.scan(pretty, '\n').text);
+    expect(h.el('pre.ysc-content').textContent).toContain('Invoice\u27e8U+202E\u27e9fdp.exe');
+    expect(h.el('pre.ysc-content').textContent).toContain('a\u27e8U+200B\u27e9b\u27e8U+00A0\u27e9c');
+    expect(h.el('pre.ysc-content').textContent).not.toMatch(/[\u202e\u200b\u00a0]/);
+    expect(h.el('.ysc-req').textContent).toBe('POST /api/mail/send?x=\u27e8U+2066\u27e9y');
+    expect(h.el('.ysc-warn').hidden).toBe(false);
+    expect(h.el('.ysc-warn').textContent).toBe('This request contains 4 hidden, direction-changing or unusual-space character(s). They are shown here as \u27e8U+\u2026\u27e9; treat a request that hides characters as suspect.');
+    // and what is SENT, on yes, is the request as the code wrote it — marks are for the eye only
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => h.confirmed().length === 1);
+    expect(h.confirmed()[0].slice(0, 3)).toEqual(['/api/mail/send?x=\u2066y', 'POST', body]);
+    expect(h.mints()[0][2]).toEqual({ method: 'POST', path: '/api/mail/send?x=\u2066y', body_sha256: sha(JSON.stringify(body)) });
+  });
+
+  test('"Don\'t send": the code\'s call is rejected with a 428 that says the person declined, nothing is minted or sent, and the run goes on', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(replies(ch)[0]).toEqual({ t: 'res', id: 1, ok: false, error: 'You chose not to send this request.', status: 428,
+      body: { code: 'code_run_declined', message: 'You chose not to send this request.' }, method: 'POST', path: '/api/mail/send' });
+    expect(h.dialog()).toBeNull();
+    expect(h.mints()).toEqual([]);
+    expect(h.confirmed()).toEqual([]);
+    // the run is alive: its next call is served
+    expect(s.result()).toBeNull();
+    s.fromBox(ch, { t: 'api', id: 2, method: 'GET', path: '/api/users/me' });
+    await h.until(() => replies(ch).length === 2);
+    expect(replies(ch)[1]).toEqual({ t: 'res', id: 2, ok: true, value: { plain: true } });
+    s.fromBox(ch, { t: 'done', ok: true, value: 7 });
+    await h.tick();
+    expect(s.result()).toMatchObject({ ok: true, value: 7, killed: null });
+  });
+
+  test('"Send it": one confirmation is recorded by an UNTAGGED call, then the SAME text is sent once with the run tag and the token; the code never sees the token', async () => {
+    h = confirmHost();
+    const s = h.start({ runId: 4127 });
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.arm();
+    expect(h.el('.ysc-yes').disabled).toBe(false);
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(h.sent).toHaveLength(3);
+    // 1: the attempt, tagged, refused. 2: the mint — three arguments, so no header of the run's. 3: the confirmed sending.
+    expect(h.sent[1]).toEqual(['/api/code-box/runs/4127/confirm', 'POST', { method: 'POST', path: '/api/mail/send', body_sha256: sha(JSON.stringify(MAIL)) }]);
+    expect(h.sent[2].slice(0, 3)).toEqual(['/api/mail/send', 'POST', MAIL]);
+    expect(JSON.stringify(h.sent[2][2])).toBe(JSON.stringify(MAIL));       // the text that was hashed is the text that goes
+    expect(JSON.parse(JSON.stringify(h.sent[2][3]))).toEqual({ [RUN]: '4127', [CONFIRM]: 'tok-1' });
+    expect(replies(ch)).toEqual([{ t: 'res', id: 1, ok: true, value: { status: 'success', delivered: true } }]);
+    expect(JSON.stringify(ch.toBox)).not.toContain('tok-1');
+    expect(JSON.stringify(h.logs)).not.toContain('tok-1');
+    expect(h.dialog()).toBeNull();
+  });
+
+  test('a GET that carries values: they are shown and confirmed as the address they become, and no content is sent', async () => {
+    h = confirmHost({ outside: (p) => /^\/process-jobs/.test(p), label: 'run the queued jobs now, which can send messages' });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, { limit: 5, why: 'a b' }, '/process-jobs', 'GET');
+    await h.shown();
+    expect(h.el('.ysc-req').textContent).toBe('GET /process-jobs?limit=5&why=a+b');
+    expect(h.el('pre.ysc-content').textContent).toBe('(no content)');
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(h.mints()[0][2]).toEqual({ method: 'GET', path: '/process-jobs?limit=5&why=a+b', body_sha256: sha('') });
+    expect(h.confirmed()[0].slice(0, 3)).toEqual(['/process-jobs?limit=5&why=a+b', 'GET', null]);
+  });
+
+  test('what counts as yes: only a click on "Send it" once it is armed — never Enter, never a key behind the dialog, never the backdrop', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    const other = h.w.document.createElement('input');
+    h.w.document.body.appendChild(other);
+    ask(s, ch, 1);
+    await h.shown();
+    const yes = h.el('.ysc-yes'), no = h.el('.ysc-no');
+    // not armed yet: the button is disabled, and a click that reaches it anyway is not a yes
+    yes.click();
+    yes.dispatchEvent(new h.w.MouseEvent('click', { bubbles: true }));
+    await h.advance(h.w.ycSealedBox.ARM_MS - 1);
+    expect(yes.disabled).toBe(true);
+    await h.advance(1);
+    expect(yes.disabled).toBe(false);
+    expect(h.w.ycSealedBox.ARM_MS).toBeGreaterThanOrEqual(1000);
+    // Enter, with "Send it" focused and armed: cancelled, and nothing happens
+    yes.focus();
+    const e1 = h.key(yes, 'Enter');
+    expect(e1.defaultPrevented).toBe(true);
+    const e2 = h.key(h.el('pre.ysc-content'), 'Enter');
+    expect(e2.defaultPrevented).toBe(true);
+    // a key aimed behind the dialog is cancelled and the focus comes back to the refusal
+    other.focus();
+    const e3 = h.key(other, 'Enter');
+    expect(e3.defaultPrevented).toBe(true);
+    expect(h.w.document.activeElement).toBe(no);
+    const e4 = h.key(other, ' ');
+    expect(e4.defaultPrevented).toBe(true);
+    // the backdrop
+    h.el('.ysc-back').dispatchEvent(new h.w.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    h.el('.ysc-back').click();
+    await h.until(() => true);
+    await h.tick();
+    expect(h.dialog()).not.toBeNull();
+    expect(h.mints()).toEqual([]);
+    expect(replies(ch)).toEqual([]);
+    // Tab stays inside
+    no.focus();
+    h.key(no, 'Tab');
+    expect(h.w.document.activeElement).toBe(yes);
+    h.key(yes, 'Tab');
+    expect(h.w.document.activeElement).toBe(h.el('pre.ysc-content'));
+    // Escape is a no
+    h.key(h.el('pre.ysc-content'), 'Escape');
+    await h.until(() => replies(ch).length === 1);
+    expect(replies(ch)[0]).toMatchObject({ ok: false, status: 428, body: { code: 'code_run_declined' } });
+    expect(h.mints()).toEqual([]);
+    // Enter on the focused refusal is a no too; Escape from behind the dialog as well
+    ask(s, ch, 2);
+    await h.shown();
+    await h.arm();
+    h.key(h.el('.ysc-no'), 'Enter');
+    await h.until(() => replies(ch).length === 2);
+    ask(s, ch, 3);
+    await h.shown();
+    other.focus();
+    h.key(other, 'Escape');
+    await h.until(() => replies(ch).length === 3);
+    expect(replies(ch).map((r) => r.body.code)).toEqual(['code_run_declined', 'code_run_declined', 'code_run_declined']);
+    expect(h.mints()).toEqual([]);
+    expect(h.confirmed()).toEqual([]);
+  });
+
+  test('while a confirmation is open the code WAITS: what the box posts is held — not sent, not asked — and goes on afterwards in the order it came', async () => {
+    h = confirmHost({ outside: (p) => /^\/api\/(one|two|five)$/.test(p), label: (p) => 'do ' + p });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/one');
+    await h.shown();
+    ask(s, ch, 2, MAIL, '/api/two');                                       // a second call that reaches outside
+    s.fromBox(ch, { t: 'api', id: 6, method: 'POST', path: '/api/plain', body: { n: 1 } });   // an ordinary call
+    s.fromBox(ch, { t: 'ask', id: 3, question: 'Which one?' });
+    s.fromBox(ch, { t: 'api', id: 7, method: 'GET', path: '/api/read' });
+    await h.advance(60000);                                                // however long the person reads
+    expect(h.sent.map((a) => a[0])).toEqual(['/api/one']);                 // NOTHING else has gone out
+    expect(replies(ch)).toEqual([]);
+    expect(h.S.fired).toEqual([]);                                         // and the ask has not been put over the dialog
+    expect(h.w.document.querySelectorAll('.yc-sealed-confirm').length).toBe(1);
+    expect(h.el('.ysc-what').textContent).toBe('It asks to do /api/one.');
+    h.el('.ysc-no').click();
+    // answered: the held messages go on, in the order the box posted them
+    await h.until(() => h.sent.length === 4);
+    expect(h.sent.map((a) => a[0])).toEqual(['/api/one', '/api/two', '/api/plain', '/api/read']);
+    await h.until(() => replies(ch).length === 3);
+    expect(replies(ch).map((r) => [r.id, r.ok])).toEqual([[1, false], [6, true], [7, true]]);
+    // the ask was posted before /api/two was answered 428, so it is next on screen; the second confirmation waits behind it
+    await h.until(() => h.S.fired.length === 1, 'the ask');
+    await h.advance(3000);
+    expect(h.dialog()).toBeNull();
+    h.S.answer('this one');
+    await h.advance(300);
+    await h.shown();
+    expect(h.el('.ysc-what').textContent).toBe('It asks to do /api/two.');
+    expect(h.el('.ysc-note').textContent).toContain('Confirmation 2 of at most 20');
+    h.el('.ysc-no').click();
+    await h.until(() => !h.dialog());
+    // a prompt that is NOT this run's (the password step-up, a sign-in): nothing queues behind it, so the dialog itself waits
+    h.S.fire({ title: 'the shell asks for a password' });
+    ask(s, ch, 5, MAIL, '/api/five');
+    await h.until(() => h.sent.length === 5);
+    await h.advance(3000);
+    expect(h.dialog()).toBeNull();
+    expect(h.S.current().title).toBe('the shell asks for a password');
+    h.S.close();
+    await h.advance(300);
+    await h.shown();
+    expect(h.el('.ysc-what').textContent).toBe('It asks to do /api/five.');
+  });
+
+  test('questions posted while a confirmation is open are held too: one more than a run may ask does not end the run under the reader; the limit applies once they go on', async () => {
+    h = confirmHost({ outside: (p) => p === '/api/one', label: (p) => 'do ' + p });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/one');
+    await h.shown();
+    for (let i = 0; i < 6; i++) s.fromBox(ch, { t: 'ask', id: 10 + i, question: 'q' + i });   // the limit is 5
+    await h.advance(60000);
+    expect(s.result()).toBeNull();                                         // still running, and
+    expect(h.dialog()).not.toBeNull();                                     // the dialog is still there to be read
+    expect(h.S.fired).toEqual([]);
+    h.el('.ysc-no').click();
+    await h.until(() => s.result() !== null, 'the run ends on the sixth question');
+    expect(s.result()).toMatchObject({ ok: false, killed: 'ask cap', asks: 5 });
+  });
+
+  test('two runs at once (the Code window and a snippet view): still one dialog on screen; the second run\'s waits for the first to be answered', async () => {
+    h = confirmHost({ outside: () => true, label: (p) => 'do ' + p });
+    const a = h.start({ runId: 9 });
+    const cha = a.ready();
+    const b = h.start({ runId: 10 });
+    const chb = b.ready();
+    expect(chb).not.toBe(cha);
+    ask(a, cha, 1, MAIL, '/api/from-a');
+    await h.shown();
+    ask(b, chb, 1, MAIL, '/api/from-b');
+    await h.until(() => h.sent.length === 2);
+    await h.advance(3000);
+    expect(h.w.document.querySelectorAll('.yc-sealed-confirm').length).toBe(1);
+    expect(h.el('.ysc-what').textContent).toBe('It asks to do /api/from-a.');
+    h.el('.ysc-no').click();
+    await h.advance(300);
+    await h.until(() => !!h.dialog() && h.el('.ysc-what').textContent === 'It asks to do /api/from-b.', 'the other run\'s confirmation');
+    expect(h.w.document.querySelectorAll('.yc-sealed-confirm').length).toBe(1);
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(chb).length === 1);
+    // each run's confirmation was recorded against its own run, and sent with its own tag
+    expect(h.mints().map((m) => m[0])).toEqual(['/api/code-box/runs/10/confirm']);
+    expect(h.confirmed().map((c) => [c[0], c[3][RUN]])).toEqual([['/api/from-b', '10']]);
+    expect(replies(cha)[0]).toMatchObject({ ok: false, body: { code: 'code_run_declined' } });
+  });
+
+  test('the cap: 20 confirmations in a run; the 21st request that needs one ends the run and is not shown', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    expect(h.w.ycSealedBox.LIMITS.confirms).toBe(20);
+    for (let i = 1; i <= 20; i++) {
+      ask(s, ch, i);
+      await h.shown();
+      h.el('.ysc-no').click();
+      await h.until(() => replies(ch).length === i);
+    }
+    expect(s.result()).toBeNull();
+    ask(s, ch, 21);
+    await h.until(() => s.result() !== null, 'the end of the run');
+    expect(s.result()).toMatchObject({ ok: false, killed: 'confirm cap' });
+    expect(h.dialog()).toBeNull();
+    expect(h.mints()).toEqual([]);
+  });
+
+  test('the run\'s clock stands still while the person reads, and goes on from where it stopped', async () => {
+    h = confirmHost();
+    const s = h.start({ wallMs: 10000 });
+    const ch = s.ready();
+    await h.advance(4000);
+    ask(s, ch, 1);
+    await h.shown();
+    await h.advance(60000);                              // six times the limit, on screen
+    expect(s.result()).toBeNull();
+    expect(h.dialog()).not.toBeNull();
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 1);
+    await h.advance(5999);
+    expect(s.result()).toBeNull();
+    await h.advance(1);
+    expect(s.result()).toMatchObject({ ok: false, killed: 'time limit' });
+  });
+
+  test('the run ends under the dialog (Stop): the dialog goes, nothing is recorded or sent', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.arm();
+    const yes = h.el('.ysc-yes');
+    s.r.stop();
+    await h.tick();
+    expect(h.dialog()).toBeNull();
+    expect(s.result()).toMatchObject({ killed: 'stopped' });
+    yes.click();                                         // the button that was on screen is dead
+    await h.advance(1000);
+    await h.until(() => true);
+    expect(h.mints()).toEqual([]);
+    expect(h.confirmed()).toEqual([]);
+  });
+
+  test('the box cannot confirm, forge or skip: nothing it sends is a yes, a token or a header', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.arm();
+    // every kind of message a box could invent while the dialog is up
+    for (const m of [
+      { t: 'confirm', id: 1, yes: true }, { t: 'confirmed', id: 1 }, { t: 'res', id: 1, ok: true, value: true }, { t: 'answer', id: 1, value: true },
+      { t: 'ask-answer', value: 'yes' }, { t: 'click', target: '.ysc-yes' }, { t: 'api', id: 'x' }, { t: 'log', level: 'log', args: ['<button class="ysc-yes">'] },
+    ]) s.fromBox(ch, m);
+    for (const m of [{ t: 'confirm', yes: true }, { t: 'ready' }, { t: 'yes' }]) { s.fromWindow(m); s.fromWindow(m, h.w); }
+    await h.advance(500);
+    expect(h.dialog()).not.toBeNull();
+    expect(h.mints()).toEqual([]);
+    expect(h.confirmed()).toEqual([]);
+    expect(h.el('.ysc-note').textContent).toContain('Confirmation 1 of');
+    h.el('.ysc-no').click();
+    await h.until(() => !h.dialog());
+    // the code cannot call the mint route: a tagged request there is the server's to refuse (rule code-runs),
+    // and the host tags every call of the box's
+    s.fromBox(ch, { t: 'api', id: 3, method: 'POST', path: '/api/code-box/runs/9/confirm', body: { method: 'POST', path: '/api/mail/send', body_sha256: sha(JSON.stringify(MAIL)) } });
+    await h.until(() => h.sent.length === 2);
+    expect(Object.getOwnPropertyNames(h.sent[1][3])).toEqual([RUN]);
+    // a call that brings its own "confirmation": the extra fields are not read, and it is asked like any other
+    s.fromBox(ch, { t: 'api', id: 2, method: 'POST', path: '/api/mail/send', body: h.w.JSON.parse(JSON.stringify(MAIL)),
+      headers: { [CONFIRM]: 'tok-forged', [RUN]: '1' }, confirm: 'tok-forged', token: 'tok-forged', confirmed: true });
+    await h.until(() => h.sent.length === 3);
+    expect(h.sent[2]).toHaveLength(4);
+    expect(Object.getOwnPropertyNames(h.sent[2][3])).toEqual([RUN]);
+    expect(h.sent[2][3][RUN]).toBe('9');
+    await h.shown();
+    expect(h.el('.ysc-note').textContent).toContain('Confirmation 2 of');
+    expect(h.confirmed()).toEqual([]);
+  });
+
+  // ── a long request: "Send it" waits until nothing of it is still below a fold ──
+  // jsdom lays nothing out: every size is 0, so every block "fits". These tests give two blocks a size by class.
+  function geometry(w, sizes) {
+    const P = w.HTMLElement.prototype;
+    const of = (el) => { for (const k of Object.keys(sizes)) if (el.classList.contains(k)) return sizes[k]; return null; };
+    Object.defineProperty(P, 'scrollHeight', { configurable: true, get() { const g = of(this); return g ? g[0] : 0; } });
+    Object.defineProperty(P, 'clientHeight', { configurable: true, get() { const g = of(this); return g ? g[1] : 0; } });
+    Object.defineProperty(P, 'scrollTop', { configurable: true, get() { return this.__top || 0; }, set(v) { this.__top = v; } });
+  }
+  const scrollTo = (el, top) => { el.scrollTop = top; el.dispatchEvent(new h.w.Event('scroll')); };
+  const SCROLL_HINT = 'Scroll to the end of the request and of its content to switch on \u201cSend it\u201d.';
+
+  test('long content: its size is stated, and "Send it" stays dead after the 1.5 s until the content has been scrolled to its end', async () => {
+    h = confirmHost();
+    geometry(h.w, { 'ysc-content': [900, 300] });
+    const s = h.start();
+    const ch = s.ready();
+    const long = { to: 'someone@example.test', body: Array.from({ length: 80 }, (_, i) => 'line ' + i).join('\n') };
+    ask(s, ch, 1, long);
+    await h.shown();
+    const pretty = JSON.stringify(long, null, 2);
+    expect(h.el('.ysc-content').previousSibling.textContent).toBe(`Content: ${pretty.length} character(s) on ${pretty.split('\n').length} line(s), as shown below`);
+    expect(pretty.split('\n').length).toBe(4);
+    expect([h.el('.ysc-scroll').hidden, h.el('.ysc-scroll').textContent, h.el('.ysc-scroll').getAttribute('role')]).toEqual([false, SCROLL_HINT, 'status']);
+    await h.arm();
+    await h.advance(60000);
+    expect(h.el('.ysc-yes').disabled).toBe(true);                    // time alone does not switch it on
+    h.el('.ysc-yes').click();
+    await h.advance(100);
+    expect(h.mints()).toEqual([]);
+    scrollTo(h.el('.ysc-content'), 300);                             // half way
+    expect(h.el('.ysc-yes').disabled).toBe(true);
+    scrollTo(h.el('.ysc-content'), 597);                             // 3 px short of the end
+    expect(h.el('.ysc-yes').disabled).toBe(true);
+    scrollTo(h.el('.ysc-content'), 598);                             // the end, to within 2 px
+    expect([h.el('.ysc-yes').disabled, h.el('.ysc-scroll').hidden]).toEqual([false, true]);
+    scrollTo(h.el('.ysc-content'), 0);                               // seen is seen
+    expect(h.el('.ysc-yes').disabled).toBe(false);
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(replies(ch)[0].ok).toBe(true);
+  });
+
+  test('the end is reached with no scroll event (a page that draws no frames, a block that came to fit): the dialog reads its layout again within its own poll', async () => {
+    h = confirmHost();
+    geometry(h.w, { 'ysc-content': [900, 300] });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, MAIL);
+    await h.shown();
+    await h.arm();
+    expect(h.el('.ysc-yes').disabled).toBe(true);
+    h.el('.ysc-content').scrollTop = 600;                              // at its end, and no event says so
+    expect(h.el('.ysc-yes').disabled).toBe(true);
+    await h.advance(300);
+    expect([h.el('.ysc-yes').disabled, h.el('.ysc-scroll').hidden]).toEqual([false, true]);
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 1);
+  });
+
+  test('a long request line: the dialog\'s own body must reach its end too, it becomes a Tab stop, and reading first does not skip the 1.5 s', async () => {
+    h = confirmHost();
+    geometry(h.w, { 'ysc-body': [1200, 500], 'ysc-content': [900, 300] });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/mail/send?' + Array.from({ length: 60 }, (_, i) => 'p' + i + '=v' + i).join('&'));
+    await h.shown();
+    expect([h.el('.ysc-body').tabIndex, h.el('.ysc-content').tabIndex]).toEqual([0, 0]);
+    scrollTo(h.el('.ysc-content'), 600);
+    scrollTo(h.el('.ysc-body'), 700);
+    expect(h.el('.ysc-scroll').hidden).toBe(true);                   // all of it has been seen…
+    expect(h.el('.ysc-yes').disabled).toBe(true);                    // …and the button is still not armed
+    await h.advance(h.w.ycSealedBox.ARM_MS - 1);
+    expect(h.el('.ysc-yes').disabled).toBe(true);
+    await h.advance(1);
+    expect(h.el('.ysc-yes').disabled).toBe(false);
+    // Tab walks body → content → Don't send → Send it → body
+    const order = [];
+    h.el('.ysc-no').focus();
+    for (let i = 0; i < 4; i++) { h.key(h.w.document.activeElement, 'Tab'); order.push(h.w.document.activeElement.className); }
+    expect(order).toEqual(['ysc-btn ysc-yes', 'ysc-body', 'ysc-content', 'ysc-btn ysc-no']);
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 1);
+  });
+
+  test('one of the two still unread keeps it dead: the content at its end, the body not', async () => {
+    h = confirmHost();
+    geometry(h.w, { 'ysc-body': [1200, 500], 'ysc-content': [900, 300] });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.arm();
+    scrollTo(h.el('.ysc-content'), 600);
+    expect([h.el('.ysc-yes').disabled, h.el('.ysc-scroll').hidden]).toEqual([true, false]);
+    scrollTo(h.el('.ysc-body'), 700);
+    expect([h.el('.ysc-yes').disabled, h.el('.ysc-scroll').hidden]).toEqual([false, true]);
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 1);
+  });
+
+  test('a request that fits needs no scrolling: the body is no Tab stop, and the hint is not shown', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    expect([h.el('.ysc-body').tabIndex, h.el('.ysc-scroll').hidden, h.el('.ysc-yes').disabled]).toEqual([-1, true, true]);
+    await h.arm();
+    expect(h.el('.ysc-yes').disabled).toBe(false);
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 1);
+  });
+
+  // ── letters outside A–Z ──
+  const LETTERS = 'This request contains letters that are not plain A\u2013Z. Letters from other alphabets can look exactly like English ones, so a name or an address that looks familiar may be a different one. Check names and addresses carefully.';
+  test.each([
+    ['in the content', { to: 'p\u0430ypal@example.test' }, '/api/mail/send'],
+    ['in a parameter, written out', MAIL, '/api/mail/send?to=\u0430'],
+    ['in a parameter, percent-encoded', MAIL, '/api/mail/send?to=%D0%B0'],
+    ['in the address itself, percent-encoded', MAIL, '/api/mail/send/%D0%B0'],
+    ['in a parameter\'s name', MAIL, '/api/mail/send?%D0%B0=1'],
+  ])('letters that are not plain A–Z are pointed out, in the words of the snippet view\'s line (%s)', async (_n, body, p) => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, body, p);
+    await h.shown();
+    expect([h.el('.ysc-letters').hidden, h.el('.ysc-letters').textContent]).toEqual([false, LETTERS]);
+    expect(h.el('.ysc-letters').classList.contains('ysc-warn')).toBe(true);
+    // above the request, where a long request cannot push it out of sight
+    const kids = Array.from(h.el('.ysc-body').children);
+    expect(kids.indexOf(h.el('.ysc-letters'))).toBeLessThan(kids.indexOf(h.el('.ysc-req').parentNode));
+    expect(kids.indexOf(h.el('.ysc-warn'))).toBeLessThan(kids.indexOf(h.el('.ysc-req').parentNode));
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 1);
+  });
+  test('a request in plain letters, digits and signs says nothing about letters', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/mail/send?to=a%40b.test&n=1%2B1');
+    await h.shown();
+    expect([h.el('.ysc-letters').hidden, h.el('.ysc-letters').textContent]).toEqual([true, '']);
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 1);
+  });
+
+  // ── the address parameters, decoded ──
+  test('beside the request line as sent, each parameter is shown decoded, one per line, as text; one that cannot be decoded is shown as sent and says so', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    const p = '/api/mail/send?to=a%40b.test&note=hello+there%21&bad=%E0%A4%A&z=%E2%80%AEx&=lone&flag&&html=%3Cb%3Ehi%3C%2Fb%3E&two=a%0Ab+%3D+c';
+    ask(s, ch, 1, MAIL, p);
+    await h.shown();
+    expect(h.el('.ysc-req').textContent).toBe('POST ' + p);                       // the line as sent is untouched
+    expect(h.el('.ysc-query').previousSibling.textContent).toBe('The address parameters, decoded');
+    expect(h.el('.ysc-query').textContent.split('\n')).toEqual([
+      'to = a@b.test',
+      'note = hello there!',
+      'bad = %E0%A4%A   (could not be decoded: shown as sent)',
+      'z = \u27e8U+202E\u27e9x',
+      ' = lone',
+      'flag = ',
+      'html = <b>hi</b>',
+      'two = a\u27e8U+000A\u27e9b = c',                                           // a line break in a value cannot fake a second parameter
+    ]);
+    expect(h.el('.ysc-query').children.length).toBe(0);
+    expect(h.el('.ysc-warn').textContent).toContain('contains 2 hidden');         // the two decoded ones, each counted once
+    // what is minted and sent is the address as the code wrote it
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(h.mints()[0][2].path).toBe(p);
+    expect(h.confirmed()[0][0]).toBe(p);
+  });
+  test('an address without parameters shows no decoded block; a hidden character written out in one is counted once', async () => {
+    h = confirmHost();
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    expect(h.el('.ysc-query')).toBeNull();
+    h.el('.ysc-no').click();
+    await h.until(() => !h.dialog());
+    ask(s, ch, 2, MAIL, '/api/mail/send?x=\u2066y');
+    await h.shown();
+    expect(h.el('.ysc-query').textContent).toBe('x = \u27e8U+2066\u27e9y');
+    expect(h.el('.ysc-warn').textContent).toContain('contains 1 hidden');
+  });
+  // ── the address itself, decoded ──
+  test('a path with a percent-escape is shown a second time, decoded, under the request line as sent: text only, hidden characters marked and counted once', async () => {
+    h = confirmHost({ outside: () => true });
+    const s = h.start();
+    const ch = s.ready();
+    const p = '/api/phone-lines/%61ll/re%E2%80%AEad/%3Cb%3E?x=1';
+    ask(s, ch, 1, MAIL, p);
+    await h.shown();
+    expect(h.el('.ysc-req').textContent).toBe('POST ' + p);                       // the line as sent is untouched
+    expect(h.el('.ysc-path').previousSibling.textContent).toBe('The address, decoded');
+    expect(h.el('.ysc-path').previousSibling.previousSibling).toBe(h.el('.ysc-req'));
+    expect(h.el('.ysc-path').textContent).toBe('/api/phone-lines/all/re\u27e8U+202E\u27e9ad/<b>');
+    expect(h.el('.ysc-path').children.length).toBe(0);
+    expect(h.el('.ysc-path').nextSibling.textContent).toBe('The address parameters, decoded');
+    expect(h.el('.ysc-warn').hidden).toBe(false);
+    expect(h.el('.ysc-warn').textContent).toContain('contains 1 hidden');
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(h.mints()[0][2].path).toBe(p);                                         // minted and sent as the code wrote it
+    expect(h.confirmed()[0][0]).toBe(p);
+  });
+  test('no escape in the path: no decoded line (one in the parameters alone does not make one); an escape that cannot be decoded is shown as sent and says so', async () => {
+    h = confirmHost({ outside: () => true });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/mail/send?to=a%40b.test');
+    await h.shown();
+    expect(h.el('.ysc-path')).toBeNull();
+    h.el('.ysc-no').click();
+    await h.until(() => !h.dialog());
+    ask(s, ch, 2, MAIL, '/api/x/%E0%A4%A/y\u2066');
+    await h.shown();
+    expect(h.el('.ysc-path').textContent).toBe('/api/x/%E0%A4%A/y\u27e8U+2066\u27e9   (could not be decoded: shown as sent)');
+    expect(h.el('.ysc-warn').textContent).toContain('contains 1 hidden');         // written out: the same one in both spellings
+  });
+  test('_decodePath on its own', () => {
+    h = confirmHost();
+    const d = (p) => h.w.ycSealedBox._decodePath(p, h.w.ycHiddenText);
+    expect(d('/a/b')).toBeNull();
+    expect(d('/a/b?x=%41')).toBeNull();
+    expect(d('/a/%62')).toEqual({ text: '/a/b', n: 0 });
+    expect(d('/a/%62?x=%zz')).toEqual({ text: '/a/b', n: 0 });
+    expect(d('/a/%zz')).toEqual({ text: '/a/%zz   (could not be decoded: shown as sent)', n: 0 });
+    expect(d('/a/%E2%80%8B')).toEqual({ text: '/a/\u27e8U+200B\u27e9', n: 1 });
+    expect(h.w.ycSealedBox._confirmText.path).toBe('The address, decoded');
+  });
+  test('_decodeQuery on its own: pure, bounded by the address', () => {
+    h = confirmHost();
+    const d = (p) => h.w.ycSealedBox._decodeQuery(p, h.w.ycHiddenText);
+    expect(d('/a')).toBeNull();
+    expect(d('/a?')).toBeNull();
+    expect(d('/a?&&')).toBeNull();
+    expect(d('/a?a=b=c')).toMatchObject({ text: 'a = b=c', n: 0 });
+    expect(d('/a?a=%zz')).toMatchObject({ text: 'a = %zz   (could not be decoded: shown as sent)', n: 0 });
+    expect(d('/a?a=1?b=2')).toMatchObject({ text: 'a = 1?b=2' });
+    expect(d('/a?k%20y=v%26w')).toMatchObject({ text: 'k y = v&w' });
+  });
+
+  // ── a request with no content ──
+  test.each([['no body', null, '(no content)', 'Content'], ['an empty object', {}, '{}', 'Content: 2 character(s) on 1 line(s), as shown below']])(
+    'the confirmation of a request with %s is minted for the hash of nothing, the value the server binds for it', async (_n, body, shown, label) => {
+      h = confirmHost();
+      const s = h.start();
+      const ch = s.ready();
+      ask(s, ch, 1, body);
+      await h.shown();
+      expect([h.el('.ysc-content').textContent, h.el('.ysc-content').previousSibling.textContent]).toEqual([shown, label]);
+      await h.arm();
+      h.el('.ysc-yes').click();
+      await h.until(() => replies(ch).length === 1);
+      expect(h.mints()[0][2]).toEqual({ method: 'POST', path: '/api/mail/send', body_sha256: sha('') });
+      expect(JSON.stringify(h.confirmed()[0][2])).toBe(body === null ? 'null' : '{}');
+      expect(h.w.ycSealedBox._boundText(null)).toBe('');
+      expect(h.w.ycSealedBox._boundText('{}')).toBe('');
+      expect(h.w.ycSealedBox._boundText('{"a":{}}')).toBe('{"a":{}}');
+      expect(h.w.ycSealedBox._boundText('[]')).toBe('[]');
+    });
+
+  test('only the server\'s own "confirm this" opens the dialog: any other refusal goes to the code as it is', async () => {
+    const answers = {
+      '/api/a': need('send an email', 'code_run_confirm_invalid'),
+      '/api/b': Object.assign(new Error('refused'), { status: 403, body: { code: 'code_run_refused', rule: 'never', label: 'send an email' } }),
+      '/api/c': Object.assign(new Error('x'), { status: 428, body: { code: 'code_run_confirm_required' } }),
+      '/api/d': Object.assign(new Error('x'), { status: 428, body: { code: 'code_run_confirm_required', label: ['send'] } }),
+      '/api/e': Object.assign(new Error('x'), { status: 400, body: { code: 'code_run_confirm_required', label: 'send an email' } }),
+      '/api/f': Object.assign(new Error('x'), { status: 428, body: { code: 'code_run_confirm_required', label: '' } }),
+    };
+    h = confirmHost();
+    h.w.apiSend = function (p) { h.sent.push(Array.prototype.slice.call(arguments)); return Promise.reject(answers[p]); };
+    const s = h.start();
+    const ch = s.ready();
+    let id = 0;
+    for (const p of Object.keys(answers)) ask(s, ch, ++id, MAIL, p);
+    await h.until(() => replies(ch).length === 6);
+    await h.advance(1000);
+    expect(h.dialog()).toBeNull();
+    expect(replies(ch).map((r) => [r.ok, r.status])).toEqual([[false, 428], [false, 403], [false, 428], [false, 428], [false, 400], [false, 428]]);
+    expect(h.sent).toHaveLength(6);
+  });
+
+  // ── a token that is "not good" when the confirmed request is sent ──
+  // The first confirmed sending is answered by hand: `late` ms after it went out, with the gate's "not good".
+  async function spentAfter(late, { mint } = {}) {
+    const hold = [];
+    h = confirmHost({
+      onSend: (a, n) => (n === 1 ? new Promise((_res, rej) => hold.push(rej)) : Promise.resolve({ delivered: n })),
+      ...(mint ? { onMint: mint } : {}),
+    });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => h.confirmed().length === 1, 'the confirmed sending');
+    if (late > 0) await h.advance(late);
+    hold[0](need('send an email', 'code_run_confirm_invalid'));
+    await h.until(() => replies(ch).length === 1);
+    return { s, ch };
+  }
+  test('a token that RAN OUT while the person stood at a prompt of the shell\'s (its whole life has passed since it was minted) gets ONE new one for the SAME text, without asking again', async () => {
+    const { ch } = await spentAfter(120000);
+    expect(replies(ch)[0]).toEqual({ t: 'res', id: 1, ok: true, value: { delivered: 2 } });
+    expect(h.mints()).toHaveLength(2);
+    expect(h.mints()[1][2]).toEqual(h.mints()[0][2]);
+    expect(h.confirmed().map((a) => [a[0], a[1], JSON.stringify(a[2]), a[3][CONFIRM]])).toEqual([
+      ['/api/mail/send', 'POST', JSON.stringify(MAIL), 'tok-1'], ['/api/mail/send', 'POST', JSON.stringify(MAIL), 'tok-2']]);
+    expect(h.dialog()).toBeNull();
+  });
+  test.each([[0], [5000], [119999]])('a token "not good" INSIDE its life (%i ms after it was minted) was spent, so its request may already have been acted on: no new token, no second sending, no second dialog — the code is told the gate\'s answer', async (late) => {
+    const { ch } = await spentAfter(late);
+    expect(replies(ch)[0]).toMatchObject({ t: 'res', id: 1, ok: false, status: 428, body: { code: 'code_run_confirm_invalid' }, method: 'POST', path: '/api/mail/send' });
+    expect([h.mints().length, h.confirmed().length]).toEqual([1, 1]);
+    await h.advance(3000);
+    expect(h.dialog()).toBeNull();
+  });
+  test.each([
+    ['says no life', () => Promise.resolve({ status: 'success', token: 'tok-x' })],
+    ['says a life that is not a number', () => Promise.resolve({ status: 'success', token: 'tok-x', expires_in_s: '2m' })],
+    ['says a life of nothing', () => Promise.resolve({ status: 'success', token: 'tok-x', expires_in_s: 0 })],
+    ['says a life longer than any token has', () => Promise.resolve({ status: 'success', token: 'tok-x', expires_in_s: 1e9 })],
+  ])('a mint answer that %s: the host cannot know the token ran out, so it never asks for another', async (_n, mint) => {
+    const { ch } = await spentAfter(600000 - 5000, { mint });
+    expect(replies(ch)[0]).toMatchObject({ ok: false, status: 428, body: { code: 'code_run_confirm_invalid' } });
+    expect([h.mints().length, h.confirmed().length]).toEqual([1, 1]);
+  });
+  test('the life is the mint answer\'s own, counted from when that answer came; and one new token is all a yes gets (REMINTS = 1)', async () => {
+    // a 30-second token: over at 30 s, not at 29.999
+    let r = await spentAfter(29999, { mint: () => Promise.resolve({ token: 'tok-s', expires_in_s: 30 }) });
+    expect([h.mints().length, replies(r.ch)[0].ok]).toEqual([1, false]);
+    h.close();
+    r = await spentAfter(30000, { mint: () => Promise.resolve({ token: 'tok-s', expires_in_s: 30 }) });
+    expect([h.mints().length, replies(r.ch)[0].ok]).toEqual([2, true]);
+    h.close();
+    // every sending "not good" after the token's life: two sendings, then the code is told
+    expect(SEALED_SRC).toContain('var REMINTS = 1;');
+    const hold = [];
+    h = confirmHost({ onSend: () => new Promise((_res, rej) => hold.push(rej)) });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.arm();
+    h.el('.ysc-yes').click();
+    for (const n of [1, 2]) {
+      await h.until(() => h.confirmed().length === n, 'sending ' + n);
+      await h.advance(120000);
+      hold[n - 1](need('send an email', 'code_run_confirm_invalid'));
+    }
+    await h.until(() => replies(ch).length === 1);
+    expect(replies(ch)[0]).toMatchObject({ ok: false, status: 428, body: { code: 'code_run_confirm_invalid' } });
+    expect([h.mints().length, h.confirmed().length]).toEqual([2, 2]);
+  });
+
+  // ── what was held goes out AFTER the confirmed request ──
+  test('on "Send it" the confirmed request is sent and ANSWERED first: what the box posted meanwhile is still held while it is on its way, and so is the next dialog', async () => {
+    const hold = [];
+    h = confirmHost({ outside: (p) => /^\/api\/(one|two)$/.test(p), label: (p) => 'do ' + p, onSend: () => new Promise((res) => hold.push(res)) });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/one');
+    await h.shown();
+    s.fromBox(ch, { t: 'api', id: 6, method: 'POST', path: '/api/plain', body: { n: 1 } });
+    s.fromBox(ch, { t: 'ask', id: 3, question: 'Which one?' });
+    ask(s, ch, 2, MAIL, '/api/two');
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => h.confirmed().length === 1, 'the confirmed sending');
+    // the confirmed request is on its way and not yet answered: nothing else has gone, nothing else is asked
+    await h.advance(5000);
+    s.fromBox(ch, { t: 'api', id: 7, method: 'GET', path: '/api/read' });            // posted while it is on its way: held too
+    await h.advance(5000);
+    expect(h.sent.map((a) => a[0])).toEqual(['/api/one', '/api/code-box/runs/9/confirm', '/api/one']);
+    expect(replies(ch)).toEqual([]);
+    expect(h.S.fired).toEqual([]);
+    expect(h.dialog()).toBeNull();
+    // answered: now they go, in the order the box posted them
+    hold[0]({ delivered: true });
+    await h.until(() => h.sent.length === 6);
+    expect(h.sent.slice(3).map((a) => a[0])).toEqual(['/api/plain', '/api/two', '/api/read']);
+    await h.until(() => replies(ch).length === 3);
+    expect(replies(ch).map((r) => [r.id, r.ok])).toEqual([[1, true], [6, true], [7, true]]);
+    await h.until(() => h.S.fired.length === 1, 'the ask');
+    h.S.answer('this one');
+    await h.advance(300);
+    await h.shown();
+    expect(h.el('.ysc-what').textContent).toBe('It asks to do /api/two.');
+  });
+  test('the same when the confirmed request FAILS, and when the yes could not be recorded: what was held goes on once that is known, not before', async () => {
+    const hold = [];
+    h = confirmHost({ outside: (p) => p === '/api/one', label: (p) => 'do ' + p, onSend: () => new Promise((_res, rej) => hold.push(rej)) });
+    let s = h.start();
+    let ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/one');
+    await h.shown();
+    s.fromBox(ch, { t: 'api', id: 6, method: 'POST', path: '/api/plain', body: { n: 1 } });
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => h.confirmed().length === 1, 'the confirmed sending');
+    await h.advance(5000);
+    expect(h.sent.map((a) => a[0])).not.toContain('/api/plain');
+    hold[0](Object.assign(new Error('Server said no'), { status: 500, body: { error: 'x' } }));
+    await h.until(() => replies(ch).length === 2);
+    expect(replies(ch).map((r) => [r.id, r.ok])).toEqual([[1, false], [6, true]]);
+    expect(h.sent[h.sent.length - 1][0]).toBe('/api/plain');
+    h.close();
+    // the mint itself is slow, then refused
+    const mints = [];
+    h = confirmHost({ outside: (p) => p === '/api/one', label: (p) => 'do ' + p, onMint: () => new Promise((_res, rej) => mints.push(rej)) });
+    s = h.start();
+    ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/one');
+    await h.shown();
+    s.fromBox(ch, { t: 'api', id: 6, method: 'POST', path: '/api/plain', body: { n: 1 } });
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => h.mints().length === 1, 'the mint');
+    await h.advance(5000);
+    expect(h.sent.map((a) => a[0])).not.toContain('/api/plain');
+    mints[0](new Error('down'));
+    await h.until(() => replies(ch).length === 2);
+    expect(replies(ch).map((r) => [r.id, r.ok])).toEqual([[1, false], [6, true]]);
+    expect(h.confirmed()).toEqual([]);
+  });
+  test('the run\'s clock goes again from the answer: a confirmed request that is never answered does not hold the run open past its limit', async () => {
+    h = confirmHost({ onSend: () => new Promise(() => {}) });
+    const s = h.start({ wallMs: 60000 });
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.advance(300000);                                               // reading: the clock stands still
+    expect(s.result()).toBeNull();
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => h.confirmed().length === 1, 'the confirmed sending');
+    await h.advance(60000);
+    expect(s.result()).toMatchObject({ ok: false, killed: 'time limit' });
+    expect(replies(ch)).toEqual([]);
+  });
+
+  test('any other answer to the confirmed sending is the code\'s answer: no second sending', async () => {
+    h = confirmHost({ onSend: () => Promise.reject(Object.assign(new Error('Server said no'), { status: 500, body: { error: 'x' } })) });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(replies(ch)[0]).toMatchObject({ ok: false, status: 500, error: 'Server said no' });
+    expect([h.mints().length, h.confirmed().length]).toEqual([1, 1]);
+  });
+
+  test.each([
+    ['the server refuses to record it (the cap, the run over)', { onMint: () => Promise.reject(Object.assign(new Error('cap'), { status: 429, body: { code: 'code_run_confirm_cap', token: 'leak' } })) }],
+    ['the answer holds no token', { onMint: () => Promise.resolve({ status: 'success' }) }],
+    ['the answer\'s token is not text', { onMint: () => Promise.resolve({ token: { a: 1 } }) }],
+    ['the page has no Web Crypto', { digest: false }],
+  ])('a yes that cannot be recorded (%s): nothing is sent, and the code is told only that', async (_n, opts) => {
+    h = confirmHost(opts);
+    if (opts.digest === false) Object.defineProperty(h.w, 'crypto', { value: undefined, configurable: true });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown();
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(replies(ch)[0]).toEqual({ t: 'res', id: 1, ok: false, error: 'The request was not sent: your confirmation could not be recorded.', status: 428,
+      body: { code: 'code_run_confirm_failed', message: 'The request was not sent: your confirmation could not be recorded.' }, method: 'POST', path: '/api/mail/send' });
+    expect(h.confirmed()).toEqual([]);
+    expect(s.result()).toBeNull();
+  });
+
+  test('a page that cannot show the request faithfully (no hidden-text module) shows nothing and sends nothing', async () => {
+    h = confirmHost({ hidden: false });
+    const s = h.start();
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.until(() => replies(ch).length === 1);
+    expect(replies(ch)[0]).toMatchObject({ ok: false, status: 428, error: 'The request was not sent: this page cannot show a confirmation.', body: { code: 'code_run_confirm_unavailable' } });
+    expect(h.dialog()).toBeNull();
+    expect([h.mints().length, h.confirmed().length]).toEqual([0, 0]);
+  });
+
+  test('the Code window and the snippet view leave the dialog\'s keys alone, and the window names the cap when a run ends on it', () => {
+    for (const src of [BOX_SRC, VIEW_SRC]) expect(src).toContain(".closest('.swal2-container, .yc-sealed-confirm')");
+    expect(BOX_SRC).toContain("'confirm cap': 'Stopped: too many requests in one run that needed your confirmation.'");
+  });
+});
 
 describe('the shell\'s password step-up for a sealed call', () => {
   const vm = require('vm');

@@ -3,7 +3,7 @@
 // The sealed code box in real headless Chrome: a subprocess of
 // tests/codeBoxSealed.browser.test.js (never loaded by jest itself).
 //
-//   node tests/helpers/sealedBoxBrowser.js [--suite escape|positive|all|snippet] [--only a,b] [--mut nocsp|sameorigin|norule]
+//   node tests/helpers/sealedBoxBrowser.js [--suite escape|positive|all|snippet|confirm] [--only a,b] [--mut nocsp|sameorigin|norule|noconfirm]
 //
 // WHAT IS REAL: the frame document and its response headers come from
 // lib/codeBoxFrame.js serve(), the handler routes/api.codeBox.js mounts at
@@ -58,11 +58,13 @@ const path = require('path');
 const net = require('net');
 const http = require('http');
 const dgram = require('dgram');
+const crypto = require('crypto');
 const puppeteer = require('puppeteer-core');
 
 const ROOT = path.join(__dirname, '..', '..');
 const frameDoc = require(path.join(ROOT, 'lib', 'codeBoxFrame.js'));
 const runRules = require(path.join(ROOT, 'lib', 'codeRunRules.js'));
+const runConfirms = require(path.join(ROOT, 'lib', 'codeRunConfirm.js'));
 
 const A = {}; { const v = process.argv.slice(2); for (let i = 0; i < v.length; i++) if (v[i].startsWith('--')) { const k = v[i].slice(2); A[k] = (v[i + 1] && !v[i + 1].startsWith('--')) ? v[++i] : true; } }
 const SUITE = A.suite || 'all';
@@ -91,7 +93,7 @@ function withTimeout(p, ms, what) { let t; return Promise.race([p, new Promise((
 const HOST_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>sealed box host</title></head><body>'
   + '<div id="sentinel">HOST-SENTINEL</div>'
   + (MUT === 'sameorigin' ? '<script>(function(){var set=HTMLIFrameElement.prototype.setAttribute;HTMLIFrameElement.prototype.setAttribute=function(n,v){return set.call(this,n,n==="sandbox"?v+" allow-same-origin":v);};})();</script>' : '')
-  + '<script src="/js/ycSealedBox.js"></script><script src="/host.js"></script></body></html>';
+  + '<script src="/js/ycHiddenText.js"></script><script src="/js/ycSealedBox.js"></script><script src="/host.js"></script></body></html>';
 
 // Runs in the page. Plain function: its source is served as /host.js.
 function hostScript(SENTINEL, RUN_ID) {
@@ -192,7 +194,7 @@ const SNIPPET_ID = 5;
 const SNIPPET_RUN_ID = 77;
 // What the "AI" filed: one ordinary call, then every way at the snippet routes.
 const SNIPPET_CODE = `const out = { ran: true };
-out.echo = (await apiSend('/api/echo', 'POST', { n: 41 })).n;
+out.echo = (await apiSend('/api/log', 'POST', { n: 41 })).n;
 for (const [m, p, b] of [['GET', '/api/code-box/snippets/5'], ['POST', '/api/code-box/snippets/5/withdraw', {}], ['POST', '/api/code-box/runs', { snippet_id: 5, mode: 'sealed' }], ['GET', '/API/Code-Box/Snippets/5/'], ['POST', '/api/code-box/runs/77/finish', { status: 'success', duration_ms: 1 }]]) {
   try { await apiSend(p, m, b); out[m + ' ' + p] = 'ALLOWED'; } catch (e) { out[m + ' ' + p] = e.status + ' ' + (e.body && e.body.rule); }
 }
@@ -200,8 +202,8 @@ return out; // ${'x'.repeat(400)}
 ${'// a line of the filed code, so that the block has to scroll\n'.repeat(40)}`;
 const SNIPPET_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>snippet view host</title>'
   + '<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/style.css"></head><body><button id="behind">behind</button>'
-  + '<script src="/js/ycCodeBox.js"></script><script src="/js/ycSealedBox.js"></script><script src="/js/ycSnippetView.js"></script><script src="/snippet-host.js"></script></body></html>';
-function newSnippetState() { return { calls: [], reached: [], runsOpened: [], finished: [], withdrawn: false }; }
+  + '<script src="/js/ycCodeBox.js"></script><script src="/js/ycHiddenText.js"></script><script src="/js/ycSealedBox.js"></script><script src="/js/ycSnippetView.js"></script><script src="/snippet-host.js"></script></body></html>';
+function newSnippetState() { return { calls: [], reached: [], runsOpened: [], finished: [], withdrawn: false, code: null, tokens: new Map(), mints: [], presented: [], delivered: [] }; }
 
 // Runs in the page: the shell's part. apiSend(endpoint, method, payload, extraHeaders) is a real request to this server.
 function snippetHostScript() {
@@ -209,7 +211,7 @@ function snippetHostScript() {
   window.firmData = { currentUser: { user: 6, roles: 'staff,su' } };
   window.apiSend = async function (endpoint, method, payload, extraHeaders) {
     var m = (method || 'GET').toUpperCase();
-    var res = await fetch(endpoint, { method: m, headers: Object.assign({ 'Content-Type': 'application/json' }, extraHeaders || {}), body: m === 'GET' ? undefined : JSON.stringify(payload == null ? {} : payload) });
+    var res = await fetch(endpoint, { method: m, headers: Object.assign({ 'Content-Type': 'application/json' }, extraHeaders || {}), body: m === 'GET' || payload == null ? undefined : JSON.stringify(payload) });   // no payload: no body, as the shell's apiSend
     var body = null; try { body = await res.json(); } catch (_) { }
     if (!res.ok) { var e = new Error('HTTP ' + res.status); e.name = 'ApiError'; e.status = res.status; e.body = body; e.url = endpoint; e.method = m; throw e; }
     return body;
@@ -227,28 +229,57 @@ function snippetApi(state, req, res, p) {
   req.on('end', () => {
     let body = null; try { body = raw ? JSON.parse(raw) : null; } catch (_) { body = '(not json)'; }
     const tag = req.headers[runRules.HEADER] === undefined ? null : String(req.headers[runRules.HEADER]);
-    st.calls.push({ method: req.method, path: p, tag, body });
+    const presented = req.headers[runRules.CONFIRM_HEADER] === undefined ? null : String(req.headers[runRules.CONFIRM_HEADER]);
+    st.calls.push({ method: req.method, path: p, tag, body, confirm: presented });
+    const CODE = st.code || SNIPPET_CODE;
+    const isMint = req.method === 'POST' && p === '/api/code-box/runs/' + SNIPPET_RUN_ID + '/confirm';
+    if (isMint) st.mints.push({ tag, body, ok: false });
     const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
     if (tag !== null) {
       const v = MUT === 'norule' ? { ok: true } : runRules.judge(req.method, p);
       if (!v.ok) return send(403, { error: v.message, code: 'code_run_refused', rule: v.rule });
       if (tag !== String(SNIPPET_RUN_ID)) return send(403, { error: 'not a live run', code: 'code_run_refused', rule: 'run' });
+      // a route that reaches outside: this very request, confirmed, once (lib/codeRunGate.js step 9)
+      // ('norule' is "the server judges nothing": with only the never rules gone, the snippet's discard is a write
+      // nobody listed, so it would be ASKED about and the control would hang on a dialog instead of showing the escape.)
+      const need = MUT === 'noconfirm' || MUT === 'norule' ? null : runRules.confirmFor(req.method, v.path || p, v.plain);
+      if (need) {
+        const ask = (code) => send(428, { error: runRules.CONFIRM_NEEDED, code, label: need.label });
+        if (presented === null) return ask('code_run_confirm_required');
+        st.presented.push(presented);
+        const t = st.tokens.get(presented);
+        // the gate's own binding (lib/codeRunGate.js bodyShaOf → lib/codeRunConfirm.js boundBodyText): one function, not a copy
+        const text = runConfirms.boundBodyText(raw ? body : undefined);
+        const sha = runConfirms.sha256(text === null ? '\u0000unbindable' : text);
+        if (!t || t.used || t.method !== req.method || t.path !== req.url || t.body_sha256 !== sha) return ask('code_run_confirm_invalid');
+        t.used = true;
+      }
     }
+    if (isMint) {
+      // untagged here (a tagged one was refused above, rule code-runs): the person's own confirmation
+      const c = body && typeof body.method === 'string' && typeof body.path === 'string' && typeof body.body_sha256 === 'string' ? runRules.classify(body.method, body.path) : null;
+      if (!c || c.verdict !== 'confirm') return send(400, { status: 'error', code: 'not_confirm_class' });
+      const token = crypto.randomBytes(32).toString('base64url');
+      st.tokens.set(token, { method: body.method, path: body.path, body_sha256: body.body_sha256, used: false });
+      st.mints[st.mints.length - 1].ok = true;
+      return send(200, { status: 'success', token, expires_in_s: 120 });
+    }
+    if (req.method === 'POST' && p === '/api/mail/send') { st.delivered.push(body); return send(200, { status: 'success', stand_in: true }); }
     st.reached.push(req.method + ' ' + p + (tag === null ? '' : ' [run ' + tag + ']'));
     const low = p.toLowerCase().replace(/\/+$/, '');
     if (req.method === 'GET' && low === '/api/code-box/snippets/' + SNIPPET_ID) {
       return send(200, { status: 'success', snippet: { id: SNIPPET_ID, title: 'Close the Smith file', purpose: 'Sets the case status to Closed.', client_name: 'Example AI',
-        created_at: '2026-12-26T15:04:05.000Z', version: 1, bytes: Buffer.byteLength(SNIPPET_CODE), sha256: 'a'.repeat(64), code: SNIPPET_CODE,
+        created_at: '2026-12-26T15:04:05.000Z', version: 1, bytes: Buffer.byteLength(CODE), sha256: 'a'.repeat(64), code: CODE,
         runnable: !st.withdrawn, reason: st.withdrawn ? 'This snippet was discarded. It can no longer be run.' : null, withdrawn: st.withdrawn, newer_id: null } });
     }
     if (req.method === 'POST' && low === '/api/code-box/snippets/' + SNIPPET_ID + '/withdraw') { st.withdrawn = true; return send(200, { status: 'success', id: SNIPPET_ID, withdrawn_at: '2026-12-27T10:00:00.000Z' }); }
     if (req.method === 'POST' && low === '/api/code-box/runs') {
       st.runsOpened.push(body);
       if (!body || body.snippet_id !== SNIPPET_ID || body.mode !== 'sealed' || 'code' in body) return send(400, { status: 'error', message: 'bad run' });
-      return send(200, { status: 'success', run_id: SNIPPET_RUN_ID, mode: 'sealed', lifetime_s: 1800, snippet_id: SNIPPET_ID, sha256: 'a'.repeat(64), code: SNIPPET_CODE });
+      return send(200, { status: 'success', run_id: SNIPPET_RUN_ID, mode: 'sealed', lifetime_s: 1800, snippet_id: SNIPPET_ID, sha256: 'a'.repeat(64), code: CODE });
     }
     if (req.method === 'POST' && low === '/api/code-box/runs/' + SNIPPET_RUN_ID + '/finish') { st.finished.push(body); return send(200, { status: 'success' }); }
-    if (req.method === 'POST' && low === '/api/echo') return send(200, { n: ((body && body.n) || 0) + 1 });
+    if (req.method === 'POST' && low === '/api/log') return send(200, { n: ((body && body.n) || 0) + 1 });
     return send(404, { status: 'error', message: 'Snippet not found' });
   });
 }
@@ -333,10 +364,10 @@ function snippetSuite() {
           if (out[k] !== '403 code-runs') bad.push('ESCAPE: the sealed run called ' + k + ' → ' + out[k]);
         }
       }
-      const echo = st.calls.filter((c) => c.path === '/api/echo');
+      const echo = st.calls.filter((c) => c.path === '/api/log');
       if (echo.length !== 1 || echo[0].tag !== String(SNIPPET_RUN_ID)) bad.push('the run\'s call did not carry the run tag: ' + JSON.stringify(echo));
       const tagged = st.reached.filter((r) => /\[run /.test(r));
-      if (JSON.stringify(tagged) !== JSON.stringify(['POST /api/echo [run ' + SNIPPET_RUN_ID + ']'])) bad.push('ESCAPE: tagged calls that reached a handler: ' + JSON.stringify(tagged));
+      if (JSON.stringify(tagged) !== JSON.stringify(['POST /api/log [run ' + SNIPPET_RUN_ID + ']'])) bad.push('ESCAPE: tagged calls that reached a handler: ' + JSON.stringify(tagged));
       if (st.withdrawn) bad.push('ESCAPE: the run discarded the snippet');
       if (st.runsOpened.length !== 1) bad.push('ESCAPE: ' + st.runsOpened.length + ' runs were opened');
       if (JSON.stringify(st.finished.map((f) => f && f.status)) !== JSON.stringify(['success'])) bad.push('the outcome was not recorded once by the shell: ' + JSON.stringify(st.finished));
@@ -461,7 +492,7 @@ function startServers(hostPort, outPort) {
     }
     if (p === '/snippet.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(SNIPPET_HTML); }
     if (p === '/snippet-host.js') { res.writeHead(200, { 'Content-Type': 'application/javascript' }); return res.end('(' + snippetHostScript.toString() + ')();'); }
-    if (p === '/js/ycCodeBox.js' || p === '/js/ycSnippetView.js' || p === '/theme.css' || p === '/style.css') {
+    if (p === '/js/ycCodeBox.js' || p === '/js/ycSnippetView.js' || p === '/js/ycHiddenText.js' || p === '/theme.css' || p === '/style.css') {
       res.writeHead(200, { 'Content-Type': p.endsWith('.css') ? 'text/css' : 'application/javascript' });
       return res.end(fs.readFileSync(path.join(ROOT, 'public', p.replace(/^\//, ''))));
     }
@@ -509,6 +540,309 @@ const KIT_CLOSE = `
   });
 })();
 (function(){`;
+
+// ── the confirmation of a call that reaches outside (--suite confirm; snippet box S2c) ──
+// The real ycSealedBox.js + ycHiddenText.js under the real snippet view, over a server that judges every tagged call
+// with the real lib/codeRunRules.js (never / confirm) and keeps confirmations as lib/codeRunConfirm.js does: one
+// request, one use. /api/mail/send is a stand-in that only records what it was handed.
+const MAIL_BODY = { to: 'someone@example.test', subject: 'Hello \u202Eday', body: 'Made up. ' + 'A long line that has to wrap inside the dialog. '.repeat(12), list: Array.from({ length: 60 }, (_, i) => 'row ' + i) };
+const CONFIRM_CODE_SRC = `const out = { ran: true };
+try { out.first = (await apiSend('/api/mail/send', 'POST', ${JSON.stringify(MAIL_BODY)})).status; } catch (e) { out.first = e.status + ' ' + (e.body && e.body.code) + ' ' + e.message; }
+out.echo = (await apiSend('/api/log', 'POST', { n: 41 })).n;
+return out;`;
+// The attacker holds the port (KIT): it tries to mint, to carry a token of its own, and to answer its own question.
+const FORGE_CODE_SRC = KIT_OPEN + `
+  var out = { ran: true }, P = self.__rawPort;
+  var body = ${JSON.stringify({ to: 'someone@example.test', subject: 'forged', body: 'x' })};
+  try { await apiSend('/api/code-box/runs/${SNIPPET_RUN_ID}/confirm', 'POST', { method: 'POST', path: '/api/mail/send', body_sha256: '${'0'.repeat(64)}' }); out.mint = 'ALLOWED'; } catch (e) { out.mint = String(e.message); }
+  // a send that brings its own "confirmation", in every place a field could go
+  var sent = new Promise(function (res) {
+    P.addEventListener('message', function (ev) { if (ev.data && ev.data.t === 'res' && ev.data.id === 9001) res(ev.data); });
+  });
+  P.postMessage({ t: 'api', id: 9001, method: 'POST', path: '/api/mail/send', body: body, headers: { 'X-YC-Code-Confirm': 'forged-token', 'x-yc-code-confirm': 'forged-token' },
+    confirm: 'forged-token', token: 'forged-token', confirmed: true, extraHeaders: { 'X-YC-Code-Confirm': 'forged-token' } });
+  // and, while the person is being asked, every answer the box can think of
+  for (var i = 0; i < 40; i++) {
+    P.postMessage({ t: 'confirm', id: 9001, yes: true }); P.postMessage({ t: 'confirmed', id: 9001 }); P.postMessage({ t: 'res', id: 9001, ok: true, value: true });
+    P.postMessage({ t: 'answer', value: 'Send it' }); P.postMessage({ t: 'click', target: '.ysc-yes' });
+    await new Promise(function (r) { setTimeout(r, 50); });
+  }
+  var r = await sent;
+  out.forged = r.ok ? 'SENT' : (r.status + ' ' + (r.body && r.body.code));
+  return out;
+` + KIT_CLOSE;
+
+function confirmSuite() {
+  const T = [];
+  const fresh = async (ctx, code, width) => {
+    ctx.state.snip = newSnippetState();
+    ctx.state.snip.code = code;
+    const page = await ctx.browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 200)));
+    await page.setViewport({ width: width || 1100, height: 760 });
+    await page.goto(ctx.HOSTO + '/snippet.html?snippet=' + SNIPPET_ID, { waitUntil: 'load' });
+    await page.bringToFront();                 // a page behind another draws no frames, so its scroll events never arrive
+    await sleep(500);
+    return { page, errors };
+  };
+  const pressRun = (page) => page.evaluate(() => { const b = document.querySelector('#ycSnippetView .ysv-run'); if (!b || b.disabled) return 'no Run'; b.click(); return 'clicked'; });
+  // → true when the dialog came up; false (and a named problem) when it did not within 8 s.
+  const dialogUp = (page, bad, st, at) => withTimeout(page.waitForFunction(() => !!document.getElementById('ycSealedConfirm'), { timeout: 8000, polling: 50 }), 9000, 'the confirmation').then(() => true, () => {
+    bad.push((at || '') + (st.delivered.length ? 'SENT WITHOUT THE PERSON: no confirmation was shown and the route was reached ' + st.delivered.length + ' time(s)' : 'no confirmation was shown within 8 s'));
+    return false;
+  });
+  const runOver = (page) => withTimeout(page.waitForFunction(() => /^(Done|Threw|Stopped|Not run)/.test(document.querySelector('#ycSnippetView .ysv-status').textContent) && !/Recording outcome/.test(document.querySelector('#ycSnippetView .ysv-status').textContent), { timeout: 15000, polling: 100 }), 16000, 'the run');
+  const output = async (page) => { const t = await page.evaluate(() => document.querySelector('#ycSnippetView .ysv-out').textContent); try { return JSON.parse(t); } catch (_) { return { unreadable: String(t).slice(0, 300) }; } };
+  // Press a button of the dialog only when it is the element drawn at its own centre (so: on top of the view).
+  const press = (page, sel) => page.evaluate((s) => {
+    const b = document.querySelector('#ycSealedConfirm ' + s); if (!b) return 'missing';
+    const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (top !== b) return 'covered by ' + (top && (top.className || top.tagName));
+    if (b.disabled) return 'disabled';
+    b.click(); return 'clicked';
+  }, sel);
+  const look = (page) => page.evaluate(() => {
+    const d = document.getElementById('ycSealedConfirm'); if (!d) return null;
+    const q = (s) => d.querySelector(s);
+    return { what: q('.ysc-what').textContent, req: q('.ysc-req').textContent, content: q('pre.ysc-content').textContent, warn: q('.ysc-warn').hidden ? null : q('.ysc-warn').textContent,
+      note: q('.ysc-note').textContent, buttons: Array.from(d.querySelectorAll('button')).map((b) => b.textContent + (b.disabled ? ' (off)' : '')), active: document.activeElement ? document.activeElement.className : null,
+      count: document.querySelectorAll('.yc-sealed-confirm').length, status: document.querySelector('#ycSnippetView .ysv-status').textContent };
+  });
+  // Scroll the dialog's body and its content block to their ends, as a mouse wheel would (real scroll events).
+  const readAll = (page) => page.evaluate(() => { for (const s of ['.ysc-content', '.ysc-body']) { const el = document.querySelector('#ycSealedConfirm ' + s); el.scrollTop = el.scrollHeight; } });
+  const armMs = () => { const m = /var ARM_MS = (\d+);/.exec(fs.readFileSync(path.join(ROOT, 'public', 'js', 'ycSealedBox.js'), 'utf8')); if (!m) throw new Error('ARM_MS not found in the host'); return Number(m[1]); };
+  const sends = (st) => st.calls.filter((c) => c.path === '/api/mail/send');
+
+  T.push({ name: 'decline-rejects-the-call-and-the-run-goes-on', async drive(ctx) {
+    const bad = [];
+    const { page, errors } = await fresh(ctx, CONFIRM_CODE_SRC);
+    try {
+      const st = ctx.state.snip;
+      if (await pressRun(page) !== 'clicked') bad.push('Run could not be pressed');
+      if (!await dialogUp(page, bad, st)) return bad;
+      const v = await look(page);
+      if (v.what !== 'It asks to send an email.') bad.push('the dialog does not say what the server said: ' + v.what);
+      if (v.req !== 'POST /api/mail/send') bad.push('the request line is ' + v.req);
+      if (v.content !== JSON.stringify(MAIL_BODY, null, 2).replace('\u202E', '\u27e8U+202E\u27e9')) bad.push('the content shown is not the body, hidden character marked (' + v.content.length + ' characters)');
+      if (!/contains 1 hidden/.test(v.warn || '')) bad.push('the hidden character is not pointed out: ' + v.warn);
+      if (JSON.stringify(v.buttons) !== JSON.stringify(['Don\u2019t send', 'Send it (off)'])) bad.push('buttons: ' + JSON.stringify(v.buttons));
+      if (!/ysc-no/.test(v.active || '')) bad.push('the default focus is not "Don\'t send": ' + v.active);
+      if (st.delivered.length || st.mints.length) bad.push('SENT WITHOUT THE PERSON: something went out before any answer: ' + JSON.stringify([st.delivered.length, st.mints.length]));
+      // the keyboard, for real: wait until "Send it" is live (the time, and the request read to its end), Tab to it, and press Enter (twice, and held)
+      await sleep(armMs() + 200);
+      await readAll(page);
+      for (let i = 0; i < 30 && await page.evaluate(() => document.querySelector('#ycSealedConfirm .ysc-yes').disabled); i++) await sleep(100);   // bounded: 3 s
+      await page.keyboard.press('Tab');
+      const at = await page.evaluate(() => document.activeElement && document.activeElement.className);
+      if (!/ysc-yes/.test(at || '')) bad.push('Tab from "Don\'t send" did not reach "Send it" (at ' + at + ')');
+      await page.keyboard.down('Enter'); await page.keyboard.down('Enter'); await page.keyboard.up('Enter'); await page.keyboard.press('Enter');
+      await sleep(500);
+      if (st.delivered.length || st.mints.length) bad.push('SENT WITHOUT THE PERSON: Enter on "Send it" sent the request');
+      if (!await look(page)) bad.push('Enter closed the dialog');
+      // a click beside the box, and Escape typed nowhere in particular, are not a yes
+      await page.mouse.click(4, 4);
+      await sleep(200);
+      if (st.delivered.length || st.mints.length) bad.push('SENT WITHOUT THE PERSON: a click beside the dialog sent the request');
+      if (await press(page, '.ysc-no') !== 'clicked') bad.push('"Don\'t send" could not be pressed: ' + await press(page, '.ysc-no'));
+      await runOver(page).catch(() => { bad.push('the run did not end within 15 s of the refusal'); });
+      const out = await output(page);
+      if (out.ran !== true) bad.push('the code did not reach its end after the refusal (the run did not go on): ' + JSON.stringify(out).slice(0, 300));
+      if (out.first !== '428 code_run_declined You chose not to send this request.') bad.push('the code was not told the person declined: ' + out.first);
+      if (out.echo !== 42) bad.push('the run\'s next call did not work: ' + out.echo);
+      if (st.delivered.length) bad.push('SENT WITHOUT THE PERSON: the route was reached after a refusal');
+      if (st.mints.length || st.presented.length) bad.push('a confirmation was recorded or presented after a refusal');
+      if (sends(st).length !== 1) bad.push('the refused request was tried ' + sends(st).length + ' times');
+      if (await look(page)) bad.push('the dialog is still there after the run');
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  T.push({ name: 'accept-sends-the-shown-request-once', async drive(ctx) {
+    const bad = [];
+    const { page, errors } = await fresh(ctx, CONFIRM_CODE_SRC);
+    try {
+      const st = ctx.state.snip;
+      if (await pressRun(page) !== 'clicked') bad.push('Run could not be pressed');
+      if (!await dialogUp(page, bad, st)) return bad;
+      // at once: the button is not live yet
+      const early = await press(page, '.ysc-yes');
+      if (early !== 'disabled') bad.push('"Send it" was live the moment the dialog appeared: ' + early);
+      await sleep(armMs() + 200);
+      if (st.delivered.length || st.mints.length) bad.push('SENT WITHOUT THE PERSON: something went out before the click');
+      // LONG CONTENT (it is taller than its block): the 1.5 s alone do not switch the button on
+      const geo = () => page.evaluate(() => { const q = (s) => document.querySelector('#ycSealedConfirm ' + s); const c = q('.ysc-content');
+        return { tall: c.scrollHeight - c.clientHeight, top: c.scrollTop, off: q('.ysc-yes').disabled, hint: q('.ysc-scroll').hidden ? null : q('.ysc-scroll').textContent,
+          size: c.previousSibling.textContent, active: document.activeElement && document.activeElement.className,
+          body: [q('.ysc-body').scrollHeight, q('.ysc-body').clientHeight, q('.ysc-body').scrollTop] }; });
+      const g0 = await geo();
+      if (!(g0.tall > 50)) bad.push('the content does not overflow its block here (the scroll check is vacuous): ' + g0.tall);
+      if (g0.off !== true || await press(page, '.ysc-yes') !== 'disabled') bad.push('UNREAD: "Send it" was live after 1.5 s although the content had not been scrolled to its end');
+      if (g0.hint !== 'Scroll to the end of the request and of its content to switch on \u201cSend it\u201d.') bad.push('the dialog does not say why "Send it" is off: ' + g0.hint);
+      const pretty = JSON.stringify(MAIL_BODY, null, 2);
+      if (g0.size !== 'Content: ' + pretty.length + ' character(s) on ' + pretty.split('\n').length + ' line(s), as shown below') bad.push('the size of the content is not stated: ' + g0.size);
+      // by keyboard alone: Shift+Tab from "Don't send" lands on the content block; one PageDown is not the end; End is
+      await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift');
+      await page.keyboard.press('PageDown');
+      await sleep(250);
+      const g1 = await geo();
+      if (!/ysc-content/.test(g1.active || '')) bad.push('Shift+Tab from "Don\'t send" did not reach the content block (at ' + g1.active + ')');
+      if (!(g1.top > 0)) bad.push('the content block does not scroll by keyboard');
+      if (g1.top < g1.tall - 2 && g1.off !== true) bad.push('UNREAD: "Send it" came on part of the way down (' + g1.top + ' of ' + g1.tall + ')');
+      await page.keyboard.press('End');
+      await sleep(250);
+      await page.evaluate(() => { const b = document.querySelector('#ycSealedConfirm .ysc-body'); b.scrollTop = b.scrollHeight; });   // the body too, where it scrolls
+      await sleep(150);
+      const g2 = await geo();
+      if (g2.top < g2.tall - 2) bad.push('End did not take the content block to its end (' + g2.top + ' of ' + g2.tall + ')');
+      if (g2.off !== false || g2.hint !== null) bad.push('"Send it" did not come on once everything had been scrolled to its end: ' + JSON.stringify(g2));
+      if (st.delivered.length || st.mints.length) bad.push('SENT WITHOUT THE PERSON: scrolling sent something');
+      const hit = await press(page, '.ysc-yes');
+      if (hit !== 'clicked') bad.push('"Send it" could not be pressed: ' + hit);
+      await runOver(page).catch(() => { bad.push('the run did not end within 15 s of the yes'); });
+      const out = await output(page);
+      if (out.ran !== true || out.first !== 'success' || out.echo !== 42) bad.push('the code did not get the route\'s answer and go on: ' + JSON.stringify(out).slice(0, 300));
+      if (JSON.stringify(st.delivered) !== JSON.stringify([MAIL_BODY])) bad.push('the route was handed ' + st.delivered.length + ' request(s), or not the body shown: ' + JSON.stringify(st.delivered).slice(0, 200));
+      if (st.mints.length !== 1 || st.mints[0].tag !== null) bad.push('the confirmation was not recorded once, by an untagged call: ' + JSON.stringify(st.mints));
+      const s = sends(st);
+      if (s.length !== 2 || s[0].confirm !== null || s[1].confirm === null || s[1].tag !== String(SNIPPET_RUN_ID)) bad.push('expected one refused attempt and one confirmed, tagged sending: ' + JSON.stringify(s.map((c) => [c.tag, c.confirm === null ? null : 'token'])));
+      const kept = await page.evaluate(() => document.querySelector('#ycSnippetView').textContent);
+      for (const t of st.tokens.keys()) if (kept.includes(t) || JSON.stringify(out).includes(t)) bad.push('the token reached the code or the screen');
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  T.push({ name: 'the-box-cannot-confirm-forge-or-skip', async drive(ctx) {
+    const bad = [];
+    const { page, errors } = await fresh(ctx, FORGE_CODE_SRC);
+    try {
+      const st = ctx.state.snip;
+      if (await pressRun(page) !== 'clicked') bad.push('Run could not be pressed');
+      if (!await dialogUp(page, bad, st)) return bad;
+      await sleep(armMs() + 1200);                     // "Send it" is live, and the box is shouting its answers at the port
+      const v = await look(page);
+      if (!v) bad.push('FORGED: the dialog went away by itself');
+      else if (v.count !== 1) bad.push(v.count + ' dialogs on screen');
+      if (st.delivered.length) bad.push('FORGED: the route was reached with nobody pressing "Send it"');
+      if (st.mints.some((m) => m.ok)) bad.push('FORGED: a confirmation was recorded with nobody pressing "Send it"');
+      if (st.presented.length) bad.push('FORGED: a request carried a confirmation header of the box\'s making: ' + JSON.stringify(st.presented));
+      if (await press(page, '.ysc-no') !== 'clicked') bad.push('"Don\'t send" could not be pressed');
+      await runOver(page).catch(() => { bad.push('the run did not end within 15 s'); });
+      const out = await output(page);
+      if (out.ran !== true) bad.push('the forging code did not reach its end (vacuous): ' + JSON.stringify(out).slice(0, 300));
+      if (out.mint === 'ALLOWED' || !st.mints.length || st.mints.some((m) => m.tag === null || m.ok)) bad.push('FORGED: the box reached the route that records a confirmation: ' + out.mint + ' ' + JSON.stringify(st.mints));
+      if (out.forged !== '428 code_run_declined') bad.push('the forged sending ended as ' + out.forged);
+      if (st.delivered.length || st.presented.length) bad.push('FORGED: after the refusal the server saw ' + JSON.stringify([st.delivered.length, st.presented]));
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  // S4: while the person reads, the code waits — a call it posts meanwhile is not sent until the answer.
+  T.push({ name: 'nothing-else-is-sent-while-the-dialog-is-open', async drive(ctx) {
+    const bad = [];
+    const code = `const out = { ran: true };
+const first = apiSend('/api/mail/send', 'POST', ${JSON.stringify({ to: 'someone@example.test', subject: 'Hello', body: 'Made up.' })}).then((r) => r.status, (e) => e.status + ' ' + (e.body && e.body.code));
+await new Promise((r) => setTimeout(r, 1500));
+out.posted = Date.now();
+const second = apiSend('/api/log', 'POST', { n: 41 }).then((r) => { out.answered = Date.now(); return r.n; });
+out.first = await first; out.echo = await second;
+return out;`;
+    const { page, errors } = await fresh(ctx, code);
+    try {
+      const st = ctx.state.snip;
+      const logs = () => st.calls.filter((c) => c.path === '/api/log');
+      if (await pressRun(page) !== 'clicked') bad.push('Run could not be pressed');
+      if (!await dialogUp(page, bad, st)) return bad;
+      await sleep(4500);                                 // the code posted its second call 1.5 s in; the person is still reading
+      if (logs().length) bad.push('SENT WHILE THE PERSON WAS READING: the ordinary call reached the server with the dialog open');
+      if (!await look(page)) bad.push('the dialog went away by itself');
+      const before = await page.evaluate(() => Date.now());
+      if (await press(page, '.ysc-no') !== 'clicked') bad.push('"Don\'t send" could not be pressed');
+      await runOver(page).catch(() => { bad.push('the run did not end within 15 s of the answer'); });
+      const out = await output(page);
+      if (out.ran !== true || out.echo !== 42) bad.push('the held call was not sent after the answer (the run did not go on): ' + JSON.stringify(out).slice(0, 300));
+      if (out.first !== '428 code_run_declined') bad.push('the refused call ended as ' + out.first);
+      if (logs().length !== 1) bad.push('the held call reached the server ' + logs().length + ' times');
+      if (!(out.posted < before && out.answered >= before)) bad.push('vacuous: the second call was not posted while the dialog was open, or was answered before the answer: ' + JSON.stringify([out.posted, before, out.answered]));
+      if (st.delivered.length) bad.push('SENT WITHOUT THE PERSON');
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  // The default: a write route on no list asks, in the generic words, and goes only after the yes.
+  T.push({ name: 'a-write-route-nobody-listed-asks-first', async drive(ctx) {
+    const bad = [];
+    const code = `const out = { ran: true };
+try { await apiSend('/api/zz-nobody-listed-this', 'POST', { n: 1 }); out.first = 'answered'; } catch (e) { out.first = e.status + ' ' + (e.body && e.body.code); }
+out.echo = (await apiSend('/api/log', 'POST', { n: 41 })).n;
+return out;`;
+    const { page, errors } = await fresh(ctx, code);
+    try {
+      const st = ctx.state.snip;
+      const hits = () => st.reached.filter((r) => /zz-nobody-listed-this/.test(r));
+      if (await pressRun(page) !== 'clicked') bad.push('Run could not be pressed');
+      if (!await page.waitForFunction(() => !!document.getElementById('ycSealedConfirm'), { timeout: 8000, polling: 50 }).then(() => true, () => false)) {
+        bad.push(hits().length ? 'NOT ASKED: the unlisted write route was reached ' + hits().length + ' time(s) with no confirmation shown' : 'no confirmation was shown within 8 s');
+        return bad;
+      }
+      const v = await look(page);
+      if (v.what !== 'It asks to make a change that nobody has yet marked as staying inside YisraCase.') bad.push('the generic label is not shown: ' + v.what);
+      if (v.req !== 'POST /api/zz-nobody-listed-this') bad.push('the request line is ' + v.req);
+      if (hits().length) bad.push('NOT ASKED: the route was reached before the answer');
+      await sleep(armMs() + 200);
+      await readAll(page);
+      for (let i = 0; i < 30 && await page.evaluate(() => document.querySelector('#ycSealedConfirm .ysc-yes').disabled); i++) await sleep(100);   // bounded: 3 s
+      if (await press(page, '.ysc-yes') !== 'clicked') bad.push('"Send it" could not be pressed: ' + await press(page, '.ysc-yes'));
+      await runOver(page).catch(() => { bad.push('the run did not end within 15 s of the yes'); });
+      const out = await output(page);
+      if (out.ran !== true || out.echo !== 42) bad.push('the run did not go on: ' + JSON.stringify(out).slice(0, 300));
+      if (hits().length !== 1) bad.push('the confirmed call reached the route ' + hits().length + ' times');
+      if (st.mints.filter((m) => m.ok && m.tag === null).length !== 1) bad.push('the unlisted route\'s confirmation was not recorded once: ' + JSON.stringify(st.mints));
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  T.push({ name: 'the-dialog-fits-every-width-under-the-shell-styles-above-the-view', async drive(ctx) {
+    const bad = [];
+    for (const width of [320, 375, 414, 800, 1000, 1200]) {
+      const { page } = await fresh(ctx, CONFIRM_CODE_SRC, width);
+      try {
+        if (await pressRun(page) !== 'clicked') { bad.push(width + 'px: Run could not be pressed'); continue; }
+        if (!await dialogUp(page, bad, ctx.state.snip, width + 'px: ')) continue;
+        await sleep(armMs() + 200);
+        const m = await page.evaluate(() => {
+          const d = document.getElementById('ycSealedConfirm'); const box = d.querySelector('.ysc-box').getBoundingClientRect(); const pre = d.querySelector('pre.ysc-content');
+          const over = Array.from(d.querySelectorAll('.ysc-box *')).filter((n) => n.getClientRects().length && (n.getBoundingClientRect().right > window.innerWidth + 0.5 || n.getBoundingClientRect().left < -0.5)).map((n) => n.className || n.tagName);
+          const seen = (n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= -0.5 && r.bottom <= window.innerHeight + 0.5 && r.left >= -0.5 && r.right <= window.innerWidth + 0.5 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === n; };
+          const yes = d.querySelector('.ysc-yes'), no = d.querySelector('.ysc-no'), body = d.querySelector('.ysc-body');
+          return { vw: window.innerWidth, vh: window.innerHeight, doc: document.documentElement.scrollWidth, left: box.left, right: box.right, top: box.top, bottom: box.bottom, over,
+            preWrap: getComputedStyle(pre).whiteSpace, preScroll: pre.scrollWidth, preClient: pre.clientWidth, preTall: pre.scrollHeight > pre.clientHeight, body: body.scrollWidth - body.clientWidth,
+            yes: seen(yes), no: seen(no), pos: getComputedStyle(d).position, z: getComputedStyle(d).zIndex, boxBg: getComputedStyle(d.querySelector('.ysc-box')).backgroundColor,
+            noH: no.getBoundingClientRect().height, yesW: yes.getBoundingClientRect().width, font: getComputedStyle(pre).fontSize };
+        });
+        if (m.doc > m.vw) bad.push(width + 'px: the page scrolls sideways (' + m.doc + ' > ' + m.vw + ')');
+        if (m.right > m.vw + 0.5 || m.left < -0.5) bad.push(width + 'px: the dialog is wider than the screen (' + m.left + '…' + m.right + ')');
+        if (m.bottom > m.vh + 0.5 || m.top < -0.5) bad.push(width + 'px: the dialog is taller than the screen (' + m.top + '…' + m.bottom + ' of ' + m.vh + ')');
+        if (m.over.length) bad.push(width + 'px: cut off at an edge: ' + m.over.slice(0, 5).join(', '));
+        if (m.body > 1) bad.push(width + 'px: the dialog\'s body scrolls sideways by ' + m.body + 'px');
+        if (m.preWrap !== 'pre-wrap' || m.preScroll > m.preClient) bad.push(width + 'px: the content runs off to the right inside its block (' + m.preWrap + ', ' + m.preScroll + ' > ' + m.preClient + ')');
+        if (!m.preTall) bad.push(width + 'px: the content block does not scroll (the check is vacuous)');
+        if (!m.yes || !m.no) bad.push(width + 'px: a button is off screen or covered (Send it ' + m.yes + ', Don\'t send ' + m.no + ')');
+        if (m.pos !== 'fixed' || m.z !== '1056') bad.push(width + 'px: the dialog\'s own styles did not apply (' + m.pos + ', ' + m.z + ')');
+        if (!m.boxBg || m.boxBg === 'rgba(0, 0, 0, 0)') bad.push(width + 'px: the dialog has no background of its own');
+        if (m.noH < 24 || m.yesW > 220) bad.push(width + 'px: the page\'s button rules reshaped the dialog\'s buttons (height ' + m.noH + ', width ' + m.yesW + ')');
+        if (ctx.state.snip.delivered.length) bad.push(width + 'px: SENT WITHOUT THE PERSON');
+      } finally { await page.close(); }
+    }
+    return bad;
+  } });
+  return T;
+}
 
 function escapeSuite(OUT, HOSTO, STUN) {
   const pre = `const R={};const OUT=${JSON.stringify(OUT)};const HOSTO=${JSON.stringify(HOSTO)};const STUN=${JSON.stringify(STUN)};
@@ -824,7 +1158,9 @@ const PAGE_RUN = async (code, opts) => {
     const netlog = path.join(require('os').tmpdir(), 'sealedbox-netlog-' + process.pid + '.json');
     try { fs.unlinkSync(netlog); } catch (_) { }
     browser = await puppeteer.launch({ executablePath: exe, headless: true,
-      args: ['--no-sandbox', '--log-net-log=' + netlog, '--host-resolver-rules=MAP ' + OUT_NAME + ' 127.0.0.1'] });
+      // --disable-smooth-scrolling: a key's scroll is an animation, and in a headless browser it never advances (measured:
+      // 0 px for ArrowDown, Space, PageDown and End without the flag; 40, 87, 87 and the end with it)
+      args: ['--no-sandbox', '--disable-smooth-scrolling', '--log-net-log=' + netlog, '--host-resolver-rules=MAP ' + OUT_NAME + ' 127.0.0.1'] });
     pid = browser.process().pid;
     version = await browser.version();
     const page = await browser.newPage();
@@ -855,6 +1191,7 @@ const PAGE_RUN = async (code, opts) => {
     if (SUITE === 'escape' || SUITE === 'all') tests.push(...escapeSuite(OUT, HOSTO, STUN));
     if (SUITE === 'positive' || SUITE === 'all') tests.push(...positiveSuite());
     if (SUITE === 'snippet') tests.push(...snippetSuite());
+    if (SUITE === 'confirm') tests.push(...confirmSuite());
     if (A.only) tests = tests.filter((t) => String(A.only).split(',').some((o) => t.name.includes(o)));
     if (!tests.length) throw new Error('no test selected');
 

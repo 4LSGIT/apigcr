@@ -6,7 +6,7 @@
  *       ok true       the code finished; `value` is what it returned
  *       ok false      `error` is text; `killed` names why when the host ended
  *                     it: 'stopped', 'time limit', 'call cap', 'ask cap',
- *                     'message cap', 'error' (an uncaught or syntax error;
+ *                     'confirm cap', 'message cap', 'error' (an uncaught or syntax error;
  *                     `line` is the line of the user's code when known),
  *                     'no frame' (the frame never came up)
  *
@@ -43,8 +43,35 @@
  * step-up on such a call only when the password was confirmed after the run
  * was opened, so the shell's password prompt appears once per run (and says
  * the sealed code asked: public/index.html elevatePrompt). What the code asks
- * for through apiSend is done as the user: that can include a route that sends an
- * email, a text or a stored automation. JSON bodies only; no uploads.
+ * for through apiSend is done as the user. JSON bodies only; no uploads.
+ *
+ * A CALL THAT REACHES OUTSIDE (snippet box S2c). The server answers 428
+ * `code_run_confirm_required` to a tagged call whose route sends a message,
+ * starts an automation or hands out a link (lib/codeRunRules.js CONFIRM) — or
+ * is a write route nobody has listed as staying inside (lib/codeRunOrdinary.js)
+ * — with its own plain-words label. Nothing was sent. This file then shows ITS
+ * USER the request — the label, the method and address, the address
+ * parameters decoded, the body and its size — in a dialog of this page built
+ * with textContent only, hidden characters marked and letters outside A–Z
+ * pointed out by window.ycHiddenText, focus on "Don't send". It shows the
+ * REQUEST: what a record the request names by number holds is not shown.
+ * A path with a percent-escape in it is also shown decoded, under the request
+ * line. WHILE IT IS OPEN THE CODE WAITS: the run's clock stands still, and every
+ * api call and ask() the box posts meanwhile is held, unsent (run(): `held`)
+ * — so the stopped clock buys the code nothing. On "Don't send" what was held
+ * goes on at once. On "Send it" it goes on only AFTER the confirmed request
+ * has been answered (or has failed), and the next dialog or ask() waits for
+ * that too: nothing of the code's overtakes the request its user agreed to.
+ * "Send it" is dead for ARM_MS and until the request and its content have
+ * been scrolled to their end (or fit), and is never pressed by Enter. It makes
+ * this file ask the server for a single-use token bound to that method,
+ * address and body (POST /api/code-box/runs/:id/confirm, sent WITHOUT the run
+ * tag — a tagged request cannot reach it) and send the SAME text with it.
+ * "Don't send" — or Escape, or the run ending — rejects the code's apiSend
+ * with status 428 and the run goes on. One dialog at a time, in the order
+ * asked, sharing the queue of ask(); LIMITS.confirms per run. The box never
+ * sees the token, the header or the dialog, and no message it can post says
+ * "confirmed": the only inputs are the server's 428 and the user's click.
  * ask() opens a prompt in the shell that shows the question as text and says
  * it comes from the running code. It never fires over an open popup (shellAsk).
  *
@@ -64,10 +91,16 @@
 
   var FRAME_URL = '/code-box/frame';       // lib/codeBoxFrame.js FRAME_PATH
   var HEADER = 'X-YC-Code-Run';            // lib/codeRunRules.js HEADER
+  var CONFIRM_HEADER = 'X-YC-Code-Confirm'; // lib/codeRunRules.js CONFIRM_HEADER
+  var CONFIRM_CODE = 'code_run_confirm_required';
+  var CONFIRM_SPENT = 'code_run_confirm_invalid';   // the token sent was not good (spent, late, or for another request)
+  var REMINTS = 1;                         // lib/codeRunConfirm.js MAX_PER_RUN = LIMITS.confirms × (1 + REMINTS)
+  var ARM_MS = 1500;                       // "Send it" cannot be pressed sooner: a click already on its way lands on nothing
   var METHODS = { GET: 1, POST: 1, PUT: 1, PATCH: 1, DELETE: 1 };
   var LEVELS = { log: 1, info: 1, warn: 1, error: 1, debug: 1 };
   var LIMITS = Object.freeze({
     calls: 200, asks: 5, messages: 3000,
+    confirms: 20,                          // lib/codeRunConfirm.js MAX_PER_RUN
     path: 2000, body: 1000000, question: 500, logArgs: 50, errorText: 4000,
     wallMs: 10 * 60 * 1000, readyMs: 8000,
   });
@@ -154,6 +187,311 @@
     } catch (_) { /* gone */ }
   }
 
+  // ── the shell's confirmation of a call that reaches outside ──────────
+  // Everything on it is written with textContent: nothing from the code or the
+  // server is ever markup. Resolves true ONLY from a click on "Send it" after
+  // it is armed (Space on the focused button is that click); Enter never sends.
+  var CONFIRM_CLASS = 'yc-sealed-confirm';
+  var CONFIRM_ID = 'ycSealedConfirm';
+  var T = Object.freeze({
+    title: 'The code you are running wants to reach outside YisraCase',
+    what: 'It asks to {label}.',
+    how: 'Nothing has been sent, and the code is waiting for your answer. Below is the request it will send if you agree. Read it before you choose.',
+    request: 'Request',
+    query: 'The address parameters, decoded',
+    path: 'The address, decoded',
+    rawParam: '   (could not be decoded: shown as sent)',
+    content: 'Content',
+    contentSize: 'Content: {chars} character(s) on {lines} line(s), as shown below',
+    noContent: '(no content)',
+    letters: 'This request contains letters that are not plain A\u2013Z. Letters from other alphabets can look exactly like English ones, so a name or an address that looks familiar may be a different one. Check names and addresses carefully.',
+    scroll: 'Scroll to the end of the request and of its content to switch on \u201cSend it\u201d.',
+    hidden: 'This request contains {n} hidden, direction-changing or unusual-space character(s). They are shown here as \u27e8U+\u2026\u27e9; treat a request that hides characters as suspect.',
+    note: 'Asked by the running code, not by YisraCase. Confirmation {i} of at most {max} in this run.',
+    no: 'Don\u2019t send',
+    yes: 'Send it',
+    declined: 'You chose not to send this request.',
+    failed: 'The request was not sent: your confirmation could not be recorded.',
+    unavailable: 'The request was not sent: this page cannot show a confirmation.',
+  });
+  var CONFIRM_CSS = [
+    '#ycSealedConfirm { position: fixed; inset: 0; z-index: 1056; display: flex; align-items: flex-start; justify-content: center;',
+    '  padding: 8vh 16px 16px; box-sizing: border-box; }',
+    '#ycSealedConfirm .ysc-back { position: absolute; inset: 0; background: var(--backdrop, rgba(0,0,0,.45)); }',
+    '#ycSealedConfirm .ysc-box { position: relative; display: flex; flex-direction: column; width: 620px; max-width: 100%;',
+    '  max-height: 84vh; min-height: 0; box-sizing: border-box; overflow: hidden; text-align: left;',
+    '  font-family: var(--ui, sans-serif); background: var(--surface, #fff); color: var(--text, #111); border: 1px solid var(--border-strong, #888);',
+    '  border-radius: var(--radius, 8px); box-shadow: var(--shadow-drawer, 0 8px 30px rgba(0,0,0,.3)); outline: none; }',
+    '#ycSealedConfirm h2 { flex: 0 0 auto; margin: 0; padding: 12px 16px; font-size: var(--fs-lg, 16px); font-weight: 600; color: var(--text, #111);',
+    '  border-bottom: 1px solid var(--border, #ccc); overflow-wrap: anywhere; }',
+    '#ycSealedConfirm .ysc-body { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; padding: 10px 16px; }',
+    '#ycSealedConfirm .ysc-body > * { margin: 0 0 10px; max-width: 100%; box-sizing: border-box; }',
+    '#ycSealedConfirm .ysc-body > *:last-child { margin-bottom: 0; }',
+    '#ycSealedConfirm .ysc-body > [hidden] { display: none; }',
+    '#ycSealedConfirm .ysc-what { font-size: var(--fs, 14px); font-weight: 600; color: var(--text, #111); overflow-wrap: anywhere; }',
+    '#ycSealedConfirm .ysc-how, #ycSealedConfirm .ysc-note { font-size: var(--fs-sm, 13px); line-height: 1.4; color: var(--text-muted, #555); overflow-wrap: anywhere; }',
+    '#ycSealedConfirm .ysc-label { font-size: var(--fs-sm, 13px); font-weight: 600; color: var(--text-muted, #555); margin-bottom: 4px; }',
+    '#ycSealedConfirm .ysc-req, #ycSealedConfirm pre.ysc-content { display: block; padding: 8px 10px; font-family: var(--mono, monospace); font-size: 13px;',
+    '  line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; color: var(--text, #111);',
+    '  background: var(--surface-sunken, #f4f4f4); border: 1px solid var(--border-strong, #888); border-radius: var(--radius-sm, 4px); }',
+    '#ycSealedConfirm pre.ysc-content { max-height: 34vh; min-height: 40px; overflow: auto; tab-size: 2; }',
+    '#ycSealedConfirm pre.ysc-query, #ycSealedConfirm pre.ysc-path { display: block; margin: 0; padding: 8px 10px; font-family: var(--mono, monospace); font-size: 13px; line-height: 1.45;',
+    '  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; color: var(--text, #111); background: var(--surface, #fff);',
+    '  border: 1px dashed var(--border-strong, #888); border-radius: var(--radius-sm, 4px); }',
+    '#ycSealedConfirm .ysc-req + .ysc-label { margin-top: 8px; }',
+    '#ycSealedConfirm pre.ysc-content:focus-visible, #ycSealedConfirm .ysc-body:focus-visible { outline: 2px solid var(--accent, #06c); outline-offset: -2px; }',
+    '#ycSealedConfirm .ysc-scroll { flex: 1 1 200px; min-width: 0; margin: 0; font-size: var(--fs-sm, 13px); line-height: 1.3; color: var(--text-muted, #555); overflow-wrap: anywhere; }',
+    '#ycSealedConfirm .ysc-scroll[hidden] { display: none; }',
+    '#ycSealedConfirm .ysc-warn { padding: 8px 10px; font-size: var(--fs-sm, 13px); line-height: 1.4; color: var(--text, #111); overflow-wrap: anywhere;',
+    '  background: var(--warn-soft, #fff4d6); border: 1px solid var(--border-strong, #888); border-left: 3px solid var(--warn-fill, #d90);',
+    '  border-radius: var(--radius-sm, 4px); }',
+    '#ycSealedConfirm .ysc-foot { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px;',
+    '  padding: 8px 16px; border-top: 1px solid var(--border, #ccc); }',
+    '#ycSealedConfirm .ysc-btn { height: var(--ctl-h, 32px); min-width: 0; margin: 0; padding: 0 14px; cursor: pointer; font-size: var(--fs-sm, 13px);',
+    '  background: var(--surface, #fff); color: var(--text, #111); border: 1px solid var(--border-strong, #888); border-radius: var(--radius-sm, 4px); }',
+    '#ycSealedConfirm .ysc-btn:disabled { opacity: .55; cursor: default; }',
+    '#ycSealedConfirm .ysc-no { font-weight: 600; }',
+    '#ycSealedConfirm .ysc-btn:not(:disabled):hover { background: var(--hover, #eee); color: var(--text, #111); }',
+    '#ycSealedConfirm .ysc-btn:focus-visible { outline: 2px solid var(--accent, #06c); outline-offset: 1px; }',
+    '@media (max-width: 768px) {',
+    '  #ycSealedConfirm { padding: 12px; }',
+    '  #ycSealedConfirm .ysc-box { max-height: calc(100% - env(safe-area-inset-bottom)); }',
+    '  #ycSealedConfirm .ysc-body, #ycSealedConfirm .ysc-foot, #ycSealedConfirm h2 { padding-left: 12px; padding-right: 12px; }',
+    '}',
+  ].join('\n');
+
+  function node(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function fill(template, values) {
+    return template.replace(/\{(\w+)\}/g, function (all, k) { return Object.prototype.hasOwnProperty.call(values, k) ? String(values[k]) : all; });
+  }
+  /**
+   * The parameters of an address, decoded for reading: one `name = value` per line ('+' is a space, %XX decoded),
+   * hidden characters shown. A pair with an escape that cannot be decoded is shown as it was sent, and says so.
+   * → { text, n (hidden characters), plain (the decoded text, unmarked) } or null when the address has none.
+   */
+  function decodeQuery(path, HT) {
+    var q = path.indexOf('?');
+    if (q === -1) return null;
+    var lines = [], n = 0, plain = '';
+    path.slice(q + 1).split('&').forEach(function (pair) {
+      if (!pair) return;
+      var eq = pair.indexOf('=');
+      var raw = [eq === -1 ? pair : pair.slice(0, eq), eq === -1 ? '' : pair.slice(eq + 1)];
+      var bad = false;
+      var out = raw.map(function (s) {
+        try { return decodeURIComponent(s.replace(/\+/g, ' ')); } catch (_) { bad = true; return s; }
+      });
+      if (bad) out = raw;
+      var k = HT.scan(out[0]), v = HT.scan(out[1]);
+      n += k.n + v.n;
+      plain += out[0] + ' ' + out[1] + ' ';
+      lines.push(k.text + ' = ' + v.text + (bad ? T.rawParam : ''));
+    });
+    return lines.length ? { text: lines.join('\n'), n: n, plain: plain } : null;
+  }
+  // The part of an address before its parameters, decoded for reading, when it holds a percent-escape: the server
+  // reads the decoded spelling, so the person is shown it. Hidden characters are shown. An escape that cannot be
+  // decoded: the part is shown as it was sent, and says so.
+  // → { text, n (hidden characters) } or null when there is no escape in it.
+  function decodePath(path, HT) {
+    var q = path.indexOf('?'), p = q === -1 ? path : path.slice(0, q);
+    if (p.indexOf('%') === -1) return null;
+    var out = p, bad = false;
+    try { out = decodeURIComponent(p); } catch (_) { bad = true; }
+    var v = HT.scan(out);
+    return { text: v.text + (bad ? T.rawParam : ''), n: v.n };
+  }
+  /** The part of an address before its parameters, decoded when it can be — for the letters check only, never shown. */
+  function plainPath(path) {
+    var q = path.indexOf('?'), p = q === -1 ? path : path.slice(0, q);
+    try { return decodeURIComponent(p); } catch (_) { return p; }
+  }
+  /** Nothing of it lies below the fold: it fits, or it has been scrolled to its end. */
+  function atEnd(el) { return el.scrollHeight - el.clientHeight - el.scrollTop <= 2; }
+  /**
+   * The text a confirmation binds for a body: none, and an empty object, are both the empty string — the server
+   * reads the two alike (lib/codeRunConfirm.js boundBodyText, the one definition; tests/codeRunConfirm.test.js
+   * holds this copy to it).
+   */
+  function boundText(json) { return json === null || json === '{}' ? '' : json; }
+  var openConfirm = null;          // the dialog on screen: { end(answer) }
+  /**
+   * info: { label, method, path, pretty (the body as text, or null), index }. alive(): is the run still going.
+   * → Promise<boolean>. false for every way out but the armed "Send it".
+   */
+  function shellConfirm(info, alive) {
+    var HT = window.ycHiddenText;
+    if (!HT || typeof HT.scan !== 'function' || !document.body) return Promise.resolve(null);   // cannot show it faithfully: not shown, not sent
+    return new Promise(function (resolve) {
+      (function wait() {
+        if (!alive()) return void resolve(false);
+        var S = window.Swal;
+        if (openConfirm || (S && typeof S.fire === 'function' && popupOpen(S))) return void setTimeout(wait, ASK_POLL_MS);
+        show(resolve);
+      })();
+    });
+
+    function show(resolve) {
+      if (!document.getElementById('ycSealedConfirmCss')) {
+        var st = node('style');
+        st.id = 'ycSealedConfirmCss';
+        st.textContent = CONFIRM_CSS;
+        document.head.appendChild(st);
+      }
+      var path = HT.scan(info.path), body = info.pretty === null ? null : HT.scan(info.pretty, '\n');
+      var query = decodeQuery(info.path, HT);
+      var decoded = decodePath(info.path, HT);
+      // Counted once each: the address up to its parameters (decoded when it holds an escape: an encoded hidden
+      // character is one too, and one written out is the same one in both spellings), the parameters as decoded,
+      // and the content.
+      var mark = info.path.indexOf('?');
+      var partN = decoded ? decoded.n : HT.scan(mark === -1 ? info.path : info.path.slice(0, mark)).n;
+      var hiddenN = partN + (query ? query.n : 0) + (body ? body.n : 0);
+      var otherLetters = HT.hasOtherLetters(plainPath(info.path)) || (query !== null && HT.hasOtherLetters(query.plain))
+        || (info.pretty !== null && HT.hasOtherLetters(info.pretty));
+      var root = node('div', CONFIRM_CLASS);
+      root.id = CONFIRM_ID;
+      var back = node('div', 'ysc-back');
+      var box = node('div', 'ysc-box');
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', 'ycSealedConfirmTitle');
+      box.setAttribute('aria-describedby', 'ycSealedConfirmWhat');
+      box.tabIndex = -1;
+      var h = node('h2', null, T.title);
+      h.id = 'ycSealedConfirmTitle';
+      var bodyEl = node('div', 'ysc-body');
+      var what = node('p', 'ysc-what', fill(T.what, { label: HT.visible(clip(info.label, 200)) }));
+      what.id = 'ycSealedConfirmWhat';
+      var reqWrap = node('div');
+      reqWrap.appendChild(node('div', 'ysc-label', T.request));
+      reqWrap.appendChild(node('div', 'ysc-req', info.method + ' ' + path.text));
+      if (decoded) {
+        reqWrap.appendChild(node('div', 'ysc-label', T.path));
+        reqWrap.appendChild(node('pre', 'ysc-path', decoded.text));
+      }
+      if (query) {
+        reqWrap.appendChild(node('div', 'ysc-label', T.query));
+        reqWrap.appendChild(node('pre', 'ysc-query', query.text));
+      }
+      var conWrap = node('div');
+      conWrap.appendChild(node('div', 'ysc-label', body
+        ? fill(T.contentSize, { chars: info.pretty.length, lines: info.pretty.split('\n').length }) : T.content));
+      var content = node('pre', 'ysc-content', body ? body.text : T.noContent);
+      content.tabIndex = 0;
+      conWrap.appendChild(content);
+      var warn = node('div', 'ysc-warn', hiddenN ? fill(T.hidden, { n: hiddenN }) : '');
+      warn.hidden = !hiddenN;
+      var lettersEl = node('div', 'ysc-warn ysc-letters', otherLetters ? T.letters : '');
+      lettersEl.hidden = !otherLetters;
+      // The two warnings stand ABOVE the request: a long request cannot push them out of sight.
+      [what, node('p', 'ysc-how', T.how), warn, lettersEl, reqWrap, conWrap,
+        node('p', 'ysc-note', fill(T.note, { i: info.index, max: LIMITS.confirms }))].forEach(function (n) { bodyEl.appendChild(n); });
+      var foot = node('div', 'ysc-foot');
+      var hint = node('p', 'ysc-scroll', T.scroll);
+      hint.setAttribute('role', 'status');
+      hint.hidden = true;
+      foot.appendChild(hint);
+      var no = node('button', 'ysc-btn ysc-no', T.no);
+      no.type = 'button';
+      var yes = node('button', 'ysc-btn ysc-yes', T.yes);
+      yes.type = 'button';
+      yes.disabled = true;
+      foot.appendChild(no);
+      foot.appendChild(yes);
+      [h, bodyEl, foot].forEach(function (n) { box.appendChild(n); });
+      root.appendChild(back);
+      root.appendChild(box);
+
+      var from = document.activeElement, armed = false, over = false, armTimer = null, aliveTimer = null;
+      // "Send it" works only when BOTH hold: ARM_MS have passed, and nothing of the request is still below a fold —
+      // the dialog's own body (the request line, its parameters, the warnings) and the content block have each
+      // been scrolled to their end, or fit. Once seen is seen: scrolling back up does not switch it off.
+      var timeUp = false, scrollers = [bodyEl, content], seen = [false, false];
+      function look() {
+        if (over) return;
+        scrollers.forEach(function (el, i) { if (!seen[i] && atEnd(el)) seen[i] = true; });
+        armed = timeUp && seen[0] && seen[1];
+        yes.disabled = !armed;
+        hint.hidden = seen[0] && seen[1];
+      }
+      function end(answer) {
+        if (over) return;
+        over = true;
+        openConfirm = null;
+        clearTimeout(armTimer); clearTimeout(aliveTimer);
+        document.removeEventListener('keydown', guard, true);
+        window.removeEventListener('resize', look);
+        try { root.remove(); } catch (_) { /* gone */ }
+        try { if (from && typeof from.focus === 'function' && document.contains(from)) from.focus(); } catch (_) { /* gone */ }
+        resolve(answer === true);
+      }
+      // The body is a stop only when it scrolls: a keyboard user reaches it with Tab and scrolls it with the arrow keys.
+      function stops() { return [bodyEl, content, no, yes].filter(function (n) { return !n.disabled && n.tabIndex === 0; }); }
+      function onKey(e) {
+        e.stopPropagation();                   // nothing behind the dialog hears a key typed in it
+        if (e.key === 'Escape') { if (!e.isComposing) { e.preventDefault(); end(false); } return; }
+        if (e.key === 'Tab') {
+          var f = stops(), at = f.indexOf(document.activeElement);
+          e.preventDefault();
+          f[at < 0 ? 0 : (at + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+          return;
+        }
+        // Enter never sends: it is cancelled wherever it lands, so a held or queued Enter cannot press "Send it".
+        if (e.key === 'Enter') { e.preventDefault(); if (e.target === no && !e.repeat) end(false); }
+      }
+      // A key aimed at something behind the dialog: brought back, and it does nothing there.
+      function guard(e) {
+        var t = e.target;
+        if (root.contains(t)) return;
+        if (t && t.closest && t.closest('.swal2-container')) return;
+        e.stopPropagation();
+        if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); end(false); return; }
+        if (e.key === 'Tab' || e.key === 'Enter' || e.key === ' ') e.preventDefault();
+        no.focus();
+      }
+      root.addEventListener('keydown', onKey);
+      root.addEventListener('keyup', function (e) { e.stopPropagation(); });
+      back.addEventListener('mousedown', function (e) { e.preventDefault(); });   // a click beside the box neither answers nor moves the focus
+      no.addEventListener('click', function () { end(false); });
+      yes.addEventListener('click', function () { if (armed && !yes.disabled) end(true); });
+      document.addEventListener('keydown', guard, true);
+      bodyEl.addEventListener('scroll', look);
+      content.addEventListener('scroll', look);
+      window.addEventListener('resize', look);
+      document.body.appendChild(root);
+      openConfirm = { end: end };
+      bodyEl.tabIndex = bodyEl.scrollHeight - bodyEl.clientHeight > 2 ? 0 : -1;
+      no.focus();
+      look();
+      armTimer = setTimeout(function () { timeUp = true; look(); }, ARM_MS);
+      (function watch() {                      // the run ended under the dialog: it answers no
+        if (over) return;
+        if (!alive()) return void end(false);
+        look();                                // and the layout is read again: a late font or a page that draws no frames sends no scroll event
+        aliveTimer = setTimeout(watch, ASK_POLL_MS);
+      })();
+    }
+  }
+  function closeShellConfirm() {
+    try { if (openConfirm) openConfirm.end(false); } catch (_) { /* gone */ }
+  }
+  /** SHA-256 of text, as lower-case hex — or a rejection where the page has no Web Crypto (then nothing is confirmed). */
+  function sha256Hex(text) {
+    var subtle = window.crypto && window.crypto.subtle;
+    if (!subtle || typeof subtle.digest !== 'function' || typeof window.TextEncoder !== 'function') return Promise.reject(new Error('no digest'));
+    return Promise.resolve(subtle.digest('SHA-256', new window.TextEncoder().encode(text))).then(function (buf) {
+      var b = new Uint8Array(buf), out = '';
+      for (var i = 0; i < b.length; i++) out += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+      return out;
+    });
+  }
+
   // ── one run ──────────────────────────────────────────────────────────
   function run(code, opts) {
     opts = opts || {};
@@ -166,9 +504,12 @@
     var wallMs = Number.isFinite(opts.wallMs) && opts.wallMs > 0 ? Math.min(opts.wallMs, LIMITS.wallMs) : LIMITS.wallMs;
 
     var frame = null, port = null, ready = false, finished = false;
-    var calls = 0, asks = 0, messages = 0;
-    var wallTimer = null, readyTimer = null;
-    var askChain = Promise.resolve();
+    var calls = 0, asks = 0, confirms = 0, messages = 0;
+    var wallTimer = null, readyTimer = null, wallLeft = wallMs, wallAt = 0;
+    var askChain = Promise.resolve();    // ask() prompts AND confirmations: one on screen at a time, in the order asked
+    // A confirmation is up (or waiting for a prompt of the shell's to close): what the box posts is kept here, in
+    // order, and nothing of it is sent or asked until the answer. Bounded by LIMITS.messages, counted on arrival.
+    var waiting = false, held = [];
     var settle;
     var done = new Promise(function (res) { settle = res; });
 
@@ -184,6 +525,19 @@
         frame = null;
       }
       if (ownAsk) closeShellAsk();
+      closeShellConfirm();
+    }
+    // The run's clock: it stands still while a confirmation is on screen. The user is reading and the code WAITS:
+    // see `held` — a stopped clock with calls still going out would be time the code gets for nothing.
+    function startClock() {
+      if (finished || wallTimer !== null) return;
+      wallAt = Date.now();
+      wallTimer = setTimeout(function () { wallTimer = null; kill('time limit'); }, wallLeft);
+    }
+    function pauseClock() {
+      if (wallTimer === null) return;
+      clearTimeout(wallTimer); wallTimer = null;
+      wallLeft = Math.max(0, wallLeft - Math.max(0, Date.now() - wallAt));
     }
     function end(result) {
       if (finished) return;
@@ -207,6 +561,22 @@
       if (++messages > LIMITS.messages) return kill('message cap');
       var d = e.data;
       if (!d || typeof d !== 'object' || typeof d.t !== 'string') return;
+      if (waiting && (d.t === 'api' || d.t === 'ask')) return void held.push(d);
+      handle(d);
+    }
+    // The confirmation is over — declined, or agreed to AND the confirmed request answered (or failed): what was
+    // held goes on, in the order it came. The clock was started again when the dialog was answered (confirmThenSend).
+    function resume() {
+      waiting = false;
+      startClock();
+      var q = held;
+      held = [];
+      q.forEach(function (d) {
+        if (finished) return;
+        if (waiting) held.push(d); else handle(d);
+      });
+    }
+    function handle(d) {
       if (d.t === 'started') return;
       if (d.t === 'log') {
         if (!onLog || !Array.isArray(d.args)) return;
@@ -227,6 +597,11 @@
           Promise.resolve().then(function () {
             if (typeof window.apiSend !== 'function') throw new Error('apiSend is not available');
             return window.apiSend(c.path, c.method, c.body, headers);
+          }).then(null, function (err) {
+            // The server's word that this route reaches outside, and nothing else, opens the dialog.
+            var b = err && err.status === 428 ? err.body : null;
+            if (!b || b.code !== CONFIRM_CODE || typeof b.label !== 'string' || !b.label) throw err;
+            return confirmThenSend(c, b.label);
           }).then(function (v) {
             reply({ t: 'res', id: id, ok: true, value: v });
           }, function (err) {
@@ -237,7 +612,7 @@
           });
           return;
         }
-        if (asks >= LIMITS.asks) return kill('ask cap');
+        if (asks >= LIMITS.asks) return kill('ask cap');   // (a confirmation is counted in confirmThenSend)
         asks++;
         var question = clip(d.question, LIMITS.question);
         // one prompt at a time, in the order asked
@@ -257,6 +632,87 @@
       }
     }
 
+    /** A refusal the code can catch: an ApiError-shaped 428 that names why. Carries nothing of the server's answer. */
+    function declined(code, message) {
+      var e = new Error(message);
+      e.status = 428;
+      e.body = { code: code, message: message };
+      return e;
+    }
+    /**
+     * The server said this call reaches outside (428). Show the user exactly what would be sent; on "Send it" mint
+     * the token for that text and send that text. → the route's answer, or a rejection the box is told about.
+     */
+    function confirmThenSend(c, label) {
+      if (confirms >= LIMITS.confirms) { kill('confirm cap'); return Promise.reject(declined('code_run_confirm_cap', T.declined)); }
+      var index = ++confirms;
+      // What will be sent, fixed NOW as text: the dialog shows this text and the request carries this text.
+      var sendPath = c.path, json = null;
+      if (c.body !== null) {
+        if (c.method === 'GET') sendPath = c.path + '?' + new URLSearchParams(c.body).toString();   // as the shell's apiSend writes a GET's payload
+        else json = JSON.stringify(c.body);
+      }
+      var pretty = json === null ? null : JSON.stringify(JSON.parse(json), null, 2);
+      var overAt = Infinity;             // sendConfirmed: when the token last minted is over
+      var answer = askChain.then(function () {
+        if (finished) return false;
+        pauseClock();
+        waiting = true;
+        return shellConfirm({ label: label, method: c.method, path: sendPath, pretty: pretty, index: index }, function () { return !finished; });
+      });
+      // The person has answered: the run's clock goes again (the sending is the code's time, not the reader's).
+      var sent = answer.then(function (yes) {
+        startClock();
+        if (yes === null) throw declined('code_run_confirm_unavailable', T.unavailable);
+        if (yes !== true || finished) throw declined('code_run_declined', T.declined);
+        return sendConfirmed(REMINTS);
+      });
+      // What the box posted meanwhile stays held, and the next dialog or ask() stays unopened, until `sent` is
+      // settled: at once on "Don't send"; on "Send it" only when the confirmed request has been answered or has
+      // failed. Nothing of the code's goes out ahead of the request its user agreed to.
+      askChain = sent.then(resume, resume);
+      return sent;
+
+      function sendOnce() {
+        return sha256Hex(boundText(json)).then(function (hash) {
+          // No run tag on this one: the confirmation is the user's act, and a tagged request cannot reach the route.
+          return window.apiSend('/api/code-box/runs/' + runId + '/confirm', 'POST', { method: c.method, path: sendPath, body_sha256: hash });
+        }).then(function (r) {
+          if (!r || typeof r.token !== 'string' || !r.token) throw new Error('no token');
+          // When this token will surely be over, by this page's clock: counted from the ANSWER (the token was made
+          // a moment earlier, so it is over no later than this). No usable life in the answer: never.
+          var life = Number(r.expires_in_s);
+          overAt = Number.isFinite(life) && life > 0 && life <= 3600 ? Date.now() + life * 1000 : Infinity;
+          return r.token;
+        }).then(null, function () {
+          throw declined('code_run_confirm_failed', T.failed);
+        }).then(function (token) {
+          if (finished) throw declined('code_run_declined', T.declined);
+          var h = {};
+          h[HEADER] = String(runId);
+          h[CONFIRM_HEADER] = token;
+          return window.apiSend(sendPath, c.method, json === null ? null : JSON.parse(json), h);
+        });
+      }
+      // A token is good for ONE sending that the route acts on. The shell's apiSend sends a request a second time
+      // after its own prompts: a sign-in again (the first sending never reached the gate), the superuser password
+      // and "the office is closed — send anyway?" (the route did nothing but ask, and the server makes the token
+      // unused again: lib/codeRunGate.js unspendOnQuestion). So the second sending passes with the same token.
+      // What is left: the person stood at one of those prompts for longer than the token lives. The yes was for
+      // this very text, so it gets ONE new token and goes again — the same text, and only on that one answer.
+      // ONLY THEN: "not good" for a token that is still inside its life means it was SPENT — some sending of this
+      // request already reached its route, which may have acted — so it is never minted for again: the code is
+      // told the gate's answer, and nothing is sent a second time on one yes.
+      function sendConfirmed(left) {
+        overAt = Infinity;
+        return sendOnce().then(null, function (err) {
+          var b = err && err.status === 428 ? err.body : null;
+          if (left > 0 && !finished && b && b.code === CONFIRM_SPENT && Date.now() >= overAt) return sendConfirmed(left - 1);
+          throw err;
+        });
+      }
+    }
+
     // The frame's window channel: the trusted bootstrap only, and only this frame.
     function onWindow(e) {
       if (finished || !frame || e.source !== frame.contentWindow) return;
@@ -269,7 +725,7 @@
         var ch = new MessageChannel();
         port = ch.port1;
         port.onmessage = onPort;
-        wallTimer = setTimeout(function () { kill('time limit'); }, wallMs);
+        startClock();
         frame.contentWindow.postMessage({ t: 'run', code: code }, '*', [ch.port2]);
         return;
       }
@@ -301,6 +757,12 @@
     FRAME_URL: FRAME_URL,
     HEADER: HEADER,
     LIMITS: LIMITS,
+    ARM_MS: ARM_MS,
+    REMINTS: REMINTS,
+    _confirmText: T,
+    _boundText: boundText,
+    _decodeQuery: decodeQuery,
+    _decodePath: decodePath,
     _validPath: validPath,
     _checkCall: checkCall,
   });

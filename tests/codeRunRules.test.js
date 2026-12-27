@@ -174,7 +174,10 @@ describe('what stays open', () => {
   });
 
   test('the path handed back is the one spelling: decoded, lower case, no trailing slash', () => {
-    expect(rules.judge('GET', '/API/Cases/12/')).toEqual({ ok: true, path: '/api/cases/12' });
+    expect(rules.judge('GET', '/API/Cases/12/')).toEqual({ ok: true, path: '/api/cases/12', plain: true });
+    // `plain`: was the path sent with no percent-escape (only then may the ordinary list be read for it)
+    expect(rules.judge('GET', '/api/c%61ses/12')).toEqual({ ok: true, path: '/api/cases/12', plain: false });
+    expect(rules.judge('POST', '/api/scratch/fred/a%20Key')).toEqual({ ok: true, path: '/api/scratch/fred/a key', plain: false });
     expect(rules.normalisePath('/api/scratch/fred/a%20Key')).toEqual({ ok: true, path: '/api/scratch/fred/a key' });
     expect(rules.normalisePath('/')).toEqual({ ok: true, path: '/' });
   });

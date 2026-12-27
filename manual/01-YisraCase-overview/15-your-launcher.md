@@ -531,8 +531,9 @@ switch off, and nothing about that has changed.
 
 With **Sealed** on, the same text does not run as page code. It runs in a
 locked box that cannot see the page, your login or the browser's storage, and
-has no network of its own. Whatever it asks for through `apiSend` is done as you,
-and that can include sending an email, a text or a stored automation. The code
+has no network of its own. Whatever it asks for through `apiSend` is done as you.
+A request that reaches someone outside YisraCase — an email, a text, a stored
+automation — is shown to you first and sent only if you agree (below). The code
 is given three things and nothing else:
 
 - `apiSend(path, method, body)` makes one request to YisraCase as you and
@@ -560,8 +561,83 @@ Things to know about a sealed run:
 - **It still runs as you.** A request made with `apiSend` can do whatever your
   login can do. Sealing keeps the code from reading your login and gives it
   no network of its own; it does not make a request you would regret any
-  safer. A request can send an email or a text, or start an automation, and
-  those reach people outside YisraCase. Read the code first, as always.
+  safer. Read the code first, as always.
+- **It asks before reaching outside.** When the code makes a request that
+  reaches someone outside YisraCase, nothing is sent yet. A window titled
+  "The code you are running wants to reach outside YisraCase" says what the
+  request does in plain words (for example "It asks to send an email."),
+  then shows the request itself: its method and address, and its content.
+  Where the address carries parameters, they are also listed below it in
+  readable form, one `name = value` per line. Where the address itself is
+  written with `%` codes, it is shown a second time under "The address,
+  decoded", in readable form.
+  Read the content: the recipient and the text are in it. Characters that
+  are normally invisible or that change the direction text reads in are
+  shown as `⟨U+…⟩`, with a line saying how many there are; treat a request
+  that hides characters as suspect. A second line appears when the request
+  holds letters that are not plain A–Z: letters of other alphabets can look
+  exactly like English ones, so check names and addresses carefully.
+  - **The window shows the request, not the records it points to.** If the
+    request names a template, a contact, a case or a document by its number,
+    you see the number. You do not see what that record holds — the text of
+    the template, the contact's address. Look the record up first if it
+    matters.
+  - **While the window is open the code waits.** Nothing else it asks for
+    is sent until you answer. If you choose **Send it**, the request you
+    agreed to is sent and answered first; only then do the others go out, in
+    the order the code made them. The run's 10-minute limit does not count
+    the time a window is waiting for you.
+  - **Don't send** refuses that one request. The code is told you declined
+    and carries on; it can ask again. Escape does the same.
+  - **Send it** sends the request shown, and what it does happens once. The
+    button cannot be pressed for the first second and a half, and not until
+    you have scrolled to the end of the request and of its content when they
+    are too long to fit (the window says so, and states the size of the
+    content). Enter never presses it: click it, or Tab to it and press
+    Space. By keyboard, Tab to the content and scroll it with the arrow
+    keys, Page Down or End.
+  - If the request then needs your superuser password, or the office is
+    closed and YisraCase asks whether to send anyway, you are asked that as
+    usual and the request goes on from there. You are not shown the same
+    request a second time. If the request comes back as already used,
+    YisraCase does not send it again on the same **Send it**; the code is
+    told it was refused.
+  - You are asked for each such request separately. There is no "yes to
+    all". A run is ended after 20 of these windows; a query in the database
+    console counts as one of them.
+  The requests you are asked about: sending an email or a text; a message
+  to IT or to the people who run YisraCase; creating, changing, reopening,
+  handing over or completing a task (the person it is for can be emailed or
+  texted); booking, cancelling, moving or changing an appointment; a
+  calendar event; applying a court notice; starting an automation,
+  submitting a saved form draft, or changing a scheduled job; a bulk send; a
+  document for signature; a file, folder or upload link that works for
+  anyone who has it; client portal access;
+  publishing, changing or removing something people outside can see — a
+  page, a booking page and the hours it offers, a form, a video, a short
+  link, an action link, an address on one of the firm's sites, a brand, a
+  portal card, a tool, a file at a public address, a checklist (a case's
+  documents-needed list is shown to the client), the stages a client's
+  portal lists; changing a contact's email, phone or link to a case, adding
+  a contact, merging cases, or an intake (later messages go where those
+  point); changing where a stored login, a sending account, a mailbox or a
+  phone line points; changing a firm setting or the closed days; and the
+  database console.
+  **Anything else that changes something is asked about too, unless it is
+  on the list of changes known to stay inside YisraCase.** The window then
+  says "It asks to make a change that nobody has yet marked as staying
+  inside YisraCase." That is what you see for a feature added after the
+  list was last reviewed. Read the request as you would any other.
+  What you are **not** asked about: reading, and the changes on that list —
+  for example adding a note, marking mail as read, changing a contact's
+  postal address or a case's docket number. If your firm has a rule that
+  reacts to such a change, the rule still runs, as it would had you made the
+  change by hand. **Saving an automation, a rule or a template is not asked
+  about either**, and what it does later, when it runs, is not shown here:
+  read code that saves one with particular care. (Publishing a workflow or
+  a sequence is asked about.)
+  For code authors: a declined request throws with `status` 428 and
+  `body.code` `'code_run_declined'`.
 - **Your superuser password is asked for again in each sealed run.** A route
   that needs it asks even if you confirmed your password a minute ago, and
   the prompt adds: "The sealed code you are running asked for this." Once you
@@ -586,7 +662,8 @@ Things to know about a sealed run:
 - **Stop works.** A **Stop** button appears while sealed code runs, and ends
   it at once, even in an endless loop. A request already sent when you press
   Stop is not unsent. A run is also ended for you after 10 minutes, after 200
-  requests, after 5 questions, or when it prints far too much.
+  requests, after 5 questions, after 20 requests that needed your
+  confirmation, or when it prints far too much.
 - **Nothing carries over.** Each run starts in a new box; a value stored in
   one run is not there in the next.
 - **A mistake in the code** is reported with the line it is on.
@@ -630,8 +707,9 @@ Filing runs nothing.
   the last stop) and press Enter or Space once. One press is one run — a key
   held down does not start it again, and Enter or Space pressed anywhere
   else in the window does nothing. **Run** runs the code as a sealed run,
-  exactly as above: as you, with your access, and a request it makes can
-  send an email or a text. Read it first, and run it only if you asked your
+  exactly as above: as you, with your access. A request it makes that sends
+  an email or a text, or otherwise reaches outside, is shown to you first,
+  as above; any other change it makes is not. Read it first, and run it only if you asked your
   AI app for exactly this. If you cannot tell what it does, do not run it —
   ask IT.
 - **Only a superuser can run it, for now.** Everyone else can read the code

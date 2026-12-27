@@ -159,7 +159,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'caseyNotes.mysql.test.js', 'caseyReview.mysql.test.js', 'caseyS6c.mysql.test.js',
       'caseySqlRead.account.mysql.test.js', 'caseySqlRead.mysql.test.js',
       'channelEveryone.mysql.test.js', 'channelEveryoneComment.mysql.test.js', 'checklistsItemsOrder.mysql.test.js',
-      'clientUploadBatchService.mysql.test.js', 'closedDays.mysql.test.js', 'codeBox.mysql.test.js', 'codeBoxSnippets.mysql.test.js', 'commsArchive.lockNames.mysql.test.js',
+      'clientUploadBatchService.mysql.test.js', 'closedDays.mysql.test.js', 'codeBox.mysql.test.js', 'codeBoxSnippets.mysql.test.js', 'codeRunConfirm.mysql.test.js', 'commsArchive.lockNames.mysql.test.js',
       'commsArchive.registry.mysql.test.js', 'commsArchive.s1b.mysql.test.js', 'commsArchive.s1c.mysql.test.js',
       'commsArchive.s4.mysql.test.js', 'commsArchive.s6.mysql.test.js', 'commsArchive.sweep.mysql.test.js',
       'commsArchiveCommon.rowOps.mysql.test.js', 'commsEval.mysql.test.js', 'commsNoTranscribe.mysql.test.js',

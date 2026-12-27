@@ -2207,8 +2207,8 @@ called by both staff gates with the token they verified): a never-allowed list
 (`lib/codeRunRules.js`), staff routes only, no API key beside it, and the id must
 be a live sealed run of the caller (`admin_audit_log` row, `details.mode`
 `'sealed'`, status `run`, 30 minutes). The box has no network of its own and
-cannot read the login; what it asks for through `apiSend` is done as the user, sends
-included. The SU step-up is per run: a tagged call's `x-su-elevation` is taken
+cannot read the login; what it asks for through `apiSend` is done as the user (a
+send is confirmed first: next paragraph). The SU step-up is per run: a tagged call's `x-su-elevation` is taken
 off the request unless the token was issued in a later second than the run row
 was written (`dropStaleElevation`), so the shell prompts once per run, with a
 line naming the sealed code. Invariants: a tagged request is never
@@ -2225,6 +2225,48 @@ Each call's record is its `jwt_api_audit_log`
 row (the header is in `headers`; a refusal's `auth_status` is
 `code_run_refused`). Design, residuals and the log query:
 `ref/MCP_OAUTH_DESIGN.md` §13.
+
+**Confirmation per outside call (snippet box S2c):** for a sealed run every
+staff route that is not a GET is `never`, `confirm` or `ordinary`
+(`lib/codeRunRules.js` `classify`; `CONFIRM` is the list of labelled rules).
+**The default is to ask:** `ordinary` is an explicit "no need to ask" list
+(`lib/codeRunOrdinary.js`, one route per line, read at run time; its header
+says what a line claims and names the one deliberate exception, saving
+definitions), and a write
+route on none of the three lists is `confirm`, kind `unlisted`, with a
+generic label. `CONFIRM` wins over the list, and the list is never read for a
+path sent with a percent-escape (Express matches the raw path, the list the
+decoded one): that request asks. A tagged request to a confirm route is a 428 with a
+plain-words `label` unless it carries `X-YC-Code-Confirm`: a token minted for
+that run, user, method, exact address and SHA-256 of the body's JSON text (no
+body and `{}` are one value — `boundBodyText`), spent by one conditional
+UPDATE, good for two minutes (`lib/codeRunConfirm.js`, table
+`code_run_confirms`, sensitive tier; `lib/codeRunGate.js` step 9). The shell
+shows the request in its own dialog (`public/js/ycSealedBox.js`, text only,
+hidden characters via `public/js/ycHiddenText.js`), holds every other message
+of the box while it is open and, on a yes, until the confirmed request has
+been answered, and mints with an UNTAGGED
+`POST /api/code-box/runs/:id/confirm` — a tagged request cannot reach it.
+Invariants: **a new staff write route needs no entry to be safe — it asks —
+and gets a line in `lib/codeRunOrdinary.js` only from someone who has read
+its handler against the six questions in that file's header** (`tests/codeRunConfirm.inventory.test.js` prints the unlisted
+routes and fails only on a list entry that matches no live route or sits in
+two classes); one that sends, starts, publishes, hands out a link, or changes where
+messages go (a contact's address, a sender, a stored login's host) joins
+`CONFIRM` with its own label (120 characters at most); the header is deleted from the request before
+any handler or log row; no fallback when the table is missing; the host,
+never the box, builds every header. **A token is given back** (`unspend`)
+only when the route answered `401 elevation_required` or `409 FIRM_CLOSED`,
+the two questions after which the shell's `apiSend` sends the same request
+again: a NEW site that answers either one must do so before it sends or
+writes anything, and changes its file's count in `tests/codeRunConfirm.test.js`
+(which pins, per file, the written mentions of the two codes and of the three
+helpers that answer them; it cannot see a computed answer or a line that
+moved below a write — that is the reader's to catch). The host asks for a
+second token without a second dialog only when the first one's whole life has
+passed; "not good" inside it means spent, and nothing is sent again. The server cannot know a person clicked — the
+token proves an untagged request of their session asked. What is not asked
+about, and the limit in full: `ref/MCP_OAUTH_DESIGN.md` §13.4.
 
 **Filed snippets (snippet box S2a):** a connected AI app files code for its
 person with `snippet_save` / `snippet_list` / `snippet_withdraw`

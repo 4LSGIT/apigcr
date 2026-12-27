@@ -156,12 +156,17 @@ describe('a tagged request that may go on', () => {
     expect(db.audit.map((a) => [a.auth_status, a.headers['x-yc-code-run']])).toEqual([['authorized', '41']]);
   });
 
-  test('the superuser console stays open to a run: the request reaches the password step-up unchanged', async () => {
+  test('a superuser tool stays open to a run: the request reaches the password step-up unchanged', async () => {
     db.runs.set(77, 6);
-    const r = await call('POST', '/admin/db/query', { ...bearer({ sub: 6, username: 'su6', roles: ['su'] }), ...tag(77) }, { query: 'SELECT 1' });
+    const r = await call('POST', '/admin/db/saved-queries', { ...bearer({ sub: 6, username: 'su6', roles: ['su'] }), ...tag(77) }, { name: 'n', query: 'SELECT 1' });
     expect(r.status).toBe(401);
     expect(r.body.code).toBe('elevation_required');
     expect(db.lookups).toEqual([[77, 'code_box', 6]]);
+  });
+  test('the database console itself is a call that reaches outside (S2c): it is asked to be confirmed before the step-up is even looked at', async () => {
+    db.runs.set(77, 6);
+    const r = await call('POST', '/admin/db/query', { ...bearer({ sub: 6, username: 'su6', roles: ['su'] }), ...tag(77) }, { query: 'SELECT 1' });
+    expect(r).toEqual({ status: 428, body: { error: rules.CONFIRM_NEEDED, code: 'code_run_confirm_required', label: 'run SQL in the database console' } });
   });
 
   test('a token that does not verify gets the staff gate\'s own 401 (the shell\'s re-login path), not a 403', async () => {
@@ -507,7 +512,8 @@ describe('the superuser step-up of a tagged call is this run\'s own', () => {
   const OPENED = Math.floor(Date.now() / 1000) - 100;
   // Signed as lib/auth.superuser.js mints it, with the issue time chosen here.
   const elev = (iat, sub = 6) => jwt.sign({ sub: String(sub), aud: 'su-elev', pwv: 0, iat }, process.env.JWT_SECRET, { expiresIn: 900 });
-  const sql = (headers) => call('POST', '/admin/db/query', { ...bearer(SU), ...headers }, { query: 'SELECT 1' });
+  // A superuser tool behind the step-up that is an ordinary call for a run (the console itself asks for a confirmation first: S2c).
+  const sql = (headers) => call('POST', '/admin/db/saved-queries', { ...bearer(SU), ...headers }, { name: 'n', query: 'SELECT 1' });
   const needsStepUp = (r) => r.status === 401 && r.body && r.body.code === 'elevation_required';
   beforeEach(() => { db.runs.set(77, 6); db.opened.set(77, OPENED); });
 

@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-27T04:08:12.695Z
+-- Generated: 2026-12-27T11:22:46.328Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:0799259b27babef3e617a853eb816ec2
+-- Fingerprint: sha256:94fbe0bdce5027a4334d09c6f5aaa285
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -1029,6 +1029,28 @@ CREATE TABLE `client_upload_batches` (
   `claimed_at` datetime DEFAULT NULL COMMENT 'UTC. The completion claim (page close or sweep); older than 15 min without notified_at = the claimer died, re-claimable by the sweep',
   `notified_at` datetime DEFAULT NULL COMMENT 'UTC. The completion phase ran (notice + `docs` log row) — the exactly-once guard'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Upload-page batches (docs intake S3): files reported as they land, closed by the page or swept as lost after 10 quiet minutes — one completion (notice + docs log row) per row. services/clientUploadBatchService';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `code_run_confirms`
+--
+
+DROP TABLE IF EXISTS `code_run_confirms`;
+CREATE TABLE `code_run_confirms` (
+  `id` bigint NOT NULL,
+  `run_id` bigint NOT NULL COMMENT 'admin_audit_log.id of the sealed run (tool code_box) the confirmation is for; no foreign key',
+  `seq` smallint NOT NULL COMMENT '1, 2, … within the run. UNIQUE with run_id: it is what makes the per-run cap exact under two mints at once',
+  `user_id` int NOT NULL COMMENT 'users.user — the run''s owner, who was asked and said yes',
+  `method` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'the HTTP method of the confirmed request, upper case',
+  `path` varchar(2048) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'the address of the confirmed request as sent, query string included — the record; the comparison is on path_sha256',
+  `path_sha256` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'SHA-256 (hex) of path, compared exactly when the token is spent',
+  `body_sha256` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'SHA-256 (hex) of the JSON text of the confirmed request''s body (of the empty string when it has none). The body itself is not kept',
+  `label` varchar(120) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'what the person was told the request does (lib/codeRunRules.js CONFIRM label), as shown',
+  `token_sha256` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'SHA-256 (hex) of the token. The token is random, single use and never stored',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when the person confirmed (UTC). A token older than two minutes is not good',
+  `used_at` datetime DEFAULT NULL COMMENT 'set by the request that spent the token (UTC). Set back to NULL only when that request was answered with the password step-up or the closed-office question, inside the same two minutes. NULL = not spent'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box S2c (ref/MCP_OAUTH_DESIGN.md §13.4): one row per confirmation a person gave to ONE request of a sealed code run that reaches outside. Single use (used_at), good for two minutes; holds a hash of the token, never the token. Written by lib/codeRunConfirm.js only. Sensitive tier (lib/sqlGuard)';
 
 -- --------------------------------------------------------
 
@@ -5219,6 +5241,14 @@ ALTER TABLE `client_upload_batches`
   ADD KEY `idx_client_upload_batch_sweep` (`notified_at`,`closed_at`,`last_landed_at`);
 
 --
+-- Indexes for table `code_run_confirms`
+--
+ALTER TABLE `code_run_confirms`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uq_code_run_confirms_token` (`token_sha256`),
+  ADD UNIQUE KEY `uq_code_run_confirms_run_seq` (`run_id`,`seq`);
+
+--
 -- Indexes for table `comm_consent_events`
 --
 ALTER TABLE `comm_consent_events`
@@ -6705,6 +6735,12 @@ ALTER TABLE `checklists1`
 --
 ALTER TABLE `client_upload_batches`
   MODIFY `id` bigint unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `code_run_confirms`
+--
+ALTER TABLE `code_run_confirms`
+  MODIFY `id` bigint NOT NULL AUTO_INCREMENT;
 
 --
 -- AUTO_INCREMENT for table `comm_consent_events`

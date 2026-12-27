@@ -2350,15 +2350,16 @@ that must fail).
 
 - A sealed run acts with the person's whole login. The box has no network of
   its own and cannot read the session; whatever it asks for through `apiSend` is
-  done as the person, and that can include sending an email, a text or a
-  stored automation.
+  done as the person. A call that sends an email or a text or starts a stored
+  automation is shown to the person first (§13.4); every other call is not.
 - The never-allowed list covers credentials, sessions and the routes that
-  fetch an address named in the request. Hooks, workflows, triggers,
-  scheduled jobs and tools can still be written and started from a run, so
-  what a run sets up can act after the run has ended.
-- A path the person's login can reach that hands back a link or a file meant
-  for someone outside is still reachable from a run, and so is client-portal
-  access administration.
+  fetch an address named in the request. Hooks, workflows, triggers and
+  tools can still be written from a run, so what a run sets up can act after
+  the run has ended; starting one, and writing a scheduled job, is shown to
+  the person first (§13.4).
+- A path the person's login can reach that hands back a link meant for
+  someone outside, and client-portal access administration, are reachable
+  from a run after the person's confirmation of that call (§13.4).
 - A step-up confirmed during a run, for any reason, serves that run for the
   token's 15 minutes; the prompt names the sealed code only when the call
   that opened it was the run's.
@@ -2558,25 +2559,327 @@ from nowhere else (`public/js/ycCodeBox.js` rule 1).
 
 Before the setting is turned on anywhere — it is off, and stays off:
 
-- **A confirmation per call for the send-class routes.** A sealed run's
-  request to send mail or a text, to start a stored automation, or to hand
-  back a link for someone outside passes today as an ordinary call. For code
-  the person did not write, each of those needs the person's own yes, shown
-  with what would be sent and to whom.
+- **The table of §13.4** (`scripts/codeRunConfirmS2cMigrate.js --apply`).
+  Until it exists no confirm-class call of a sealed run goes through.
+- **What a confirmation does not cover** (§13.4, "What stays ordinary"): a
+  ruling on whether filed code may write records that stored rules react to,
+  and stored definitions, without being asked.
 - **The superuser step-up bound to the run.** A password confirmation asked
   for by filed code must serve that run only.
-- **The outside-hosts door.** The routes of §13.4 that can make YisraCase
-  contact an address a stored definition or job names need their ruling
-  first.
+- **The outside-hosts door.** The routes of §13.5 that can make YisraCase
+  contact an address a stored definition names need their ruling first.
 - A person who approved a connection while the setting was off never saw the
   consent sentence about filing; turning it on gives their connection the
   tools. Whether those people are asked again is a ruling.
 - The level the tools ride (`read`, by the constant `SNIPPET_LEVEL`) is
   confirmed.
 
-### 13.4 Not built
+### 13.4 S2c — confirmation per outside call (built)
 
-The plain-words summary of each call, and Casey's review of the code
+A sealed run's call that reaches someone outside YisraCase is sent only after
+the person has been shown that one request and pressed **Send it**. So is
+every call that changes something and is not on the list of changes known to
+stay inside. Reads, and the changes on that list, go as before.
+
+**Three classes, and the default is to ask.** For a sealed run every staff
+route that is not a GET is in exactly one class (`lib/codeRunRules.js`
+`classify`): **never** (`RULES`, §13.1), **confirm** or **ordinary**.
+**Ordinary is an explicit list** — `lib/codeRunOrdinary.js`, one route per
+line. A line claims that someone read the handler and the service function it
+calls and found that answering the request does none of: (a) send a message,
+(b) start or resume an automation, (c) call an outside host or make a link,
+page or file someone outside can open, (d) publish or change what people
+outside see, (e) change who or where later messages go, (f) change a firm
+setting. The whole list was read against that on 2026-12-27 (it had been
+carried over from an older "everything else" bucket, and 121 of its 309 lines
+did not hold up or could not be vouched for; they were taken out and ask).
+Two things stay on it knowingly; see "What stays ordinary" below.
+**A write route that nobody has listed asks**: it is
+confirm-class, kind `unlisted`, and the person is told "make a change that
+nobody has yet marked as staying inside YisraCase". A route added tomorrow is
+therefore safe without anyone remembering this section; it stops asking when
+it gets its line. A GET is ordinary unless a rule names it.
+
+The order is never, then `CONFIRM`, then the list: a `CONFIRM` rule wins over
+a line. And **the list is read only for a path sent with no percent-escape**.
+Express matches a route on the path as sent; the rules and the list are
+matched on the decoded path. So `/api/phone-lines/%61ll/read` decodes to the
+literal line `…/all/read` while Express dispatches it to `…/:id/read`. Such a
+request asks (kind `unlisted`); `judge()` reports `plain`, and `confirmFor`
+reads the list only when it is told `plain === true`. `RULES` and `CONFIRM`
+keep reading the decoded path: taking more spellings for a refused or
+asked-about route errs the safe way. The spellings refused outright
+(`%2f`, `%2e`, `%25`, `%5c`, control characters) are refused as before.
+
+The labelled part of the confirm class (`CONFIRM`) is the routes whose
+handler, traced to where it sends, does one of these with a destination that
+comes from the request or from a record the request names:
+
+| Kind | What the person is told | Routes |
+|---|---|---|
+| send | "send an email" / "send a text message" | mailbox send and scheduled send, the attachments notice, the sending-account test, an action link by email or text, a phone line's SMS and its test, the internal SMS send |
+| notify | "send a message to IT or the people who run YisraCase" | feature requests (file, change, comment), issue reports (file, respond) |
+| task | "create, change, reopen or hand over a task, which can email or text the person it is for" | create, change (its person and its reminder can change), reopen, transfer and complete a task; a follow-up turned into a task, flagged or reported |
+| appointment | "book, cancel, move or change an appointment, which can notify the client" | create, cancel, reschedule, no-show, and the plain change of an appointment (its time, client and status by another door) |
+| event | "create or change a calendar event, which can notify the people it names" | events (one, a batch, a change, a cancel, which also takes it off the outside calendar) and the Google Calendar event routes |
+| court | "apply a court notice, which can book an appointment and notify people" | the court review and preview routes that apply or re-run a notice |
+| start | "start an automation, which can send messages" | start or resume a workflow, enroll in a sequence or move an enrollment on, replay a hook or a trigger event, a hook's live test, lead re-entry, an e-sign request marked satisfied, a saved form draft submitted (its on-submit workflows start) |
+| job | "create, change or switch on a scheduled job, which can send messages" | the scheduled-job writes |
+| runner | "run the queued jobs now, which can send messages" | the queue runners, which answer every method — the one place a GET is in this class |
+| campaign | "start or resume a bulk send" | create a campaign, change one, release a held transport |
+| esign | "send a document for signature, or message its signer" | send, send from a template, resend, remind, recall |
+| link | "create a link to a file or folder that works for anyone who has it" | a document's share link, an upload link, the two Dropbox link routes, a Dropbox folder made with its share option, a case folder made with its link, a case re-linked to another folder |
+| portal | "give a client access to the portal" | the portal-access write |
+| publish | "publish or change something people outside can see, such as a page, form, video, link or card" | pages, redirects, portal cards, booking views, a form's publish and visibility, videos, addresses on the firm's hosts, brands, an action link's expiry / uses / status, a file uploaded to a public address; taking a page, redirect, booking view, host address, video or portal card away; a page's form re-pointed; the title of a form; a tool (a live one is a page anyone can open); the hours a booking page offers (availability, blocks, which calendars count as busy); the pipeline stages and to-do items a client's portal lists; checklists and their items (a case's documents-needed list is on a public page and in the portal) |
+| recipient | "change a contact's email, phone or case link, which changes who later messages go to" | a contact's own record, its email and phone rows (create, change, delete), a contact joined to a case, taken off it or its role there changed, two cases merged, a contact created (it can take an address off another contact), the three intake routes |
+| sender | "change where a stored login, mailbox or phone line points, which can send its password or its messages somewhere else" | create or change a credential (its allowed addresses can be replaced while its secret stays) and its revoke; create or change a sending account (its host can move while its password stays), a mailbox, a phone line |
+| settings | "change a firm setting, which can change where messages go" | create, set and restore a setting; the closed-days settings; the Google contacts group |
+| sql | "run SQL in the database console" | the superuser console's query and batch (a write there can queue anything) |
+| unlisted | "make a change that nobody has yet marked as staying inside YisraCase" | every other staff route that is not a GET and is not in `lib/codeRunOrdinary.js` |
+
+The lists were built by a sweep of the route catalog, each handler traced to
+its send, with a second pass for anything that makes or changes what people
+outside can see or reach, or changes who an existing message goes to, and a
+third (2026-12-27) that re-read every line of the ordinary list.
+A label is at most 120 characters (the column that stores it).
+`tests/codeRunConfirm.inventory.test.js` walks the live catalog against them.
+It **does not fail on a new route that is on no list** — that route asks, so
+it is safe, and another arc's CI should not go red over a list it never heard
+of; the suite prints those routes instead. It fails on a defect in the lists:
+an ordinary line or a confirm row that names no live route, a route in two
+classes, a confirm rule that matches nothing. **To stop a route asking, read
+its handler against (a)–(f) and add its line to `lib/codeRunOrdinary.js`**;
+one that does any of them gets a rule in `CONFIRM` with a label a
+person can act on, or is left to ask with the generic one. Reading a booking or manage link is ordinary (they are not
+secrets); sending one is a send.
+
+**The server's part** (`lib/codeRunGate.js`, step 9, inside the staff gate
+after the run is known to be live). A tagged request to a confirm-class route
+with no `X-YC-Code-Confirm` header is answered
+`428 {code: 'code_run_confirm_required', label}` and reaches no handler. With
+the header, the token must be one minted for **this run, this user, this
+method, this exact address (path and query) and the SHA-256 of this body**,
+unused and less than two minutes old; it is spent by one conditional `UPDATE`,
+so of two requests carrying one token exactly one goes on. Anything else is
+`428 {code: 'code_run_confirm_invalid'}`. The header is taken off the request
+either way, so no handler and no log row sees it; on an ordinary route it is
+taken off unread. A refusal's log row has `auth_status` `code_run_confirm`.
+An untagged request is not touched: the header means nothing without a run.
+
+The body is bound as the server read it: the hash is over the JSON text of
+the **parsed** body, not over the bytes on the wire (`bodyShaOf` →
+`lib/codeRunConfirm.js` `boundBodyText`, the one definition). **No body and a
+body of `{}` are the same value, the empty string**: the shell sends a POST
+with no content as `Content-Type: application/json` with a length of 0, the
+JSON parser hands the route `{}` for it, and a route cannot tell that from a
+body of `{}`. A body that was announced but that no parser read (an upload)
+cannot be confirmed at all. The host hashes the same text, because what it
+sends is the `JSON.stringify` of a copy it made itself; one table in
+`tests/codeRunConfirm.test.js` holds the host's function and the server's to
+the same answers. (Hashing the raw bytes would have needed a change to the
+one `express.json` line in `server.js` that two tenancy tests pin.)
+
+**A token given back.** The shell's `apiSend` sends a request a second time,
+unchanged, after two answers that are questions for the person: `401
+elevation_required` (the superuser password) and `409 FIRM_CLOSED` ("the
+office is closed — send anyway?", which the second sending answers with a
+header only `apiSend` sets). The first sending has spent the token by then.
+When a confirmed request ends in one of those two answers — and no other —
+the gate makes its token unused again before the answer leaves
+(`unspendOnQuestion` → `unspend`: the same row, only if it is spent, only for
+the same run, user, method, address and body, only inside its original two
+minutes, which are not renewed). The second sending then passes with the same
+token, and the person is not asked about the same request twice. The answer
+leaves only after the give-back has been tried (a test holds the store back
+and sees the answer wait). This is
+sound because every site found that gives one of the two answers does so
+**before** it sends or writes anything: the step-up check is a middleware in
+front of the superuser tools and stands before the first write of the mailbox
+and phone-line routes; the closed-office check is a middleware in front of
+the sends and, for a scheduled send, stands before the limiter and the write.
+Each site was read for that (2026-12-27). What keeps it true afterwards is a
+reader. `tests/codeRunConfirm.test.js` helps: per file it pins the number of
+lines that spell either code and the number of times each of the three
+helpers that answer them is named, so a new mention fails until its number is
+changed by someone who read the site. It cannot see an answer whose status or
+code is computed rather than written out, a helper under another name, or a
+line that kept its count and moved below a write. **A new site that answers
+either question must answer before it acts.**
+
+**The token** (`lib/codeRunConfirm.js`, table `code_run_confirms`, sensitive
+tier; migration `scripts/codeRunConfirmS2cMigrate.js`, to run before the code
+deploys). 32 random bytes; only its SHA-256 is stored, beside the run, the
+user, the method, the address and its hash, the body's hash, and the label
+the person was shown. `UNIQUE (run_id, seq)` makes the per-run cap exact
+under concurrent mints (`MAX_PER_RUN`, 40: 20 dialogs, and one more token for
+a yes whose first token ran out while the person stood at a prompt). Without the table nothing is
+confirmed: the mint answers 503 and every confirm-class call of a run is
+refused.
+
+**Minting** — `POST /api/code-box/runs/:id/confirm {method, path,
+body_sha256}`: the person's own staff session (not View-as, not a
+connection's token), a live sealed run of theirs, a request that `classify`
+puts in the confirm class — an unlisted write route included. A request that carries the run tag cannot reach it
+(`RULES`, `code-runs`), so the code in the box cannot mint, and Casey and
+connections cannot name the route (`NEVER_PROPOSABLE`).
+
+**The shell's part** (`public/js/ycSealedBox.js`). On that 428, and only that
+answer, the host fixes the request as text and shows its own dialog: the
+server's label, the method and address, and the content pretty-printed, every
+piece written with `textContent`.
+
+- **What it shows is the request.** The method, the address as it will be
+  sent; when the path holds a percent-escape, the path decoded on a line of
+  its own under it ("The address, decoded" — the spelling the server's rules
+  read; one that cannot be decoded is shown as sent and says so); the
+  address's parameters decoded one `name = value` per line (a
+  parameter that cannot be decoded is shown as sent and says so), and the
+  content with its size in characters and lines. **It does not show what a
+  record the request names by id holds**: a template id is a number in the
+  dialog, not the template's text; a contact id is not the contact's address.
+  The person confirms the request, and that is all the dialog claims.
+- **Hidden characters and look-alike letters.** Hidden, direction-changing
+  and unusual-space characters are shown by number by the same function the
+  snippet view uses (`public/js/ycHiddenText.js` — one definition; neither
+  caller holds its own), counted over the address (decoded, when it holds an
+  escape), its decoded parameters and the content. A second line says when any of those holds letters outside
+  A–Z. Both lines stand above the request, where a long request cannot push
+  them out of sight.
+- **Send it** is dead for its first 1.5 seconds **and** until nothing of the
+  request is below a fold: the dialog's body and the content block must each
+  have been scrolled to their end, or fit. Both are keyboard stops when they
+  scroll. Enter never sends, wherever it is typed; Escape and Don't send are
+  a no; a click beside the box is nothing. The focus starts on **Don't send**.
+- **While the dialog is up the code waits.** The run's clock stands still,
+  and every `apiSend` and `ask` the box posts meanwhile is held by the host —
+  not sent, not shown. On **Don't send** what was held is handled at once, in
+  the order it came. On **Send it** it stays held until the confirmed request
+  has been answered or has failed, and the next dialog or `ask` waits for
+  that too: nothing of the code's overtakes the request the person agreed to.
+  The clock runs again from the answer, so a confirmed request that never
+  comes back does not hold a run open past its limit. Nothing goes out for
+  the run while the person reads, so the
+  stopped clock is not time the code can use. (Answers to calls sent before
+  the dialog opened still reach the box, and the worker is not frozen: it can
+  compute, and what it posts waits.)
+- One dialog is on screen at a time: a run's confirmations and its `ask`
+  prompts queue in the order they arrive, a dialog waits while a prompt of
+  the shell's is open, and a second run's waits for the first's. A run gets
+  20 dialogs (`LIMITS.confirms`); the next request that needs one ends the
+  run. A database-console statement is one of the 20.
+
+- **No**: the code's `apiSend` rejects with status 428 and
+  `body.code` `code_run_declined`; the run goes on.
+- **Yes**: the host asks for the token with an untagged call, then sends the
+  same text with the run tag and the token. A password or closed-office
+  question on the way is answered through `apiSend` as usual, with the same
+  token (above). The host gets ONE new token for the same text, and sends
+  again without asking again, only when the gate answers "not good" **and the
+  token's own life has passed** by the host's clock (the life the mint answer
+  gave, counted from when that answer arrived): the person stood at such a
+  prompt for longer than the token lives, and the yes was for that text. A
+  token that is "not good" inside its life was spent — some sending of the
+  request reached its route, which may have acted — so nothing is minted or
+  sent again; the code's `apiSend` rejects with the gate's answer. A mint
+  answer without a usable life never leads to a second token. What remains:
+  a route that acted, answered with something `apiSend` retries, and whose
+  person then stood at that prompt past the token's life would be sent twice
+  on one yes; no such route is known (the sign-in 401 comes from the gate,
+  before any route).
+- A yes that cannot be recorded, or a page that cannot show the request
+  faithfully, sends nothing.
+
+Nothing the box sends is read as an answer, a token or a header: the host
+builds the headers of every call itself, and the dialog is the shell's
+document, which the frame cannot reach. There is no "allow all".
+
+**What this does not prove.** The server cannot know that a person pressed
+anything. The token proves that a request from the person's own session,
+*without* the run tag, asked for exactly this request to be allowed — and the
+box, which has no network and no session, cannot make such a request. Code
+running in the page itself can (page mode of the Code window, a browser
+extension, an injected script): for those the confirmation is no barrier, and
+neither is anything else here. It is a guard on sealed code, not on the page.
+
+**What stays ordinary, and so is not asked about** (every line of
+`lib/codeRunOrdinary.js` is in one of its four groups; 188 lines).
+
+- A person's own lists and marks and staff-only bookkeeping: saved queries,
+  alerts acknowledged, read marks, mail views, notes in the log, a follow-up
+  closed or snoozed, a vote.
+- Case, contact, calendar and document records that no message is addressed
+  by and no outside page shows: postal addresses, relations, roles, a docket
+  number, a requirement override, a document's row and links, appointment
+  types, an appointment marked attended, an event marked complete, a form
+  draft and a form submitted; and the cancels, which only stop something.
+  **Some of these record a domain event** that the firm's own stored rules
+  may react to. The run changed a record; what a rule does about it
+  afterwards is the rule's.
+- Reads, renders and dry runs sent as a POST: previews, test-match and
+  test-transform, a hook's dry-run test, a report run, the resolver.
+- **Saving a definition — a deliberate exception, awaiting the owner's
+  ruling.** Workflows, sequences, trigger rules, hooks and their targets,
+  ingest rules, e-sign templates, email designs, reports, shared values.
+  Nothing is sent when they are saved, but what is saved acts later, on real
+  events, and may reach outside then: a run that may save a definition can
+  arrange an outside call it was never asked about. This is the
+  "outside-hosts door" of §13.3, and `mcp_snippets_enabled` stays off until the
+  ruling is made. A definition route that ACTS while it is answered is not in
+  this group: a live test, a start, and **publish** of a workflow or a
+  sequence (its option to move runs already in flight onto the new version
+  changes what those runs do) all ask. Capture mode on a hook, workflow or
+  sequence stays here as a mode of the definition, though it changes what
+  the next real run does.
+- A contact's booking link, read or made (not a secret).
+
+NOT ordinary any more, each because it was read and does one of (a)–(f) or
+could not be vouched for: firm settings and closed days; credentials, sending
+accounts, mailboxes, phone lines and who may use a mailbox or a line; the
+hours a booking page offers; deleting or unpublishing something public;
+tools; checklists and pipeline definitions (the portal and the public
+documents page show them); a case's own record and its stage; every Dropbox
+route and every document route that calls the storage host; Google contacts;
+the routes that queue a recording for the transcription or AI vendor; the
+business-day helpers and the sequence preview (they can call the holiday
+calendar's host); custom-field definitions; the interface configuration.
+Several routes are in the confirm class by reach rather than by a proven
+send on every path (the court routes, the release of a held transport,
+publishing): asking once too often was preferred to missing one.
+
+**The record.** `code_run_confirms` holds each confirmation: what was
+confirmed, when, and whether it was sent (`used_at`; a token given back after
+a question is unused again until the second sending). The request itself is
+its ordinary `jwt_api_audit_log` row.
+
+```sql
+SELECT seq, created_at, used_at, method, path, label
+  FROM code_run_confirms
+ WHERE run_id = <run id>
+ ORDER BY seq;
+```
+
+**Tests.** `tests/codeRunConfirm.inventory.test.js` (the sweep: list defects
+fail, unlisted routes are printed; CONFIRM before the list; no list for an
+escaped path; label length), `tests/codeRunConfirm.test.js` (every
+route file mounted, real gates: the 428s, each way a token is wrong, who may
+mint; an empty POST as the shell sends it; the two questions end to end and
+the per-file count of the sites that ask them, and the answer waiting for the give-back; an unlisted route; a percent-escaped path; the three statements word
+for word, which is what CI has where the twin is skipped),
+`tests/codeRunConfirm.mysql.test.js` (the migration and the three statements
+on a real engine: byte comparison, one winner of twelve, the two minutes, the
+cap under concurrent mints, the give-back and its limits),
+`tests/codeBoxSealed.test.js` (the dialog on stand-in channels: text only,
+what counts as a yes, scrolling to the end, the decoded parameters, the
+letters line, the decoded path, the held queue and its release only after
+the confirmed request is answered, the caps, the clock, the re-mint only
+after the token's life, forged messages), and `tests/codeBoxSealed.browser.test.js` (real Chrome under the
+snippet view: decline, accept after scrolling by keyboard, a box that holds
+the port and forges, a call posted while the dialog is open, an unlisted
+route, six widths; a negative control with a server that does not ask).
+
+### 13.5 Not built
+
+The plain-words summary of each call beyond the confirm class's label, and Casey's review of the code
 before the person runs it. Sealed runs reaching staff who are not superusers is a ruling for
 that slice, as is the question of which routes join the never-allowed list
 beyond credentials, sessions and named addresses.
@@ -2584,11 +2887,7 @@ beyond credentials, sessions and named addresses.
 Deferred to those slices, and needed before filed code may be run at all
 (the setting of §13.2) or sealed mode is offered beyond superusers:
 
-- The send-class routes (mail, SMS, the campaign test send) and the routes
-  that hand back a link for someone outside need a confirmation per call, or
-  a flag on the run, rather than passing as ordinary calls.
-- Portal-access administration needs the same treatment.
-- Routes that start a stored automation with values from the request, and a
-  scheduled job created from a run, can reach an address the stored
-  definition or the job names; whether a run may start or create them is a
-  ruling for that slice.
+- A run can still write a stored definition (a workflow, a hook, a trigger
+  rule, a tool), and a definition can name an outside address; starting one
+  and creating a scheduled job are confirmed per call (§13.4), saving one is
+  not. Whether a run may write them at all is a ruling for that slice.

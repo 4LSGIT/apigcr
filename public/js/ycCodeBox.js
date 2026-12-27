@@ -357,6 +357,7 @@
     'time limit': 'Stopped: the time limit was reached.',
     'call cap': 'Stopped: too many api calls in one run.',
     'ask cap': 'Stopped: too many questions in one run.',
+    'confirm cap': 'Stopped: too many requests in one run that needed your confirmation.',
     'message cap': 'Stopped: too much output in one run.',
     'no frame': 'Not run: the sealed box did not start.',
   };
@@ -622,7 +623,7 @@
   function onGuardKey(e) {
     var t = e.target;
     if (D.root.contains(t)) return;
-    if (t && t.closest && t.closest('.swal2-container')) return;
+    if (t && t.closest && t.closest('.swal2-container, .yc-sealed-confirm')) return;   // a shell prompt, or the sealed run's confirmation (public/js/ycSealedBox.js)
     e.stopPropagation();
     if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); close(); return; }
     if (e.key === 'Tab') e.preventDefault();

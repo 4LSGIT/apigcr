@@ -57,7 +57,9 @@ lib/caseyWebLookup.js
 lib/checklistStatus.js
 lib/closedDays.js
 lib/codeBoxFrame.js
+lib/codeRunConfirm.js
 lib/codeRunGate.js
+lib/codeRunOrdinary.js
 lib/codeRunRules.js
 lib/codeStepGate.js
 lib/complianceFooter.js
@@ -481,6 +483,7 @@ public/js/yc-frame-fit.js
 public/js/yc-sync.js
 public/js/ycAll.js
 public/js/ycCodeBox.js
+public/js/ycHiddenText.js
 public/js/ycIcon.js
 public/js/ycIconPicker.js
 public/js/ycLayoutEditor.js
@@ -1090,6 +1093,7 @@ scripts/checkThemePresets.js
 scripts/cleanup_court_event_dupes_2026_07.js
 scripts/clioBackfill.js
 scripts/closedDaysEditorMigrate.js
+scripts/codeRunConfirmS2cMigrate.js
 scripts/commConsentEnumComments.js
 scripts/commUnsubTokensCampaignIdComment.js
 scripts/commsArchive/eval/review-tool.html
@@ -1821,6 +1825,9 @@ tests/codeBoxSealed.test.js
 tests/codeBoxSnippets.mysql.test.js
 tests/codeBoxSnippets.test.js
 tests/codeChildResultOrder.test.js
+tests/codeRunConfirm.inventory.test.js
+tests/codeRunConfirm.mysql.test.js
+tests/codeRunConfirm.test.js
 tests/codeRunGate.test.js
 tests/codeRunRules.test.js
 tests/commConsentEnumComments.test.js

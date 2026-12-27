@@ -28,6 +28,7 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const VIEW_SRC = read('public/js/ycSnippetView.js');
+const HIDDEN_SRC = read('public/js/ycHiddenText.js');   // the one definition of what is shown as ⟨U+XXXX⟩ (shared with the sealed box)
 const BOX_SRC = read('public/js/ycCodeBox.js');
 const INDEX = read('public/index.html');
 
@@ -68,6 +69,7 @@ function boot({ url = 'https://app.example.test/?snippet=5', roles = 'staff,su',
   }
   const swalCalls = [];
   w.Swal = { fire(o) { swalCalls.push(o); return Promise.resolve(typeof swal === 'function' ? swal(o) : swal); } };
+  w.eval(HIDDEN_SRC);
   w.eval(BOX_SRC);
   w.eval(VIEW_SRC);
   const d = w.document;

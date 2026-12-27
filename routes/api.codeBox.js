@@ -72,6 +72,25 @@
  *   and to a connection's api_get. A sealed run cannot call them either
  *   (lib/codeRunRules.js `code-runs`).
  *
+ * CONFIRMING ONE CALL (snippet box S2c; ref/MCP_OAUTH_DESIGN.md §13.4).
+ *   POST /api/code-box/runs/:id/confirm { method, path, body_sha256 }
+ * A sealed run's request to a route that reaches outside (lib/codeRunRules.js
+ * CONFIRM) is answered 428 until it carries a token from here. The shell
+ * (public/js/ycSealedBox.js) calls this after its user pressed "Send it" in
+ * the dialog that showed the request, then sends the request with the token.
+ * - The run's OWNER only, on a plain staff session (never View-as, never a
+ *   connection's token), while the run is a live sealed run — the same row
+ *   test the gate makes (lib/codeRunGate liveSealedRun). Anything else: 404.
+ * - Only for a request the gate would ask a confirmation for: a method and a
+ *   path of the CONFIRM class. `path` is the address exactly as it will be
+ *   sent, query string included; `body_sha256` the SHA-256 of the JSON text
+ *   of the body, or of nothing. Every field is text before it is read.
+ * - At most lib/codeRunConfirm MAX_PER_RUN per run; a token is good once,
+ *   for TTL_S seconds. The store is the table code_run_confirms: with the
+ *   table missing this answers 503 and no confirm-class call can pass.
+ * - A sealed run cannot call it: /api/code-box is never allowed to a tagged
+ *   request, so the box cannot confirm its own call.
+ *
  * GET /code-box/frame — the sealed frame's document (lib/codeBoxFrame.js):
  * fixed bytes, no user data, no login, served with the policy that locks it.
  */
@@ -82,7 +101,9 @@ const requireAuth = require('../lib/auth.requireAuth');
 const { markViewAsControl } = require('../lib/auth.impersonation');
 const { auditAdminAction } = require('../lib/auth.superuser');
 const codeBoxFrame = require('../lib/codeBoxFrame');
-const { RUN_LIFETIME_MIN } = require('../lib/codeRunGate');
+const { RUN_LIFETIME_MIN, liveSealedRun } = require('../lib/codeRunGate');
+const codeRunRules = require('../lib/codeRunRules');
+const confirms = require('../lib/codeRunConfirm');
 const { getClientIp } = require('../lib/rateLimiter');
 const snippets = require('../services/mcpSnippets');
 
@@ -242,6 +263,46 @@ router.post('/api/code-box/runs/:id/finish', markViewAsControl, requireAuth({ au
   } catch (err) {
     console.error('[api.codeBox] outcome write failed:', err.message);
     return res.status(500).json({ status: 'error', message: 'The outcome could not be recorded' });
+  }
+});
+
+// ── the confirmation of one call that reaches outside (header: CONFIRMING ONE CALL) ──
+const CONFIRM_404 = Object.freeze({ status: 'error', message: 'Live sealed run not found' });
+router.post('/api/code-box/runs/:id/confirm', requireAuth({ audience: 'staff' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const bad = (message) => res.status(400).json({ status: 'error', message });
+  if (req.auth.viewAs || req.auth.impersonator || req.auth.mcpGrant) return res.status(404).json(CONFIRM_404);
+  const runId = paramId(req.params.id);
+  const sub = req.auth.userId;
+  const userId = typeof sub === 'number' ? sub : (typeof sub === 'string' && SNIPPET_ID_RE.test(sub) ? Number(sub) : null);
+  if (!Number.isSafeInteger(runId) || !Number.isSafeInteger(userId) || userId < 1) return res.status(404).json(CONFIRM_404);
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const { method, path: target, body_sha256: bodySha256 } = body;
+  // Text, each of them, before anything reads it: a JSON body can make any of these an array.
+  if (typeof method !== 'string' || !codeRunRules.METHODS.includes(method)) return bad('method must be one of ' + codeRunRules.METHODS.join(', '));
+  if (typeof target !== 'string' || target.length === 0 || target.length > confirms.PATH_MAX || target[0] !== '/' || target.includes('#')) {
+    return bad(`path must be a root-relative address of at most ${confirms.PATH_MAX} characters`);
+  }
+  if (typeof bodySha256 !== 'string' || !confirms.SHA_RE.test(bodySha256)) return bad('body_sha256 must be 64 lower-case hex characters');
+  const q = target.indexOf('?');
+  const verdict = codeRunRules.classify(method, q === -1 ? target : target.slice(0, q));
+  if (verdict.verdict !== 'confirm') {
+    return res.status(400).json({ status: 'error', code: 'not_confirm_class', message: 'This request is not one a sealed run needs a confirmation for' });
+  }
+  try {
+    if (!(await liveSealedRun(req.db, runId, userId))) return res.status(404).json(CONFIRM_404);
+    const out = await confirms.mint(req.db, { runId, userId, method, path: target, bodySha256, label: verdict.label });
+    if (!out.ok && out.why !== 'cap') return res.status(503).json({ status: 'error', message: 'The confirmation could not be recorded; try again' });
+    if (!out.ok) {
+      return res.status(429).json({ status: 'error', code: 'code_run_confirm_cap', message: `This run has used its ${confirms.MAX_PER_RUN} confirmations` });
+    }
+    return res.json({ status: 'success', token: out.token, expires_in_s: out.expiresInS });
+  } catch (err) {
+    if (confirms.tableMissing(err)) {
+      return res.status(503).json({ status: 'error', code: 'code_run_confirm_not_set_up', message: 'Confirmations are not set up on this server' });
+    }
+    console.error('[api.codeBox] confirmation mint failed:', err.message);
+    return res.status(500).json({ status: 'error', message: 'The confirmation could not be recorded' });
   }
 });
 
