@@ -158,15 +158,16 @@
  *
  * CONFIRMING ONE CALL (snippet box S2c; ref/MCP_OAUTH_DESIGN.md §13.4).
  *   POST /api/code-box/runs/:id/confirm { method, path, body_sha256 }
- * A sealed run's request to a route that reaches outside (lib/codeRunRules.js
- * CONFIRM) is answered 428 until it carries a token from here. The shell
+ * A sealed run's request that sends to a destination it names (a rule flagged
+ * `ask` in lib/codeRunRules.js) is answered 428 until it carries a token from here. The shell
  * (public/js/ycSealedBox.js) calls this after its user pressed "Send it" in
  * the dialog that showed the request, then sends the request with the token.
  * - The run's OWNER only, on a plain staff session (never View-as, never a
  *   connection's token), while the run is a live sealed run — the same row
  *   test the gate makes (lib/codeRunGate liveSealedRun). Anything else: 404.
  * - Only for a request the gate would ask a confirmation for: a method and a
- *   path of the CONFIRM class. `path` is the address exactly as it will be
+ *   path that classify() answers `confirm` for. A route that is
+ *   not asked about gets none (400 `not_confirm_class`). `path` is the address exactly as it will be
  *   sent, query string included; `body_sha256` the SHA-256 of the JSON text
  *   of the body, or of nothing. Every field is text before it is read.
  * - At most lib/codeRunConfirm MAX_PER_RUN per run; a token is good once,
@@ -464,7 +465,7 @@ router.post('/api/code-box/runs/:id/finish', markViewAsControl, requireAuth({ au
   }
 });
 
-// ── the confirmation of one call that reaches outside (header: CONFIRMING ONE CALL) ──
+// ── the confirmation of one request that is asked about (header: CONFIRMING ONE CALL) ──
 const CONFIRM_404 = Object.freeze({ status: 'error', message: 'Live sealed run not found' });
 router.post('/api/code-box/runs/:id/confirm', requireAuth({ audience: 'staff' }), async (req, res) => {
   res.set('Cache-Control', 'no-store');

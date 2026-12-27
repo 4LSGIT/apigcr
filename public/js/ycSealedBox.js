@@ -45,11 +45,15 @@
  * the sealed code asked: public/index.html elevatePrompt). What the code asks
  * for through apiSend is done as the user. JSON bodies only; no uploads.
  *
- * A CALL THAT REACHES OUTSIDE (snippet box S2c). The server answers 428
- * `code_run_confirm_required` to a tagged call whose route sends a message,
- * starts an automation or hands out a link (lib/codeRunRules.js CONFIRM) — or
- * is a write route nobody has listed as staying inside (lib/codeRunOrdinary.js)
- * — with its own plain-words label. Nothing was sent. This file then shows ITS
+ * A REQUEST THAT NAMES WHERE IT SENDS (snippet box S2c). The server answers 428
+ * `code_run_confirm_required` to a tagged call that itself sends to an
+ * address, a number or a host which the request names — an email, a text,
+ * an action link, a signature request, a calendar invitation, a scheduled
+ * job — and, by the owner's ruling, a bulk send, the database console and
+ * a stored login, mailbox or phone line re-pointed (the rules flagged `ask` in lib/codeRunRules.js) — with its own
+ * plain-words label. No other call is asked about: cancelling an
+ * appointment, starting an automation, making a public link or changing a
+ * firm setting goes through as the user. Nothing was sent. This file then shows ITS
  * USER the request — the label, the method and address, the address
  * parameters decoded, the body and its size — in a dialog of this page built
  * with textContent only, hidden characters marked and letters outside A–Z
@@ -187,7 +191,7 @@
     } catch (_) { /* gone */ }
   }
 
-  // ── the shell's confirmation of a call that reaches outside ──────────
+  // ── the shell's confirmation of a request that names where it sends ──
   // Everything on it is written with textContent: nothing from the code or the
   // server is ever markup. Resolves true ONLY from a click on "Send it" after
   // it is armed (Space on the focused button is that click); Enter never sends.
@@ -598,7 +602,7 @@
             if (typeof window.apiSend !== 'function') throw new Error('apiSend is not available');
             return window.apiSend(c.path, c.method, c.body, headers);
           }).then(null, function (err) {
-            // The server's word that this route reaches outside, and nothing else, opens the dialog.
+            // The server's word that this request is asked about, and nothing else, opens the dialog.
             var b = err && err.status === 428 ? err.body : null;
             if (!b || b.code !== CONFIRM_CODE || typeof b.label !== 'string' || !b.label) throw err;
             return confirmThenSend(c, b.label);
@@ -640,7 +644,7 @@
       return e;
     }
     /**
-     * The server said this call reaches outside (428). Show the user exactly what would be sent; on "Send it" mint
+     * The server said this request is asked about (428). Show the user exactly what would be sent; on "Send it" mint
      * the token for that text and send that text. → the route's answer, or a rejection the box is told about.
      */
     function confirmThenSend(c, label) {

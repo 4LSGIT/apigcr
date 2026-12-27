@@ -22,7 +22,9 @@
 // then the write) and services/sendGate.js confirmClosed. The stand-in reads
 // "stepped up" from a test header, not from a real step-up token: which
 // step-up the gate honours is step 8, tests/codeRunGate.test.js. The same app
-// holds a route that is on no list, for the default.
+// holds stand-ins for routes a run is NOT asked about (a CONFIRM rule in
+// lib/codeRunRules.js asks only when it carries `ask: true`): one route of
+// every kind, a route on no list and a saved definition among them.
 //
 // "The route was reached" is read from the staff gate's own audit row
 // ('authorized' is written only when the gate lets the request on); a
@@ -187,8 +189,8 @@ beforeAll(async () => {
     return res.json({ status: 'success', stand_in: true });
   });
   // answers that are NOT one of the two questions: none gives a token back
-  app2.post('/api/followups/:id/task', jwtOrApiKey, (req, res) => {
-    acted.push(['task', req.body]);
+  app2.post('/scheduled-jobs', jwtOrApiKey, (req, res) => {
+    acted.push(['job', req.body]);
     const as = req.body && req.body.answer;
     if (as === 'opted_out') return res.status(409).json({ status: 'error', code: 'opted_out' });
     if (as === 'closed-200') return res.status(200).json({ code: 'FIRM_CLOSED' });
@@ -198,8 +200,27 @@ beforeAll(async () => {
     if (as === 'not-json') return res.status(409).send('FIRM_CLOSED');
     return res.json({ status: 'success', stand_in: true });
   });
-  // a write route nobody has listed, and one that is on the ordinary list
-  app2.post('/api/zz-nobody-listed-this/:id', jwtOrApiKey, (req, res) => { acted.push(['unlisted', req.body]); res.json({ status: 'success', stand_in: true }); });
+  // the kinds a run is not asked about (a write route nobody has listed among them), and one on the ordinary list.
+  // Each says what it was given: the body, and the confirmation header it still carried (none, ever).
+  const quiet = (name) => (req, res) => { acted.push([name, req.body]); sawConfirm.push(req.headers['x-yc-code-confirm']); res.json({ status: 'success', stand_in: true }); };
+  app2.post('/api/zz-nobody-listed-this/:id', jwtOrApiKey, quiet('unlisted'));
+  app2.put('/workflows/:id', jwtOrApiKey, quiet('definition'));
+  app2.patch('/api/contact-emails/:id', jwtOrApiKey, quiet('recipient'));
+  app2.post('/api/appts/cancel', jwtOrApiKey, quiet('appointment'));
+  app2.post('/api/court-review/approve', jwtOrApiKey, quiet('court'));
+  app2.post('/api/esign/:id/remind', jwtOrApiKey, quiet('esign'));
+  app2.post('/api/events', jwtOrApiKey, quiet('event'));
+  app2.patch('/scheduled-jobs/:id/active', jwtOrApiKey, quiet('job'));
+  app2.post('/api/documents/:id/share', jwtOrApiKey, quiet('link'));
+  app2.post('/api/dropbox/delete', jwtOrApiKey, quiet('outside'));
+  app2.put('/api/portal-access-admin/contacts/:id', jwtOrApiKey, quiet('portal'));
+  app2.post('/api/pages', jwtOrApiKey, quiet('publish'));
+  app2.post('/process-jobs', jwtOrApiKey, quiet('runner'));
+  app2.post('/api/mail/attachments/notice', jwtOrApiKey, quiet('send'));
+  app2.put('/api/app-settings/:key', jwtOrApiKey, quiet('settings'));
+  app2.post('/workflows/:id/start', jwtOrApiKey, quiet('start'));
+  app2.post('/api/followups/:id/task', jwtOrApiKey, quiet('task'));
+  app2.post('/api/issue-reports', jwtOrApiKey, quiet('notify'));
   app2.post('/api/log', jwtOrApiKey, (req, res) => { acted.push(['log', req.body]); res.json({ status: 'success', stand_in: true }); });
   app2.post('/api/phone-lines/all/read', jwtOrApiKey, (req, res) => { acted.push(['read-all', req.body]); res.json({ status: 'success', stand_in: true }); });
   app2.post('/api/phone-lines/:id/read', jwtOrApiKey, (req, res) => { acted.push(['read-one', req.params.id]); res.json({ status: 'success', stand_in: true }); });
@@ -211,14 +232,16 @@ afterAll(async () => {
   if (server2) await new Promise((r) => server2.close(r));
 });
 const acted = [];              // what the stand-in routes of the second app went on to do
-beforeEach(() => { db = makeDb(); db.runs.set(41, 2); leftOn.length = 0; acted.length = 0; });
+const sawConfirm = [];         // the confirmation header each not-asked stand-in was handed
+beforeEach(() => { db = makeDb(); db.runs.set(41, 2); leftOn.length = 0; acted.length = 0; sawConfirm.length = 0; });
 
-// A confirm-class call of run 41 (user 2): a task for somebody.
-const TARGET = '/api/followups/7/task';   // a staff task itself (POST /api/tasks) is on the no-need-to-ask list
+// A confirm-class call of run 41 (user 2): an appointment cancelled, which can text or email the client. The real
+// route answers this body with a 400 (it names no appointment): the tests read the gate, not the route's answer.
+// (A follow-up task was the example until 2026-12-27; kind `task` is no longer asked about — the last block of this file.)
+const TARGET = '/scheduled-jobs';
 const BODY = { title: 'Call the client back', to: 3 };
 const NEED = (label, code = 'code_run_confirm_required') => ({ status: 428, body: { error: rules.CONFIRM_NEEDED, code, label } });
-const TASK_LABEL = 'make a task or a flag from a follow up item, or send the follow up report, which can email or text staff';
-const UNLISTED_LABEL = 'make a change that nobody has yet marked as staying inside YisraCase';
+const TARGET_LABEL = 'create or change a scheduled job, which can send to an address or number it names';
 const mintBody = (over = {}) => ({ method: 'POST', path: TARGET, body_sha256: sha(JSON.stringify(BODY)), ...over });
 const mint = (over, headers = bearer(), runId = 41) => call('POST', `/api/code-box/runs/${runId}/confirm`, headers, mintBody(over));
 async function freshToken(over, headers, runId) {
@@ -231,25 +254,44 @@ const NO_BODY = Symbol('no body');      // `body: undefined` would take the defa
 const send = (tok, { url = TARGET, method = 'POST', body = BODY, headers = {}, run = 41, who } = {}) =>
   call(method, url, { ...bearer(who), ...(run === null ? {} : tag(run)), ...(tok === undefined ? {} : { [CONFIRM]: tok }), ...headers }, body === NO_BODY ? undefined : body);
 
-describe('a tagged call to a route that reaches outside', () => {
+const JOB_LABEL = 'create or change a scheduled job, which can send to an address or number it names';
+const CAMPAIGN_LABEL = 'start a bulk send, which can fetch an attachment from an address it names';
+const BULK_LABEL = 'start or resume a bulk send';
+const SQL_LABEL = 'run SQL in the database console';
+const SENDER_LABEL = 'change where a stored login, mailbox or phone line points, which can send its password or its messages somewhere else';
+const INVITE_LABEL = 'create or change a calendar event, which can invite the people it names';
+describe('a tagged call to a route whose request names where it sends', () => {
   test('without a confirmation: 428 with the route\'s plain-words label; the route is not reached and nothing is written', async () => {
     const r = await send(undefined);
     await settle();
-    expect(r).toEqual(NEED(TASK_LABEL));
+    expect(r).toEqual(NEED(TARGET_LABEL));
     expect(reached()).toBe(0);
     expect(db.writes).toEqual([]);
     expect(db.audit.map((a) => [a.auth_status, a.username, a.headers['x-yc-code-run']])).toEqual([['code_run_confirm', 'staff2', '41']]);
   });
 
+  // One route of every group that is asked about: the request names where it sends (an address or a number in
+  // its body, guests to invite, a job's own address or recipient).
   test.each([
     ['POST', '/api/mail/send', 'send an email'],
+    ['POST', '/api/mail/send/schedule', 'send an email'],
     ['POST', '/api/phone-lines/3/sms', 'send a text message'],
-    ['POST', '/workflows/5/start', 'start an automation, which can send messages'],
-    ['POST', '/scheduled-jobs', 'create, change or switch on a scheduled job, which can send messages'],
-    ['GET', '/process-jobs', 'run the queued jobs now, which can send messages'],
-    ['POST', '/api/documents/9/share', 'create a link to a file or folder that works for anyone who has it'],
-    ['PUT', '/api/portal-access-admin/contacts/9', 'give a client access to the portal'],
+    ['POST', '/internal/sms/send', 'send a text message'],
+    ['POST', '/api/cta/9/send', 'send an action link by email or text'],
     ['POST', '/api/esign/send', 'send a document for signature, or message its signer'],
+    ['POST', '/api/esign/send-from-template', 'send a document for signature, or message its signer'],
+    ['POST', '/api/esign/9/resend', 'send a document for signature, or message its signer'],
+    ['POST', '/api/gcal/events', INVITE_LABEL],
+    ['PATCH', '/api/gcal/events/7', INVITE_LABEL],
+    ['POST', '/scheduled-jobs', JOB_LABEL],
+    ['PATCH', '/scheduled-jobs/7', JOB_LABEL],
+    ['POST', '/api/campaigns', CAMPAIGN_LABEL],
+    // asked by the owner's ruling, as stated exceptions: the request names no destination
+    ['PATCH', '/api/campaigns/7', BULK_LABEL],
+    ['POST', '/admin/db/query', SQL_LABEL],
+    ['PUT', '/api/credentials/7', SENDER_LABEL],
+    ['PATCH', '/api/mailboxes/7', SENDER_LABEL],
+    ['PUT', '/api/phone-lines/admin/7', SENDER_LABEL],
   ])('%s %s asks for it, in these words: %s', async (m, url, label) => {
     expect(await call(m, url, { ...bearer(), ...tag(41) }, m === 'GET' ? undefined : {})).toEqual(NEED(label));
     expect(reached()).toBe(0);
@@ -297,7 +339,7 @@ describe('the token: minted for exactly one request, good once', () => {
     const tok = await freshToken();
     expect(tok).toMatch(confirms.TOKEN_RE);
     expect(db.rows).toHaveLength(1);
-    expect(db.rows[0]).toMatchObject({ run_id: 41, seq: 1, user_id: 2, method: 'POST', path: TARGET, label: TASK_LABEL, used_at: null });
+    expect(db.rows[0]).toMatchObject({ run_id: 41, seq: 1, user_id: 2, method: 'POST', path: TARGET, label: TARGET_LABEL, used_at: null });
     expect(JSON.stringify(db.rows)).not.toContain(tok);              // a hash is kept, never the token
     expect(db.rows[0].token_sha256).toBe(sha(tok));
 
@@ -312,7 +354,7 @@ describe('the token: minted for exactly one request, good once', () => {
     expect(JSON.stringify(db.audit)).not.toContain(tok);
 
     // REUSED
-    expect(await send(tok)).toEqual(NEED(TASK_LABEL, 'code_run_confirm_invalid'));
+    expect(await send(tok)).toEqual(NEED(TARGET_LABEL, 'code_run_confirm_invalid'));
     await settle();
     expect(reached()).toBe(1);
     expect(carried(TARGET)).toEqual([undefined, undefined]);
@@ -335,15 +377,19 @@ describe('the token: minted for exactly one request, good once', () => {
     // and the confirmed text still goes
     expect((await send(tok)).status).not.toBe(428);
   });
-  test('wrong method', async () => {
-    const tok = await freshToken({ method: 'POST', path: '/api/followups/7/flag' });
-    await refused(tok, { url: '/api/followups/8/flag', method: 'POST' });
-    const post = await freshToken({ method: 'PATCH', path: '/api/events/7' });
-    await refused(post, { url: '/api/events', method: 'POST' });
+  test('wrong method, wrong record', async () => {
+    // No address has two asked-about methods today, so the method differs together with the address here; the
+    // method's own binding is the statement's (the three statements, below, and the twin).
+    const patch = await freshToken({ method: 'PATCH', path: '/api/gcal/events/7' });
+    await refused(patch, { url: '/api/gcal/events', method: 'POST' });
+    const tok = await freshToken({ method: 'PATCH', path: '/scheduled-jobs/8' });
+    await refused(tok, { url: '/scheduled-jobs/9', method: 'PATCH' });
+    const post = await freshToken({ method: 'POST', path: '/scheduled-jobs' });
+    await refused(post, { url: '/scheduled-jobs/7', method: 'PATCH' });
   });
   test('wrong path, and a query string that differs', async () => {
     const tok = await freshToken();
-    await refused(tok, { url: '/api/appts' });
+    await refused(tok, { url: '/api/mail/send' });
     await refused(tok, { url: TARGET + '?x=1' });
     await refused(tok, { url: TARGET + '/' });                       // the same route in another spelling is another address
     const q = await freshToken({ path: TARGET + '?to=3' });
@@ -378,13 +424,13 @@ describe('the token: minted for exactly one request, good once', () => {
   ])('a header that is not a token (%s) is refused before the store is asked', async (_n, value) => {
     await freshToken();
     const before = db.rows.map((r) => r.used_at);
-    expect(await send(value)).toEqual(NEED(TASK_LABEL, 'code_run_confirm_invalid'));
+    expect(await send(value)).toEqual(NEED(TARGET_LABEL, 'code_run_confirm_invalid'));
     expect(db.rows.map((r) => r.used_at)).toEqual(before);
   });
   test('a body no parser read (not JSON) cannot be vouched for: refused, even with a token minted for the hash of nothing', async () => {
     const tok = await freshToken({ body_sha256: confirms.EMPTY_SHA });
     const r = await call('POST', TARGET, { ...bearer(), ...tag(41), [CONFIRM]: tok }, undefined, { type: 'text/plain', bytes: 'title=x' });
-    expect(r).toEqual(NEED(TASK_LABEL, 'code_run_confirm_invalid'));
+    expect(r).toEqual(NEED(TARGET_LABEL, 'code_run_confirm_invalid'));
     expect(db.rows[0].used_at).toBeNull();
     // with no body at all, the hash of nothing is the right one
     expect((await send(tok, { body: NO_BODY })).status).not.toBe(428);
@@ -399,7 +445,7 @@ describe('the token: minted for exactly one request, good once', () => {
   test('no table yet (the migration has not run): no confirmation is good, none can be minted, nothing passes', async () => {
     const tok = await freshToken();
     db.noTable = true;
-    expect(await send(tok)).toEqual(NEED(TASK_LABEL, 'code_run_confirm_invalid'));
+    expect(await send(tok)).toEqual(NEED(TARGET_LABEL, 'code_run_confirm_invalid'));
     expect(await mint()).toEqual(expect.objectContaining({ status: 503, body: { status: 'error', code: 'code_run_confirm_not_set_up', message: 'Confirmations are not set up on this server' } }));
     expect(reached()).toBe(0);
   });
@@ -485,8 +531,65 @@ describe('POST /api/code-box/runs/:id/confirm — who may mint, and for what', (
     ['an ordinary route', { method: 'GET', path: '/api/users/me' }],
     ['a never-allowed route', { path: '/api/cta' }],
     ['a path with two readings', { path: '/api/tasks/%2e%2e/mail/send' }],
+    // classified, and not asked about (no `ask` on its rule in lib/codeRunRules.js): no question, so no token either
+    ['a client\'s appointment cancelled', { path: '/api/appts/cancel' }],
+    ['an appointment booked', { path: '/api/appts' }],
+    ['an automation started', { path: '/workflows/7/start' }],
+    ['a signature reminder to the stored signer', { path: '/api/esign/7/remind' }],
+    ['a public link', { path: '/api/documents/7/share' }],
+    ['a public page', { path: '/api/pages' }],
+    ['portal access', { method: 'PUT', path: '/api/portal-access-admin/contacts/7' }],
+    ['a file deleted at Dropbox', { path: '/api/dropbox/delete' }],
+    ['a contact written to Google', { path: '/api/gcontacts/push/7' }],
+    ['a firm setting', { method: 'PUT', path: '/api/app-settings/firm_timezone' }],
+    ['the closed days', { method: 'PUT', path: '/api/closed-days' }],
+    ['the queue run now', { path: '/process-jobs' }],
+    ['a court notice applied', { path: '/api/court-review/approve' }],
+    ['a scheduled job switched on', { method: 'PATCH', path: '/scheduled-jobs/7/active' }],
+    ['a calendar event deleted', { method: 'DELETE', path: '/api/gcal/events/7' }],
+    ['a firm calendar event', { path: '/api/events' }],
+    ['the attachments notice to the stored reviewer', { path: '/api/mail/attachments/notice' }],
+    ['the intake that opens a case', { path: '/api/intake/case' }],
+    ['a write route on no list', { path: '/api/zz-nobody-listed-this/7' }],
+    ['a route of the ordinary list', { path: '/api/log' }],
+    ['a staff task', { path: '/api/tasks' }],
+    ['a saved definition', { method: 'PUT', path: '/workflows/7' }],
+    ['a published workflow', { path: '/workflows/7/publish' }],
+    ['a contact\'s address', { method: 'PATCH', path: '/api/contact-emails/7' }],
+    ['a contact', { method: 'PATCH', path: '/api/contacts/7' }],
+    ['a follow-up task', { path: '/api/followups/7/task' }],
+    ['the follow-up report', { path: '/api/followups/report' }],
+    ['a notice to IT', { path: '/api/issue-reports' }],
+    ['an intake that opens no case', { path: '/api/intake/contact' }],
+    ['a not-asked route with a query string', { path: '/api/followups/7/task?x=1' }],
+    ['a not-asked route, one letter escaped', { path: '/api/followups/7/t%61sk' }],
   ])('only a request of the confirm class gets one (%s)', async (_n, over) => {
     const r = await mint(over);
+    expect(strip(r)).toEqual({ status: 400, body: { status: 'error', code: 'not_confirm_class', message: 'This request is not one a sealed run needs a confirmation for' } });
+    expect(db.rows).toEqual([]);
+  });
+  test.each([
+    ['POST', '/api/mail/send', 'send an email'], ['POST', '/api/email-credentials/7/test', 'send an email'],
+    ['POST', '/api/phone-lines/3/sms', 'send a text message'], ['POST', '/api/phone-lines/admin/3/test-sms', 'send a text message'],
+    ['POST', '/api/cta/9/send', 'send an action link by email or text'],
+    ['POST', '/api/esign/9/resend', 'send a document for signature, or message its signer'],
+    ['POST', '/api/gcal/events', INVITE_LABEL], ['PATCH', '/api/gcal/events/7', INVITE_LABEL],
+    ['POST', '/scheduled-jobs', JOB_LABEL], ['PATCH', '/scheduled-jobs/7', JOB_LABEL], ['POST', '/api/campaigns', CAMPAIGN_LABEL],
+    // the three kinds asked by the owner's ruling, although the request names no destination
+    ['PATCH', '/api/campaigns/7', BULK_LABEL], ['POST', '/api/campaigns/transports/7/release', BULK_LABEL],
+    ['POST', '/admin/db/query', SQL_LABEL], ['POST', '/admin/db/batch', SQL_LABEL],
+    ['POST', '/api/credentials', SENDER_LABEL], ['PUT', '/api/credentials/7', SENDER_LABEL], ['POST', '/api/credentials/7/revoke', SENDER_LABEL],
+    ['PUT', '/api/email-credentials/7', SENDER_LABEL], ['PATCH', '/api/mailboxes/7', SENDER_LABEL], ['PUT', '/api/phone-lines/admin/7', SENDER_LABEL],
+  ])('a route whose request names where it sends gets one under its own words (%s %s)', async (method, path, label) => {
+    const r = await mint({ method, path });
+    expect(r.status).toBe(200);
+    expect(typeof r.body.token).toBe('string');
+    expect(db.rows.map((x) => [x.method, x.path, x.label, x.used_at])).toEqual([[method, path, label, null]]);
+  });
+  test.each([
+    ['/api/dropbox/list'], ['/api/dropbox/download'], ['/api/gcontacts/import-links'], ['/api/mail/attachments/folders'],
+  ])('its reading neighbour is not asked about, so gets none (%s)', async (path) => {
+    const r = await mint({ path });
     expect(strip(r)).toEqual({ status: 400, body: { status: 'error', code: 'not_confirm_class', message: 'This request is not one a sealed run needs a confirmation for' } });
     expect(db.rows).toEqual([]);
   });
@@ -570,11 +673,11 @@ describe('a confirmed request with no content', () => {
   // Exactly what the shell's apiSend puts on the wire for `apiSend(path, 'POST', null, headers)`: the JSON content
   // type, and a length of 0 (the browser's own). The JSON parser hands the route `{}` for it.
   const asTheShellSendsNothing = { type: 'application/json', bytes: '' };
-  const URL_ = '/api/followups/7/flag';
+  const URL_ = '/internal/sms/send';
   const sendEmpty = (tok) => call('POST', URL_, { ...bearer(), ...tag(41), ...(tok ? { [CONFIRM]: tok } : {}) }, undefined, asTheShellSendsNothing);
 
   test('the shell\'s empty POST goes through: asked, minted for the hash of nothing, sent, the route reached — once', async () => {
-    expect(await sendEmpty()).toEqual(NEED(TASK_LABEL));
+    expect(await sendEmpty()).toEqual(NEED('send a text message'));
     const tok = await freshToken({ method: 'POST', path: URL_, body_sha256: sha('') });
     const r = await sendEmpty(tok);
     await settle();
@@ -582,7 +685,7 @@ describe('a confirmed request with no content', () => {
     expect(r.status).not.toBe(403);
     expect(reached()).toBe(1);
     expect(db.rows[0].used_at).toBe(db.now);
-    expect(await sendEmpty(tok)).toEqual(NEED(TASK_LABEL, 'code_run_confirm_invalid'));
+    expect(await sendEmpty(tok)).toEqual(NEED('send a text message', 'code_run_confirm_invalid'));
   });
 
   test('no body, a zero-length JSON body and `{}` are one bound value — and no other body is', async () => {
@@ -702,7 +805,7 @@ describe('a confirmed request the route answers with a question for the person',
     const body = { title: 'x', to: 3, answer };
     const tok = await mint2(TARGET, body);
     await go(TARGET, tok, body);
-    expect(acted).toEqual([['task', body]]);
+    expect(acted).toEqual([['job', body]]);
     expect([used(), db.unspends]).toEqual([[true], []]);
     expect((await go(TARGET, tok, body)).body.code).toBe('code_run_confirm_invalid');
     expect(acted).toHaveLength(1);
@@ -823,22 +926,111 @@ describe('a confirmed request the route answers with a question for the person',
   });
 });
 
-// ── the default: a write route on no list ────────────────────────────────────
-describe('a write route nobody has listed', () => {
+// ── what a run is NOT asked about ─────────────────────────────────────────────
+// Fred, 2026-12-27: "only ask on external calls". A route of one of these kinds is still CLASSIFIED (kindOf; the
+// inventory test pins every route's kind), and a tagged request to it goes on exactly as one to a route of the
+// ordinary list does: no 428, the route reached once, a confirmation header taken off and spending nothing — and the
+// mint route gives no token for it.
+describe('a route of a kind that is not asked about', () => {
   const at2 = (method, url, headers, body) => callAt(base2, method, url, { ...bearer(), ...headers }, body);
   const URL_ = '/api/zz-nobody-listed-this/7';
   const BODY2 = { anything: true };
+  const NOT_MINTABLE = { status: 400, body: { status: 'error', code: 'not_confirm_class', message: 'This request is not one a sealed run needs a confirmation for' } };
+  const mintAt2 = async (method, url, body) => {
+    const r = await at2('POST', '/api/code-box/runs/41/confirm', {}, { method, path: url, body_sha256: sha(JSON.stringify(body)) });
+    return { status: r.status, body: r.body };
+  };
+  // kind, method, a route of that kind (each has a stand-in in the second app)
+  const QUIET = [
+    ['unlisted', 'POST', URL_],                              // a write route nobody has listed
+    ['definition', 'PUT', '/workflows/7'],                   // saving an automation
+    ['recipient', 'PATCH', '/api/contact-emails/7'],         // a contact's address
+    ['task', 'POST', '/api/followups/7/task'],
+    ['notify', 'POST', '/api/issue-reports'],
+    // and one route of every other kind: the kind is kept, and the request names no destination of its own
+    ['appointment', 'POST', '/api/appts/cancel'],            // the client's stored address
+    ['court', 'POST', '/api/court-review/approve'],
+    ['esign', 'POST', '/api/esign/7/remind'],                // the stored signer
+    ['event', 'POST', '/api/events'],
+    ['job', 'PATCH', '/scheduled-jobs/7/active'],            // the stored job
+    ['link', 'POST', '/api/documents/7/share'],              // made public, sent nowhere
+    ['outside', 'POST', '/api/dropbox/delete'],              // the firm's own account
+    ['portal', 'PUT', '/api/portal-access-admin/contacts/7'],
+    ['publish', 'POST', '/api/pages'],
+    ['runner', 'POST', '/process-jobs'],
+    ['send', 'POST', '/api/mail/attachments/notice'],        // the stored reviewer
+    ['settings', 'PUT', '/api/app-settings/made_up_key'],
+    ['start', 'POST', '/workflows/7/start'],
+  ];
 
-  test('asks, in the generic words; is mintable like any confirm route; goes once it is confirmed, once', async () => {
-    expect(await at2('POST', URL_, tag(41), BODY2)).toEqual(expect.objectContaining({ status: 428, body: { error: rules.CONFIRM_NEEDED, code: 'code_run_confirm_required', label: UNLISTED_LABEL } }));
-    expect(acted).toEqual([]);
-    const m = await at2('POST', '/api/code-box/runs/41/confirm', {}, { method: 'POST', path: URL_, body_sha256: sha(JSON.stringify(BODY2)) });
-    expect(m).toEqual(expect.objectContaining({ status: 200, body: { status: 'success', token: expect.stringMatching(confirms.TOKEN_RE), expires_in_s: 120 } }));
-    expect(db.rows[0]).toMatchObject({ path: URL_, label: UNLISTED_LABEL });
-    expect((await at2('POST', URL_, { ...tag(41), [CONFIRM]: m.body.token }, BODY2)).status).toBe(200);
-    expect(acted).toEqual([['unlisted', BODY2]]);
-    expect((await at2('POST', URL_, { ...tag(41), [CONFIRM]: m.body.token }, BODY2)).body.code).toBe('code_run_confirm_invalid');
-    expect(acted).toHaveLength(1);
+  test('the table holds one route of every kind that is classified and not asked about', () => {
+    for (const [kind, m, url] of QUIET) {
+      expect([url, rules.kindOf(m, url, true)]).toEqual([url, expect.objectContaining({ kind })]);
+      expect([url, rules.classify(m, url)]).toEqual([url, { verdict: 'ordinary', path: url, kind }]);
+      expect([url, rules.confirmFor(m, url, true)]).toEqual([url, null]);
+    }
+    const classified = new Set([...rules.CONFIRM.map((r) => r.kind), 'definition', 'unlisted']);
+    // every kind has a route that is not asked about, but for the three asked whole by the owner's ruling
+    expect([...classified].filter((k) => !['campaign', 'sender', 'sql'].includes(k)).sort()).toEqual(QUIET.map((q) => q[0]).sort());
+  });
+
+  test.each(QUIET)('%s — %s %s: tagged, it is not asked; the route is reached once and nothing is minted', async (kind, m, url) => {
+    const r = await at2(m, url, tag(41), BODY2);
+    await settle();
+    expect(r).toEqual(expect.objectContaining({ status: 200, body: { status: 'success', stand_in: true } }));
+    expect(acted).toEqual([[kind, BODY2]]);
+    expect(sawConfirm).toEqual([undefined]);
+    expect(db.rows).toEqual([]);
+    expect(db.audit.map((a) => a.auth_status)).toEqual(['authorized']);          // never 'code_run_confirm': nothing was asked
+  });
+
+  test.each(QUIET)('%s — %s %s: a confirmation header sent with it is taken off and spends nothing, and no token can be had for it', async (kind, m, url) => {
+    // a real, unused token of this run, minted for a request that IS asked about
+    const held = await mintAt2('POST', '/api/phone-lines/3/sms', BODY2);
+    expect(held.status).toBe(200);
+    const r = await at2(m, url, { ...tag(41), [CONFIRM]: held.body.token }, BODY2);
+    await settle();
+    expect(r.status).toBe(200);
+    expect(acted).toEqual([[kind, BODY2]]);
+    expect(sawConfirm).toEqual([undefined]);                                     // the handler was given a request without it
+    expect(db.rows.map((x) => x.used_at)).toEqual([null]);                       // and it was not spent
+    expect(db.unspends).toEqual([]);
+    // the held token still does what it was minted for
+    expect((await at2('POST', '/api/phone-lines/3/sms', { ...tag(41), [CONFIRM]: held.body.token, 'X-Send-While-Closed': '1' }, BODY2)).status).toBe(200);
+    // a token of its own: refused, whatever the body
+    expect(await mintAt2(m, url, BODY2)).toEqual(NOT_MINTABLE);
+    expect(await mintAt2(m, url + '?x=1', BODY2)).toEqual(NOT_MINTABLE);
+    expect(db.rows).toHaveLength(1);
+  });
+
+  test('untagged, each is any staff route', async () => {
+    for (const [, m, url] of QUIET) expect([url, (await at2(m, url, {}, BODY2)).status]).toEqual([url, 200]);
+    expect(acted).toHaveLength(QUIET.length);
+    expect(db.rows).toEqual([]);
+  });
+
+  // The same on the real routes, behind their real gates (the first app). What each handler then makes of an empty
+  // body and a stand-in database is its own affair; the gate's part is that it did not ask and took the header off.
+  test.each([
+    ['PUT', '/workflows/7'], ['POST', '/api/followups/7/task'],
+    ['POST', '/api/appts/cancel'], ['POST', '/api/appts/reschedule'], ['PATCH', '/scheduled-jobs/7/active'],
+    ['POST', '/api/intake/case'], ['POST', '/api/portal-access-admin/contacts/7/force-logout'],
+    ['POST', '/workflows/7/publish'], ['PUT', '/api/triggers/rules/7'],
+  ])('the real %s %s: no 428 with or without a confirmation header; the header is taken off and its token is not spent', async (m, url) => {
+    const tok = await freshToken();
+    const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const bare = await call(m, url, { ...bearer(), ...tag(41) }, {});
+      const withOne = await call(m, url, { ...bearer(), ...tag(41), [CONFIRM]: tok }, {});
+      await settle();
+      for (const r of [bare, withOne]) {
+        expect(r.status).not.toBe(428);
+        expect(String(r.body && r.body.code)).not.toMatch(/^code_run_/);
+      }
+    } finally { err.mockRestore(); }
+    expect(carried(url)).toEqual([undefined, undefined]);
+    expect(db.rows.map((x) => x.used_at)).toEqual([null]);
+    expect(db.audit.filter((a) => a.route === url).map((a) => a.auth_status)).toEqual(['authorized', 'authorized']);
   });
 
   test('a route on the ordinary list is not asked about, tagged or not', async () => {
@@ -848,31 +1040,25 @@ describe('a write route nobody has listed', () => {
     expect(db.rows).toEqual([]);
   });
 
-  test('a percent-escape in the path is never matched to the ordinary list: Express would send it to another route than the line read for it', async () => {
-    // as written: the literal line `POST /api/phone-lines/all/read`, ordinary, and Express dispatches the literal route
+  test('a percent-escape in the path: never matched to the ordinary list, so the request is kind `unlisted` — which is not asked about either; the rules still read the decoded path', async () => {
+    // as written: the literal line `POST /api/phone-lines/all/read`, and Express dispatches the literal route
     expect((await at2('POST', '/api/phone-lines/all/read', tag(41), {})).status).toBe(200);
     expect(acted).toEqual([['read-all', {}]]);
     // with one letter escaped Express matches `:id/read` (it compares the path as sent) while the decoded path reads
-    // as the literal line: the run asks, and nothing is reached
-    const r = await at2('POST', '/api/phone-lines/%61ll/read', tag(41), {});
-    expect(r).toEqual(expect.objectContaining({ status: 428, body: { error: rules.CONFIRM_NEEDED, code: 'code_run_confirm_required', label: UNLISTED_LABEL } }));
-    expect(acted).toHaveLength(1);
+    // as the literal line. The list is not consulted for it (kind `unlisted`), and it goes where Express sends it.
+    expect(rules.classify('POST', '/api/phone-lines/%61ll/read')).toEqual({ verdict: 'ordinary', path: '/api/phone-lines/all/read', kind: 'unlisted' });
+    expect((await at2('POST', '/api/phone-lines/%61ll/read', tag(41), {})).status).toBe(200);
+    expect(acted[acted.length - 1]).toEqual(['read-one', 'all']);
     // an escape inside a literal part matches no route of Express's at all: refused as a path with no staff route
     expect((await at2('POST', '/api/lo%67', tag(41), { note: 'x' })).body).toMatchObject({ code: 'code_run_refused', rule: 'route-class' });
     // an escape in the query string is not one in the path
     expect((await at2('POST', '/api/log?x=%41', tag(41), { note: 'x' })).status).toBe(200);
-    // untagged, the escaped request is any request: Express sends it where it sends it
-    expect((await at2('POST', '/api/phone-lines/%61ll/read', {}, {})).status).toBe(200);
-    expect(acted[acted.length - 1]).toEqual(['read-one', 'all']);
-    // a CONFIRM rule still reads the decoded path, and the refused spellings are still refused
+    // an ASKED rule still reads the decoded path: an escaped spelling of a send asks
     expect((await at2('POST', '/api/phone-lines/%33/sms', tag(41), { to: '5550100', message: 'Made up.' })).body).toMatchObject({ code: 'code_run_confirm_required', label: 'send a text message' });
+    // and the refused spellings are still refused
     for (const p of ['/api/log%2f', '/api/lo%2567', '/api/log%5c', '/api/log%00']) {
       expect([p, (await at2('POST', p, tag(41), {})).body]).toEqual([p, expect.objectContaining({ code: 'code_run_refused', rule: 'path' })]);
     }
-  });
-
-  test('untagged, the unlisted route is any staff route: no 428', async () => {
-    expect((await at2('POST', URL_, {}, BODY2)).status).toBe(200);
   });
 });
 

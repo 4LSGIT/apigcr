@@ -67,11 +67,11 @@ maybe('the sealed code box (real Chrome, subprocess)', () => {
     expect(f).toMatch(/ESCAPE: the run discarded the snippet/);
   }, 300000);
 
-  // Snippet box S2c: a call that reaches outside is confirmed by the person. The real ycSealedBox.js + ycHiddenText.js
+  // Snippet box S2c: a request that is asked about is confirmed by the person. The real ycSealedBox.js + ycHiddenText.js
   // under the real snippet view; the server judges with the real lib/codeRunRules.js and keeps one-use confirmations.
   // Also here, in real Chrome: long content keeps "Send it" off until it is scrolled to its end (by keyboard); a call
-  // posted while the dialog is open is not sent until the answer; a write route on no list asks first.
-  test('a call that reaches outside: declining rejects it and the run goes on; accepting sends the shown request once, only after it was scrolled to its end; the box cannot confirm, forge or skip; nothing else is sent while the dialog is open; an unlisted write route asks; the dialog fits six widths', () => {
+  // posted while the dialog is open is not sent until the answer; a write route on no list is sent with no question.
+  test('a call that reaches outside: declining rejects it and the run goes on; accepting sends the shown request once, only after it was scrolled to its end; the box cannot confirm, forge or skip; nothing else is sent while the dialog is open; an unlisted write route is not asked about; the dialog fits six widths', () => {
     const r = drive(['--suite', 'confirm']);
     expect(r.verdict.failures).toEqual([]);
     expect(r.verdict.ok).toBe(true);

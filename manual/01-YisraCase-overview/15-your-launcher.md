@@ -532,8 +532,9 @@ switch off, and nothing about that has changed.
 With **Sealed** on, the same text does not run as page code. It runs in a
 locked box that cannot see the page, your login or the browser's storage, and
 has no network of its own. Whatever it asks for through `apiSend` is done as you.
-A request that reaches someone outside YisraCase — an email, a text, a stored
-automation — is shown to you first and sent only if you agree (below). The code
+A request that itself sends to an address or number the code names — an email,
+a text, a document for signature — is shown to you first and sent only if you
+agree (below). The code
 is given three things and nothing else:
 
 - `apiSend(path, method, body)` makes one request to YisraCase as you and
@@ -562,9 +563,10 @@ Things to know about a sealed run:
   login can do. Sealing keeps the code from reading your login and gives it
   no network of its own; it does not make a request you would regret any
   safer. Read the code first, as always.
-- **It asks before reaching outside, and before other changes that matter.**
-  When the code makes a request that reaches someone outside YisraCase, or
-  one of the other changes listed below, nothing is sent yet. A window titled
+- **It asks before sending to an address the code names.**
+  When the code makes a request that itself sends to an email address, a
+  phone number or a web address written in that request (the list is
+  below), nothing is sent yet. A window titled
   "The code you are running needs your OK before it does this" says what the
   request does in plain words (for example "It asks to send an email."),
   then shows the request itself: its method and address, and its content.
@@ -606,36 +608,55 @@ Things to know about a sealed run:
   - You are asked for each such request separately. There is no "yes to
     all". A run is ended after 20 of these windows; a query in the database
     console counts as one of them.
-  The requests you are asked about: sending an email or a text; a message
-  to IT or to the people who run YisraCase; turning a follow-up into a task
-  or a flag, or sending the follow-up report; booking, cancelling, moving or
-  changing an appointment; a
-  calendar event; applying a court notice; starting an automation,
-  submitting a saved form draft, or changing a scheduled job; a bulk send; a
-  document for signature; a file, folder or upload link that works for
-  anyone who has it; client portal access;
-  publishing, changing or removing something people outside can see — a
-  page, a booking page and the hours it offers, a form, a video, a short
-  link, an action link, an address on one of the firm's sites, a brand, a
-  portal card, a tool, a file at a public address, a checklist (a case's
-  documents-needed list is shown to the client), the stages a client's
-  portal lists; changing a contact's email, phone or link to a case, adding
-  a contact, merging cases, or an intake (later messages go where those
-  point); changing where a stored login, a sending account, a mailbox or a
-  phone line points; changing a firm setting or the closed days; and the
-  database console.
-  **Anything else that changes something is asked about too, unless it is
-  on the list of changes known to stay inside YisraCase.** The window then
-  says "It asks to make a change that nobody has yet marked as staying
-  inside YisraCase." That is what you see for a feature added after the
-  list was last reviewed. Read the request as you would any other.
-  What you are **not** asked about: reading, and the changes on that list —
-  for example adding a note, marking mail as read, changing a contact's
-  postal address or a case's docket number. If your firm has a rule that
-  reacts to such a change, the rule still runs, as it would had you made the
-  change by hand. **Saving or publishing an automation, a rule, a template
-  or a report is asked about**, but what it will do later, when it runs, is
-  not shown in the window: read code that saves one with particular care.
+  The requests you are asked about:
+  - an email, and a sending account's test message;
+  - a text message;
+  - an action link sent by email or text;
+  - a document sent for signature, or sent again, to the signers the request
+    lists;
+  - a Google Calendar event created or changed, which can invite the people
+    it names;
+  - a scheduled job created or changed: a job can call any web address or
+    send to any address or number, and one that is due now runs at once;
+  - a new bulk send: it goes to contacts on file, but it can name a web
+    address to fetch an attachment from.
+
+  Three more are asked about although the request names no address of its
+  own, because they are rare and a mistake is costly:
+  - starting, pausing, resuming or cancelling a bulk send, and releasing a
+    held sending channel;
+  - running SQL in the database console;
+  - creating or changing a stored login, a sending account, a mailbox or a
+    phone line (its password or its messages would later go where the
+    request says).
+
+  What you are **not** asked about: everything else your login may do. No
+  window appears when the code:
+  - cancels, moves, books or changes a client's appointment (the client is
+    notified as usual);
+  - starts an automation or applies a court notice: what those send goes
+    to whoever the stored automation names, which can be an address in the
+    data it was started with;
+  - sends a signature reminder;
+  - makes a link to a file or folder that works for anyone who has it, or
+    publishes, changes or removes a page, a form or a booking page;
+  - gives a client access to the portal;
+  - moves, renames, uploads or deletes files in Dropbox, or writes to the
+    firm's Google contacts;
+  - changes a firm setting or a contact's email or phone;
+  - saves, changes or publishes an automation, a rule, a template or a
+    report;
+  - or makes any ordinary change: a note, a task, a docket number.
+
+  Several of these decide what is sent afterwards and to whom, and
+  "afterwards" can be seconds: a rule saved by the code runs on its own from
+  then on, including on a record the same code changes next, and a changed
+  setting or address is where the next message goes. If your firm has a rule
+  that reacts to a change, the rule still runs, as it would had you made the
+  change by hand. The code can do only what your own login may do. The
+  database console, and a change to where a stored login points, are among
+  the things it asks about first (above). The record of the run lists every
+  request it made. So read the code before you run it.
   For code authors: a declined request throws with `status` 428 and
   `body.code` `'code_run_declined'`.
 - **Your superuser password is asked for again in each sealed run.** A route
@@ -726,8 +747,8 @@ Filing runs nothing.
   held down does not start it again, and Enter or Space pressed anywhere
   else in the window does nothing. **Run** runs the code as a sealed run,
   exactly as above: as you, with your access. A request it makes that sends
-  an email or a text, or otherwise reaches outside, is shown to you first,
-  as above; any other change it makes is not. Read it first, and run it only if you asked your
+  to an address or number the code itself names is shown to you first, as
+  are the three exceptions listed above; any other change it makes is not. Read it first, and run it only if you asked your
   AI app for exactly this. If you cannot tell what it does, do not run it —
   ask IT.
 - **Only a superuser can run their own filed code, for now.** Everyone else

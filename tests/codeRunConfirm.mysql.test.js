@@ -4,7 +4,7 @@
  * Snippet box S2c on REAL MySQL — the confirmation tokens of a sealed run
  * (lib/codeRunConfirm.js, scripts/codeRunConfirmS2cMigrate.js; and the mint
  * route of routes/api.codeBox.js with lib/codeRunGate.js in front of a
- * stand-in for one route that reaches outside; ref/MCP_OAUTH_DESIGN.md §13.4).
+ * stand-in for one route that is asked about; ref/MCP_OAUTH_DESIGN.md §13.4).
  *
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
  *   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_code_confirm_test npx jest --runTestsByPath tests/codeRunConfirm.mysql.test.js --runInBand
@@ -34,6 +34,11 @@
  *   - End to end: the stand-in route is reached only by the confirmed request,
  *     once; a changed body is refused; a tagged request cannot mint; a run
  *     that is over mints nothing.
+ *   - NOT ASKED (no `ask` on its rule in lib/codeRunRules.js, 2026-12-27): a
+ *     route whose request names no destination — a follow-up task, a saved automation, a write route
+ *     on no list — is reached by a live run with no confirmation; a header
+ *     sent with it is taken off and spends nothing; the mint route gives no
+ *     token for it; a run that is not live is still refused.
  * Every value is made up.
  */
 'use strict';
@@ -86,6 +91,7 @@ function schemaFor(tables) {
 d('snippet box S2c: the confirmation tokens of a sealed run, on real MySQL', () => {
   let pool, server, base;
   const reachedBodies = [];                 // what the stand-in route was handed
+  const quietHits = [];                     // what the stand-ins that are not asked about were handed: [name, body, confirmation header]
   // Every wait here is bounded: a query or a request that never answers fails the run, it does not hang it.
   const bounded = (p, ms, what) => Promise.race([p, new Promise((_, no) => { setTimeout(() => no(new Error(`${what} got no answer in ${ms} ms`)), ms).unref(); })]);
   const q = async (sql, p) => (await bounded(pool.query(sql, p), 15000, 'a query'))[0];
@@ -129,6 +135,12 @@ d('snippet box S2c: the confirmation tokens of a sealed run, on real MySQL', () 
       reachedBodies.push(req.body);
       return res.json({ status: 'success', stand_in: true });
     });
+    // Stand-ins for routes of kinds a run is NOT asked about (lib/codeRunRules.js, no `ask` on the rule): a follow-up task, a saved
+    // automation, a write route on no list. Each says which confirmation header it was handed.
+    const quiet = (name) => (req, res) => { quietHits.push([name, req.body, req.headers['x-yc-code-confirm']]); res.json({ status: 'success', stand_in: true }); };
+    app.post('/api/followups/:id/task', jwtOrApiKey, quiet('task'));
+    app.put('/workflows/:id', jwtOrApiKey, quiet('definition'));
+    app.post('/api/zz-nobody-listed-this', jwtOrApiKey, quiet('unlisted'));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = 'http://127.0.0.1:' + server.address().port;
     for (const m of ['log', 'warn', 'error']) jest.spyOn(console, m).mockImplementation(() => {});
@@ -389,7 +401,7 @@ d('snippet box S2c: the confirmation tokens of a sealed run, on real MySQL', () 
     const ASK = (code) => ({ status: 428, body: { error: rules.CONFIRM_NEEDED, code, label: 'send an email' } });
     const NOT_FOUND = { status: 404, body: { status: 'error', message: 'Live sealed run not found' } };
 
-    beforeEach(async () => { await q('DELETE FROM code_run_confirms'); await q('DELETE FROM admin_audit_log'); reachedBodies.length = 0; });
+    beforeEach(async () => { await q('DELETE FROM code_run_confirms'); await q('DELETE FROM admin_audit_log'); reachedBodies.length = 0; quietHits.length = 0; });
 
     test('asked for; minted by the owner; sent once as confirmed; a changed body, a second use and another run are refused', async () => {
       const run = await openRun(2);
@@ -469,6 +481,25 @@ d('snippet box S2c: the confirmation tokens of a sealed run, on real MySQL', () 
       const token = (await mint(run, { body_sha256: confirms.EMPTY_SHA })).body.token;
       expect((await empty(token)).status).toBe(200);
       expect(reachedBodies).toEqual([{}]);
+    });
+
+    test('a route of a kind that is not asked about: reached with no confirmation, a header sent with it is taken off and its token stays unused, and no token is minted for it', async () => {
+      const run = await openRun(2);
+      const token = (await mint(run)).body.token;                     // a real, unused token of this run (for the send)
+      const NOT = { status: 400, body: { status: 'error', code: 'not_confirm_class', message: 'This request is not one a sealed run needs a confirmation for' } };
+      for (const [kind, method, url] of [['task', 'POST', '/api/followups/7/task'], ['definition', 'PUT', '/workflows/7'], ['unlisted', 'POST', '/api/zz-nobody-listed-this']]) {
+        quietHits.length = 0;
+        const body = { made: 'up', kind };
+        expect([kind, await call(method, url, { body, headers: { 'X-YC-Code-Run': String(run) } })]).toEqual([kind, { status: 200, body: { status: 'success', stand_in: true } }]);
+        expect([kind, await call(method, url, { body, headers: { 'X-YC-Code-Run': String(run), 'X-YC-Code-Confirm': token } })]).toEqual([kind, { status: 200, body: { status: 'success', stand_in: true } }]);
+        expect(quietHits).toEqual([[kind, body, undefined], [kind, body, undefined]]);
+        expect([kind, await mint(run, { method, path: url, body_sha256: sha(JSON.stringify(body)) })]).toEqual([kind, NOT]);
+        // still a run's call: a run that is not live is refused, asked about or not
+        expect((await call(method, url, { body, headers: { 'X-YC-Code-Run': String(run + 1000) } })).body).toMatchObject({ code: 'code_run_refused', rule: 'run' });
+      }
+      expect(await q('SELECT seq, used_at FROM code_run_confirms')).toEqual([{ seq: 1, used_at: null }]);
+      // and the token is still good for the request it was minted for
+      expect(await sendMail(run, token)).toEqual({ status: 200, body: { status: 'success', stand_in: true } });
     });
 
     test('the cap through the route: the 41st confirmation of a run is a 429', async () => {

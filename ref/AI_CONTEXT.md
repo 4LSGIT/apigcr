@@ -2270,16 +2270,41 @@ row (the header is in `headers`; a refusal's `auth_status` is
 
 **Confirmation per outside call (snippet box S2c):** for a sealed run every
 staff route that is not a GET is `never`, `confirm` or `ordinary`
-(`lib/codeRunRules.js` `classify`; `CONFIRM` is the list of labelled rules).
-**The default is to ask:** `ordinary` is an explicit "no need to ask" list
-(`lib/codeRunOrdinary.js`, one route per line, read at run time; its header
-says what a line claims; the routes that save a definition — a workflow,
-sequence, rule, hook, template, report — are its second list, `DEFINITIONS`,
-asked about as kind `definition`), and a write
-route on none of the three lists is `confirm`, kind `unlisted`, with a
-generic label. `CONFIRM` wins over the list, and the list is never read for a
-path sent with a percent-escape (Express matches the raw path, the list the
-decoded one): that request asks. A tagged request to a confirm route is a 428 with a
+(`lib/codeRunRules.js` `classify`). **Only "an outside call to an endpoint
+that the script determines" asks** (Fred, 2026-12-27): a request that itself
+sends or delivers to an address, a number or a web address the REQUEST names,
+or starts at once a job that does. Every route has a KIND (`kindOf`): from a `CONFIRM`
+rule (the labelled rules), from `DEFINITIONS` in `lib/codeRunOrdinary.js`
+(the routes that save a workflow, sequence, rule, hook, template or report:
+kind `definition`), or kind `unlisted` for a write route on no list; a line
+of `ORDINARY` in that file (one route per line; its header says what a line
+records) has none. The kind does not decide who is asked: `classify` answers
+`confirm` exactly when the first matching `CONFIRM` rule carries `ask: true`,
+and `ordinary` otherwise, carrying the kind. 23 rules carry it, 28 routes. Fifteen meet the test:
+mailbox send and scheduled send, the sending-account test, an action link
+sent, the three SMS sends, e-sign send / send-from-template / resend, the
+Google Calendar event create and change (`attendees`), a scheduled job
+created or changed (its `data`; a one-time job due now is handed to the
+runner by the request), and a new bulk send (`attachmentUrl`, fetched by its
+jobs). Thirteen more are asked by the owner's ruling as THREE STATED
+EXCEPTIONS, although the request names no destination (rare, and the damage
+is large): every rule of kind `campaign` (a bulk send started, paused,
+resumed or released), `sql` (the database console) and `sender` (a stored
+login, sending account, mailbox or phone line created or re-pointed). NOT asked: anything sent to a destination the firm
+stored, made public without being sent, or saved for a later request to use.
+So a run, with no question, cancels or moves a client's appointment, starts
+an automation, makes a public link or page, gives
+portal access, changes or deletes files at Dropbox or Google, changes a firm
+setting or a contact's address, and saves an automation or a rule (which
+can act within seconds, inside the same run). What bounds a run is its
+user's own permissions and step-ups, the never list, the run's limits, the
+audit row and Casey's read (§13.4). The unlisted write routes are a literal list in
+`tests/codeRunConfirm.inventory.test.js`: a new write route fails there
+until its handler has been read and it has a rule, a line of a list, or its
+line in that one. `CONFIRM` wins over the lists, and
+`ORDINARY` is never read for a path sent with a percent-escape (Express
+matches the raw path, the list the decoded one): that request is `unlisted`.
+A tagged request to a confirm route is a 428 with a
 plain-words `label` unless it carries `X-YC-Code-Confirm`: a token minted for
 that run, user, method, exact address and SHA-256 of the body's JSON text (no
 body and `{}` are one value — `boundBodyText`), spent by one conditional
@@ -2290,13 +2315,17 @@ hidden characters via `public/js/ycHiddenText.js`), holds every other message
 of the box while it is open and, on a yes, until the confirmed request has
 been answered, and mints with an UNTAGGED
 `POST /api/code-box/runs/:id/confirm` — a tagged request cannot reach it.
-Invariants: **a new staff write route needs no entry to be safe — it asks —
-and gets a line in `lib/codeRunOrdinary.js` only from someone who has read
-its handler against the six questions in that file's header** (`tests/codeRunConfirm.inventory.test.js` prints the unlisted
-routes and fails only on a list entry that matches no live route or sits in
-two classes); one that sends, starts, publishes, hands out a link, or changes where
-messages go (a contact's address, a sender, a stored login's host) joins
-`CONFIRM` with its own label (120 characters at most); the header is deleted from the request before
+Invariants: **a new staff write route is NOT asked about until it is
+classified** — a route whose request itself sends or delivers to a
+destination the request names joins `CONFIRM` with `ask: true` and its own
+label (120 characters at most), in the slice that
+adds it; any other gets a line in `lib/codeRunOrdinary.js` from someone who
+has read its handler against the six questions in that file's header, or a
+`CONFIRM` rule without the flag
+(`tests/codeRunConfirm.inventory.test.js` pins every listed route's kind and
+the asked routes as a literal list, pins the unlisted routes, and fails on a list entry that
+matches no live route or is classified twice); a route starts or stops being
+asked about only with that test's literal list; the header is deleted from the request before
 any handler or log row; no fallback when the table is missing; the host,
 never the box, builds every header. **A token is given back** (`unspend`)
 only when the route answered `401 elevation_required` or `409 FIRM_CLOSED`,

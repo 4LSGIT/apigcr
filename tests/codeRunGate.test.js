@@ -163,7 +163,7 @@ describe('a tagged request that may go on', () => {
     expect(r.body.code).toBe('elevation_required');
     expect(db.lookups).toEqual([[77, 'code_box', 6]]);
   });
-  test('the database console itself is a call that reaches outside (S2c): it is asked to be confirmed before the step-up is even looked at', async () => {
+  test('the database console is asked about (S2c, one of the owner\'s three stated exceptions): it is asked to be confirmed before the step-up is even looked at', async () => {
     db.runs.set(77, 6);
     const r = await call('POST', '/admin/db/query', { ...bearer({ sub: 6, username: 'su6', roles: ['su'] }), ...tag(77) }, { query: 'SELECT 1' });
     expect(r).toEqual({ status: 428, body: { error: rules.CONFIRM_NEEDED, code: 'code_run_confirm_required', label: 'run SQL in the database console' } });

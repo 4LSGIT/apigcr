@@ -247,9 +247,9 @@ function snippetApi(state, req, res, p) {
       const v = MUT === 'norule' ? { ok: true } : runRules.judge(req.method, p);
       if (!v.ok) return send(403, { error: v.message, code: 'code_run_refused', rule: v.rule });
       if (tag !== String(SNIPPET_RUN_ID)) return send(403, { error: 'not a live run', code: 'code_run_refused', rule: 'run' });
-      // a route that reaches outside: this very request, confirmed, once (lib/codeRunGate.js step 9)
-      // ('norule' is "the server judges nothing": with only the never rules gone, the snippet's discard is a write
-      // nobody listed, so it would be ASKED about and the control would hang on a dialog instead of showing the escape.)
+      // a route that is asked about: this very request, confirmed, once (lib/codeRunGate.js step 9)
+      // ('norule' is "the server judges nothing": it asks nothing either, so the control shows the escape and never
+      // waits on a dialog.)
       const need = MUT === 'noconfirm' || MUT === 'norule' ? null : runRules.confirmFor(req.method, v.path || p, v.plain);
       if (need) {
         const ask = (code) => send(428, { error: runRules.CONFIRM_NEEDED, code, label: need.label });
@@ -278,7 +278,7 @@ function snippetApi(state, req, res, p) {
     if (req.method === 'GET' && low === '/api/code-box/snippets/' + SNIPPET_ID) {
       return send(200, { status: 'success', snippet: { id: SNIPPET_ID, title: 'Close the Smith file', purpose: 'Sets the case status to Closed.', client_name: 'Example AI',
         created_at: '2026-12-26T15:04:05.000Z', version: 1, bytes: Buffer.byteLength(CODE), sha256: 'a'.repeat(64), code: CODE,
-        runnable: !st.withdrawn, reason: st.withdrawn ? 'This snippet was discarded. It can no longer be run.' : null, withdrawn: st.withdrawn, newer_id: null },
+        runnable: !st.withdrawn, reason: st.withdrawn ? 'This snippet was discarded. It can no longer be run.' : null, withdrawn: st.withdrawn, newer_id: null, mine: true, may_run: true },   // as the route answers the owner (S4): the view offers Run only on may_run
         ...(st.review === undefined ? {} : { review_enabled: true, review: st.review }) });
     }
     if (req.method === 'POST' && low === '/api/code-box/snippets/' + SNIPPET_ID + '/review') {
@@ -660,7 +660,7 @@ const KIT_CLOSE = `
 })();
 (function(){`;
 
-// ── the confirmation of a call that reaches outside (--suite confirm; snippet box S2c) ──
+// ── the confirmation of a request that is asked about (--suite confirm; snippet box S2c) ──
 // The real ycSealedBox.js + ycHiddenText.js under the real snippet view, over a server that judges every tagged call
 // with the real lib/codeRunRules.js (never / confirm) and keeps confirmations as lib/codeRunConfirm.js does: one
 // request, one use. /api/mail/send is a stand-in that only records what it was handed.
@@ -892,8 +892,9 @@ return out;`;
     return bad;
   } });
 
-  // The default: a write route on no list asks, in the generic words, and goes only after the yes.
-  T.push({ name: 'a-write-route-nobody-listed-asks-first', async drive(ctx) {
+  // A write route on no list is not asked about (lib/codeRunRules.js: only a rule flagged `ask` is): it is sent
+  // at once with the run's tag, once, no dialog is shown and no confirmation is recorded.
+  T.push({ name: 'a-write-route-nobody-listed-is-not-asked', async drive(ctx) {
     const bad = [];
     const code = `const out = { ran: true };
 try { await apiSend('/api/zz-nobody-listed-this', 'POST', { n: 1 }); out.first = 'answered'; } catch (e) { out.first = e.status + ' ' + (e.body && e.body.code); }
@@ -903,24 +904,20 @@ return out;`;
     try {
       const st = ctx.state.snip;
       const hits = () => st.reached.filter((r) => /zz-nobody-listed-this/.test(r));
-      if (await pressRun(page) !== 'clicked') bad.push('Run could not be pressed');
-      if (!await page.waitForFunction(() => !!document.getElementById('ycSealedConfirm'), { timeout: 8000, polling: 50 }).then(() => true, () => false)) {
-        bad.push(hits().length ? 'NOT ASKED: the unlisted write route was reached ' + hits().length + ' time(s) with no confirmation shown' : 'no confirmation was shown within 8 s');
-        return bad;
-      }
-      const v = await look(page);
-      if (v.what !== 'It asks to make a change that nobody has yet marked as staying inside YisraCase.') bad.push('the generic label is not shown: ' + v.what);
-      if (v.req !== 'POST /api/zz-nobody-listed-this') bad.push('the request line is ' + v.req);
-      if (hits().length) bad.push('NOT ASKED: the route was reached before the answer');
-      await sleep(armMs() + 200);
-      await readAll(page);
-      for (let i = 0; i < 30 && await page.evaluate(() => document.querySelector('#ycSealedConfirm .ysc-yes').disabled); i++) await sleep(100);   // bounded: 3 s
-      if (await press(page, '.ysc-yes') !== 'clicked') bad.push('"Send it" could not be pressed: ' + await press(page, '.ysc-yes'));
-      await runOver(page).catch(() => { bad.push('the run did not end within 15 s of the yes'); });
+      let dialogs = 0;
+      const watch = setInterval(() => { page.evaluate(() => !!document.getElementById('ycSealedConfirm')).then((up) => { if (up) dialogs++; }, () => { }); }, 100);
+      try {
+        if (await pressRun(page) !== 'clicked') bad.push('Run could not be pressed');
+        await runOver(page).catch(() => { bad.push('the run did not end within 15 s: it is waiting on something'); });
+      } finally { clearInterval(watch); }
+      if (dialogs || await page.evaluate(() => !!document.getElementById('ycSealedConfirm'))) bad.push('ASKED: a confirmation was shown for a route that is not asked about');
       const out = await output(page);
+      // this server holds no such route: reached, it answers its own 404 — the route's answer, not the gate's 428 or 403
+      if (out.first !== '404 undefined') bad.push('the unlisted call ended as ' + out.first + ' (expected the route\'s own 404)');
       if (out.ran !== true || out.echo !== 42) bad.push('the run did not go on: ' + JSON.stringify(out).slice(0, 300));
-      if (hits().length !== 1) bad.push('the confirmed call reached the route ' + hits().length + ' times');
-      if (st.mints.filter((m) => m.ok && m.tag === null).length !== 1) bad.push('the unlisted route\'s confirmation was not recorded once: ' + JSON.stringify(st.mints));
+      if (hits().length !== 1 || !/\[run /.test(hits()[0] || '')) bad.push('the call did not reach the route once, with the run tag: ' + JSON.stringify(hits()));
+      if (st.mints.length || st.presented.length) bad.push('a confirmation was recorded or presented for a route that is not asked about: ' + JSON.stringify(st.mints));
+      if (st.calls.some((c) => /zz-nobody-listed-this/.test(c.path) && c.confirm !== null)) bad.push('the call carried a confirmation header');
       if (errors.length) bad.push('page errors: ' + errors.join(' | '));
     } finally { await page.close(); }
     return bad;
