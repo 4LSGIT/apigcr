@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-27T22:35:20.163Z
+-- Generated: 2026-12-28T00:58:55.679Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:0c119bab4b1365c4acdad5c2a19a2140
+-- Fingerprint: sha256:6fe791ce14955a53886119288f42a737
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -334,7 +334,9 @@ CREATE TABLE `booking_views` (
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
   `page_windows` json DEFAULT NULL,
   `footer_html` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
-  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this view books for; NULL = the firm. Stamped onto appts.brand_id at booking. No FK: brands are deactivated, never deleted'
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this view books for; NULL = the firm. Stamped onto appts.brand_id at booking. No FK: brands are deactivated, never deleted',
+  `create_case_type` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Leads L1b: a booking on this view belongs to a case. NULL = no case (the appointment is linked to the contact only). A value = one of the firm''s case types (setting fe-case_types): the booking reuses the contact''s open lead, else creates a case of this type, before the appointment is written (routes/booking.js bookingCase). App-validated, not DB-enforced',
+  `share_image_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Leads L1b: the picture a link preview of this booking page shows (og:image, lib/shellMeta.js). An https address of a PNG or JPG, never an SVG (lib/shareImageUrl). NULL = the brand''s share_image_url, else the logo when it is not an SVG'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -371,7 +373,8 @@ CREATE TABLE `brands` (
   `marketing_reply_to` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Reply-To of a marketing email sent as this brand; NULL = the brand''s email, and when that is NULL too no Reply-To (a reply reaches the transport address). Never the firm setting marketing_reply_to (campaignService.marketingReplyTo)',
   `unsub_own_host` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = this brand''s unsubscribe links (/u/<token>) are built on its own address — brands.public_url, else its primary public host (unsubService.baseFor); 0 = on the firm''s. Turning it off also moves the rest of a running campaign to the firm''s host. Turn on only after that host routes /u/* to the app: a brand''s site hosted elsewhere sends only listed paths here (scripts/front-door), and the app cannot see that list',
   `accent_color` varchar(7) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'the brand''s accent colour on its public pages - the document-request page''s headings, buttons and progress bars, a booking page whose view sets none, a short link''s dead-link page: #rrggbb, lower case, nothing else (brandService cleanField). NULL = no colour of its own: each page keeps the colour it had (lib/pageBrand.identity)',
-  `docs_email` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'where this brand''s clients are told to email documents, in the sending form''s document-request message (lib/docsEmail.js). NULL = the brand''s email; both NULL = the message names no address, only the upload link - never the firm''s'
+  `docs_email` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'where this brand''s clients are told to email documents, in the sending form''s document-request message (lib/docsEmail.js). NULL = the brand''s email; both NULL = the message names no address, only the upload link - never the firm''s',
+  `share_image_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Leads L1b: the picture a link preview of the brand''s booking pages shows (og:image, lib/shellMeta.js) unless the view has its own. An https address of a PNG or JPG, never an SVG (lib/shareImageUrl). NULL = none: the logo is used when it is not an SVG'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='A separately branded public face of the one firm account (ref/BRANDS_DESIGN.md). An override layer: every nullable column inherits the firm setting it names. Not a tenant: brands share data, staff and calendars.';
 
 -- --------------------------------------------------------

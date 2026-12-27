@@ -419,7 +419,7 @@ describe('create', () => {
       postal_address: ['5 Elm St', 'Royal Oak, MI'], sms_from: null, email_from: null, staff_user: null,
       manage_cancel_template: null, manage_reschedule_template: null,
       manage_fallback_url: { url: 'https://michtax.example/book' }, public_url: null, favicon_url: null, accent_color: '#8C52FF',
-      marketing_footer: null, marketing_sender: null, marketing_reply_to: null, unsub_own_host: 0,
+      marketing_footer: null, marketing_sender: null, marketing_reply_to: null, unsub_own_host: 0, share_image_url: null,
     }]]);
     expect(t.rows()).toEqual([
       ['Alpha Tax', 'alpha', null, false],
@@ -1044,6 +1044,37 @@ describe('read-only (the Config handshake)', () => {
     await sweep(t);
     const kinds = new Set(t.writes().map(([what, body]) => `${what.split(' ')[0]} ${'active' in body ? 'active' : 'fields'}`));
     expect([...kinds].sort()).toEqual(['PATCH active', 'PATCH fields']);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('share image (leads L1b)', () => {
+  test('the stored address is shown; an edit PATCHes that one field, trimmed; clearing it sends null', async () => {
+    const t = await boot({ brands: [{ ...VMC, share_image_url: 'https://cdn.example/vmc-share.png' }, ALPHA] });
+    await t.open(1);
+    expect(t.$('#br-share_image_url').value).toBe('https://cdn.example/vmc-share.png');
+    t.setVal('br-share_image_url', '  https://cdn.example/new.jpg ');
+    await t.click(t.$('#br-save'));
+    expect(t.writes()).toEqual([['PATCH /api/brands/1', { share_image_url: 'https://cdn.example/new.jpg' }]]);
+    t.setVal('br-share_image_url', '');
+    await t.click(t.$('#br-save'));
+    expect(t.writes().slice(-1)).toEqual([['PATCH /api/brands/1', { share_image_url: null }]]);
+  });
+
+  test('a brand with none opens blank and unchanged; the hint says what a preview needs and what blank means', async () => {
+    const t = await boot();
+    await t.open(3);
+    expect([t.$('#br-share_image_url').value, t.$('#br-save').disabled]).toEqual(['', true]);
+    expect(t.hint('share_image_url')).toBe("The picture shown when a link to one of this brand's booking pages is pasted into a text, a chat or a post. An https address of a PNG or JPG, 1200 × 630 — not an SVG. A booking view may set its own. Blank = the logo, unless the logo is an SVG: then no picture.");
+  });
+
+  test('the field is a labelled .br-field with a .yc-hint, capped at the column\'s 500, and locked with the rest when read-only', async () => {
+    const t = await boot({ canEdit: false });
+    await t.open(1);
+    const el = t.$('#br-share_image_url');
+    expect([el.parentElement.className, el.getAttribute('maxlength'), el.getAttribute('style'), el.disabled]).toEqual(['br-field', '500', null, true]);
+    expect(el.parentElement.querySelector('label.yc-flabel').getAttribute('for')).toBe('br-share_image_url');
+    expect(el.parentElement.querySelectorAll('.yc-hint')).toHaveLength(1);
   });
 });
 

@@ -32,6 +32,15 @@
  *     booking_views.appt_length is smallint — booking.js enforces 1–127)
  *   - granularity_min ≥ 5; horizon_days 1–365; buffer/min_notice ≥ 0
  *   - brand_id null (the firm) or an existing brands row
+ *   - create_case_type (leads L1b) null = a booking makes no case, or one of
+ *     the firm's case types (lib/caseTypeVocab — the setting the editor's
+ *     picker is built from). A value the firm does not have is refused with
+ *     the reason, EXCEPT the one the row already stores: a type removed from
+ *     the firm's list afterwards must not make the view unsaveable (the
+ *     brand_id rule). A booking on such a view is refused and IT is told
+ *     (routes/booking.js bookingCase).
+ *   - share_image_url (leads L1b) null or an https address that is not an
+ *     SVG (lib/shareImageUrl)
  *
  * mysql2 JSON gotcha: provider_ids is a json column — must JSON.stringify
  * before binding to a `?` placeholder on write; arrives parsed (array) on
@@ -46,6 +55,8 @@ const router  = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const calendarTypeService = require('../services/calendarTypeService');
 const brandService = require('../services/brandService');
+const caseTypeVocab = require('../lib/caseTypeVocab');
+const shareImageUrl = require('../lib/shareImageUrl');
 const { workingName } = require('../lib/staffName');
 
 const SLUG_RE = /^[a-zA-Z0-9_-]{1,100}$/;
@@ -63,6 +74,7 @@ const FIELDS = [
   'confirm_template', 'confirm_sms', 'confirm_email', 'hook_id',
   'title', 'subtitle', 'accent_color', 'logo_url', 'logo_link_url', 'thankyou_html',
   'footer_html', 'redirect_url', 'brand_id',
+  'create_case_type', 'share_image_url',
 ];
 
 // ─────────────────────────────────────────────────────────────
@@ -110,7 +122,7 @@ function trimOrNull(v, max) {
  * with-patch). Returns { values } (normalized, DB-ready except provider_ids
  * still an array) or { error: 'message' }.
  */
-async function validateView(db, v, { isCreate = false } = {}) {
+async function validateView(db, v, { isCreate = false, stored = null } = {}) {
   const out = {};
 
   // slug
@@ -340,6 +352,41 @@ async function validateView(db, v, { isCreate = false } = {}) {
     out.redirect_url = redirect;
   }
 
+  // share_image_url (leads L1b) — the picture a link preview of this view
+  // shows; null = the brand's. Refused, never cut or stripped.
+  const shareProblem = shareImageUrl.problem(v.share_image_url);
+  if (shareProblem) return { error: shareProblem };
+  out.share_image_url = shareImageUrl.clean(v.share_image_url);
+
+  // create_case_type (leads L1b) — null = a booking makes no case; a case
+  // type = a booking finds the contact's open lead or makes a case of this
+  // type (routes/booking.js bookingCase). TEXT before anything else: a JSON
+  // body can send an array or a number here.
+  if (v.create_case_type == null || v.create_case_type === '') {
+    out.create_case_type = null;
+  } else {
+    if (typeof v.create_case_type !== 'string') return { error: 'create_case_type must be a case type name or null.' };
+    const want = v.create_case_type.trim();
+    if (!want) {
+      out.create_case_type = null;
+    } else if (want.length > 40) {
+      return { error: 'create_case_type is longer than 40 characters.' };
+    } else {
+      const known = await caseTypeVocab.canonical(db, want);
+      if (known) {
+        out.create_case_type = known;   // the firm's own spelling
+      } else if (typeof stored === 'string' && stored.trim() === want) {
+        out.create_case_type = want;    // already on the row: kept, never newly picked
+      } else {
+        const all = await caseTypeVocab.names(db);
+        return {
+          error: `${JSON.stringify(want)} is not one of the firm's case types` +
+            (all.length ? ` (${all.join(', ')}).` : ' — no case types are set up (YisraCase Config, Types & Subtypes).'),
+        };
+      }
+    }
+  }
+
   // brand_id (Brands BR1) — null = the firm, or an existing brands.id. The
   // booking widget stamps it onto every appt it creates (ref/BRANDS_DESIGN.md).
   // A retired brand may stay on a view that already has it; picking one anew
@@ -477,7 +524,7 @@ router.patch('/api/booking-views/:id', jwtOrApiKey, async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'No updatable fields in request.' });
     }
 
-    const result = await validateView(req.db, merged);
+    const result = await validateView(req.db, merged, { stored: existing.create_case_type });
     if (result.error) {
       return res.status(400).json({ status: 'error', message: result.error });
     }

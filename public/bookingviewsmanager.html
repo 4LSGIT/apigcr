@@ -277,6 +277,11 @@
       <div class="hint">Where the logo links to (opens a new tab). Empty = logo isn't a link.</div>
     </div>
     <div class="field">
+      <label for="f-share-image">Share image URL (optional)</label>
+      <input type="url" id="f-share-image" placeholder="https://..." maxlength="500">
+      <div class="hint">The picture shown when this page's link is pasted into a text, a chat or a post. An https address of a PNG or JPG, 1200 × 630 — not an SVG. Empty = the brand's share image, else the logo.</div>
+    </div>
+    <div class="field">
       <label for="f-brand">Brand</label>
       <select id="f-brand"></select>
       <div class="hint" id="f-brand-hint">Whose booking page this is. Brands are set up in YisraCase Config → Brands.</div>
@@ -383,6 +388,11 @@
         <input type="checkbox" id="f-collect-note">
         <label for="f-collect-note">Collect a note ("Anything we should know?")</label>
       </div>
+    </div>
+    <div class="field">
+      <label for="f-case-type">Create a case when someone books</label>
+      <select id="f-case-type"></select>
+      <div class="hint" id="f-case-type-hint"></div>
     </div>
 
     <h4>Confirmation &amp; hook</h4>
@@ -752,6 +762,39 @@ function renderBrandSelect(brandId) {
   E('f-brand-hint').textContent = state.brandsFailed ? BRANDS_FAILED_MSG : BRAND_HINT;
 }
 
+const NO_CASE_LABEL = 'No — the appointment is linked to the contact only';
+const CASE_TYPE_HINT = 'With a case type, a booking joins the contact\'s open lead, or opens a new case of that type, before the appointment is made. Reminder sequences that read the case need one. Case types are set up in YisraCase Config → Types & Subtypes.';
+const CASE_TYPE_UNREAD_HINT = 'The firm\'s case types could not be read here — reload YisraCase to pick one. ';
+const CASE_TYPE_GONE_HINT = 'This view names a case type the firm no longer has: bookings on it are refused until another is picked. ';
+
+/** The firm's case type names — the fe-case_types setting the shell carries
+ *  (window.top.firmData.settings.case_types), the row the server checks a
+ *  save against (lib/caseTypeVocab.js). [] when it cannot be read. */
+function firmCaseTypes() {
+  let raw = null;
+  try { raw = window.top.firmData && window.top.firmData.settings && window.top.firmData.settings.case_types; } catch (_) { raw = null; }
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (_) { raw = null; } }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  return Object.keys(raw).map(k => String(k).trim()).filter(Boolean);
+}
+
+/** The picker: no case, then the firm's case types. A stored type the list
+ *  does not hold is offered as its own option — opening the editor and saving
+ *  must never silently turn the setting off or re-point it. */
+function renderCaseTypeSelect(stored) {
+  const el = E('f-case-type');
+  const cur = stored == null ? '' : String(stored).trim();
+  const types = firmCaseTypes();
+  const listed = types.find(t => t.toLowerCase() === cur.toLowerCase());
+  const opts = [`<option value="">${esc(NO_CASE_LABEL)}</option>`];
+  for (const t of types) opts.push(`<option value="${esc(t)}">${esc('Yes — ' + t)}</option>`);
+  const gone = !!cur && !listed && types.length > 0;
+  if (cur && !listed) opts.push(`<option value="${esc(cur)}">${esc('Yes — ' + cur + (gone ? ' (not a current case type)' : ''))}</option>`);
+  el.innerHTML = opts.join('');
+  el.value = listed || cur;
+  E('f-case-type-hint').textContent = (gone ? CASE_TYPE_GONE_HINT : '') + (types.length ? '' : CASE_TYPE_UNREAD_HINT) + CASE_TYPE_HINT;
+}
+
 /** The list's brand note for a view; '' for the firm. */
 function brandNote(v) {
   if (v.brand_id == null) return '';
@@ -1011,6 +1054,7 @@ function openEditor(id) {
   const fd = (window.top.firmData && window.top.firmData.settings) || {};
   E('f-logo').value      = v ? (v.logo_url || '')      : (fd.firm_logo_url || '');
   E('f-logo-link').value = v ? (v.logo_link_url || '') : (fd.firm_site_url || '');
+  E('f-share-image').value = v ? (v.share_image_url || '') : '';
   E('f-active').checked = v ? !!v.active : true;
   renderBrandSelect(v ? v.brand_id : null);
   renderAddressNote(v);
@@ -1037,6 +1081,7 @@ function openEditor(id) {
 
   E('f-identity').value         = v ? v.identity_mode : 'public';
   E('f-collect-note').checked   = v ? !!v.collect_note : false;
+  renderCaseTypeSelect(v ? v.create_case_type : null);
   E('f-confirm-template').value = v ? (v.confirm_template || '') : DEFAULT_CONFIRM_TEMPLATE;
   E('f-confirm-sms').checked    = v ? !!v.confirm_sms : true;
   E('f-confirm-email').checked  = v ? !!v.confirm_email : false;
@@ -1080,6 +1125,7 @@ function collectPayload() {
     accent_color:     E('f-accent').value.trim() || null,
     logo_url:         E('f-logo').value.trim() || null,
     logo_link_url:    E('f-logo-link').value.trim() || null,
+    share_image_url:  E('f-share-image').value.trim() || null,
     active:           E('f-active').checked ? 1 : 0,
     appt_type:        E('f-appt-type').value.trim(),
     type_key:         E('f-type-key').value.trim() || null,
@@ -1095,6 +1141,7 @@ function collectPayload() {
     provider_ids:     providerIds,
     identity_mode:    E('f-identity').value,
     collect_note:     E('f-collect-note').checked ? 1 : 0,
+    create_case_type: E('f-case-type').value || null,
     confirm_template: E('f-confirm-template').value.trim() || null,
     confirm_sms:      E('f-confirm-sms').checked ? 1 : 0,
     confirm_email:    E('f-confirm-email').checked ? 1 : 0,

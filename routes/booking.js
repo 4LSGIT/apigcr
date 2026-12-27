@@ -23,7 +23,9 @@
  *   GET  /api/book/:slug/calendar.ics?start= — "Add to calendar" for the
  *                                   thank-you step (see bookedEvent)
  *   POST /api/book/:slug          — book a slot (identity → provider →
- *                                   lock → re-verify → createAppt →
+ *                                   lock → re-verify → the view's case,
+ *                                   when it asks for one (bookingCase) →
+ *                                   createAppt →
  *                                   fire-and-forget confirmations; the
  *                                   view hook fires inside createAppt)
  *
@@ -121,6 +123,8 @@ const jwtOrApiKey      = require('../lib/auth.jwtOrApiKey');
 const { getSlots }     = require('../services/availabilityService');
 const apptService      = require('../services/apptService');
 const contactService   = require('../services/contactService');
+const intakeService    = require('../services/intakeService');
+const caseTypeVocab    = require('../lib/caseTypeVocab');
 const emailService     = require('../services/emailService');
 const phoneService     = require('../services/phoneService');
 const { resolve: resolveTemplate } = require('../services/resolverService');
@@ -915,6 +919,74 @@ async function anyAutoCandidates(db, view, dateStr, start, perProvider) {
 }
 
 /**
+ * The case a booking on `view` belongs to (leads L1b) — only for a view whose
+ * `create_case_type` names a case type; a view without one books case-less,
+ * as every view did before. → { case_id, created }.
+ *
+ * WHY: the reminder sequence freezes `trigger_data.case_id` when createAppt
+ * enrols it, and a sequence that reads the case (its intake form, its id in a
+ * link) skips every step that asks for one. The case therefore has to exist
+ * BEFORE createAppt and be handed to it. Which views need one, and of what
+ * type, is the view's own setting: nothing here names a type.
+ *
+ * WHICH CASE: the contact's open lead — intakeService.findIntakeCase: Primary,
+ * not Closed/Concluded, and its LATEST pipeline row on a non-terminal stage of
+ * an intake-role template — else a NEW case of the view's type. Never "the
+ * contact's open case of the same type": the public page knows its visitor by
+ * a typed phone number alone, so that rule would put a stranger's booking, its
+ * reminder texts and its intake link on a retained client's live matter. A
+ * second lead is merged in a click; that is not.
+ *
+ * The type must be one the firm has NOW (lib/caseTypeVocab): a type removed
+ * after the view was saved throws here, and the caller refuses the booking —
+ * never a quiet case-less appointment. The case takes no brand from the view
+ * (cases.brand_id is set by staff, never derived).
+ *
+ * Runs on the pool, like createAppt: intakeCase is three autocommit writes
+ * (case, Primary link, log) and its own fire-and-forget case.created.
+ */
+async function bookingCase(db, view, contactId) {
+  const want = String(view.create_case_type == null ? '' : view.create_case_type).trim();
+  const type = await caseTypeVocab.canonical(db, want);
+  if (!type) {
+    const e = new Error(`the view's case type ${JSON.stringify(want)} is not one of the firm's case types`);
+    e.code = 'BOOKING_CASE_TYPE_UNKNOWN';
+    throw e;
+  }
+  const lead = await intakeService.findIntakeCase(db, contactId);
+  if (lead && lead.case_id) return { case_id: String(lead.case_id), created: false };
+
+  // duplicate:'duplicate' — intakeCase's own find is the same-type rule this
+  // function exists to avoid (see above); the lead lookup already ran.
+  const made = await intakeService.intakeCase(db, { contact_id: contactId, case_type: type, duplicate: 'duplicate' });
+  if (!made || made.outcome !== 'created' || !made.case_id) {
+    throw new Error(`the case was not created (${(made && made.outcome) || 'no answer'}${made && made.message ? ': ' + made.message : ''})`);
+  }
+  return { case_id: String(made.case_id), created: true };
+}
+
+/** A view that asks for a case: `create_case_type` holds a non-blank string. */
+function wantsCase(view) {
+  return typeof view.create_case_type === 'string' && view.create_case_type.trim() !== '';
+}
+
+/**
+ * The alert of a booking refused over its case. Severity 'error' on the first
+ * one, transient or not: a visitor was shown an error and no appointment
+ * exists, so somebody has to act — this never heals by itself. The title
+ * names the view only; the contact is an id, never a name or a number.
+ */
+function alertBookingCase(db, view, contactId, kind, title, detail) {
+  return alert(db, {
+    source: 'app', kind, severity: 'error',
+    group_key: `booking_case:${view.slug}`,
+    title:   `${title} (view ${view.slug})`,
+    message: `view=${view.slug} contact=${contactId} case_type=${JSON.stringify(view.create_case_type)}: ${detail}`,
+    context: { view_id: view.id, slug: view.slug, contact_id: contactId },
+  });
+}
+
+/**
  * Under the per-provider named lock: re-verify the slot, then createAppt.
  * GET_LOCK/RELEASE_LOCK and the in-between queries run on ONE dedicated
  * connection — named locks are session-scoped, so pool-level queries could
@@ -956,12 +1028,27 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
     });
     if (!(fresh[providerId] || []).includes(start)) return null;
 
+    // The view's case (leads L1b), only now: the slot is real and ours, so a
+    // slot that was taken — and every request dropped before this function —
+    // has created nothing. A case that cannot be had refuses the booking:
+    // the throw leaves no appointment, the route answers its ordinary error.
+    let caseRef = null;
+    if (wantsCase(view)) {
+      try {
+        caseRef = await bookingCase(db, view, contactId);
+      } catch (err) {
+        alertBookingCase(db, view, contactId, 'booking_case_failed',
+          'Booking refused: its case could not be created', err.message);
+        throw err;
+      }
+    }
+
     // createAppt internally takes its own pool connection for its
     // transaction — fine; the named lock (held on `conn`) is what
     // serializes check+insert across requests/instances.
     const result = await apptService.createAppt(db, {
       contact_id:    contactId,
-      case_id:       '',
+      case_id:       caseRef ? caseRef.case_id : '',
       appt_length:   view.appt_length,
       appt_type:     view.appt_type,
       // U5 — the view's registry key, when it has one. createAppt prefers a
@@ -980,6 +1067,16 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
       confirm_email: false,
       actingUserId:  0,
       source:        'client',        // public booking widget — fires office alert
+    }).catch((err) => {
+      // The appointment was not written but a case made for it a moment ago
+      // was: it stays (cases are never deleted here) and the same visitor's
+      // retry finds it as their open lead once the pipeline has placed it.
+      if (caseRef && caseRef.created) {
+        alertBookingCase(db, view, contactId, 'booking_case_orphan',
+          'Booking failed after its case was created',
+          `case ${caseRef.case_id} has no appointment: ${err.message}`);
+      }
+      throw err;
     });
     return { apptId: result.appt_id };
   } finally {
@@ -1232,4 +1329,4 @@ router.post('/api/contacts/:id/booking-link', jwtOrApiKey, async (req, res) => {
 module.exports = router;
 // Test-only surface (tests/optout.mysql.test.js): the post-create side effects
 // (the confirmation's opted-out skip). Rides along on the router export.
-module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs, bookUnderLock, bookedEvent, bookedCalendar };
+module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs, bookUnderLock, bookingCase, wantsCase, bookedEvent, bookedCalendar };

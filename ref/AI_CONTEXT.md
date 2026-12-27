@@ -30,6 +30,27 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **A booking that creates a case; share images (12-28; leads L1b — manual 06 chapter 4 "A
+  booking that creates a case" and "How a booking link looks when it is shared"):**
+  `booking_views.create_case_type` (NULL = off) makes every booking on the view belong to a
+  case. `routes/booking.js` `bookingCase` runs inside `bookUnderLock`, AFTER the slot
+  re-check and BEFORE `createAppt` — `createAppt` freezes `trigger_data.case_id` for the
+  reminder sequences from its argument, so a case added afterwards is never seen by them.
+  Invariants: (1) reuse is `intakeService.findIntakeCase` only (latest stage a non-terminal
+  stage of the intake template; live: every intake stage but `dead_lead`), else a NEW case
+  via `intakeCase` `duplicate:'duplicate'` — never the same-type find, because booking
+  identity can be a phone number alone; (2) a case that cannot be had REFUSES the booking
+  (no appointment, alert `booking_case_failed`, severity error) — never a case-less
+  appointment on a view that asks for one; a type the firm has removed is that path;
+  (3) nothing is created on a lost slot or a fake-success answer (honeypot, too fast, rate
+  limit) — the call sits below all of them; (4) the type is checked against `fe-case_types`
+  on the server at save (`lib/caseTypeVocab.js`; an unchanged stored value is kept) and
+  again at booking; (5) the case takes no brand from the view. `share_image_url` on
+  `booking_views` and `brands` (`lib/shareImageUrl.js`: https, never an SVG) feeds
+  `lib/shellMeta.js` `previewImage`: view's share image, brand's, then a logo that is not
+  an SVG — an SVG logo alone means NO `og:image`. Migration `scripts/leadsL1bMigrate.js`
+  (three nullable columns) runs BEFORE the backend: `brandService` and the views API write
+  the columns by name, so a save 500s without them; reads tolerate their absence.
 - **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
   proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
   like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`

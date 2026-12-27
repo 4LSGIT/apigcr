@@ -14,6 +14,13 @@
 const { COLUMNS } = require('../../scripts/brandsBr14MarketingSender');
 const BR14B = require('../../scripts/brandsBr14bUnsubBrand').COLUMNS;
 
+// leads L1b: brands.share_image_url, as scripts/leadsL1bMigrate.js adds it (its own ALTER, minus the table name).
+const L1B_BRAND_SHARE_IMAGE = (() => {
+  const M = require('../../scripts/leadsL1bMigrate');
+  const col = M.COLUMNS.find((c) => c.table === 'brands' && c.name === 'share_image_url');
+  return M.alterSql(col).replace(/^ALTER TABLE brands /, '');
+})();
+
 async function addMissing(db, table, clauses) {
   for (const [name, clause] of Object.entries(clauses)) {
     const [[{ n }]] = await db.query(
@@ -22,12 +29,13 @@ async function addMissing(db, table, clauses) {
   }
 }
 
-/** brands: BR14's two columns, BR14b's switch, BR15's colour and BR16's documents email. */
+/** brands: BR14's two columns, BR14b's switch, BR15's colour, BR16's documents email and leads L1b's share image. */
 async function addBr14Columns(db) {
   await addMissing(db, 'brands', {
     ...COLUMNS, unsub_own_host: BR14B.brands.unsub_own_host[0],
     accent_color: require('../../scripts/brandsBr15AccentColor').ADD_ACCENT_COLOR,   // BR15: brandService writes it
     docs_email: require('../../scripts/brandsBr16DocsEmail').ADD_DOCS_EMAIL,           // BR16: likewise
+    share_image_url: L1B_BRAND_SHARE_IMAGE,                                             // leads L1b: likewise
   });
 }
 

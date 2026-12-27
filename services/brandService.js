@@ -67,6 +67,7 @@ const FIELDS = Object.freeze([
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url',
   'public_url', 'favicon_url', 'accent_color', 'marketing_footer',
   'marketing_sender', 'marketing_reply_to', 'unsub_own_host',
+  'share_image_url',
 ]);
 const JSON_FIELDS = Object.freeze(['postal_address', 'manage_fallback_url', 'marketing_footer']);
 
@@ -147,6 +148,15 @@ function cleanField(field, raw) {
     case 'logo_url':    return httpUrl(raw, 'Logo URL', 500);
     case 'site_url':    return httpUrl(raw, 'Site URL', 500);
     case 'favicon_url': return httpUrl(raw, 'Favicon URL', 500);
+    case 'share_image_url': {
+      // leads L1b: the picture a link preview of the brand's booking pages
+      // shows (lib/shellMeta.js). https and not an SVG — lib/shareImageUrl,
+      // the rule a booking view's own share image is saved under.
+      const shareImageUrl = require('../lib/shareImageUrl');   // lazy require (convention)
+      const why = shareImageUrl.problem(raw);
+      if (why) throw bad(why);
+      return shareImageUrl.clean(raw);
+    }
     case 'accent_color': {
       // BR15: the brand's colour on its public pages. One spelling only — it is
       // written into style attributes and CSS by pages that trust this check.

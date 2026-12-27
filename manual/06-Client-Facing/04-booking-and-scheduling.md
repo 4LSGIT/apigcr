@@ -70,6 +70,12 @@ them removes the slot.
    placeholders instead of a typed name, number or link and it is right for
    any brand. Changing a view's brand affects bookings made from then on.
 
+8. Decide whether a booking **creates a case** (*Create a case when someone
+   books*). *No* is the default: the appointment is linked to the contact only.
+   *Yes — <case type>* gives every booking on the view a case — see the next
+   section. Pick it for any view whose reminders, intake link or other
+   automation need a case.
+
 The Booking Manager's **Link**, **Embed** and **Mint** buttons always copy the
 public short form, `4lsg.com/b/<slug>`, even though you are working in
 `app.4lsg.com`.
@@ -111,12 +117,49 @@ point the view at it, or make a separate booking view for each site.
   thank-you. A visitor on the firm's clock sees nothing extra. The appointment
   booked is the same either way: the second time is shown, never sent.
 
+### A booking that creates a case
+
+A view set to *Yes — <case type>* attaches every booking to a case, so that
+the appointment's reminders and the automations that read the case have one.
+
+- **An open lead is joined.** If the person already has a lead in the intake
+  pipeline that is still open, the appointment goes on that case, whatever its
+  type. Open means the case's latest pipeline stage is any intake stage except
+  *Dead lead* — Lead, Reached out, Contact made, Consult booked, Intake
+  complete, Consult held, Contract sent, No show, Not eligible yet, Not
+  interested — and the case is not Closed or Concluded.
+- **Otherwise a new case is opened**, of the view's case type, with the person
+  as its Primary contact. It is a new case even when the person has an older
+  case of the same type: a retained client, a dead lead and a case the
+  pipeline never touched are all left alone. The new case starts as a Lead and
+  moves to Consult booked the way any intake case with a consultation does.
+- The case is made only for a real booking: after the time has been checked
+  and found free. A visitor who loses the slot, and a request the page drops
+  as abuse, create nothing.
+- **If the case cannot be made, the booking is refused.** The visitor sees the
+  page's ordinary error message and can try again; no appointment
+  is written, and IT gets an alert naming the view. The usual cause is a view
+  that names a case type the firm has since removed from YisraCase Config →
+  Types & Subtypes. The Booking Manager shows such a view's type as *(not a
+  current case type)* and says bookings on it are refused until another is
+  picked; saving the view without touching the setting keeps it as it is.
+- The case takes no brand from the view. A brand is put on a case by staff.
+
+The picker lists the firm's case types. A view can only be saved with one of
+them (or with *No*).
+
 ### How a booking link looks when it is shared
 
 Pasted into a text message, an email or a social post, a booking link shows a
 small preview. It is made from the view: its **title**, its **subtitle** as the
 description (without one, "Book an appointment with" and the brand's or firm's
-name) and its **logo** (its own, else its brand's) as the picture. The browser
+name) and a picture. The picture is the view's **Share image URL**; without
+one, its brand's share image (YisraCase Config → Brands); without either, the
+**logo** (the view's own, else its brand's). A share image is shown large,
+a logo small. Use a PNG or JPG of 1200 × 630 at an `https://` address. An SVG
+is never used — apps do not show one in a preview — so a view whose only
+picture is an SVG logo has a preview with no picture until it or its brand is
+given a share image. The browser
 tab carries the same title and, when the view's brand has an icon, that icon.
 Apps keep a preview for days once they have read it, so a changed title or
 logo shows on new links at once and on already-shared ones when the app next
@@ -337,6 +380,8 @@ identifies contacts on video landing pages. The route path
 | `hook_id` | Fires a YisraHook on booking |
 | `confirm_sms`, `confirm_email`, `confirm_template` | Confirmations. Sent from the view's brand's senders, else `sms_default_from` / `email_default_from`; the template resolves `{{firm.*}}` / `{{brand.*}}` against the view's brand |
 | `title`, `subtitle`, `accent_color`, `logo_url`, `logo_link_url`, `thankyou_html`, `footer_html` | Branding |
+| `share_image_url` | The link preview's picture (below). An `https://` address, not an SVG (`lib/shareImageUrl.js`, checked on save); NULL = the brand's, else the logo |
+| `create_case_type` | NULL = no case. A case type name = every booking belongs to a case (below). Checked on save against the `fe-case_types` setting (`lib/caseTypeVocab.js`) and stored in the firm's spelling; a value already on the row is kept when the firm has since removed the type |
 | `brand_id` | The [brand](../05-Subsystems/18-brands.md) this page books for; NULL = the firm. Stamped onto `appts.brand_id` at booking and carried to a reschedule successor, so editing the view later does not re-brand a booking |
 | `redirect_url` | Optional `https://` page after the thank-you: the booking page's own target, and an embed's when its `THANK_YOU` is empty (NULL = stay) |
 
@@ -382,6 +427,39 @@ and its visitors stay on the thank-you message until the code is re-copied.
 link's URL carries the contact's bearer token (`?c=`), and a redirect to a
 `4lsg.com` page would otherwise send that full URL as the Referer.
 
+### The case of a booking
+
+`routes/booking.js` `bookingCase(db, view, contactId)` runs inside
+`bookUnderLock`, after the slot re-check and before `createAppt`, only when
+`create_case_type` holds a non-blank string (`wantsCase`). The case has to
+exist first: `createAppt` enrols the reminder sequences after its commit and
+freezes `trigger_data.case_id` from its argument.
+
+1. The type is looked up in the firm's case types as they are now
+   (`caseTypeVocab.canonical`, letter case ignored). Unknown, or the setting
+   unreadable → throws `BOOKING_CASE_TYPE_UNKNOWN`.
+2. `intakeService.findIntakeCase` — the lead flow's reuse rule: the contact's
+   most recent Primary case whose LATEST `case_stage_log` row is a
+   non-terminal stage of a `role = 'intake'` template, with `cases.case_stage`
+   not Closed or Concluded. A hit is returned as `{ case_id, created: false }`.
+   A stage's `active` flag is not part of the rule, so the retired `retained`
+   intake stage still counts.
+3. Otherwise `intakeService.intakeCase` with `duplicate: 'duplicate'` — always
+   a new case. Its own same-type find is not used: booking identity can be a
+   phone number alone, too weak to attach a stranger's appointment to a
+   retained client's case. `{ case_id, created: true }`; `case.created` fires
+   with source `intake` as for any intake case.
+
+Any throw refuses the booking: no appointment, the route's ordinary 500, and a
+`system_alerts` row of kind `booking_case_failed`, severity `error`, grouped
+per view (`booking_case:<slug>`), naming the view and the contact id. When
+`createAppt` itself fails after a case was MADE, the case stays and a second
+alert, `booking_case_orphan`, names it. The lookup and the insert are not one
+transaction: two bookings by one contact at the same moment under different
+providers' locks can each open a case.
+
+`tests/leadsL1b.mysql.test.js` pins the stage set on the engine.
+
 ### Link preview: the shell's `<head>`
 
 `GET /book/:slug` and `/b/:slug` (and a pinned address that opens a view,
@@ -389,9 +467,11 @@ link's URL carries the contact's bearer token (`?c=`), and a redirect to a
 `lib/shellMeta.js` `book`, because a link-preview crawler runs no script and
 reads only the first response. Written: `<title>` (the view's title),
 `description` / `og:description` (the subtitle, else "Book an appointment with
-<brand or firm name>."), `og:title`, `og:type`, `og:image` (the view's
-`logo_url`, else its brand's; only an absolute `http(s)` address),
-`twitter:card`, and the brand's favicon in place of the file's three icon
+<brand or firm name>."), `og:title`, `og:type`, `og:image` (`previewImage`: the view's `share_image_url`, else its brand's,
+else the view's `logo_url`, else its brand's — a stored share image that
+would not pass `lib/shareImageUrl.js` is passed over, and a logo that is an
+SVG yields no `og:image` at all), `twitter:card` (`summary_large_image` with a
+share image, `summary` otherwise), and the brand's favicon in place of the file's three icon
 links. Every value is attribute-escaped. `og:url` and `canonical` are the
 address the page was asked for, and only when the host is one the app knows
 (`lib/frontDoor` `hostOf` + `kindOfHost` = `public` or `app`): with the front

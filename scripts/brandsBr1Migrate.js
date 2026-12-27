@@ -60,8 +60,8 @@ const BRAND_COLUMNS = [
 // created or checked here (staff_user: scripts/brandsBr6aStaffColumns.js;
 // marketing_footer: scripts/brandsBr9MarketingFooter.js; marketing_sender,
 // marketing_reply_to: scripts/brandsBr14MarketingSender.js; unsub_own_host:
-// scripts/brandsBr14bUnsubBrand.js).
-const LATER_COLUMNS = Object.freeze(['staff_user', 'marketing_footer', 'marketing_sender', 'marketing_reply_to', 'unsub_own_host', 'accent_color', 'docs_email']);
+// scripts/brandsBr14bUnsubBrand.js; share_image_url: scripts/leadsL1bMigrate.js).
+const LATER_COLUMNS = Object.freeze(['staff_user', 'marketing_footer', 'marketing_sender', 'marketing_reply_to', 'unsub_own_host', 'accent_color', 'docs_email', 'share_image_url']);
 
 const CREATE_BRANDS = `CREATE TABLE \`brands\` (
   ${BRAND_COLUMNS.map((c) => c[3]).join(',\n  ')},

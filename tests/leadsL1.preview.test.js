@@ -67,7 +67,7 @@ const VIEWS = {
   consult: { title: 'Free Consultation', subtitle: null, logo_url: 'https://firm.example/consult.png', brand_id: null },
   plain:   { title: 'Talk to us', subtitle: '', logo_url: '/relative/logo.png', brand_id: null },
 };
-const VIEW_SQL = 'SELECT title, subtitle, logo_url, brand_id FROM booking_views WHERE slug = ? AND active = 1 LIMIT 1';
+const VIEW_SQL = 'SELECT * FROM booking_views WHERE slug = ? AND active = 1 LIMIT 1';   // leads L1b: the whole row, so a share image is read where the column exists
 const APPT_SQL = 'SELECT brand_id FROM appts WHERE appt_manage_token = ? LIMIT 1';
 
 function makeDb({ views = VIEWS, brands = { 3: BRAND }, appts = { [TOKEN]: 3, [FIRM_TOKEN]: null }, fail = null } = {}) {
