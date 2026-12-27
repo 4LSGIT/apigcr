@@ -143,7 +143,7 @@
     <select id="smsFrom"></select>
     <span>Email from:</span>
     <select id="emailFrom"></select>
-    <label id="includeSignatureLabel" title=""><input type="checkbox" id="includeSignature" checked> Signature</label>
+    <label id="includeSignatureLabel" title=""><input type="checkbox" id="includeSignature" checked> Signature<span id="includeSignatureWhy"></span></label>
   </div>
 
   <!-- ═══ CREDIT COUNSELING ═══ -->
@@ -643,6 +643,7 @@ function renderDropdowns() {
     const opt = document.createElement('option');
     opt.value = em.email;
     opt.dataset.hasSignature = em.signature_html ? '1' : '0';
+    if (em.signature_blocked) opt.dataset.signatureBlocked = '1';
     opt.textContent = em.from_name ? `${em.from_name} <${em.email}>` : em.email;
     if (currentUser.default_email && em.email === currentUser.default_email) opt.selected = true;
     emailSelect.appendChild(opt);
@@ -651,16 +652,20 @@ function renderDropdowns() {
   // Signature checkbox tracks whether the selected sender HAS a signature.
   // No signature → UNCHECK + disable (a checked-but-disabled box reads as
   // "will be included", which would be a lie) with an explanatory tooltip.
+  // A blocked one (lib/signatureHtml.js) says so in sight: it was there, and it needs fixing.
   // Re-selecting a signature-capable sender restores the user's last choice.
   const sigChk = document.getElementById('includeSignature');
   const sigLbl = document.getElementById('includeSignatureLabel');
+  const sigWhy = document.getElementById('includeSignatureWhy');
   let sigUserChoice = sigChk.checked;
   sigChk.addEventListener('change', () => { sigUserChoice = sigChk.checked; });
   function syncSigCheckbox() {
     const has = emailSelect.selectedOptions[0]?.dataset.hasSignature === '1';
     sigChk.disabled = !has;
     sigChk.checked = has ? sigUserChoice : false;
-    sigLbl.title = has ? '' : 'Selected sender has no signature configured (Admin → Channels → Senders)';
+    const blocked = emailSelect.selectedOptions[0]?.dataset.signatureBlocked === '1';
+    sigWhy.textContent = blocked ? ' blocked: it holds HTML that is not allowed. Fix it in Settings → Email Signature, or Admin → Channels → Senders.' : '';
+    sigLbl.title = has || blocked ? '' : 'Selected sender has no signature configured (Admin → Channels → Senders)';
     sigLbl.style.opacity = has ? '' : '0.5';
   }
   emailSelect.addEventListener('change', syncSigCheckbox);
@@ -1151,7 +1156,7 @@ async function preview() {
   lines.push(`\nSMS from: ${document.getElementById('smsFrom').selectedOptions[0]?.textContent || ''}`);
   lines.push(`Email from: ${document.getElementById('emailFrom').value || '(none selected)'}`);
   const _sigChk = document.getElementById('includeSignature');
-  lines.push(`Signature: ${_sigChk.disabled ? 'n/a (sender has none)' : _sigChk.checked ? 'included' : 'off'}`);
+  lines.push(`Signature: ${_sigChk.disabled ? (document.getElementById('includeSignatureWhy').textContent ? 'n/a (blocked)' : 'n/a (sender has none)') : _sigChk.checked ? 'included' : 'off'}`);
 
   const previewArea = document.getElementById('previewArea');
   document.getElementById('previewContent').textContent = lines.join('\n\n');

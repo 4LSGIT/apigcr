@@ -314,7 +314,8 @@
                EMAIL RECIPIENT sees it, so the white is the mail client's canvas,
                not admin chrome, and must not follow the theme. Only the border
                around it does. -->
-          <iframe id="sigPreview" title="Signature preview"
+          <!-- sandbox="": a signature is HTML somebody typed; nothing in it may run here -->
+          <iframe id="sigPreview" title="Signature preview" sandbox=""
             style="width:100%;height:170px;border:1px solid var(--border);border-radius:4px;background:#fff;"></iframe>
           <p class="note">Rendered in isolation — a broken image here is broken for recipients. This signature is offered on sends from the address above (Communicate, Sending Forms, Campaigns).</p>
           <div class="btn-row">
@@ -476,8 +477,10 @@ function _sigPaint() {
     : '<!doctype html><meta charset="utf-8"><body style="margin:8px;font:13px system-ui;color:#888;">No signature set.</body>';
 }
 function _sigShowRow(r) {
-  E('sigHtml').value = r.signature_html || '';
+  // A stored one that is not allowed comes blank, its text beside it, to be fixed here.
+  E('sigHtml').value = (r.signature_blocked ? r.signature_html_raw : r.signature_html) || '';
   E('sigText').value = r.signature_text || '';
+  setStatus('sigStatus', r.signature_blocked ? 'This signature holds HTML that is not allowed, so it is not added to your mail. Change it and save: the answer says what has to go.' : '', !r.signature_blocked);
   _sigPaint();
 }
 async function loadMySignatures() {
@@ -520,6 +523,7 @@ async function saveMySignature() {
     // keep local row in sync so switching addresses and back shows the save
     r.signature_html = data.signature.signature_html;
     r.signature_text = data.signature.signature_text;
+    r.signature_blocked = false;
     setStatus('sigStatus', 'Signature saved', true);
   } catch (err) {
     setStatus('sigStatus', err.message || 'Failed to save signature', false);

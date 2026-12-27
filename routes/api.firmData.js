@@ -10,7 +10,9 @@
  *   currentUser  — full row (stripped of sensitive fields) for the JWT user
  *   phoneLines   — active phone lines
  *   emailFrom    — email sender addresses; bulk_ok rows (a marketing
- *                  transport, YisraMail T1) are never included
+ *                  transport, YisraMail T1) are never included. A stored
+ *                  signature that may not be shown (lib/signatureHtml.js) comes
+ *                  as signature_html '' + signature_blocked: true
  *   users        — EVERY user, disabled ones included (pages resolve names on old
  *                  records through this list — never filter it). Each row
  *                  carries `active` (boolean): user_auth LIKE 'authorized%',
@@ -64,6 +66,7 @@ const { loadTrusteeRoster } = require('../lib/trusteeRoster');
 const { deniedFor } = require('../services/entitlementService');
 const { readFor: uiConfigFor } = require('../services/uiConfigService');
 const { publicUrl } = require('../lib/firmConfig');
+const { guardSignatureRow } = require('../lib/signatureHtml');
 // The shell boots from this route, the Settings page included — so a tenant
 // with no public host and no app_url (publicUrl() throws TENANT_SETTING_MISSING,
 // lib/tenantDefaults.js) gets null here, not a 500 that locks it out of the
@@ -176,7 +179,7 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       status: 'success',
       currentUser,
       phoneLines: lines,
-      emailFrom: emails,
+      emailFrom: emails.map((e) => guardSignatureRow(e)),
       // mysql2 hands the predicate back as 1 / 0; a picker's `active !== false`
       // must see a real boolean (0 !== false would let a disabled user through).
       users: users.map(u => ({ ...u, active: !!u.active })),

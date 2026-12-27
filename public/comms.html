@@ -3682,9 +3682,10 @@ function paintIdentities(c) {
   }, identityDot(i), h('span', { className: 'nm' }, i.display_name ? `${i.display_name} — ${i.address}` : i.address))));
   const cur = identityById(c.identityId);
   const blocked = all.filter((i) => !i.sendable);
+  const noSig = cur && cur.signature_blocked ? `The signature of ${cur.address} is not added: it holds HTML that is not allowed. Fix it in Settings → Email Signature, or Admin → Channels → Senders. ` : '';
   ui.identNote.textContent = !sendableIdentities().length
     ? 'You cannot send from any mailbox yet — ask whoever manages one for Send access.'
-    : (blocked.length ? `Greyed out: ${blocked.map((i) => `${i.address} (${i.reason_text || 'cannot send'})`).join('; ')}` : '');
+    : noSig + (blocked.length ? `Greyed out: ${blocked.map((i) => `${i.address} (${i.reason_text || 'cannot send'})`).join('; ')}` : '');
   ui.sigLabel.hidden = !(cur && cur.sendable && cur.signature);
   ui.sigBox.checked = !!c.signature;
 }

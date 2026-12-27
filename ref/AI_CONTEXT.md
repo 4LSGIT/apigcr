@@ -1629,10 +1629,32 @@ body. Governing migrations in `ref/migrations/`.*
     cannot place is shown under Other senders, never left out. The same answer
     fills the mailbox editor's send-credential picker (`readSenders`), and a
     sender saved or deleted reads the mailbox list again too. The editor reads
-    `/:id` and `/api/admin/users` first, both behind the step-up. A signature is
-    HTML its owner typed: its preview is a frame with `sandbox=""`
-    (`tests/channelsSenders.pane.test.js`). The Phone Lines and Email Senders
+    `/:id` and `/api/admin/users` first, both behind the step-up. The Phone Lines and Email Senders
     tabs of `connections.html` only open this page.
+  - **A stored signature is HTML somebody else typed** (`email_credentials.signature_html`:
+    its owner in Settings, a superuser in Senders), and firm-data takes it into every
+    staff page. `lib/signatureHtml.js` (`checkSignatureHtml`) is an allowlist of tags,
+    attributes, URL schemes and CSS over the source's TOKENS, refusing, never
+    stripping. Three layers, each enough alone. **Save:** every writer calls it (400
+    `signature_rejected`, a sentence naming the tag or attribute). **Read:** a stored row that fails is
+    served `signature_html: ''` + `signature_blocked: true` (`guardSignatureRow`), its
+    text as `signature_html_raw` on the two editor reads only, never on firm-data;
+    `emailService` and the hub leave it off, both halves, and still send. **Page:**
+    Communicate and Campaigns fill their block through `YCSignature.paint`
+    (`public/js/signatureBlock.js`, DOMPurify with the same lists), the editors preview
+    in a frame with `sandbox=""`. That block's `innerHTML` IS what is sent, so nothing may
+    be added to an allowed signature, a link `target` included. The live and the generated
+    ones come out of it identical; some other allowed input is tidied (space around an
+    attribute's value, the empty `<p>` of a stray `</p>`). A link in the block must stay
+    dead: `target` other than `_blank`, `rel=opener` and the CSS that switches editing off
+    (`user-modify`, `all`) are refused, and the block stops the click itself. A signature
+    may make 2,000 elements, the parser's own copies included (`parseGuarded`'s
+    `maxElements`): 3,300 characters can make 60,000. Whoever sends hears of a blocked one:
+    `sendEmail` returns `signature_blocked: true`, the hub's identities carry it, the
+    sending forms name it. `id` and `class` are refused because they would answer to our
+    pages' own fields and CSS. A new writer or reader of the column calls the module; a
+    new place that shows a signature uses `paint` or a sandboxed frame
+    (`tests/signatureSinks.sweep.test.js` fails otherwise).
   - **A staff login needs Send on the mailbox behind a From, outside Comms too**
     (`mailboxService.staffEmailSendGate`): `POST /internal/email/send`, an
     operational email campaign (create and resume), a live

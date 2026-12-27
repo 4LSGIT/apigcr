@@ -18,6 +18,11 @@
  * The :id in PUT is convenience, not authority: the row is fetched by id
  * AND owner_user = current user. Auth is jwtOrApiKey (any logged-in user);
  * scoping does the access control.
+ *
+ * A signature is shown in other people's pages: lib/signatureHtml.js says what it may
+ * hold. PUT refuses the rest (400, code signature_rejected). A STORED one that fails
+ * is served as signature_html '' + signature_blocked, with its text in
+ * signature_html_raw so its owner can fix it.
  */
 
 const express = require('express');
@@ -27,6 +32,7 @@ const { auditAdminAction } = require('../lib/auth.superuser');
 const {
   validateSignatures, coerceSignature, summarizeForAudit,
 } = require('../lib/signatureValidation');
+const { checkSignatureHtml, guardSignatureRow } = require('../lib/signatureHtml');
 
 const TOOL = 'my_signatures';
 
@@ -53,7 +59,7 @@ router.get('/api/me/signatures', jwtOrApiKey, async (req, res) => {
     );
     res.json({
       status: 'success',
-      signatures: rows,
+      signatures: rows.map((r) => guardSignatureRow(r, { raw: true })),
       default_email: me ? me.default_email : null,
     });
   } catch (err) {
@@ -78,6 +84,10 @@ router.put('/api/me/signatures/:id', jwtOrApiKey, async (req, res) => {
   const sigErr = validateSignatures(req.body);
   if (sigErr) {
     return res.status(400).json({ status: 'error', message: sigErr });
+  }
+  const refused = checkSignatureHtml(req.body.signature_html);
+  if (refused) {
+    return res.status(refused.status).json({ status: 'error', code: refused.code, message: refused.message });
   }
   // Both fields are required keys on this endpoint (may be blank/null —
   // that CLEARS the signature). Requiring the keys keeps the semantics

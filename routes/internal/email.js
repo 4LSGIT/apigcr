@@ -81,7 +81,7 @@ router.post("/internal/email/send", jwtOrApiKey, confirmClosed, async (req, res)
       signature: signature === true,
       sent_by: sentByOf(req),
     });
-    res.json({ status: "success", messageId: result.messageId });
+    res.json({ status: "success", messageId: result.messageId, ...(result.signature_blocked && { signature_blocked: true }) });
   } catch (err) {
     console.error("Internal email error:", err);
     res.status(500).json({ status: "error", message: err.message });

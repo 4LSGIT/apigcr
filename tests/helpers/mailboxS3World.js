@@ -140,11 +140,11 @@ function makeWorld() {
       const c = T.email_credentials.find(x => x.id === Number(p[0]));
       return [c ? [clone(c)] : []];
     }
-    if (sql === "SELECT id, email, provider, bulk_ok, ((signature_html IS NOT NULL AND signature_html <> '') OR (signature_text IS NOT NULL AND signature_text <> '')) AS has_sig FROM email_credentials WHERE id IN (?)") {
+    if (sql === "SELECT id, email, provider, bulk_ok, signature_html, ((signature_html IS NOT NULL AND signature_html <> '') OR (signature_text IS NOT NULL AND signature_text <> '')) AS has_sig FROM email_credentials WHERE id IN (?)") {
       rec();
       const ids = new Set(p[0].map(Number));
       return [T.email_credentials.filter(c => ids.has(c.id)).map(c => ({
-        id: c.id, email: c.email, provider: c.provider, bulk_ok: c.bulk_ok,
+        id: c.id, email: c.email, provider: c.provider, bulk_ok: c.bulk_ok, signature_html: c.signature_html ?? null,
         has_sig: (c.signature_html != null && c.signature_html !== '') || (c.signature_text != null && c.signature_text !== '') ? 1 : 0,
       }))];
     }

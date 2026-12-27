@@ -198,6 +198,18 @@ describe('compose (S3)', () => {
     expect(calls.filter((c) => c.url === '/api/mail/identities')).toHaveLength(1);
   });
 
+  test('a box whose signature is blocked: no box to tick, and the note says why and where to fix it', async () => {
+    const { window, doc } = await boot({ handler: standard({ 'GET /api/mail/identities': () => {
+      const ids = fresh(IDENTITIES);
+      Object.assign(ids.identities[0], { signature: false, signature_blocked: true });
+      return ids;
+    } }) });
+    await openCompose(window, doc);
+    expect(doc.querySelector('.composer .sig-label').hidden).toBe(true);
+    const note = [...doc.querySelectorAll('.composer .yc-hint')].map((e) => e.textContent).join('|');
+    expect(note).toMatch(/signature of billing@firm\.test is not added.*Settings → Email Signature.*Greyed out: nosend@/);
+  });
+
   // A new message starts from the mailbox the list is showing (Fred, 2026-12-08).
   // Mutation-checked 2026-12-08: newMessageIdentity returning able[0] always →
   // the solo, several and view cases; `sel.includes` over ALL identities (not

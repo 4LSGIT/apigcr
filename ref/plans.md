@@ -2620,7 +2620,9 @@ ref/YISRAMAIL_DESIGN.md §6.4 / §6.5 "As built (C2)" says what shipped (dark).
   found in C2 review round 1): its `<[^>]+>` strip re-scans to the end from
   every `<` with no `>` — 48 KB of `<a ` takes ~0.3 s, 96 KB ~1.2 s. It runs
   for every html-only send (operational campaigns, workflows) through
-  `normalizeBodies`. C2's marketing text part no longer uses it. A linear
+  `normalizeBodies`. C2's marketing text part no longer uses it.
+  It also runs over a stored signature that has no plain-text half: 64,000
+  characters of `< ` cost about 1 s per send (2026-12-27). A linear
   strip (`<[^<>]*>`, or campaignService's `stripTags` loop) changes what a
   tag containing a stray `<` strips — decide with a fixture sweep.
 - **Inline nodemailer `attachments` on `/internal/email`** are forwarded raw
@@ -3017,15 +3019,11 @@ Active surfaces with known next steps.
 
 ## Security cleanups (mostly blocked on legacy frontend retirement)
 
-- **Stored signature HTML is put into staff pages unsanitized.** A sender's
-  owner writes it (`PUT /api/me/signatures/:id` checks type and length only)
-  and `routes/api.firmData.js` sends every non-bulk signature to every staff
-  browser. `public/communicate.html` (`sigBlock.innerHTML = em.signature_html`)
-  and `public/campaign.html` (`block.innerHTML = em.signature_html`) make it part
-  of the page, so an event handler in it runs as whoever picks that sender;
-  `public/settings.html` `#sigPreview` is a `srcdoc` frame without `sandbox`. The
-  sender editor's preview (`public/mailboxAdmin.html`) is sandboxed. Its own
-  slice: one decision for all three, and what an edited signature block may hold.
+- **The Designer's CSS check can be blinded by `/*` inside a quoted string.**
+  `cssNormalize` (`lib/emailDesignRules.js`) removes comments before it knows about
+  strings, so in `content:"/*";background:url(data:x)` everything after the `/*` goes
+  unjudged and `cssProblem` answers null (shown in jest, 2026-12-27). Rules 8 and 9 for
+  email designs lean on it. Signatures do not: `lib/signatureHtml.js` refuses `/*` first.
 
 - **The `yc_pabbly` database account is locked, not dropped** (2026-12-25). It
   holds every right on tenant 1's schema, from one address, and nothing had

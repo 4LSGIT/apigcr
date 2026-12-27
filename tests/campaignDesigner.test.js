@@ -25,6 +25,8 @@ const { JSDOM } = require('jsdom');
 
 const D = require('../public/js/campaignDesigner.js');
 const DESIGNER_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'campaignDesigner.js'), 'utf8');
+const PURIFY_SRC = fs.readFileSync(path.join(__dirname, '../public/js/vendor/purify-3.4.16.min.js'), 'utf8');
+const SIGNATURE_SRC = fs.readFileSync(path.join(__dirname, '../public/js/signatureBlock.js'), 'utf8');
 const HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'campaign.html'), 'utf8');
 const SLOT = '<!-- yc:footer-slot -->';
 const DOMS = [];
@@ -292,6 +294,9 @@ function boot(answer, { swal } = {}) {
   w.Quill = function () { return { on() {}, root: { innerHTML: '' } }; };
   w.Quill.import = () => class { static create() { return {}; } static value() { return {}; } };
   w.Quill.register = () => {};
+  // The page paints the signature through these two, as its own script tags load them.
+  w.eval(PURIFY_SRC);
+  w.eval(SIGNATURE_SRC);
   w.eval(DESIGNER_SRC);
   const m = HTML.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/);
   const body = m[1].replace(/\(function waitForParent\(\)[\s\S]*$/, '');

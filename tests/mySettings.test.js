@@ -775,6 +775,34 @@ describe('personal sections still work', () => {
     expect(t.text('#sigStatus')).toBe('Signature saved');
   });
 
+  test('Email Signature: the preview is a frame that may run nothing; the server\'s refusal is shown as text', async () => {
+    const said = 'Signature (HTML) not saved. <img src=x onerror=x> is not allowed.';
+    const t = await boot(SB, { personal: { signatures: [{ id: 12, email: 'sb@mdbl.com', signature_html: '<b>SB</b>', signature_text: 'SB' }], fail: { 'PUT /api/me/signatures/12': [400, said] } } });
+    expect([t.$('#sigPreview').tagName, t.$('#sigPreview').getAttribute('sandbox')]).toEqual(['IFRAME', '']);
+    t.$('#sigSave').click();
+    await t.idle();
+    expect([t.$('#sigStatus').textContent, t.$('#sigStatus').children.length]).toEqual([said, 0]);
+    expect(t.$('#sigStatus').className).toContain('err');
+  });
+
+  test('Email Signature: a stored one that is not allowed is there as text to fix, and says so until it is saved', async () => {
+    const t = await boot(SB, { personal: { signatures: [
+      { id: 12, email: 'sb@mdbl.com', signature_html: '', signature_blocked: true, signature_html_raw: '<b onclick="x">SB</b>', signature_text: 'SB' },
+      { id: 13, email: 'two@mdbl.com', signature_html: '<i>2</i>', signature_text: '2' }] } });
+    expect(t.$('#sigHtml').value).toBe('<b onclick="x">SB</b>');
+    expect(t.text('#sigStatus')).toContain('holds HTML that is not allowed');
+    const pick = (id) => { t.$('#sigCred').value = id; t.$('#sigCred').dispatchEvent(new t.w.Event('change', { bubbles: true })); };
+    pick('13');
+    expect([t.$('#sigHtml').value, t.text('#sigStatus')]).toEqual(['<i>2</i>', '']);
+    pick('12');
+    expect(t.text('#sigStatus')).toContain('holds HTML that is not allowed');
+    t.type(t.$('#sigHtml'), '<b>SB</b>');
+    t.$('#sigSave').click();
+    await t.idle();
+    pick('13'); pick('12');
+    expect([t.$('#sigHtml').value, t.text('#sigStatus')]).toEqual(['<b>SB</b>', '']);
+  });
+
   test('Email Signature: no owned sender says so (and names the default sender)', async () => {
     const t = await boot(SB, { personal: { signatures: [], defaultEmail: 'billing@4lsg.com' } });
     expect(t.$('#sigEditor').style.display).toBe('none');

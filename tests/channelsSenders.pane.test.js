@@ -734,6 +734,28 @@ describe('the editor', () => {
     await t.set('#email-sig-html', ' ');
     expect(frame.srcdoc).toContain('No signature set.');
   });
+
+  test('a signature the server refuses: its sentence, as text, with the form still open', async () => {
+    const t = await boot();
+    const said = 'Signature (HTML) not saved. <img src=x onerror=x> is not allowed.';
+    t.S.on['PUT /api/email-credentials/1'] = () => { throw refusal(400, said, { code: 'signature_rejected' }); };
+    await t.press(t.row(1, EDIT));
+    await t.set('#email-sig-html', EVIL);
+    await t.press('#email-save');
+    expect([t.E('#sd-msg').textContent, t.E('#sd-msg').children.length, t.open('#sd-backdrop')]).toEqual([said, 0, true]);
+    expect(t.E('#email-sig-html').value).toBe(EVIL);
+  });
+  test('a stored signature that is not allowed: its text is there to fix and it says so; another change does not send it', async () => {
+    const t = await boot();
+    t.S.on['GET /api/email-credentials/1'] = () => ({ status: 'success', email_credential: { ...stored(ROWS[0]), signature_html: '', signature_blocked: true, signature_html_raw: EVIL } });
+    await t.press(t.row(1, EDIT));
+    expect(t.E('#email-sig-html').value).toBe(EVIL);
+    expect(t.text('#sd-msg')).toContain('holds HTML that is not allowed');
+    expect(t.doc.querySelector('img')).toBe(null);
+    await t.set('#email-from-name', 'Office two');
+    await t.press('#email-save');
+    expect(t.calls.filter(([m]) => m === 'PUT')).toEqual([['PUT', '/api/email-credentials/1', '{"from_name":"Office two"}']]);
+  });
 });
 
 // ── Delete, and what the other tab knows ──

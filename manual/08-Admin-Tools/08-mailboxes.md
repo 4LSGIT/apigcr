@@ -1059,6 +1059,9 @@ cancel the prompt nothing is changed. Senders are listed in three groups:
   leave the box empty to keep it. **Show** displays it for 30 seconds and is recorded.
 - **Owner** is the person who may edit the signature in their own Settings. It gives
   nobody the right to send.
+- **Signature (HTML)** may hold text, links, web images, tables and formatting; anything
+  else is refused with the reason and nothing is saved
+  ([what is allowed](../05-Subsystems/15-firm-and-system-settings.md)).
 - **Test** sends a real email from the address (not offered on a marketing sender).
 - **Verify aliases** (Google senders) asks Google whether the account may send as the
   address. If it may not, Google sends the mail from the account's own address instead,

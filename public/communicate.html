@@ -13,6 +13,8 @@
   <script src="/js/phoneSendable.js"></script>
   <script src="/js/emailSendable.js"></script>
   <script src="/js/optoutAck.js"></script>
+  <script src="/js/vendor/purify-3.4.16.min.js"></script>
+  <script src="/js/signatureBlock.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
   <style>
@@ -489,6 +491,7 @@ async function init() {
   // bodies). Switching senders RESEEDS the block, discarding per-send edits —
   // an edit belongs to the message being composed, not to the next sender.
   // Sender with no signature: checkbox unchecked + disabled, note explains.
+  // Somebody else typed it, so it goes in through js/signatureBlock.js, never innerHTML.
   const sigChk = E('email-include-sig');
   const sigBlock = E('email-sig-block');
   let sigUserChoice = true; // remembers the user's last explicit toggle
@@ -497,20 +500,21 @@ async function init() {
   const syncSigBlock = () => {
     const em = senderSig();
     const has = !!(em && em.signature_html);
-    if (!has) {
+    const shown = has && !!window.YCSignature && YCSignature.paint(sigBlock, em.signature_html);
+    if (!shown) {
       sigChk.checked = false;
       sigChk.disabled = true;
-      E('email-sig-note').textContent = em
-        ? 'No signature configured for this sender — add one in Admin → Channels → Senders.'
+      E('email-sig-note').textContent = has ? 'The signature could not be shown, so it will not be added. Reload the page.'
+        : em && em.signature_blocked ? 'This sender\'s signature holds HTML that is not allowed, so it is not added.'
+        : em ? 'No signature configured for this sender — add one in Admin → Channels → Senders.'
         : '';
       sigBlock.style.display = 'none';
-      sigBlock.innerHTML = '';
+      sigBlock.replaceChildren();
       return;
     }
     sigChk.disabled = false;
     sigChk.checked = sigUserChoice;
     E('email-sig-note').textContent = '';
-    sigBlock.innerHTML = em.signature_html;
     sigBlock.style.display = sigChk.checked ? '' : 'none';
   };
   sigChk.addEventListener('change', () => {

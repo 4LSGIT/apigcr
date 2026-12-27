@@ -16,7 +16,9 @@
  *     signature,          // OPT-IN boolean, default false. When true, the
  *                         //   sender's email_credentials.signature_html/_text
  *                         //   are appended to the bodies after normalization.
- *                         //   No-op when the sender row has no signature.
+ *                         //   No-op when the sender row has no signature, or
+ *                         //   one that is blocked (lib/signatureHtml.js): then the
+ *                         //   result also carries signature_blocked: true.
  *     sent_by,            // email_log.sent_by (Follow-ups F1b): a users.user
  *                         //   when a signed-in person typed it, 0 for an
  *                         //   automation or an API-key caller; omitted → NULL
@@ -159,6 +161,7 @@
 
 const { loadCredential } = require('../lib/credentialInjection');
 const { checkSentBy } = require('../lib/sentBy');
+const { signatureBlocked } = require('../lib/signatureHtml');
 const sendGate = require('./sendGate');
 
 // Whitelist of provider → adapter module. Avoids dynamic require() based
@@ -458,7 +461,12 @@ async function sendEmailDirect(db, emailRow, {
   // Appended AFTER normalization on purpose: signature HTML must never be
   // run through htmlToText body derivation, and vice versa. When only one
   // side is stored, the other is derived so the multipart halves agree.
-  if (signature && (emailRow.signature_html || emailRow.signature_text)) {
+  // A stored signature that may not be shown (lib/signatureHtml.js) is left off,
+  // both halves; the mail still goes.
+  const sigBlocked = !!signature && signatureBlocked(emailRow.signature_html);
+  if (sigBlocked) {
+    console.warn(`[email] the stored signature of ${emailRow.email} is not allowed HTML: sent without it`);
+  } else if (signature && (emailRow.signature_html || emailRow.signature_text)) {
     const sigHtml = emailRow.signature_html || textToHtml(emailRow.signature_text);
     const sigText = emailRow.signature_text || htmlToText(emailRow.signature_html);
     bodies.html = bodies.html + '<br><br>' + sigHtml;
@@ -489,7 +497,7 @@ async function sendEmailDirect(db, emailRow, {
     }
   }
 
-  return adapter.sendEmail(db, {
+  const sent = await adapter.sendEmail(db, {
     from,
     fromName:        emailRow.from_name,
     to,
@@ -517,6 +525,7 @@ async function sendEmailDirect(db, emailRow, {
     ...(mkt.logBody === false && { logBody: false }),
     ...(mkt.driver && { driver: mkt.driver }),
   });
+  return sigBlocked ? { ...sent, signature_blocked: true } : sent;
 }
 
 /**

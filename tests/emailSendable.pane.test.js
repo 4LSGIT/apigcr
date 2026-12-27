@@ -91,6 +91,25 @@ describe.each(['sendingform.html', 'sendingform-bk.html'])('%s', (file) => {
     const t = await run(form(file), { default_email: null }, answer(['office@firm.test']));
     expect([values(t.sel), t.sel.value, t.sel.options[0].textContent, t.sel.disabled, t.changes]).toEqual([['', 'office@firm.test'], '', '— Select sender —', false, []]);
   });
+  test('the signature box: ticked for a sender with one; off for one without; a blocked one says so in sight, and where to fix it', () => {
+    const html = pub(file);
+    const dom = new JSDOM(`<!DOCTYPE html><select id="emailFrom"></select>${lift(html, '<label id="includeSignatureLabel"', '</label>')}`, { runScripts: 'outside-only' });
+    DOMS.push(dom);
+    const w = dom.window;
+    w.__in = [FIRM[0], FIRM[1], { email: 'bad@firm.test', from_name: '', signature_html: '', signature_blocked: true }];
+    w.eval(`{ const emailAddresses = window.__in, currentUser = {};
+${lift(html, "const emailSelect = document.getElementById('emailFrom');", "emailSelect.addEventListener('change', syncSigCheckbox);\n  syncSigCheckbox();")} }`);
+    const el = (id) => w.document.getElementById(id);
+    const state = (email) => {
+      el('emailFrom').value = email;
+      el('emailFrom').dispatchEvent(new w.Event('change'));
+      return [el('includeSignature').checked, el('includeSignature').disabled, el('includeSignatureWhy').textContent, el('includeSignatureLabel').title];
+    };
+    expect(state('stuart@firm.test')).toEqual([true, false, '', '']);
+    expect(state('office@firm.test')).toEqual([false, true, '', expect.stringContaining('no signature configured')]);
+    expect(state('bad@firm.test')).toEqual([false, true, expect.stringMatching(/blocked.*Settings → Email Signature, or Admin → Channels → Senders/), '']);
+    expect(state('stuart@firm.test')).toEqual([true, false, '', '']);
+  });
   test('a default they may not use goes back to the placeholder and says `change`; one they may use stays', async () => {
     let t = await run(form(file), { default_email: 'stuart@firm.test' }, answer(['office@firm.test']));
     expect([t.before, t.sel.value, t.sel.selectedIndex, t.changes]).toEqual(['stuart@firm.test', '', 0, ['']]);

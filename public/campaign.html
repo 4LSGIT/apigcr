@@ -8,6 +8,8 @@
   <script src="/js/videoInsert.js"></script>
   <script src="/js/assetpicker.js"></script>
   <script src="/js/emailSendable.js"></script>
+  <script src="/js/vendor/purify-3.4.16.min.js"></script>
+  <script src="/js/signatureBlock.js"></script>
   <!-- Designer mode (YisraMail C3b): this small file only; it injects the
        pinned GrapesJS + MJML libraries (SRI) when Designer is picked. -->
   <script src="/js/campaignDesigner.js"></script>
@@ -1553,6 +1555,8 @@ async function sendMarketingTest() {
  * being composed, not the next sender). Default UNCHECKED: campaign bodies
  * are often fully composed, sign-off included — appending is a deliberate act.
  * The block's contents are appended verbatim to the body at create time.
+ * Somebody else typed the signature, so it goes in through js/signatureBlock.js,
+ * never innerHTML.
  */
 function syncCampaignSig() {
   const wrap = document.getElementById('c-sig-wrap');
@@ -1576,19 +1580,20 @@ function syncCampaignSig() {
 
   const em = emailAddresses.find(e => e.email === document.getElementById('c-sender').value);
   const has = !!(em && em.signature_html);
-  if (!has) {
+  const shown = has && !!window.YCSignature && YCSignature.paint(block, em.signature_html);
+  if (!shown) {
     chk.checked = false;
     chk.disabled = true;
-    note.textContent = em
-      ? 'No signature configured for this sender — add one in Admin → Channels → Senders.'
+    note.textContent = has ? 'The signature could not be shown, so it cannot be added. Reload the page.'
+      : em && em.signature_blocked ? 'This sender\'s signature holds HTML that is not allowed, so it is not added.'
+      : em ? 'No signature configured for this sender — add one in Admin → Channels → Senders.'
       : '';
     block.style.display = 'none';
-    block.innerHTML = '';
+    block.replaceChildren();
     return;
   }
   chk.disabled = false;
   note.textContent = '';
-  block.innerHTML = em.signature_html;
   block.style.display = chk.checked ? '' : 'none';
 }
 

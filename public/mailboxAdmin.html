@@ -2141,6 +2141,8 @@ async function openSender(id) {
     if (id != null) {
       row = (await api(`${SENDERS}/${id}`, 'GET')).email_credential;
       if (!row) throw new Error('the answer had no sender');
+      // Not allowed as stored: it comes blank, its text beside it. The text is what is edited, and what a change is measured from.
+      if (row.signature_blocked) row.signature_html = row.signature_html_raw;
     }
     let owners = null;
     try {
@@ -2153,7 +2155,8 @@ async function openSender(id) {
     if (E('sec-senders').hidden) return; // left for another tab meanwhile: nothing opens over it
     s.edit = edit;
     drawSender(owners);
-    senderFormError(edit.credsError);
+    senderFormError(edit.credsError || (row && row.signature_blocked
+      ? 'The signature holds HTML that is not allowed, so it is not added to mail from this address. Change it and save: the answer says what has to go.' : ''));
     E('sd-backdrop').classList.add('open');
     E('email-from-name').focus();
   } catch (err) {

@@ -113,6 +113,7 @@ const crypto = require('crypto');
 const MailComposer = require('nodemailer/lib/mail-composer');
 const mbx = require('../mailboxService');
 const { scrub } = require('../../lib/accountMailScrub');
+const { signatureBlocked } = require('../../lib/signatureHtml');
 const emailService = require('../emailService');
 const gmailAdapter = require('../adapters/email/gmail');
 const transport = require('./imapTransport');
@@ -359,9 +360,9 @@ function quoteOf(parent) {
   };
 }
 
-/** The credential's signature as {html, text}, or null (the emailService derivation). */
+/** The credential's signature as {html, text}, or null (the emailService derivation): none, or blocked. */
 function signatureOf(cred) {
-  if (!cred || !(cred.signature_html || cred.signature_text)) return null;
+  if (!cred || !(cred.signature_html || cred.signature_text) || signatureBlocked(cred.signature_html)) return null;
   return {
     html: cred.signature_html || textToHtml(cred.signature_text),
     text: cred.signature_text || htmlToText(String(cred.signature_html)),
@@ -620,7 +621,7 @@ async function listIdentities(db, userId) {
   const creds = new Map();
   if (credIds.length) {
     const [cr] = await db.query(
-      `SELECT id, email, provider, bulk_ok,
+      `SELECT id, email, provider, bulk_ok, signature_html,
               ((signature_html IS NOT NULL AND signature_html <> '') OR (signature_text IS NOT NULL AND signature_text <> '')) AS has_sig
          FROM email_credentials WHERE id IN (?)`,
       [credIds]
@@ -630,6 +631,8 @@ async function listIdentities(db, userId) {
   const identities = rows.map((r) => {
     const cred = r.send_credential_id != null ? creds.get(Number(r.send_credential_id)) || null : null;
     const reason = whyNot(r, cred);
+    const signature = !reason && !!Number(cred.has_sig) && sameAddr(cred.email, r.address);
+    const sigBlocked = signature && signatureBlocked(cred.signature_html);   // the send would leave it off
     return {
       id: Number(r.id),
       address: r.address,
@@ -640,7 +643,8 @@ async function listIdentities(db, userId) {
       sendable: !reason,
       reason,
       reason_text: reason ? REASON_TEXT[reason] : null,
-      signature: !reason && !!Number(cred.has_sig) && sameAddr(cred.email, r.address),
+      signature: signature && !sigBlocked,
+      ...(sigBlocked && { signature_blocked: true }),   // the hub says why there is none
     };
   });
   // Stable: each group keeps listSendable's address order.
@@ -956,7 +960,11 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn, opts = {}) {
   let signature = null;
   if (body.signature) {
     signature = sameAddr(cred.email, mailbox.address) ? signatureOf(cred) : null;
-    if (!signature) warnings.push({ code: 'no_signature', message: 'This mailbox has no signature of its own — sent without one.' });
+    if (!signature) {
+      warnings.push(sameAddr(cred.email, mailbox.address) && signatureBlocked(cred.signature_html)
+        ? { code: 'signature_blocked', message: 'This mailbox\'s signature holds HTML that is not allowed — sent without it. Its owner fixes it in Settings → Email Signature.' }
+        : { code: 'no_signature', message: 'This mailbox has no signature of its own — sent without one.' });
+    }
   }
   const bodies = composeBodies({
     text: newText != null ? newText : htmlToText(newHtml),

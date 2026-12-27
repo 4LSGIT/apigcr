@@ -576,6 +576,20 @@ describe('reply correctness', () => {
     expect(mockSendMail.mock.calls[1][0].references).toBe('<p7@x.test>');
   });
 
+  test('a stored signature that is not allowed HTML is left off, both halves; the mail goes and the sender is told', async () => {
+    W.T.email_credentials.find((c) => c.id === 1).signature_html = '<b onclick="x()">Billing Dept</b>';
+    const r = await call('POST', '/api/mail/send', { t: tok(SENDER), body: NEW_MSG({ signature: true }) });
+    expect(r.status).toBe(200);
+    const opts = mockSendMail.mock.calls[0][0];
+    expect([opts.text, opts.html]).toEqual(['Hi there', '<div><p>Hi there</p></div>']);
+    expect(r.json.warnings.map((w) => w.code)).toEqual(['signature_blocked']);
+    const ids = (await call('GET', '/api/mail/identities', { t: tok(SENDER) })).json.identities;
+    expect(ids.find((i) => i.id === 1)).toMatchObject({ sendable: true, signature: false, signature_blocked: true });
+    W.T.email_credentials.find((c) => c.id === 1).signature_html = '<b>Billing Dept</b>';
+    const good = (await call('GET', '/api/mail/identities', { t: tok(SENDER) })).json.identities.find((i) => i.id === 1);
+    expect([good.signature, 'signature_blocked' in good]).toEqual([true, false]);
+  });
+
   test('a box sending through a SHARED credential (another address): its bare address, no sender name, no signature — and the budget counts it', async () => {
     W.mailbox(6, { address: 'intake@firm.test', display_name: 'Intake', send_credential_id: 1 }); // billing@'s credential
     W.grant(SENDER, 6, { read: 1, send: 1 });

@@ -37,6 +37,29 @@ Every setting has exactly one place where it is changed:
 **My Settings** (More → Settings) holds only your own things — your account,
 password, signature, your follow-ups digest (below) and who can reach which mailbox and line.
 
+**Email Signature** (in My Settings) is the signature of each address you are the
+owner of (a superuser sets the owner in Admin → Channels → Senders). It has an HTML
+version, with a preview, and a plain-text one. The HTML may hold:
+
+- text, line breaks, headings, bold / italic / underline, fonts and colors, lists, lines
+  and tables;
+- links that start with `https://`, `http://`, `mailto:` or `tel:` (the only `target` allowed
+  is `_blank`);
+- images with a web address (`https://…`). An image pasted into the HTML itself is
+  refused, because many mail programs do not show one;
+- `style="…"` on any of these, except what moves it over the page, stops it being edited
+  (`user-modify`, `all`), or loads something that is not a full web address.
+
+Everything else is refused when you save: scripts, forms, embedded pages, comments
+(`<!-- … -->`), `<style>` blocks, and the attributes `class`, `id` and anything starting
+with `on`. **Nothing is saved then**, and the message names the first thing that has to go,
+for example *The attribute "class" on <div> is not allowed in a signature*. Take it out and
+save again; there may be another. A signature copied out of Outlook or Gmail usually
+carries several of these.
+
+If the page says a signature you already have holds HTML that is not allowed, your mail
+goes out without it until you change it and save.
+
 **Password recovery** (in My Settings) is where a forgotten-password link is
 emailed. Until you add a recovery address the link goes to your staff address,
 which is usually firm mail — so getting back in depends on the firm's mail

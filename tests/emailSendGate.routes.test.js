@@ -101,6 +101,13 @@ async function call(method, url, who, body) {
 }
 const NO = `You don't have Send access to ${OFFICE}. Ask a manager of that mailbox, or pick another sender.`;
 
+test('POST /internal/email/send tells the caller when the signature was left off, and says nothing otherwise', async () => {
+  const send = () => call('POST', '/internal/email/send', KEY, { ...mail(OFFICE), signature: true });
+  expect((await send()).json).toEqual({ status: 'success', messageId: '<m>' });
+  emailService.sendEmail.mockImplementation(async () => ({ messageId: '<m>', signature_blocked: true }));
+  expect((await send()).json).toEqual({ status: 'success', messageId: '<m>', signature_blocked: true });
+});
+
 const mail = (from) => ({ from, to: 'x@y.test', subject: 'S', text: 'T' });
 const campaign = (sender, over = {}) => ({ type: 'email', sender, subject: 'S', body: 'B', contactIds: [1], ...over });
 const step = (from, over = {}) => ({ step: { type: 'internal_function', config: { function_name: 'send_email', params: mail(from) } }, ...over });

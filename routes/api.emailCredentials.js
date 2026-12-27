@@ -72,6 +72,7 @@ const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
 const { encrypt, decrypt, isEncrypted } = require('../lib/credentialCrypto');
 const emailService = require('../services/emailService');
 const { validateSignatures, coerceSignature } = require('../lib/signatureValidation');
+const { checkSignatureHtml, guardSignatureRow } = require('../lib/signatureHtml');
 const { SMTP_REQUIRED, missingSmtpField, smtpPassProblem, validateBulkState } = require('../services/emailCredentialRules');
 const gmailAdapter = require('../services/adapters/email/gmail');
 const mailboxService = require('../services/mailboxService');
@@ -124,7 +125,8 @@ const REDACTED_FIELDS = new Set(['smtp_pass']);
 const SUMMARIZED_FIELDS = new Set(['signature_html', 'signature_text']);
 
 // Signature validation/coercion shared with the self-service editor:
-// see lib/signatureValidation.js
+// see lib/signatureValidation.js (type, length) and lib/signatureHtml.js (what the
+// HTML may hold; a stored one that fails is served blank with its text beside it)
 
 const VALID_PROVIDERS = ['smtp', 'pabbly', 'gmail'];
 
@@ -424,7 +426,7 @@ router.get('/api/email-credentials/:id', superuserOnlyFor(TOOL), async (req, res
       details: { email_credential_id: row.id, email: row.email, action: 'read' },
     });
 
-    res.json({ status: 'success', email_credential: row });
+    res.json({ status: 'success', email_credential: guardSignatureRow(row, { raw: true }) });
   } catch (err) {
     console.error('[email-creds] get error:', err);
     res.status(500).json({ status: 'error', message: err.message });
@@ -570,6 +572,10 @@ router.post('/api/email-credentials', superuserOnlyFor(TOOL), async (req, res) =
     if (sigErr) {
       return res.status(400).json({ status: 'error', message: sigErr });
     }
+    const sigRefused = checkSignatureHtml(body.signature_html);
+    if (sigRefused) {
+      return res.status(sigRefused.status).json({ status: 'error', code: sigRefused.code, message: sigRefused.message });
+    }
 
     // Stored longer than the column it would be cut, and never decrypt again.
     const passErr = typeof body.smtp_pass === 'string' && body.smtp_pass !== '' ? smtpPassProblem(body.smtp_pass) : null;
@@ -686,6 +692,10 @@ router.put('/api/email-credentials/:id', superuserOnlyFor(TOOL), async (req, res
     const sigErr = validateSignatures(body);
     if (sigErr) {
       return res.status(400).json({ status: 'error', message: sigErr });
+    }
+    const sigRefused = checkSignatureHtml(body.signature_html);
+    if (sigRefused) {
+      return res.status(sigRefused.status).json({ status: 'error', code: sigRefused.code, message: sigRefused.message });
     }
 
     // Stored longer than the column it would be cut, and never decrypt again.
