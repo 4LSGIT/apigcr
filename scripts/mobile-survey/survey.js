@@ -626,6 +626,13 @@ async function walk(page, W, record) {
       if (id === 'connectionsDiv' && fr) {
         await fr.evaluate(() => { const t = document.querySelector('.tab[data-tab="phone"]'); if (t) t.click(); }); await sleep(800);
         await fr.evaluate(() => { const b = document.querySelector('tr[data-id] button[data-action="access"]'); if (b) b.click(); }); await sleep(1500);
+        // Not drawn with a person, the Everyone entry and the Add row is a failure (public/js/channelAccess.js).
+        const phoneAccess = await fr.evaluate(() => {
+          const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
+          const s = document.querySelector('#phone-access-host .yc-acc');
+          return !!s && tall(s.querySelector('tr[data-grant]')) && tall(s.querySelector('[data-acc-act="add"]')) && tall(s.querySelector('.yc-acc-all'));
+        });
+        if (!phoneAccess) throw new Error('connectionsDiv: Access did not draw a person, the Everyone entry and the Add row');
         await record('panel:connectionsDiv:phone-access', await measure(page, fr), await shot('panel_connections_phone_access'));
         // … → Do-not-transcribe (comms archive R9), fixtures/api/comms-archive/no-transcribe — a long note, an unbroken one
         await fr.evaluate(() => { const b = document.getElementById('phone-notx'); if (b) b.click(); }); await sleep(1500);
@@ -741,19 +748,19 @@ async function walk(page, W, record) {
         await sleep(1000);
         const access = await fr.evaluate(() => {
           const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
-          const all = document.getElementById('gr-everyone');
+          const all = document.querySelector('#access-host .yc-acc-all');
           all.scrollIntoView({ block: 'center' });
           return {
-            entry: tall(all) && tall(document.getElementById('gr-all-name')),
-            ticked: ['gr-all-read', 'gr-all-send'].some((id) => tall(document.getElementById(id)) && document.getElementById(id).checked),
+            entry: tall(all) && tall(all.querySelector('.yc-flabel')),
+            ticked: [...all.querySelectorAll('[data-acc-all]')].some((b) => tall(b) && b.checked),
             hint: tall(all.querySelector('.yc-hint')) && all.querySelector('.yc-hint').textContent.trim().length > 0,
-            longName: [...document.querySelectorAll('#gr-tbody .name-cell')].some((n) => tall(n) && n.textContent.trim().length > 40),
+            longName: [...document.querySelectorAll('#access-host .yc-acc-name')].some((n) => tall(n) && n.textContent.trim().length > 40),
           };
         });
         if (!Object.values(access).every(Boolean)) throw new Error(`mailboxesDiv: Access did not draw the Everyone entry with its tick and hint, and a long-named person (${JSON.stringify(access)})`);
         await sleep(300);
         await record('panel:mailboxesDiv:access', await measure(page, fr), await shot('panel_mailboxes_access'));
-        await fr.evaluate(() => document.getElementById('grants-close').click());
+        await fr.evaluate(() => document.querySelector('#access-host [data-acc-act="close"]').click());
         // "At the mail provider" (fixtures/api/mail-provider.json) with one domain shown
         // (fixtures/api/mail-provider/domains/example-firm.test.json): the failing DNS checks, both tables and the
         // "not at the provider" list. Pressed on the rendered button; not showing is a failure.

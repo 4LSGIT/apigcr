@@ -1604,6 +1604,19 @@ body. Governing migrations in `ref/migrations/`.*
     grants (D6). Resolve access through `mailboxService` — a query on
     `channel_grants.user = ?` of your own misses it, and a join from it to
     `users` finds no such user. Design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.2.
+  - **One Access screen for both channels: `public/js/channelAccess.js`**
+    (`YCChannelAccess.mount(host, opts)`; options in its header), mounted by
+    `mailboxAdmin.html`, `connections.html` (Phone Lines) and `settings.html`
+    (one per Manage access card). It owns the grant routes, their words and its
+    own styles (`yc-acc-`); a page gives it `apiSend`, the channel, the people
+    Add may offer, who is looking, and what to read again after a change
+    (`onChanged`). Kept by it: a change is sent once, even after leaving the
+    channel and coming back; a refused one is followed by a fresh read under the
+    server's words, and so is one answered after a later change was sent (its
+    answer does not know what that one stored); a late answer never draws on another channel's screen;
+    giving up your own Manage asks first unless you are a superuser. A rule about
+    grants on screen goes there, never into a page
+    (`tests/channelAccess.pane.test.js`).
   - **A staff login needs Send on the mailbox behind a From, outside Comms too**
     (`mailboxService.staffEmailSendGate`): `POST /internal/email/send`, an
     operational email campaign (create and resume), a live
@@ -2784,8 +2797,8 @@ trailing colons. Set in four places that must move together: style.css
 `.tk-dlg-grid`, and pane-local copies on theme.css-only Admin panes
 (ctaManager.html, caseconfig/firm.html, caseconfig/contactRoles.html and
 settings.html's My access / Manage access sections declare
-`.yc-flabel`/`.yc-hint` with these values, and connections.html scoped to its
-`#noTxDialog` — style.css and scripts.js don't load there). Known divergences:
+`.yc-flabel`/`.yc-hint` with these values, connections.html scoped to its
+`#noTxDialog`, and `js/channelAccess.js` scoped to its `.yc-acc` — style.css and scripts.js don't load there). Known divergences:
 toolManager.html styles labels as `.field label` and portaladmin/portalSettings.html
 as plain `label` + `.hint` (uppercase 11px `--text-muted`), and settings.html's
 older sections keep `label.fld` — a different look. Hoisting `.yc-flabel`/`.yc-hint` into
@@ -4938,7 +4951,7 @@ banner on ungated tabs. The server is the authority: vocabulary writes are
 calendars), password, signature, **My access** (`GET /api/mailboxes` +
 `GET /api/phone-lines/readable`: Read / Send / Manage, "via role" for the
 attorney read bypass) and **Manage access** (for a non-SU `can_manage` grant:
-the channel grant routes, no elevation — a grant is the authority; plus a
+`js/channelAccess.js`, no elevation — a grant is the authority; plus a
 hosted mailbox's password, the S5 entry above). It calls no settings API.
 
 **Invariants.**

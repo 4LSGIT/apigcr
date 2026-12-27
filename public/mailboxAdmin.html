@@ -8,13 +8,14 @@
 <script src="/themeSync.js"></script>
 <script src="/js/mailboxColor.js"></script>
 <script src="/js/mailboxPassword.js"></script>
+<script src="/js/channelAccess.js"></script>
 <style>
   /* Mailboxes (SU) — Admin-tab pane. Mailbox-system arc, slice S0.
      Spec: ref/MAILBOX_SYSTEM_DESIGN.md (§3 schema, §4.4 grant admin, D6) ·
      API: routes/api.mailboxes.js · service: services/mailboxService.js.
      Component shapes follow ctaManager.html (list table, .btn, badges, modal,
-     toast, inline errors). Mailbox grants only — phone-line grants (slice
-     S-PH) live in connections.html → Phone Lines → Access. */
+     toast, inline errors). Access: js/channelAccess.js, the one screen for
+     mailboxes and phone lines. */
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0;
@@ -80,7 +81,6 @@
   }
   table.list tr.selected td { background: var(--accent-soft); }
   table.list td.actions-cell { white-space: nowrap; text-align: right; }
-  table.list td.flag-cell { text-align: center; }
   .empty-row td { color: var(--text-muted); padding: 18px; text-align: center; font-style: italic; }
   .name-cell { font-weight: 600; word-break: break-word; }
   .sub { display: block; font-size: 11px; font-weight: 400; color: var(--text-muted); margin-top: 2px; word-break: break-word; }
@@ -104,15 +104,6 @@
   .section-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
   .section-head h3 { margin: 0; font-size: 13px; font-weight: 700; word-break: break-word; flex: 1 1 auto; min-width: 0; }
 
-  .add-grant { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px; }
-  .add-grant select {
-    min-width: 0; max-width: 100%; background: var(--surface-2); color: var(--text);
-    border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-size: 12px; font-family: inherit;
-  }
-  /* The Everyone entry: one line above the people, always there. */
-  .everyone { margin-bottom: 10px; }
-  .everyone .add-grant { margin-top: 0; }
-  .everyone .yc-flabel { margin: 0; }
   .check { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm); cursor: pointer; }
 
   .inline-error {
@@ -293,38 +284,8 @@
     </table>
   </div>
 
-  <!-- ── Grants for one mailbox ── -->
-  <div class="section" id="grants-section" hidden>
-    <div class="section-head">
-      <h3 id="grants-title">Access</h3>
-      <button class="btn small" type="button" id="grants-close">Close</button>
-    </div>
-    <div id="gr-msg"></div>
-    <div class="everyone" id="gr-everyone" role="group" aria-labelledby="gr-all-name">
-      <div class="add-grant">
-        <span class="yc-flabel" id="gr-all-name">Everyone (all staff)</span>
-        <label class="check"><input type="checkbox" id="gr-all-read" data-flag="can_read" disabled> Read</label>
-        <label class="check"><input type="checkbox" id="gr-all-send" data-flag="can_send" disabled> Send</label>
-      </div>
-      <span class="yc-hint">Every staff member, now and in future, gets what is ticked here; untick both to take it away. Manage is always given by name.</span>
-    </div>
-    <div class="table-box">
-      <table class="list">
-        <thead>
-          <tr><th>User</th><th class="flag-cell">Read</th><th class="flag-cell">Send</th><th class="flag-cell">Manage</th><th class="col-wide">Granted by</th><th></th></tr>
-        </thead>
-        <tbody id="gr-tbody"></tbody>
-      </table>
-    </div>
-    <div class="add-grant">
-      <select id="gr-user" aria-label="User to grant"></select>
-      <label class="check"><input type="checkbox" id="gr-read" checked> Read</label>
-      <label class="check"><input type="checkbox" id="gr-send"> Send</label>
-      <label class="check"><input type="checkbox" id="gr-manage"> Manage</label>
-      <button class="btn primary small" type="button" id="gr-add">Add</button>
-    </div>
-    <span class="yc-hint">Changes save as you tick. A grant keeps at least one box ticked — use Remove to take access away.</span>
-  </div>
+  <!-- ── Access to one mailbox: js/channelAccess.js draws it ── -->
+  <div id="access-host"></div>
 
   <!-- ── What exists at the mail provider (SU). Shown by loadProvider(). ── -->
   <div class="section" id="mp-section" hidden>
@@ -490,16 +451,16 @@ const DEFAULT_FOLDERS = { INBOX: { emit_to_rules: true } }; // mailboxService DE
 const state = {
   su: false,
   rows: [],
+  listFailed: false, // the last read of the list failed: rows is empty because nothing is known
   users: [],        // GET /api/users (user > 0)
+  usersError: null, // … or why it could not be read
   creds: [],        // GET /api/email-credentials
   refsLoaded: false,
   editing: null,    // null = create; else the row being edited
   loginBusy: false, // an own-login call is running (Save waits for it)
   colorNone: false, // the open form's box has no colour and the picker is untouched
-  grantsFor: null,  // mailbox row whose grants are open
-  grantAdds: new Set(), // ids of the mailboxes whose Add is on its way
-  grants: [],       // the people; the Everyone grant is `everyone`
-  everyone: undefined, // the Everyone grant; null = none; undefined = not loaded (its ticks are off limits)
+  accessFor: null,  // mailbox row whose Access is open
+  access: null,     // … and its screen (YCChannelAccess.mount)
   providerLabel: '', // the mail provider's name once it has answered
   providerLoad: 0,   // counts loadProvider() calls: only the last one draws
   adding: null,      // the open "Add to YisraCase" dialog: {address, domain, senderId, firstOnDomain, contactEmail, url, reload, focus, busy}
@@ -537,17 +498,13 @@ function randomColor() {
   return MC() ? MC().pick(used) : NONE_SWATCH;
 }
 
-function userLabel(u) {
-  if (!u) return '';
-  return u.user_name || u.username || ('user ' + u.user);
-}
-
 // ── References (users, senders) ─────────────────────────────
 async function loadRefs() {
   if (state.refsLoaded) return;
   const [u, c] = await Promise.allSettled([api('/api/users', 'GET'), api('/api/email-credentials', 'GET')]);
   state.users = (u.status === 'fulfilled' && Array.isArray(u.value && u.value.users) ? u.value.users : [])
     .filter((x) => Number(x.user) > 0);
+  state.usersError = u.status === 'rejected' ? u.reason : null;
   // A bulk_ok row (a marketing transport, YisraMail T1) is never a mailbox's
   // send credential — the server refuses it (400); the picker never offers it.
   state.creds = (c.status === 'fulfilled' && Array.isArray(c.value && c.value.email_credentials) ? c.value.email_credentials : [])
@@ -563,22 +520,27 @@ async function loadList({ silent = false } = {}) {
     const data = await api('/api/mailboxes', 'GET');
     state.su = !!(data && data.viewer && data.viewer.su);
     state.rows = Array.isArray(data && data.mailboxes) ? data.mailboxes : [];
+    state.listFailed = false;
     E('gate').hidden = state.su;
     E('new-btn').hidden = !state.su;
     if (state.su) await loadRefs();
     renderList();
-    if (state.grantsFor) {
-      const fresh = state.rows.find((r) => r.id === state.grantsFor.id);
-      if (fresh) { state.grantsFor = fresh; renderGrantsHead(); } else closeGrants();
+    if (state.accessFor) {
+      const fresh = state.rows.find((r) => r.id === state.accessFor.id);
+      if (fresh && canManage(fresh)) { state.accessFor = fresh; state.access.rename({ title: fresh.address }); } else closeAccess();
     }
     // Not awaited: the list never waits for the provider. A quiet reload keeps the panel as it is.
     if (!silent) loadProvider();
   } catch (err) {
-    E('status').textContent = '';
+    state.rows = [];
+    state.listFailed = true;
+    renderList();
     E('list-error').innerHTML = `<div class="inline-error">Couldn't load mailboxes: ${esc(err.message)}</div>`;
-    E('mb-tbody').innerHTML = '<tr class="empty-row"><td colspan="8">—</td></tr>';
   }
 }
+
+/** Whether the viewer may open this box's Access. */
+function canManage(r) { return state.su || !!(r.access && r.access.can_manage); }
 
 function renderList() {
   const q = E('f-q').value.trim().toLowerCase();
@@ -589,7 +551,7 @@ function renderList() {
     ? `${rows.length} of ${state.rows.length} mailbox${state.rows.length === 1 ? '' : 'es'}`
     : '';
   if (!rows.length) {
-    E('mb-tbody').innerHTML = `<tr class="empty-row"><td colspan="8">${state.rows.length ? 'No mailbox matches the filter.' : (state.su ? 'No mailboxes yet — add one.' : 'No mailboxes.')}</td></tr>`;
+    E('mb-tbody').innerHTML = `<tr class="empty-row"><td colspan="8">${state.listFailed ? '—' : state.rows.length ? 'No mailbox matches the filter.' : (state.su ? 'No mailboxes yet — add one.' : 'No mailboxes.')}</td></tr>`;
     return;
   }
   E('mb-tbody').innerHTML = rows.map((r) => {
@@ -618,14 +580,14 @@ function renderList() {
         `<span class="sub">${esc(folders.join(', ') || 'no folders')}${emitting.length ? ` · rules: ${esc(emitting.join(', '))}` : ''}` +
         `${noHistory.length ? ` · no history: ${esc(noHistory.join(', '))}` : ''}${emitAs}</span>`;
     const status = r.active ? '<span class="badge ok">active</span>' : '<span class="badge off">inactive</span>';
-    const sel = state.grantsFor && state.grantsFor.id === r.id ? ' class="selected"' : '';
-    const canManage = state.su || (r.access && r.access.can_manage);
+    const sel = state.accessFor && state.accessFor.id === r.id ? ' class="selected"' : '';
+    const manages = canManage(r);
     const phoneBits = [];
     if (alias) phoneBits.push(`send-as of ${r.alias_of_address || ('mailbox ' + r.alias_of)}`);
     else if (state.su) phoneBits.push(r.has_secret ? 'secret set' : 'no secret');
     const all = r.grant_everyone === true ? ' + everyone' : ''; // not a person: never in the number
     if (r.grant_count != null) phoneBits.push(`${r.grant_count} grant${Number(r.grant_count) === 1 ? '' : 's'}${all}`);
-    const swatch = canManage
+    const swatch = manages
       ? `<input type="color" class="swatch" data-act="color" value="${esc(r.color || NONE_SWATCH)}" aria-label="Colour for ${esc(r.address)}" title="${r.color ? 'Comms hub colour — click to change' : 'No colour yet — click to pick one'}">`
       : `<span class="mdot" data-color="${esc(r.color || '')}" title="Comms hub colour"></span>`;
     return `<tr data-id="${esc(r.id)}"${sel}>
@@ -636,7 +598,7 @@ function renderList() {
       <td class="col-wide">${ingest}</td>
       <td class="num col-wide">${r.grant_count == null ? '—' : esc(r.grant_count + all)}</td>
       <td>${status}</td>
-      <td class="actions-cell">${canManage ? `<div class="acts">
+      <td class="actions-cell">${manages ? `<div class="acts">
         <button class="btn small" type="button" data-act="grants">Access</button>
         ${state.su ? '<button class="btn small" type="button" data-act="edit">Edit</button>' : ''}</div>` : ''}
       </td>
@@ -1303,210 +1265,33 @@ async function saveForm() {
   }
 }
 
-// ── Grants ──────────────────────────────────────────────────
-function grantsError(msg) {
-  E('gr-msg').innerHTML = msg ? `<div class="inline-error">${esc(msg)}</div>` : '';
-}
-
-function renderGrantsHead() {
-  const r = state.grantsFor;
-  E('grants-title').textContent = r ? `Access — ${r.address}` : 'Access';
-}
-
-async function openGrants(row) {
-  if (!state.refsLoaded) await loadRefs();
-  state.grantsFor = row;
-  state.grants = [];
-  state.everyone = undefined;
-  grantsError('');
-  renderGrantsHead();
-  renderEveryone();
-  E('grants-section').hidden = false;
-  E('gr-tbody').innerHTML = '<tr class="empty-row"><td colspan="6">Loading…</td></tr>';
-  renderList();
-  await loadGrants();
-  E('grants-section').scrollIntoView({ block: 'nearest' });
-}
-
-function closeGrants() {
-  state.grantsFor = null;
-  state.grants = [];
-  state.everyone = undefined;
-  E('grants-section').hidden = true;
+// ── Access (js/channelAccess.js) ────────────────────────────
+function openAccess(row) {
+  const me = P.firmData?.currentUser || P.user || {};
+  state.accessFor = row;
+  state.access = YCChannelAccess.mount(E('access-host'), {
+    apiSend: api,
+    kind: 'mailbox',
+    channelId: row.id,
+    title: row.address,
+    users: async () => {
+      if (!state.refsLoaded) await loadRefs();
+      if (state.usersError) throw state.usersError;
+      return state.users.filter((u) => u.user_auth !== 'disabled');
+    },
+    viewer: { userId: me.user, su: state.su },
+    toast,
+    // the list says who has access; a refusal nobody could read behind says nothing about it
+    onChanged: (c) => { if (!c.refused || c.read) loadList({ silent: true }); },
+    onClosed: closeAccess,
+  });
   renderList();
 }
 
-/** A refused change in words, for loadGrants to show once it has read what is stored. */
-function refusedWords(err) {
-  const words = String(err.message || 'Update failed').replace(/[.\s]+$/, '');
-  return (err.status === 409 || err.status === 404 ? 'Someone else changed this meanwhile. ' : '') + words + '.';
-}
-
-/** Reads and draws what is stored; `refused` = why a change was turned down, kept on screen. True when read. */
-async function loadGrants(refused = '') {
-  const r = state.grantsFor;
-  if (!r) return false;
-  const left = () => !state.grantsFor || state.grantsFor.id !== r.id;
-  try {
-    const data = await api(`/api/mailboxes/${encodeURIComponent(r.id)}/grants`, 'GET');
-    if (left()) return false;
-    const all = Array.isArray(data && data.grants) ? data.grants : [];
-    state.grants = all.filter((g) => g.everyone !== true);
-    state.everyone = all.find((g) => g.everyone === true) || null;
-    renderEveryone();
-    renderGrants();
-    if (refused) grantsError(`${refused} What is shown now is what is stored.`);
-    return true;
-  } catch (err) {
-    if (left()) return false;
-    state.everyone = undefined;
-    renderEveryone();
-    E('gr-tbody').innerHTML = '<tr class="empty-row"><td colspan="6">—</td></tr>';
-    syncAdd(); // an Add that was refused left it off
-    grantsError(`${refused ? refused + ' ' : ''}Couldn't load access: ${err.message}`);
-    return false;
-  }
-}
-
-/** Give the focus back to a box of r when a redraw took it away — never away from where the person has gone since. */
-function refocusBox(r, sel) {
-  if (!state.grantsFor || state.grantsFor.id !== r.id) return;
-  const at = document.activeElement;
-  if (at && at !== document.body) return;
-  const el = document.querySelector(sel);
-  if (el && !el.disabled) el.focus();
-}
-
-/** A change to r's access was refused or its answer was lost: what the page held may be old, so read it again. */
-async function afterRefusal(r, err) {
-  if (!state.grantsFor || state.grantsFor.id !== r.id) return;
-  if (await loadGrants(refusedWords(err))) loadList({ silent: true });
-}
-
-/** The two Everyone ticks show what is stored, and wait while that is not known. */
-function renderEveryone() {
-  for (const box of [E('gr-all-read'), E('gr-all-send')]) {
-    box.checked = !!(state.everyone && state.everyone[box.dataset.flag]);
-    box.disabled = state.everyone === undefined;
-  }
-}
-
-/** The first tick makes the Everyone grant, a later one changes it, unticking the last removes it. */
-async function toggleEveryone(input) {
-  const r = state.grantsFor;
-  if (!r || state.everyone === undefined) return;
-  const g = state.everyone;
-  const next = { can_read: E('gr-all-read').checked, can_send: E('gr-all-send').checked };
-  const url = `/api/mailboxes/${encodeURIComponent(r.id)}/grants`;
-  grantsError('');
-  E('gr-all-read').disabled = E('gr-all-send').disabled = true;
-  try {
-    if (!g) await api(url, 'POST', { everyone: true, ...next });
-    else if (!next.can_read && !next.can_send) await api(`${url}/${encodeURIComponent(g.id)}`, 'DELETE');
-    else await api(`${url}/${encodeURIComponent(g.id)}`, 'PATCH', { [input.dataset.flag]: input.checked });
-    toast('Access updated');
-    await loadGrants();
-    loadList({ silent: true });
-  } catch (err) {
-    await afterRefusal(r, err);
-  }
-}
-
-function renderGrants() {
-  const box = (g, f) => `<input type="checkbox" data-grant="${esc(g.id)}" data-flag="${f}"${g[f] ? ' checked' : ''} aria-label="${f.replace('can_', '')} for ${esc(g.user_name || g.username || g.user)}">`;
-  E('gr-tbody').innerHTML = state.grants.length
-    ? state.grants.map((g) => `<tr>
-        <td class="name-cell">${esc(g.user_name || g.username || ('user ' + g.user))}${g.user_auth === 'disabled' ? ' <span class="badge off">disabled</span>' : ''}</td>
-        <td class="flag-cell">${box(g, 'can_read')}</td>
-        <td class="flag-cell">${box(g, 'can_send')}</td>
-        <td class="flag-cell">${box(g, 'can_manage')}</td>
-        <td class="col-wide muted">${esc(g.granted_by_username || ('user ' + g.granted_by))}</td>
-        <td class="actions-cell"><button class="btn small danger" type="button" data-rm="${esc(g.id)}">Remove</button></td>
-      </tr>`).join('')
-    : `<tr class="empty-row"><td colspan="6">${state.everyone ? 'No one has access by name.' : 'No grants — only superusers can use this mailbox.'}</td></tr>`;
-
-  const taken = new Set(state.grants.map((g) => Number(g.user)));
-  const choices = state.users.filter((u) => !taken.has(Number(u.user)) && u.user_auth !== 'disabled');
-  E('gr-user').innerHTML = choices.length
-    ? choices.map((u) => `<option value="${esc(u.user)}">${esc(userLabel(u))}</option>`).join('')
-    : '<option value="">No one left to add</option>';
-  syncAdd();
-}
-
-/** Add waits for its own POST: a redraw another change caused must not offer it again meanwhile. */
-function syncAdd() {
-  E('gr-add').disabled = state.grantAdds.has(String(state.grantsFor.id)) || !E('gr-user').value;
-}
-
-async function toggleFlag(input) {
-  const r = state.grantsFor;
-  const g = state.grants.find((x) => String(x.id) === input.dataset.grant);
-  if (!r || !g) return;
-  const flag = input.dataset.flag;
-  const next = { can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage, [flag]: input.checked };
-  if (!next.can_read && !next.can_send && !next.can_manage) {
-    input.checked = true;
-    grantsError('A grant keeps at least one box ticked — use Remove to take access away.');
-    return;
-  }
-  grantsError('');
-  const held = document.activeElement === input;
-  input.disabled = true;
-  try {
-    const data = await api(`/api/mailboxes/${encodeURIComponent(r.id)}/grants/${encodeURIComponent(g.id)}`, 'PATCH', { [flag]: input.checked });
-    Object.assign(g, data.grant || next);
-    toast('Access updated');
-    if (!input.isConnected) await loadGrants(); // redrawn while this was on its way
-  } catch (err) {
-    await afterRefusal(r, err);
-  } finally {
-    input.disabled = false;
-    if (held) refocusBox(r, `#gr-tbody input[data-grant="${g.id}"][data-flag="${flag}"]`);
-  }
-}
-
-async function addGrant() {
-  const r = state.grantsFor;
-  if (!r) return;
-  const user = E('gr-user').value;
-  const body = {
-    user: Number(user),
-    can_read: E('gr-read').checked,
-    can_send: E('gr-send').checked,
-    can_manage: E('gr-manage').checked,
-  };
-  if (!user) return;
-  if (!body.can_read && !body.can_send && !body.can_manage) {
-    grantsError('Tick at least one of Read, Send, Manage.');
-    return;
-  }
-  grantsError('');
-  state.grantAdds.add(String(r.id));
-  syncAdd();
-  try {
-    await api(`/api/mailboxes/${encodeURIComponent(r.id)}/grants`, 'POST', body).finally(() => state.grantAdds.delete(String(r.id)));
-    toast('Access granted');
-    await loadGrants();
-    loadList({ silent: true });
-  } catch (err) {
-    await afterRefusal(r, err);
-  }
-}
-
-async function removeGrant(grantId) {
-  const r = state.grantsFor;
-  const g = state.grants.find((x) => String(x.id) === String(grantId));
-  if (!r || !g) return;
-  if (!confirm(`Remove ${g.user_name || g.username || ('user ' + g.user)}'s access to ${r.address}?`)) return;
-  grantsError('');
-  try {
-    await api(`/api/mailboxes/${encodeURIComponent(r.id)}/grants/${encodeURIComponent(g.id)}`, 'DELETE');
-    toast('Access removed');
-    await loadGrants();
-    loadList({ silent: true });
-  } catch (err) {
-    await afterRefusal(r, err);
-  }
+function closeAccess() {
+  if (state.access) state.access.close();
+  state.access = state.accessFor = null;
+  renderList();
 }
 
 // ── Wiring ──────────────────────────────────────────────────
@@ -1522,7 +1307,7 @@ function init() {
     const row = state.rows.find((r) => String(r.id) === tr.dataset.id);
     if (!row) return;
     if (b.dataset.act === 'edit') openForm(row);
-    else if (b.dataset.act === 'grants') openGrants(row);
+    else if (b.dataset.act === 'grants') openAccess(row);
   });
 
   E('mb-tbody').addEventListener('change', (e) => {
@@ -1540,19 +1325,6 @@ function init() {
     E('mb-color').value = MC() ? MC().pick(others) : NONE_SWATCH;
     state.colorNone = false;
     syncColorPreview();
-  });
-
-  E('grants-close').addEventListener('click', closeGrants);
-  E('gr-add').addEventListener('click', addGrant);
-  E('gr-tbody').addEventListener('change', (e) => {
-    if (e.target.matches('input[type="checkbox"][data-grant]')) toggleFlag(e.target);
-  });
-  E('gr-everyone').addEventListener('change', (e) => {
-    if (e.target.matches('input[data-flag]')) toggleEveryone(e.target);
-  });
-  E('gr-tbody').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-rm]');
-    if (b) removeGrant(b.dataset.rm);
   });
 
   E('mb-add-folder').addEventListener('click', () => {
@@ -1597,7 +1369,7 @@ function init() {
 window.ycBecameVisible = () => {
   if (E('mb-backdrop').classList.contains('open')) return;
   loadList({ silent: true });
-  if (state.grantsFor) loadGrants();
+  if (state.access) state.access.reload();
 };
 
 // ── Boot ────────────────────────────────────────────────────

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
 <script src="/js/ycNoTranscribe.js"></script>  <!-- the do-not-transcribe dialog (Phone Lines) -->
+<script src="/js/channelAccess.js"></script>  <!-- who may use a line (Phone Lines → Access) -->
 <style>
   /* Palette matches dbConsole.html — admin tools loaded into index.html share this. */
   *, *::before, *::after { box-sizing: border-box; }
@@ -256,26 +257,6 @@
 
   /* "Loading..." inline label */
   .saving-hint { color: var(--text-muted); font-size: 11.5px; margin-left: 8px; font-style: italic; }
-
-  /* ── Phone line access (S-PH) — the mailboxAdmin.html grants editor ── */
-  .grants-box { margin-top: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 10px 12px; }
-  .grants-box .list-header { margin-bottom: 8px; }
-  .grants-box .table-scroll { overflow-x: auto; }
-  .grants-box table.list { min-width: 0; }
-  .grants-box table.list tbody tr { cursor: default; }
-  .grants-box .flag-cell { text-align: center; width: 64px; }
-  .grants-box td.gb { color: var(--text-muted); white-space: nowrap; }
-  .grants-box .add-grant { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px; }
-  .grants-box .add-grant select {
-    min-width: 0; max-width: 100%; background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-    border-radius: 4px; padding: 5px 8px; font-size: 12px; font-family: inherit;
-  }
-  .grants-box .check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; white-space: nowrap; }
-  .grants-box .yc-hint { display: block; font-size: var(--fs-xs); color: var(--text-muted); margin-top: 6px; line-height: 1.45; }
-  .grants-box .yc-flabel { display: block; font-size: var(--fs-sm); font-weight: 700; color: var(--text); margin: 0; }
-  .grants-box .everyone { margin-bottom: 10px; }
-  .grants-box .everyone .add-grant { margin-top: 0; }
-  .badge.off { background: var(--surface-2); color: var(--text-muted); }
 </style>
 </head>
 <body>
@@ -289,7 +270,10 @@
 <div class="panel-host">
   <div id="panel-creds" class="panel active"></div>
   <div id="panel-email" class="panel"></div>
-  <div id="panel-phone" class="panel"></div>
+  <div id="panel-phone" class="panel">
+    <div id="phone-list"></div>
+    <div id="phone-access-host"></div>
+  </div>
 </div>
 
 <dialog id="testEmailDialog">
@@ -501,12 +485,11 @@ const state = {
     // GET /admin response. Drives editor + list MMS-checkbox state so
     // we never display (or submit) an invariant the server will reject.
     providers: {},
-    // Access (S-PH): the line whose grants are open, its grants, and the
-    // user list for the Add row (GET /api/users, loaded on first open).
-    grantsFor: null,
-    grants: [],          // the people; the Everyone grant is `everyone`
-    everyone: undefined, // the Everyone grant; null = none; undefined = not loaded (its ticks are off limits)
-    grantsError: null,
+    // Access (S-PH): the line whose Access is open, its screen
+    // (YCChannelAccess.mount), and the user list for its Add row
+    // (GET /api/users, loaded on first open).
+    accessFor: null,
+    access: null,
     users: null,
   },
 };
@@ -1323,7 +1306,8 @@ async function loadEmails() {
   try {
     const r = await P.apiSend('/api/email-credentials');
     state.email.rows = r.email_credentials || r.rows || [];
-    if (state.email.view === 'list') renderEmail();
+    // the editor's own error, on the same field, stands
+    if (state.email.view === 'list') { state.email.error = null; renderEmail(); }
   } catch (err) {
     state.email.error = err.message;
     renderEmail();
@@ -2275,7 +2259,7 @@ async function loadPhone() {
 }
 
 function renderPhoneList() {
-  const host = E('panel-phone');
+  const host = E('phone-list'); // Access, below it, is not redrawn with the list
   const rows = state.phone.rows;
   const errBanner = state.phone.error
     ? `<div class="inline-error">${esc(state.phone.error)}</div>`
@@ -2309,7 +2293,6 @@ function renderPhoneList() {
       </thead>
       <tbody>${body}</tbody>
     </table>
-    <div id="phone-grants-host"></div>
   `;
 
   // The do-not-transcribe dialog: public/js/ycNoTranscribe.js (shared with comms.html's admin-tools slot).
@@ -2337,7 +2320,7 @@ function renderPhoneList() {
     const access = tr.querySelector('button[data-action=access]');
     if (access) access.addEventListener('click', e => {
       e.stopPropagation();
-      openPhoneGrants(Number(tr.dataset.id));
+      openPhoneAccess(Number(tr.dataset.id));
     });
     const activeBox = tr.querySelector('input[data-toggle=active]');
     if (activeBox) activeBox.addEventListener('change', e => {
@@ -2350,7 +2333,9 @@ function renderPhoneList() {
       togglePhoneMms(Number(tr.dataset.id), mmsBox.checked, mmsBox);
     });
   });
-  renderPhoneGrants();
+  const line = state.phone.accessFor;
+  const fresh = line && rows.find(r => Number(r.id) === Number(line.id));
+  if (fresh) { state.phone.accessFor = fresh; state.phone.access.rename(phoneAccessHead(fresh)); }
 }
 
 function phoneListRow(r) {
@@ -2410,258 +2395,41 @@ function phoneListRow(r) {
 // (the Comms phone tab, the contact Communicate tab, the sending forms) and
 // MANAGE its access — channel_grants('phone_line'), through
 // /api/phone-lines/:id/grants (routes/api.phoneComms.js; SU or can_manage).
-// The mailboxAdmin.html grants editor, line-shaped: flags save as they are
-// ticked; a grant keeps at least one; Remove deletes it. Superusers need no
-// grant; attorneys read every line without one (send still needs a grant);
+// The screen is js/channelAccess.js, the one mailboxes use too. Superusers need
+// no grant; attorneys read every line without one (send still needs a grant);
 // automations never need one.
 
-function phoneGrantsError(msg) {
-  state.phone.grantsError = msg || null;
-  const el = E('phone-grants-msg');
-  if (el) el.innerHTML = msg ? `<div class="inline-error">${esc(msg)}</div>` : '';
-}
-
-function phoneUserLabel(u) {
-  return u ? (u.user_name || u.username || ('user ' + u.user)) : '';
-}
-
-async function openPhoneGrants(id) {
-  const row = state.phone.rows.find(r => Number(r.id) === Number(id));
-  if (!row) return;
-  state.phone.grantsFor = row;
-  state.phone.grants = [];
-  state.phone.everyone = undefined;
-  state.phone.grantsError = null;
-  renderPhoneGrants({ loading: true });
-  if (!state.phone.users) {
-    try {
-      const r = await P.apiSend('/api/users');
-      state.phone.users = (Array.isArray(r && r.users) ? r.users : []).filter(u => Number(u.user) > 0);
-    } catch (err) {
-      state.phone.users = null;
-      state.phone.grantsError = `Couldn't load users: ${err.message}`;
-    }
-  }
-  await loadPhoneGrants();
-  const host = E('phone-grants-host');
-  if (host && host.scrollIntoView) host.scrollIntoView({ block: 'nearest' });
-}
-
-function closePhoneGrants() {
-  state.phone.grantsFor = null;
-  state.phone.grants = [];
-  state.phone.everyone = undefined;
-  state.phone.grantsError = null;
-  renderPhoneGrants();
-}
-
-/** A refused change in words, for loadPhoneGrants to show once it has read what is stored. */
-function refusedWords(err) {
-  const words = String(err.message || 'Update failed').replace(/[.\s]+$/, '');
-  return (err.status === 409 || err.status === 404 ? 'Someone else changed this meanwhile. ' : '') + words + '.';
-}
-
-/** Reads and draws what is stored; `refused` = why a change was turned down, kept on screen. */
-async function loadPhoneGrants(refused = '') {
-  const line = state.phone.grantsFor;
-  if (!line) return;
-  const left = () => !state.phone.grantsFor || state.phone.grantsFor.id !== line.id;
-  try {
-    const r = await P.apiSend(`/api/phone-lines/${encodeURIComponent(line.id)}/grants`);
-    if (left()) return;
-    const all = Array.isArray(r && r.grants) ? r.grants : [];
-    state.phone.grants = all.filter(g => g.everyone !== true);
-    state.phone.everyone = all.find(g => g.everyone === true) || null;
-    if (refused) state.phone.grantsError = `${refused} What is shown now is what is stored.`;
-  } catch (err) {
-    if (left()) return;
-    state.phone.grants = [];
-    state.phone.everyone = undefined;
-    state.phone.grantsError = `${refused ? refused + ' ' : ''}Couldn't load access: ${err.message}`;
-  }
-  renderPhoneGrants();
-}
-
-/** Give the focus back to a box of this line when a redraw took it away — never away from where the person has gone since. */
-function refocusPhoneBox(line, sel) {
-  if (!state.phone.grantsFor || state.phone.grantsFor.id !== line.id) return;
-  const at = document.activeElement;
-  if (at && at !== document.body) return;
-  const el = document.querySelector(sel);
-  if (el && !el.disabled) el.focus();
-}
-
-/** A change to the line's access was refused or its answer was lost: what the page held may be old, so read it again. */
-async function afterPhoneRefusal(line, err) {
-  if (state.phone.grantsFor && state.phone.grantsFor.id === line.id) await loadPhoneGrants(refusedWords(err));
-}
-
-function renderPhoneGrants(opts = {}) {
-  const host = E('phone-grants-host');
-  if (!host) return;
-  const line = state.phone.grantsFor;
-  if (!line) { host.innerHTML = ''; return; }
-  const fresh = state.phone.rows.find(r => Number(r.id) === Number(line.id));
-  if (fresh) state.phone.grantsFor = fresh;
-  const l = state.phone.grantsFor;
+/** What the Access screen calls a line. */
+function phoneAccessHead(l) {
   const pn = l.phone_number && l.phone_number.length === 10
     ? `(${l.phone_number.slice(0,3)}) ${l.phone_number.slice(3,6)}-${l.phone_number.slice(6)}`
     : (l.phone_number || '');
-  const grants = state.phone.grants;
-  const box = (g, f) => `<input type="checkbox" data-grant="${esc(g.id)}" data-flag="${f}"${g[f] ? ' checked' : ''} aria-label="${f.replace('can_', '')} for ${esc(phoneUserLabel(g))}">`;
-  const rows = opts.loading
-    ? '<tr class="empty-row"><td colspan="6">Loading…</td></tr>'
-    : grants.length
-      ? grants.map(g => `<tr>
-          <td>${esc(phoneUserLabel(g))}${g.user_auth === 'disabled' ? ' <span class="badge off">disabled</span>' : ''}</td>
-          <td class="flag-cell">${box(g, 'can_read')}</td>
-          <td class="flag-cell">${box(g, 'can_send')}</td>
-          <td class="flag-cell">${box(g, 'can_manage')}</td>
-          <td class="gb">${esc(g.granted_by_username || ('user ' + g.granted_by))}</td>
-          <td class="actions-cell"><button class="danger" type="button" data-rm="${esc(g.id)}">Remove</button></td>
-        </tr>`).join('')
-      : `<tr class="empty-row"><td colspan="6">${state.phone.everyone === undefined ? '—' : state.phone.everyone ? 'No one has access by name.' : 'No grants — only superusers (and, read-only, attorneys) can use this line.'}</td></tr>`;
-  const all = state.phone.everyone;
-  const allBox = (f) => `<input type="checkbox" id="phone-gr-all-${f.replace('can_', '')}" data-flag="${f}"${all && all[f] ? ' checked' : ''}${all === undefined ? ' disabled' : ''}>`;
-  const taken = new Set(grants.map(g => Number(g.user)));
-  const choices = (state.phone.users || []).filter(u => !taken.has(Number(u.user)) && u.user_auth !== 'disabled');
-  const opts2 = choices.length
-    ? choices.map(u => `<option value="${esc(u.user)}">${esc(phoneUserLabel(u))}</option>`).join('')
-    : '<option value="">No one left to add</option>';
-  host.innerHTML = `
-    <div class="grants-box" id="phone-grants" data-line="${esc(l.id)}">
-      <div class="list-header">
-        <h2 id="phone-grants-title">Access — ${esc(l.display_name || pn)} ${l.display_name ? `<span style="color:var(--text-muted); font-weight:400;">${esc(pn)}</span>` : ''}${l.active ? '' : ' <span class="badge off">inactive</span>'}</h2>
-        <div class="right"><button class="btn" type="button" id="phone-grants-close">Close</button></div>
-      </div>
-      <div id="phone-grants-msg"></div>
-      <div class="everyone" id="phone-gr-everyone" role="group" aria-labelledby="phone-gr-all-name">
-        <div class="add-grant">
-          <span class="yc-flabel" id="phone-gr-all-name">Everyone (all staff)</span>
-          <label class="check">${allBox('can_read')} Read</label>
-          <label class="check">${allBox('can_send')} Send</label>
-        </div>
-        <span class="yc-hint">Every staff member, now and in future, gets what is ticked here; untick both to take it away. Manage is always given by name.</span>
-      </div>
-      <div class="table-scroll">
-        <table class="list">
-          <thead><tr><th>User</th><th class="flag-cell">Read</th><th class="flag-cell">Send</th><th class="flag-cell">Manage</th><th>Granted by</th><th></th></tr></thead>
-          <tbody id="phone-grants-tbody">${rows}</tbody>
-        </table>
-      </div>
-      <div class="add-grant">
-        <select id="phone-gr-user" aria-label="User to grant">${opts2}</select>
-        <label class="check"><input type="checkbox" id="phone-gr-read" checked> Read</label>
-        <label class="check"><input type="checkbox" id="phone-gr-send"> Send</label>
-        <label class="check"><input type="checkbox" id="phone-gr-manage"> Manage</label>
-        <button class="btn primary" type="button" id="phone-gr-add"${choices.length ? '' : ' disabled'}>Add</button>
-      </div>
-      <span class="yc-hint">Read = this line's texts and calls in Comms → Phone. Send = texting from it (Comms, the contact Communicate tab, the sending forms). Manage = granting others. Changes save as you tick; a grant keeps at least one box — use Remove to take access away. Superusers need no grant; attorneys read every line without one; automations are never checked.</span>
-    </div>`;
-  phoneGrantsError(state.phone.grantsError);
-  E('phone-grants-close').addEventListener('click', closePhoneGrants);
-  E('phone-gr-add').addEventListener('click', addPhoneGrant);
-  E('phone-gr-everyone').addEventListener('change', (e) => {
-    if (e.target.matches('input[data-flag]')) togglePhoneEveryone(e.target);
-  });
-  E('phone-grants-tbody').addEventListener('change', (e) => {
-    const input = e.target.closest('input[data-grant]');
-    if (input) togglePhoneGrantFlag(input);
-  });
-  E('phone-grants-tbody').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-rm]');
-    if (b) removePhoneGrant(b.dataset.rm);
-  });
-}
-
-/** The first tick makes the Everyone grant, a later one changes it, unticking the last removes it. */
-async function togglePhoneEveryone(input) {
-  const line = state.phone.grantsFor;
-  const g = state.phone.everyone;
-  if (!line || g === undefined) return;
-  const next = { can_read: E('phone-gr-all-read').checked, can_send: E('phone-gr-all-send').checked };
-  const url = `/api/phone-lines/${encodeURIComponent(line.id)}/grants`;
-  const held = document.activeElement === input;
-  E('phone-gr-all-read').disabled = E('phone-gr-all-send').disabled = true;
-  state.phone.grantsError = null;
-  try {
-    if (!g) await P.apiSend(url, 'POST', { everyone: true, ...next });
-    else if (!next.can_read && !next.can_send) await P.apiSend(`${url}/${encodeURIComponent(g.id)}`, 'DELETE');
-    else await P.apiSend(`${url}/${encodeURIComponent(g.id)}`, 'PATCH', { [input.dataset.flag]: input.checked });
-    toast('Access updated');
-    await loadPhoneGrants();
-  } catch (err) {
-    await afterPhoneRefusal(line, err);
-  }
-  if (held) refocusPhoneBox(line, `#${input.id}`);
-}
-
-async function togglePhoneGrantFlag(input) {
-  const line = state.phone.grantsFor;
-  const g = state.phone.grants.find(x => String(x.id) === input.dataset.grant);
-  if (!line || !g) return;
-  const flag = input.dataset.flag;
-  const next = { can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage, [flag]: input.checked };
-  if (!next.can_read && !next.can_send && !next.can_manage) {
-    input.checked = true;
-    phoneGrantsError('A grant keeps at least one box ticked — use Remove to take access away.');
-    return;
-  }
-  phoneGrantsError('');
-  const held = document.activeElement === input;
-  input.disabled = true;
-  try {
-    const r = await P.apiSend(`/api/phone-lines/${encodeURIComponent(line.id)}/grants/${encodeURIComponent(g.id)}`, 'PATCH', { [flag]: input.checked });
-    Object.assign(g, (r && r.grant) || next);
-    toast('Access updated');
-    if (!input.isConnected) await loadPhoneGrants(); // redrawn while this was on its way
-  } catch (err) {
-    await afterPhoneRefusal(line, err);
-  } finally {
-    input.disabled = false;
-    if (held) refocusPhoneBox(line, `#phone-grants-tbody input[data-grant="${g.id}"][data-flag="${flag}"]`);
-  }
-}
-
-async function addPhoneGrant() {
-  const line = state.phone.grantsFor;
-  if (!line) return;
-  const user = E('phone-gr-user').value;
-  if (!user) return;
-  const body = {
-    user: Number(user),
-    can_read: E('phone-gr-read').checked,
-    can_send: E('phone-gr-send').checked,
-    can_manage: E('phone-gr-manage').checked,
+  return {
+    title: l.display_name || pn, sub: l.display_name ? pn : '', inactive: !l.active,
+    named: `the ${l.display_name || l.phone_number} line`,
   };
-  if (!body.can_read && !body.can_send && !body.can_manage) {
-    phoneGrantsError('Tick at least one of Read, Send, Manage.');
-    return;
-  }
-  phoneGrantsError('');
-  E('phone-gr-add').disabled = true;
-  try {
-    await P.apiSend(`/api/phone-lines/${encodeURIComponent(line.id)}/grants`, 'POST', body);
-    toast('Access granted');
-    await loadPhoneGrants();
-  } catch (err) {
-    await afterPhoneRefusal(line, err);
-  }
 }
 
-async function removePhoneGrant(grantId) {
-  const line = state.phone.grantsFor;
-  const g = state.phone.grants.find(x => String(x.id) === String(grantId));
-  if (!line || !g) return;
-  if (!confirm(`Remove ${phoneUserLabel(g)}'s access to the ${line.display_name || line.phone_number} line?`)) return;
-  phoneGrantsError('');
-  try {
-    await P.apiSend(`/api/phone-lines/${encodeURIComponent(line.id)}/grants/${encodeURIComponent(g.id)}`, 'DELETE');
-    toast('Access removed');
-    await loadPhoneGrants();
-  } catch (err) {
-    await afterPhoneRefusal(line, err);
-  }
+function openPhoneAccess(id) {
+  const row = state.phone.rows.find(r => Number(r.id) === Number(id));
+  if (!row) return;
+  state.phone.accessFor = row;
+  state.phone.access = YCChannelAccess.mount(E('phone-access-host'), {
+    ...phoneAccessHead(row),
+    apiSend: (...a) => P.apiSend(...a),
+    kind: 'phone_line',
+    channelId: row.id,
+    users: async () => {
+      if (!state.phone.users) {
+        const r = await P.apiSend('/api/users');
+        state.phone.users = (Array.isArray(r && r.users) ? r.users : []).filter(u => Number(u.user) > 0);
+      }
+      return state.phone.users.filter(u => u.user_auth !== 'disabled');
+    },
+    viewer: { userId: P.firmData?.currentUser?.user, su: true }, // this page is superuser-only
+    toast,
+    onClosed: () => { state.phone.access = state.phone.accessFor = null; },
+  });
 }
 
 // ── Credentials cache (phone-tab copy) ───────────────────────

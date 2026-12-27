@@ -4380,13 +4380,11 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   a config under another type and one switching the type, could each pass the
   gates. Fix: ask them again on the merged row, under the lock, as
   `PATCH /scheduled-jobs/:id` does. From reading; not reproduced.
-- **The phone line Access screen offers Add again while an Add is on its way.**
-  `renderPhoneGrants` (`public/connections.html`) redraws the whole Add row, so
-  another change refused meanwhile re-enables the button, as the mailbox screen
-  did until it kept `state.grantAdds`. A second press is a 409, nothing worse.
-- **The mailbox Access screen can offer Add while one is on its way, after a
-  switch.** Leaving a mailbox whose Add is in flight and coming back can leave
-  the button enabled until its grants load. A second press is a 409.
+- **Connections: a list that failed to load keeps its error after a good load.**
+  API Credentials (`loadCreds`, `state.creds.error` in `public/connections.html`)
+  still does what Email Senders did until E2a: the words stay above the good list
+  until an editor is opened. Both tabs also go on showing the old rows under the
+  error. Clear it as `loadEmails` does.
 - **The gate keeps a use stored in ANY version of the same definition.** A
   duplicate of the definition keeps them too. A
   caller without `automations.manage` can copy a credentialed step to another

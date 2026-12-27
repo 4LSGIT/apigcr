@@ -57,8 +57,10 @@ const PW_TAG = '<script src="/js/mailboxPassword.js"></script>';
 const SETTINGS_HTML = fs.readFileSync(path.join(ROOT, 'public/settings.html'), 'utf8');
 const ES_JS = fs.readFileSync(path.join(ROOT, 'public/js/emailSendable.js'), 'utf8');
 const ES_TAG = '<script src="/js/emailSendable.js"></script>';
+const CA_JS = fs.readFileSync(path.join(ROOT, 'public/js/channelAccess.js'), 'utf8');
+const CA_TAG = '<script src="/js/channelAccess.js"></script>';
 /** The page with its shared scripts inline: jsdom fetches none. */
-const PAGE = SETTINGS_HTML.replace(PW_TAG, () => `<script>${PW_JS}</script>`).replace(ES_TAG, () => `<script>${ES_JS}</script>`);
+const PAGE = SETTINGS_HTML.replace(PW_TAG, () => `<script>${PW_JS}</script>`).replace(ES_TAG, () => `<script>${ES_JS}</script>`).replace(CA_TAG, () => `<script>${CA_JS}</script>`);
 
 const SS = 1; const SB = 5; const SU = 6; const NOBODY = 9; const RENA = 22;
 
@@ -314,7 +316,7 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
   t.since = (n) => calls.slice(n).map((c) => `${c.method} ${c.endpoint}`);
   t.card = (key) => d.querySelector(`.mg-card[data-mg="${key}"]`);
   t.grantTr = (key, grantId) => t.card(key).querySelector(`tr[data-grant="${grantId}"]`);
-  t.flagBox = (key, grantId, flag) => t.grantTr(key, grantId).querySelector(`input[data-mg-flag="${flag}"]`);
+  t.flagBox = (key, grantId, flag) => t.grantTr(key, grantId).querySelector(`input[data-acc-flag="${flag}"]`);
   t.tick = (input) => { input.checked = !input.checked; input.dispatchEvent(new w.Event('change', { bubbles: true })); };
   t.type = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('input', { bubbles: true })); };
   t.maRows = (heading) => {
@@ -923,7 +925,7 @@ describe('Manage access', () => {
     const card = t.card('mailbox:4');
     expect(t.words(card.querySelector('h3'))).toBe('Shoshana Mailbox · shoshana@mdbl.com');
     expect([...card.querySelectorAll('tbody tr')].map((tr) => tr.dataset.grant)).toEqual([String(g.rena), String(g.mine)]);
-    expect(t.words(t.grantTr('mailbox:4', g.mine).querySelector('.name'))).toBe('Shoshana you granted by IT');
+    expect(t.words(t.grantTr('mailbox:4', g.mine).querySelector('.yc-acc-name'))).toBe('Shoshana you granted by IT');
     const flags = (id) => ['can_read', 'can_send', 'can_manage'].map((f) => t.flagBox('mailbox:4', id, f).checked);
     expect(flags(g.mine)).toEqual([true, true, true]);
     expect(flags(g.rena)).toEqual([true, false, false]);
@@ -937,7 +939,7 @@ describe('Manage access', () => {
     W.T.users.find((u) => u.user === RENA).user_name = '<img src=x onerror="window.__xss=1">Rena';
     W.T.users.find((u) => u.user === SU).username = '<b class="gb">IT</b>';
     const t = await boot(SB);
-    const name = t.grantTr('mailbox:4', g.rena).querySelector('.name');
+    const name = t.grantTr('mailbox:4', g.rena).querySelector('.yc-acc-name');
     expect(name.querySelector('img, b')).toBeNull();
     expect(t.words(name)).toBe('<img src=x onerror="window.__xss=1">Rena granted by <b class="gb">IT</b>');
   });
@@ -945,18 +947,23 @@ describe('Manage access', () => {
   test('the Add picker: active staff only, never automations, never someone already granted', async () => {
     box4();
     const t = await boot(SB);
-    const opts = [...t.card('mailbox:4').querySelectorAll('select[data-mg-user] option')].map((o) => [o.value, o.textContent]);
+    const opts = [...t.card('mailbox:4').querySelectorAll('select[data-acc-user] option')].map((o) => [o.value, o.textContent]);
     expect(opts).toEqual([['6', 'Fred'], ['9', 'Nobody'], ['31', 'Phantom'], ['1', 'Stuart']]);
+    // the staff list changed under the open card: its next read offers what it says now
+    t.w.firmData.users = t.w.firmData.users.filter((u) => u.user === 9);
+    t.card('mailbox:4').querySelector('[data-acc-all="can_read"]').click();
+    await t.idle();
+    expect([...t.card('mailbox:4').querySelectorAll('select[data-acc-user] option')].map((o) => o.value)).toEqual(['9']);
   });
 
   test('add: POST {user, can_read, can_send, can_manage} to the mailbox; the route stores it; the card re-reads', async () => {
     box4();
     const t = await boot(SB);
     const card = t.card('mailbox:4');
-    card.querySelector('select[data-mg-user]').value = '9';
-    card.querySelector('input[data-mg-new="can_send"]').checked = true;
+    card.querySelector('select[data-acc-user]').value = '9';
+    card.querySelector('input[data-acc-new="can_send"]').checked = true;
     const n = t.calls.length;
-    card.querySelector('button[data-mg-act="add"]').click();
+    card.querySelector('button[data-acc-act="add"]').click();
     await t.idle();
     expect(t.calls.slice(n)).toEqual([
       { method: 'POST', endpoint: '/api/mailboxes/4/grants', payload: { user: 9, can_read: true, can_send: true, can_manage: false } },
@@ -965,16 +972,16 @@ describe('Manage access', () => {
     const row = W.T.channel_grants.find((x) => x.user === NOBODY);
     expect(row).toMatchObject({ channel_type: 'mailbox', channel_id: 4, can_read: 1, can_send: 1, can_manage: 0, granted_by: SB });
     expect(t.grantTr('mailbox:4', row.id)).not.toBe(null);
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('Access granted');
-    expect([...t.card('mailbox:4').querySelectorAll('select[data-mg-user] option')].map((o) => o.value)).toEqual(['6', '31', '1']);
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-acc-msg]')).toBe('Access granted');
+    expect([...t.card('mailbox:4').querySelectorAll('select[data-acc-user] option')].map((o) => o.value)).toEqual(['6', '31', '1']);
   });
 
   test('Everyone (all staff): one entry above the people, Read and Send only; the ticks POST, PATCH and DELETE; My access follows', async () => {
     box4();
     const t = await boot(SB);
-    const all = () => t.card('mailbox:4').querySelector('.mg-all');
-    const tickAll = async (flag) => { const n = t.calls.length; all().querySelector(`[data-mg-all="${flag}"]`).click(); await t.idle(); return t.calls.slice(n).filter((c) => c.method !== 'GET').map((c) => [c.method, c.endpoint, c.payload]); };
-    const state = () => [...all().querySelectorAll('input')].map((i) => [i.dataset.mgAll, i.checked, i.disabled]);
+    const all = () => t.card('mailbox:4').querySelector('.yc-acc-all');
+    const tickAll = async (flag) => { const n = t.calls.length; all().querySelector(`[data-acc-all="${flag}"]`).click(); await t.idle(); return t.calls.slice(n).filter((c) => c.method !== 'GET').map((c) => [c.method, c.endpoint, c.payload]); };
+    const state = () => [...all().querySelectorAll('input')].map((i) => [i.dataset.accAll, i.checked, i.disabled]);
     expect(t.words(all())).toBe('Everyone (all staff) Read Send Every staff member, now and in future, gets what is ticked here; untick both to take it away. Manage is always given by name.');
     expect([all().querySelector('.yc-flabel').textContent, all().querySelectorAll('.yc-hint').length]).toEqual(['Everyone (all staff)', 1]);
     expect(state()).toEqual([['can_read', false, false], ['can_send', false, false]]);
@@ -986,8 +993,8 @@ describe('Manage access', () => {
     const row = W.T.channel_grants.find((g) => g.user === EVERYONE);
     expect(row).toMatchObject({ channel_type: 'mailbox', channel_id: 4, can_read: 0, can_send: 1, can_manage: 0, granted_by: SB });
     expect(state()).toEqual([['can_read', false, false], ['can_send', true, false]]);
-    expect([...t.card('mailbox:4').querySelectorAll('tbody tr .name')].map((x) => t.words(x))).toEqual(['Rena granted by IT', 'Shoshana you granted by IT']);
-    expect([...t.card('mailbox:4').querySelectorAll('select[data-mg-user] option')].map((o) => o.value)).toEqual(['6', '9', '31', '1']);
+    expect([...t.card('mailbox:4').querySelectorAll('tbody tr .yc-acc-name')].map((x) => t.words(x))).toEqual(['Rena granted by IT', 'Shoshana you granted by IT']);
+    expect([...t.card('mailbox:4').querySelectorAll('select[data-acc-user] option')].map((o) => o.value)).toEqual(['6', '9', '31', '1']);
     expect(await tickAll('can_read')).toEqual([['PATCH', `${url}/${row.id}`, { can_read: true }]]);
     expect(await tickAll('can_send')).toEqual([['PATCH', `${url}/${row.id}`, { can_send: false }]]);
     expect(await tickAll('can_read')).toEqual([['DELETE', `${url}/${row.id}`, null]]);
@@ -1004,16 +1011,16 @@ describe('Manage access', () => {
     W.grant(EVERYONE, 3, { can_read: true });          // someone opens it to all staff
     const u = await boot(SB);
     expect(u.maRows('Phone lines')).toEqual([['Rena (248) 965-5355', '✓ through Everyone', '✓', '✓']]);
-    const tick = (flag) => u.card('phone_line:3').querySelector(`[data-mg-all="${flag}"]`);
+    const tick = (flag) => u.card('phone_line:3').querySelector(`[data-acc-all="${flag}"]`);
     expect([tick('can_read').checked, u.text('.mg-card tbody')]).toEqual([true, expect.stringMatching(/^Shoshana/)]);
     W.grantRow(mine).can_manage = 0;                   // Manage taken away behind the page
     tick('can_send').click();
     await u.idle();
     expect(['can_read', 'can_send'].map((f) => [tick(f).checked, tick(f).disabled])).toEqual([[false, true], [false, true]]);
-    expect(u.text('.mg-card[data-mg="phone_line:3"] [data-mg-msg]')).toBe("Manage permission required on this phone line. Couldn't load access: Manage permission required on this phone line");
+    expect(u.text('.mg-card[data-mg="phone_line:3"] [data-acc-msg]')).toBe("Manage permission required on this phone line. Couldn't load access: Manage permission required on this phone line");
     W.grantRow(mine).can_manage = 1;
     const v = await boot(SB);
-    v.card('phone_line:3').querySelector('[data-mg-all="can_read"]').click(); // the last tick: removed, and with it SB's own Read
+    v.card('phone_line:3').querySelector('[data-acc-all="can_read"]').click(); // the last tick: removed, and with it SB's own Read
     await v.idle();
     expect(W.T.channel_grants.map((g) => g.user)).toEqual([SB]);
     expect(v.maRows('Phone lines')).toBe(null);
@@ -1024,12 +1031,12 @@ describe('Manage access', () => {
     const start = async () => {
       const g = box4();
       const t = await boot(SB);
-      const all = (f) => t.card(KEY).querySelector(`[data-mg-all="${f}"]`);
+      const all = (f) => t.card(KEY).querySelector(`[data-acc-all="${f}"]`);
       return {
         t, g, all,
         ticks: () => ['can_read', 'can_send'].map((f) => [all(f).checked, all(f).disabled]),
         rena: () => ['can_read', 'can_send', 'can_manage'].map((f) => t.flagBox(KEY, g.rena, f).checked),
-        msg: () => t.text(`.mg-card[data-mg="${KEY}"] [data-mg-msg]`),
+        msg: () => t.text(`.mg-card[data-mg="${KEY}"] [data-acc-msg]`),
         press: async (el) => { const n = t.calls.length; el.click(); await t.idle(); return t.calls.slice(n).filter((c) => c.method !== 'GET').map((c) => [c.method, c.endpoint, c.payload]); },
         loseNext: () => { const real = t.w.apiSend; t.w.apiSend = async (e, m = 'GET', p = null) => { const r = await real(e, m, p); if (m === 'GET') return r; t.w.apiSend = real; throw new TypeError('Failed to fetch'); }; },
       };
@@ -1043,7 +1050,7 @@ describe('Manage access', () => {
       expect(c.ticks()).toEqual([[true, false], [true, false]]);
       expect(c.msg()).toBe('Someone else changed this meanwhile. Everyone (all staff) already has a grant on this mailbox — edit it instead. What is shown now is what is stored.');
       expect(await c.press(c.all('can_read'))).toEqual([['PATCH', `${url}/${id}`, { can_read: false }]]);
-      expect([c.ticks(), stored(), c.msg()]).toEqual([[[false, false], [true, false]], [[0, 1]], '']);
+      expect([c.ticks(), stored(), c.msg()]).toEqual([[[false, false], [true, false]], [[0, 1]], 'Access updated']);
     });
 
     test('Everyone, taken away by someone else meanwhile (404): shown gone, the next tick is a POST', async () => {
@@ -1103,6 +1110,45 @@ describe('Manage access', () => {
       expect(W.grantRow(c.g.rena).can_send).toBe(1);
     });
 
+    /** Each write is stored when it is sent; its answer waits in `held` for its turn. */
+    const holdAnswers = (t) => {
+      const held = []; const real = t.w.apiSend;
+      t.w.apiSend = async (e, m = 'GET', p = null) => { const r = await real(e, m, p); if (m !== 'GET') await new Promise((go) => held.push(go)); return r; };
+      return held;
+    };
+    test.each([
+      ['two ticks of a person', {}, ['can_send', 'can_manage'], [1, 1, 1]],
+      ['two unticks of a person', { can_send: 1, can_manage: 1 }, ['can_send', 'can_manage'], [1, 0, 0]],
+      ['Everyone, then a person', {}, ['all', 'can_manage'], [1, 0, 1]],
+      ['a person, then Everyone', {}, ['can_manage', 'all'], [1, 0, 1]],
+    ])('%s, the later one answered first: what is shown is what is stored', async (_n, flags, press, left) => {
+      const c = await start();
+      const row = W.grantRow(c.g.rena);
+      Object.assign(row, { can_read: 1, can_send: 0, can_manage: 0, ...flags });
+      c.t.w.eval(`_mgCards.get('${KEY}').access.reload()`);
+      await c.t.idle();
+      const held = holdAnswers(c.t);
+      for (const x of press) await c.press(x === 'all' ? c.all('can_send') : c.t.flagBox(KEY, c.g.rena, x));
+      expect(held).toHaveLength(2);
+      for (const go of held.reverse()) { go(); await c.t.idle(); }
+      const now = W.grantRow(c.g.rena);
+      expect([[now.can_read, now.can_send, now.can_manage].map(Number), c.rena()]).toEqual([left, left.map(Boolean)]);
+      if (press.includes('all')) expect([stored(), c.ticks()]).toEqual([[[0, 1]], [[false, false], [true, false]]]);
+      expect(c.t.flagBox(KEY, c.g.rena, 'can_send').disabled).toBe(false);
+    });
+
+    test('the later tick answered while the earlier one is still on its way: that box stays pressed and held', async () => {
+      const c = await start();
+      const real = c.t.w.apiSend; let go; const gate = new Promise((r) => { go = r; });
+      c.t.w.apiSend = async (e, m = 'GET', p = null) => { if (p && 'can_send' in p) await gate; return real(e, m, p); };
+      await c.press(c.t.flagBox(KEY, c.g.rena, 'can_send'));
+      await c.press(c.t.flagBox(KEY, c.g.rena, 'can_manage'));
+      expect([Number(W.grantRow(c.g.rena).can_send), c.rena(), c.t.flagBox(KEY, c.g.rena, 'can_send').disabled]).toEqual([0, [true, true, true], true]);
+      go();
+      await c.t.idle(); await c.t.idle();
+      expect([Number(W.grantRow(c.g.rena).can_send), c.rena()]).toEqual([1, [true, true, true]]);
+    });
+
     /** Two mailboxes managed here; the first PATCH waits for go(). */
     const two = async () => {
       const g = box4();
@@ -1111,28 +1157,29 @@ describe('Manage access', () => {
       let go; const gate = new Promise((r) => { go = r; });
       const real = t.w.apiSend; let first = true;
       t.w.apiSend = async (e, m = 'GET', p = null) => { if (m === 'PATCH' && first) { first = false; await gate; } return real(e, m, p); };
-      const all = (key, f) => t.card(key).querySelector(`[data-mg-all="${f}"]`);
-      const msg = (key) => t.text(`.mg-card[data-mg="${key}"] [data-mg-msg]`);
+      const all = (key, f) => t.card(key).querySelector(`[data-acc-all="${f}"]`);
+      const msg = (key) => t.text(`.mg-card[data-mg="${key}"] [data-acc-msg]`);
       return { t, g, go, all, msg };
     };
 
-    test('a success that comes back after another change redrew the cards: the box shows what is stored, "Access updated" stands on the card there is now', async () => {
+    test('another card\'s change leaves this card alone, its tick still on its way; when that lands the box shows what is stored and the card says "Access updated"', async () => {
       const { t, g, go, all, msg } = await two();
       t.flagBox(KEY, g.rena, 'can_send').click();
       const old = t.card(KEY);
-      all('mailbox:1', 'can_read').click(); // another card's Everyone: redraws them all, before the first is stored
+      all('mailbox:1', 'can_read').click(); // another card's Everyone: both sections are read again, before the first is stored
       await new Promise((r) => setTimeout(r, 60));
-      expect([t.card(KEY) === old, t.flagBox(KEY, g.rena, 'can_send').checked]).toEqual([false, false]);
+      const sent = t.flagBox(KEY, g.rena, 'can_send');
+      expect([t.card(KEY) === old, sent.checked, sent.disabled, W.grantRow(g.rena).can_send]).toEqual([true, true, true, 0]);
       go();
       await t.idle();
       expect(W.grantRow(g.rena).can_send).toBe(1);
-      expect([t.flagBox(KEY, g.rena, 'can_send').checked, msg(KEY)]).toEqual([true, 'Access updated']);
+      expect([sent.checked, sent.disabled, msg(KEY)]).toEqual([true, false, 'Access updated']);
     });
 
     test('… and "Access updated" is not said over a card that could not be read', async () => {
       const { t, g, go, all, msg } = await two();
       t.flagBox(KEY, g.rena, 'can_send').click();
-      all('mailbox:1', 'can_read').click();
+      all(KEY, 'can_read').click(); // this card's own Everyone: its people are drawn again
       await new Promise((r) => setTimeout(r, 60));
       const real = t.w.apiSend;
       t.w.apiSend = async (e, m = 'GET', p = null) => { if (e === url && m === 'GET') throw new Error('down'); return real(e, m, p); };
@@ -1163,13 +1210,13 @@ describe('Manage access', () => {
       expect(msg(KEY)).toBe(words);
       all('mailbox:1', 'can_read').click();
       await t.idle();
-      expect([msg(KEY), msg('mailbox:1')]).toEqual([words, '']);
+      expect([msg(KEY), msg('mailbox:1')]).toEqual([words, 'Access updated']);
       all(KEY, 'can_read').click();
       await t.idle();
-      expect(msg(KEY)).toBe('');
+      expect(msg(KEY)).toBe('Access updated');
       all('mailbox:1', 'can_read').click();
       await t.idle();
-      expect(msg(KEY)).toBe('');
+      expect(msg(KEY)).toBe('Access updated');
     });
 
     test('a refusal reads My access again too', async () => {
@@ -1185,13 +1232,13 @@ describe('Manage access', () => {
     test('Add: someone else added them first (409) → their grant is shown and the form works again; Remove: gone already (404) → shown gone', async () => {
       const c = await start();
       const card = () => c.t.card(KEY);
-      card().querySelector('select[data-mg-user]').value = '9';
+      card().querySelector('select[data-acc-user]').value = '9';
       const id = W.mbGrant(NOBODY, 4, { can_read: true, can_send: true });
-      expect((await c.press(card().querySelector('button[data-mg-act="add"]'))).map((w) => w[0])).toEqual(['POST']);
-      expect([c.t.flagBox(KEY, id, 'can_send').checked, card().querySelector('button[data-mg-act="add"]').disabled]).toEqual([true, false]);
+      expect((await c.press(card().querySelector('button[data-acc-act="add"]'))).map((w) => w[0])).toEqual(['POST']);
+      expect([c.t.flagBox(KEY, id, 'can_send').checked, card().querySelector('button[data-acc-act="add"]').disabled]).toEqual([true, false]);
       expect(c.msg()).toMatch(/^Someone else changed this meanwhile\. .*What is shown now is what is stored\.$/);
       W.T.channel_grants = W.T.channel_grants.filter((x) => x.id !== id);
-      expect((await c.press(c.t.grantTr(KEY, id).querySelector('button[data-mg-act="remove"]'))).map((w) => w[0])).toEqual(['DELETE']);
+      expect((await c.press(c.t.grantTr(KEY, id).querySelector('button[data-acc-act="remove"]'))).map((w) => w[0])).toEqual(['DELETE']);
       expect(c.t.grantTr(KEY, id)).toBe(null);
       expect(c.msg()).toBe('Someone else changed this meanwhile. Grant not found on this mailbox. What is shown now is what is stored.');
     });
@@ -1217,21 +1264,21 @@ describe('Manage access', () => {
     box4();
     const t = await boot(SB);
     let card = t.card('mailbox:4');
-    card.querySelector('input[data-mg-new="can_read"]').checked = false;
+    card.querySelector('input[data-acc-new="can_read"]').checked = false;
     let n = t.calls.length;
-    card.querySelector('button[data-mg-act="add"]').click();
+    card.querySelector('button[data-acc-act="add"]').click();
     await t.idle();
     expect(t.calls.length).toBe(n);
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('Tick at least one of Read, Send, Manage.');
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-acc-msg]')).toBe('Tick at least one of Read, Send, Manage.');
     card = t.card('mailbox:4');
-    card.querySelector('input[data-mg-new="can_read"]').checked = true;
-    card.querySelector('select[data-mg-user]').value = '31'; // active in firm-data, unknown to the DB
+    card.querySelector('input[data-acc-new="can_read"]').checked = true;
+    card.querySelector('select[data-acc-user]').value = '31'; // active in firm-data, unknown to the DB
     n = t.calls.length;
-    card.querySelector('button[data-mg-act="add"]').click();
+    card.querySelector('button[data-acc-act="add"]').click();
     await t.idle();
     expect(t.since(n)).toEqual(['POST /api/mailboxes/4/grants', 'GET /api/mailboxes/4/grants', 'GET /api/mailboxes', 'GET /api/phone-lines/readable']);
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('user 31 does not exist. What is shown now is what is stored.');
-    expect(t.card('mailbox:4').querySelector('button[data-mg-act="add"]').disabled).toBe(false);
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-acc-msg]')).toBe('user 31 does not exist. What is shown now is what is stored.');
+    expect(t.card('mailbox:4').querySelector('button[data-acc-act="add"]').disabled).toBe(false);
   });
 
   test('toggle: PATCH just the one flag; the route stores it', async () => {
@@ -1242,7 +1289,7 @@ describe('Manage access', () => {
     await t.idle();
     expect(t.calls.slice(n)).toEqual([{ method: 'PATCH', endpoint: `/api/mailboxes/4/grants/${g.rena}`, payload: { can_send: true } }]);
     expect(W.grantRow(g.rena)).toMatchObject({ can_read: 1, can_send: 1, can_manage: 0 });
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('Access updated');
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-acc-msg]')).toBe('Access updated');
     expect(t.confirms).toEqual([]);
   });
 
@@ -1255,7 +1302,7 @@ describe('Manage access', () => {
     await t.idle();
     expect(t.calls.length).toBe(n);
     expect(box.checked).toBe(true);
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('A grant keeps at least one box ticked — use Remove to take access away.');
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-acc-msg]')).toBe('A grant keeps at least one box ticked — use Remove to take access away.');
   });
 
   test('toggle: a refusal is shown in the server\'s words; with Manage revoked behind the page no box is left', async () => {
@@ -1268,7 +1315,7 @@ describe('Manage access', () => {
     await t.idle();
     expect(t.since(n)).toEqual([`PATCH /api/mailboxes/4/grants/${g.rena}`, 'GET /api/mailboxes/4/grants', 'GET /api/mailboxes', 'GET /api/phone-lines/readable']);
     expect(t.grantTr('mailbox:4', g.rena)).toBe(null);
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe("Manage permission required on this mailbox. Couldn't load access: Manage permission required on this mailbox");
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-acc-msg]')).toBe("Manage permission required on this mailbox. Couldn't load access: Manage permission required on this mailbox");
     expect(W.grantRow(g.rena).can_manage).toBe(0);
   });
 
@@ -1276,14 +1323,14 @@ describe('Manage access', () => {
     const g = box4();
     const t = await boot(SB, { confirmAnswer: false });
     let n = t.calls.length;
-    t.grantTr('mailbox:4', g.rena).querySelector('button[data-mg-act="remove"]').click();
+    t.grantTr('mailbox:4', g.rena).querySelector('button[data-acc-act="remove"]').click();
     await t.idle();
     expect(t.confirms).toEqual(["Remove Rena's access to Shoshana?"]);
     expect(t.calls.length).toBe(n);
     expect(W.grantRow(g.rena)).not.toBe(null);
     t.w.confirm = () => true;
     n = t.calls.length;
-    t.grantTr('mailbox:4', g.rena).querySelector('button[data-mg-act="remove"]').click();
+    t.grantTr('mailbox:4', g.rena).querySelector('button[data-acc-act="remove"]').click();
     await t.idle();
     expect(t.calls.slice(n)).toEqual([
       { method: 'DELETE', endpoint: `/api/mailboxes/4/grants/${g.rena}`, payload: null },
@@ -1291,7 +1338,7 @@ describe('Manage access', () => {
     ]);
     expect(W.grantRow(g.rena)).toBe(null);
     expect(t.grantTr('mailbox:4', g.rena)).toBe(null);
-    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-mg-msg]')).toBe('Access removed');
+    expect(t.text('.mg-card[data-mg="mailbox:4"] [data-acc-msg]')).toBe('Access removed');
   });
 
   test('your own Manage: unticking asks first; yes → PATCH, then both sections redraw without the card', async () => {
@@ -1324,9 +1371,9 @@ describe('Manage access', () => {
     expect(t.words(t.card(key).querySelector('h3'))).toBe('Rena Phone line · (248) 965-5355');
     expect(t.calls.filter((c) => /grants/.test(c.endpoint))).toEqual([{ method: 'GET', endpoint: '/api/phone-lines/3/grants', payload: null }]);
     // add
-    t.card(key).querySelector('select[data-mg-user]').value = '1';
+    t.card(key).querySelector('select[data-acc-user]').value = '1';
     let n = t.calls.length;
-    t.card(key).querySelector('button[data-mg-act="add"]').click();
+    t.card(key).querySelector('button[data-acc-act="add"]').click();
     await t.idle();
     expect(t.calls[n]).toEqual({ method: 'POST', endpoint: '/api/phone-lines/3/grants', payload: { user: 1, can_read: true, can_send: false, can_manage: false } });
     const added = W.T.channel_grants.find((x) => x.user === SS);
@@ -1339,7 +1386,7 @@ describe('Manage access', () => {
     expect(W.grantRow(other)).toMatchObject({ can_read: 1, can_send: 1 });
     // remove
     n = t.calls.length;
-    t.grantTr(key, added.id).querySelector('button[data-mg-act="remove"]').click();
+    t.grantTr(key, added.id).querySelector('button[data-acc-act="remove"]').click();
     await t.idle();
     expect(t.confirms).toEqual(["Remove Stuart's access to Rena?"]);
     expect(t.calls.slice(n)[0]).toEqual({ method: 'DELETE', endpoint: `/api/phone-lines/3/grants/${added.id}`, payload: null });
@@ -1355,6 +1402,28 @@ describe('Manage access', () => {
     expect(t.text('#mgHint')).toBe('2 channels');
     expect(t.calls.filter((c) => /grants/.test(c.endpoint)).map((c) => c.endpoint).sort())
       .toEqual(['/api/mailboxes/1/grants', '/api/mailboxes/2/grants']);
+  });
+});
+
+describe('Manage access: the cards follow what I manage', () => {
+  test('one channel given up, another gained: that card goes, the new one comes in its place, and the one that stays is not drawn again', async () => {
+    const mine = W.mbGrant(SB, 1, { can_read: true, can_manage: true });
+    W.mbGrant(SB, 4, { can_read: true, can_manage: true });
+    const t = await boot(SB);
+    const stays = t.card('mailbox:4');
+    expect(t.$$('.mg-card').map((c) => c.dataset.mg)).toEqual(['mailbox:1', 'mailbox:4']);
+    W.mbGrant(SB, 2, { can_read: true, can_manage: true }); // someone gives them a third
+    Object.assign(W.T.mailboxes.find((b) => b.id === 4), { display_name: 'Renamed', active: 0 });
+    const n = t.calls.length;
+    t.grantTr('mailbox:1', mine).querySelector('[data-acc-act="remove"]').click();
+    await t.idle();
+    expect(t.confirms).toEqual(['Remove your own access to Billing? You lose Manage on it too.']);
+    expect(t.since(n)).toEqual([`DELETE /api/mailboxes/1/grants/${mine}`, 'GET /api/mailboxes', 'GET /api/phone-lines/readable', 'GET /api/mailboxes/2/grants']);
+    expect(t.$$('.mg-card').map((c) => c.dataset.mg)).toEqual(['mailbox:4', 'mailbox:2']);
+    expect(t.card('mailbox:4')).toBe(stays);
+    expect(t.words(stays.querySelector('h3'))).toBe('Renamed inactive Mailbox · shoshana@mdbl.com');
+    expect(stays.querySelector('[data-acc-user]').getAttribute('aria-label')).toBe('Person to give access to Renamed');
+    expect(t.text('#mgHint')).toBe('2 channels');
   });
 });
 

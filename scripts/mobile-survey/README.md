@@ -256,7 +256,8 @@ the two-step confirm box all draw,
 `tab:tabCalendar:list`; Grid is `tab:tabCalendar:grid`, against an empty
 `calendar-feed`), the
 Connections phone-line Access editor (`phone-lines/admin`,
-`phone-lines/1/grants`, `users`; `panel:connectionsDiv:phone-access`) and its
+`phone-lines/1/grants`, `users`; `panel:connectionsDiv:phone-access` — no person, Everyone entry or Add row showing
+is a failure) and its
 Do-not-transcribe dialog (`comms-archive/no-transcribe` — a long note, an
 unbroken one; `panel:connectionsDiv:phone-no-transcribe`), the
 Scratch Browser list (`admin/scratch` — an unbroken overlong key, a stale and

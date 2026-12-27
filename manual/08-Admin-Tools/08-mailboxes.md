@@ -537,6 +537,8 @@ Click **Access** on a row. Each person gets any mix of:
 
 - Ticks **save immediately**. A person's grant keeps at least one tick — use
   **Remove** to take access away entirely.
+- Taking away **your own Manage** asks first: you cannot give it back to yourself.
+  A superuser is not asked, because they keep access without it.
 - **Everyone (all staff)**, above the list of people, opens the box to the whole
   office: every staff member, now and in future, gets what is ticked there. Use it
   for a shared office mailbox, so a new person needs no setting up; leave it
@@ -568,8 +570,8 @@ Click **Access** on a row. Each person gets any mix of:
   screen for the grants and the password is **Settings → Manage access** (More → Settings): one card per box
   or line they manage, with the same ticks (Everyone included), **Remove** and an **Add** row
   (active staff not already on it). It needs no elevation — a Manage grant is
-  the authority, not a superuser bypass. Unticking your own Manage asks first
-  and the card then disappears. The display name and colour have no screen for
+  the authority, not a superuser bypass. Once you take away your own
+  Manage, the card disappears. The display name and colour have no screen for
   them yet: the server allows the change, but the Mailboxes tile is
   superuser-only.
 - Everyone sees what they hold in **Settings → My access**: each mailbox and

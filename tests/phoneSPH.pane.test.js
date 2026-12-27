@@ -36,6 +36,7 @@ const PURIFY = fs.readFileSync(path.join(ROOT, 'public/js/vendor/purify-3.4.16.m
 const RENDER = fs.readFileSync(path.join(ROOT, 'public/js/mailRender.js'), 'utf8');
 const COLOR = fs.readFileSync(path.join(ROOT, 'public/js/mailboxColor.js'), 'utf8');
 const SENDABLE = fs.readFileSync(path.join(ROOT, 'public/js/phoneSendable.js'), 'utf8');
+const ACCESS = fs.readFileSync(path.join(ROOT, 'public/js/channelAccess.js'), 'utf8');
 const OPTOUT = fs.readFileSync(path.join(ROOT, 'public/js/optoutAck.js'), 'utf8');
 
 const DOMS = [];
@@ -1475,61 +1476,61 @@ function connHandler(state) {
 describe('connections.html — phone line Access editor', () => {
   test('Access → users + grants; tick PATCHes one flag; Add POSTs; Remove DELETEs; the list is the server\'s', async () => {
     const state = { grants: [{ id: 50, user: 22, user_name: 'Rena', user_auth: 'authorized', channel_type: 'phone_line', channel_id: 3, can_read: true, can_send: true, can_manage: false, granted_by: 6, granted_by_username: 'IT' }] };
-    const env = await bootPage({ url: 'https://app.4lsg.com/connections.html', html: CONN, libs: [], handler: connHandler(state) });
+    const env = await bootPage({ url: 'https://app.4lsg.com/connections.html', html: CONN, libs: [ACCESS], handler: connHandler(state) });
     const { doc, window, calls, errors } = env;
     expect(errors).toEqual([]);
     doc.querySelector('tr[data-id="3"] button[data-action="access"]').click();
     await tick(window, 60);
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(expect.arrayContaining(['GET /api/users', 'GET /api/phone-lines/3/grants']));
-    expect(doc.getElementById('phone-grants-title').textContent).toMatch(/Access — Rena/);
-    const rows = [...doc.querySelectorAll('#phone-grants-tbody tr')];
+    expect(doc.querySelector('.yc-acc-title').textContent).toMatch(/Access — Rena/);
+    const rows = [...doc.querySelectorAll('[data-acc-people] tr')];
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toMatch(/Rena/);
     // the Add picker: users > 0, not disabled, not already granted
-    expect([...doc.getElementById('phone-gr-user').options].map((o) => o.value)).toEqual(['9']);
+    expect([...doc.querySelector('[data-acc-user]').options].map((o) => o.value)).toEqual(['9']);
 
-    const manage = doc.querySelector('#phone-grants-tbody input[data-flag="can_manage"]');
+    const manage = doc.querySelector('[data-acc-people] input[data-acc-flag="can_manage"]');
     manage.checked = true;
     manage.dispatchEvent(new window.Event('change', { bubbles: true }));
     await tick(window, 40);
     expect(calls.filter((c) => c.method === 'PATCH').map((c) => [c.url, c.payload])).toEqual([['/api/phone-lines/3/grants/50', { can_manage: true }]]);
 
     // unticking the last flag is refused client-side (a grant keeps one) — no call
-    const r = doc.querySelector('#phone-grants-tbody input[data-flag="can_read"]');
-    const s = doc.querySelector('#phone-grants-tbody input[data-flag="can_send"]');
-    const m2 = doc.querySelector('#phone-grants-tbody input[data-flag="can_manage"]');
+    const r = doc.querySelector('[data-acc-people] input[data-acc-flag="can_read"]');
+    const s = doc.querySelector('[data-acc-people] input[data-acc-flag="can_send"]');
+    const m2 = doc.querySelector('[data-acc-people] input[data-acc-flag="can_manage"]');
     for (const box of [r, s]) { box.checked = false; box.dispatchEvent(new window.Event('change', { bubbles: true })); await tick(window, 30); }
     m2.checked = false;
     m2.dispatchEvent(new window.Event('change', { bubbles: true }));
     await tick(window, 30);
     expect(m2.checked).toBe(true);
-    expect(doc.getElementById('phone-grants-msg').textContent).toMatch(/at least one/);
+    expect(doc.querySelector('[data-acc-msg]').textContent).toMatch(/at least one/);
 
-    doc.getElementById('phone-gr-send').checked = true;
-    doc.getElementById('phone-gr-add').click();
+    doc.querySelector('[data-acc-new="can_send"]').checked = true;
+    doc.querySelector('[data-acc-act="add"]').click();
     await tick(window, 60);
     expect(calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.payload]))
       .toEqual([['/api/phone-lines/3/grants', { user: 9, can_read: true, can_send: true, can_manage: false }]]);
-    expect(doc.querySelectorAll('#phone-grants-tbody tr')).toHaveLength(2);
+    expect(doc.querySelectorAll('[data-acc-people] tr')).toHaveLength(2);
 
-    doc.querySelector('#phone-grants-tbody button[data-rm="50"]').click();
+    doc.querySelector('tr[data-grant="50"] [data-acc-act="remove"]').click();
     await tick(window, 60);
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual(['/api/phone-lines/3/grants/50']);
-    expect([...doc.querySelectorAll('#phone-grants-tbody tr')].map((tr) => tr.textContent)).toEqual([expect.stringMatching(/Nobody/)]);
+    expect([...doc.querySelectorAll('[data-acc-people] tr')].map((tr) => tr.textContent)).toEqual([expect.stringMatching(/Nobody/)]);
   });
 
   test('the editor survives a list refresh and Close removes it', async () => {
     const state = { grants: [] };
-    const env = await bootPage({ url: 'https://app.4lsg.com/connections.html', html: CONN, libs: [], handler: connHandler(state) });
+    const env = await bootPage({ url: 'https://app.4lsg.com/connections.html', html: CONN, libs: [ACCESS], handler: connHandler(state) });
     const { doc, window } = env;
     doc.querySelector('tr[data-id="1"] button[data-action="access"]').click();
     await tick(window, 60);
-    expect(doc.getElementById('phone-grants-tbody').textContent).toMatch(/No grants/);
+    expect(doc.querySelector('[data-acc-people]').textContent).toMatch(/No grants/);
     await window.eval('loadPhone()');
     await tick(window, 40);
-    expect(doc.getElementById('phone-grants')).not.toBeNull();
-    doc.getElementById('phone-grants-close').click();
-    expect(doc.getElementById('phone-grants')).toBeNull();
+    expect(doc.querySelector('.yc-acc')).not.toBeNull();
+    doc.querySelector('[data-acc-act="close"]').click();
+    expect(doc.querySelector('.yc-acc')).toBeNull();
   });
 });
 

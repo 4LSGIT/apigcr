@@ -8,6 +8,7 @@
 <script src="/themeSync.js"></script>
 <script src="/js/mailboxPassword.js"></script>
 <script src="/js/emailSendable.js"></script>
+<script src="/js/channelAccess.js"></script>
 <!-- Font Awesome: the heading's glyphs. The kit loaded by index.html lives in
      window.top and does not reach this iframe, so the sheet has to be linked
      here too. -->
@@ -77,7 +78,6 @@
   .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
   .btn.primary:hover { filter: brightness(1.08); }
   .btn.primary:disabled { opacity: .45; cursor: default; filter: none; }
-  .btn.danger:hover { border-color: var(--danger); color: var(--danger); }
   .btn.tiny { padding: 2px 7px; font-size: 11px; }
   .btn-row { margin-top: 12px; display: flex; align-items: center; gap: 10px; }
 
@@ -112,7 +112,7 @@
   /* an address is one unbreakable word: it wraps rather than run off a phone's edge */
   #rcNow, #rcWarn, #rcPendingNote { overflow-wrap: anywhere; }
   .acc-sub { display: block; color: var(--text-muted); font-size: 11px; font-weight: 400; }
-  .acc-no, .acc-role, .acc-empty { color: var(--text-muted); }
+  .acc-no, .acc-role { color: var(--text-muted); }
   .acc-yes { color: var(--ok); font-weight: 600; }
   .badge {
     display: inline-block; font-size: 10.5px; font-weight: 400; line-height: 1.5;
@@ -124,38 +124,8 @@
     background: var(--page-bg); padding: 10px; margin-bottom: 10px;
   }
   .mg-card h3 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
-  .mg-msg { margin-bottom: 6px; }
-  .mg-msg:empty { display: none; }
-  .mg-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .mg-pw { margin-top: 10px; }
-  .mg-all { margin-bottom: 8px; }
-  .mg-all .yc-flabel { margin: 0; }
-  .mg-all .yc-hint { margin: 4px 0 0; }
   .mg-pw .yc-hint { margin: 4px 0 0; }
-  /* Phone: a Manage access grant row stacks — the person on its own line, the
-     three ticks (labelled, the header is hidden) and Remove on the next — so
-     five columns never squeeze a name into a word-breaking sliver. */
-  @media (max-width: 560px) {
-    .mg-card table.acc, .mg-card table.acc tbody { display: block; width: 100%; }
-    .mg-card table.acc thead { display: none; }
-    .mg-card table.acc tr[data-grant] {
-      display: flex; flex-wrap: wrap; align-items: center;
-      gap: 6px 16px; padding: 8px 0; border-bottom: 1px solid var(--border);
-    }
-    .mg-card table.acc tbody tr[data-grant]:last-child { border-bottom: none; }
-    .mg-card table.acc tr[data-grant] td { display: block; border: 0; padding: 0; width: auto; min-width: 0; }
-    .mg-card table.acc tr[data-grant] td.name { flex: 1 0 100%; overflow-wrap: anywhere; }
-    .mg-card table.acc tr[data-grant] td.flag[data-label] { display: inline-flex; align-items: center; gap: 4px; }
-    .mg-card table.acc tr[data-grant] td.flag[data-label]::before {
-      content: attr(data-label); font-size: 11px; color: var(--text-muted);
-    }
-    .mg-card table.acc tr[data-grant] td:last-child { margin-left: auto; }
-  }
-  .mg-add select {
-    min-width: 0; max-width: 100%; background: var(--page-bg); color: var(--text);
-    border: 1px solid var(--border); border-radius: 5px; padding: 5px 8px; font-size: 12.5px;
-  }
-  .mg-add label { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; cursor: pointer; }
 
   /* ── Raw text areas (booking calendars, signature) ── */
   textarea.raw {
@@ -700,31 +670,25 @@ async function saveFreebusyCals() {
 
    Manage access: for a NON-superuser holding can_manage on at least one
    channel. The role bypass never grants manage, so that flag always means a
-   real grant row. One card per such channel, over the routes Admin →
-   Mailboxes and Connections → Phone Lines use (routes/api.mailboxes.js,
-   routes/api.phoneComms.js — SU or can_manage; a manager writes through the
-   grant, no step-up). The routes PIN the channel from the URL, so no body
-   carries channel_type; bodies are what mailboxService.validateGrantBody
-   takes: POST {user, can_read, can_send, can_manage} (booleans), or
-   {everyone: true, can_read, can_send} for the Everyone entry above the
-   people (it has no Manage), PATCH {<flag>: boolean}. The server is the authority: its error text is shown,
-   and after a refused change the card and My access read what is stored again. A superuser manages grants in Admin, never here.
+   real grant row. One card per such channel, holding the Access screen Admin →
+   Mailboxes and Connections → Phone Lines use too (js/channelAccess.js; a
+   manager writes through the grant, no step-up). A change to one's own access,
+   or to Everyone's, reads both sections again; after a refused one My access is
+   read again. A superuser manages grants in Admin, never here.
 
    A mailbox card also offers "Change password…" when the read says
    provider_password (the box is at a mail host YisraCase can drive and has a
    login of its own there): js/mailboxPassword.js, the dialog Admin → Mailboxes
    uses. The route takes the same can_manage grant. */
 
-const ACC_FLAGS = ['can_read', 'can_send', 'can_manage'];
-const ACC_FLAG_LABEL = { can_read: 'Read', can_send: 'Send', can_manage: 'Manage' };
 const ACC_KINDS = {
-  mailbox:    { base: '/api/mailboxes/',  noun: 'mailbox',    label: 'Mailbox' },
-  phone_line: { base: '/api/phone-lines/', noun: 'phone line', label: 'Phone line' },
+  mailbox:    { noun: 'mailbox',    label: 'Mailbox' },
+  phone_line: { noun: 'phone line', label: 'Phone line' },
 };
 
 let _accSeq = 0;      // the newest loadMyAccess() run; an older one drops its answer
 let _accCards = false; // the next answer redraws the cards too (a run that only refreshes My access must not lose that)
-let _mgChannels = []; // the channels the caller manages (cards below)
+const _mgCards = new Map(); // 'kind:id' → { ch, card, access } of each channel the caller manages
 
 /** The caller's users.user — the same source renderProfile reads. */
 function accMe() {
@@ -820,279 +784,78 @@ async function loadMyAccess(tableOnly = false) {
   }
   if (!_accCards) return;
   _accCards = false;
-  mgSetChannels(su ? [] : [...boxes, ...lines].filter(r => r.can_manage));
+  mgSetCards(su ? [] : [...boxes, ...lines].filter(r => r.can_manage));
 }
 
 /* ── Manage access ── */
-function mgSetChannels(rows) {
-  const before = _mgChannels;
-  _mgChannels = rows.map(r => {
-    const key = r.kind + ':' + r.id;
-    // `refused`: why the last change was turned down; it stays on its card when another card's change redraws them all
-    const refused = before.find(c => c.key === key)?.refused || '';
-    return {
-      ...r, key, ...ACC_KINDS[r.kind],
-      grants: null, everyone: undefined, loadError: false, msg: refused, msgOk: false, refused,
-    };
+/** One card per channel in `rows`. A card that stays is not drawn again: its Access may be saying why a change was refused. */
+function mgSetCards(rows) {
+  const host = E('mgCards');
+  const keyOf = r => r.kind + ':' + r.id;
+  const keys = new Set(rows.map(keyOf));
+  for (const [key, c] of _mgCards) {
+    if (keys.has(key)) continue;
+    c.access.close();
+    c.card.remove();
+    _mgCards.delete(key);
+  }
+  rows.forEach((ch, i) => {
+    const key = keyOf(ch);
+    const c = _mgCards.get(key) || mgNewCard(key);
+    c.ch = ch;
+    mgHead(c);
+    if (host.children[i] !== c.card) host.insertBefore(c.card, host.children[i] || null);
+    if (c.access) c.access.rename({ title: ch.title });
+    else c.access = mgMount(c);
   });
-  E('manageAccessSection').hidden = !_mgChannels.length;
-  E('mgHint').textContent = _mgChannels.length ? accPlural(_mgChannels.length, 'channel', 'channels') : '';
-  E('mgCards').innerHTML = '';
-  _mgChannels.forEach(ch => { mgRenderCard(ch); mgLoadGrants(ch); });
+  E('manageAccessSection').hidden = !rows.length;
+  E('mgHint').textContent = rows.length ? accPlural(rows.length, 'channel', 'channels') : '';
 }
 
-function mgGrantUrl(ch, grantId) {
-  return ch.base + encodeURIComponent(ch.id) + '/grants' + (grantId == null ? '' : '/' + encodeURIComponent(grantId));
+function mgNewCard(key) {
+  const card = document.createElement('div');
+  card.className = 'mg-card';
+  card.dataset.mg = key;
+  card.innerHTML = '<h3></h3><div data-mg-access></div>';
+  const c = { card, access: null };
+  _mgCards.set(key, c);
+  return c;
 }
 
-function mgWho(g) { return g.user_name || g.username || ('user ' + g.user); }
-
-function mgCardHtml(ch) {
-  const me = accMe();
-  const grants = ch.grants || [];
-  const rows = ch.grants === null
-    ? `<tr><td colspan="5" class="acc-empty">${ch.loadError ? '—' : 'Loading…'}</td></tr>`
-    : grants.length
-      ? grants.map(g => `<tr data-grant="${esc(g.id)}">
-          <td class="name">${esc(mgWho(g))}${Number(g.user) === me ? ' <span class="badge">you</span>' : ''}${g.user_auth === 'disabled' ? ' <span class="badge off">disabled</span>' : ''}<span class="acc-sub">granted by ${esc(g.granted_by_username || ('user ' + g.granted_by))}</span></td>
-          ${ACC_FLAGS.map(f => `<td class="flag" data-label="${ACC_FLAG_LABEL[f]}"><input type="checkbox" data-mg-flag="${f}"${g[f] ? ' checked' : ''} aria-label="${ACC_FLAG_LABEL[f]} for ${esc(mgWho(g))}"></td>`).join('')}
-          <td class="flag"><button class="btn tiny danger" type="button" data-mg-act="remove">Remove</button></td>
-        </tr>`).join('')
-      : `<tr><td colspan="5" class="acc-empty">${ch.everyone ? 'No one has access by name.' : `No one has a grant on this ${esc(ch.noun)}.`}</td></tr>`;
-  const allBox = (f) => `<label><input type="checkbox" data-mg-all="${f}"${ch.everyone && ch.everyone[f] ? ' checked' : ''}${ch.everyone === undefined ? ' disabled' : ''} aria-label="${ACC_FLAG_LABEL[f]} for Everyone (all staff)"> ${ACC_FLAG_LABEL[f]}</label>`;
-  const taken = new Set(grants.map(g => Number(g.user)));
-  const choices = accStaff().filter(u => !taken.has(Number(u.user)));
-  const canAdd = ch.grants !== null && choices.length > 0;
-  const opts = choices.length
-    ? choices.map(u => `<option value="${esc(u.user)}">${esc(u.user_name || ('user ' + u.user))}</option>`).join('')
-    : '<option value="">No one left to add</option>';
-  return `<div class="mg-card" data-mg="${esc(ch.key)}">
-    <h3>${esc(ch.title)}${ch.active ? '' : ' <span class="badge off">inactive</span>'}<span class="acc-sub">${esc(ch.label)}${ch.sub ? ' · ' + esc(ch.sub) : ''}</span></h3>
-    <div class="status mg-msg ${ch.msgOk ? 'ok' : 'err'}" data-mg-msg>${esc(ch.msg)}</div>
-    <div class="mg-all">
-      <div class="mg-add"><span class="yc-flabel">Everyone (all staff)</span>${allBox('can_read')}${allBox('can_send')}</div>
-      <span class="yc-hint">Every staff member, now and in future, gets what is ticked here; untick both to take it away. Manage is always given by name.</span>
-    </div>
-    <div class="acc-table-box"><table class="acc">
-      <thead><tr><th>Person</th><th class="flag">Read</th><th class="flag">Send</th><th class="flag">Manage</th><th class="flag"></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-    <div class="mg-add">
-      <select data-mg-user aria-label="Person to give access to ${esc(ch.title)}"${canAdd ? '' : ' disabled'}>${opts}</select>
-      <label><input type="checkbox" data-mg-new="can_read" checked> Read</label>
-      <label><input type="checkbox" data-mg-new="can_send"> Send</label>
-      <label><input type="checkbox" data-mg-new="can_manage"> Manage</label>
-      <button class="btn tiny primary" type="button" data-mg-act="add"${canAdd ? '' : ' disabled'}>Add</button>
-    </div>${ch.provider_password ? `
-    <div class="mg-pw">
+/** What a card says about its channel besides who has access. */
+function mgHead({ ch, card }) {
+  card.querySelector('h3').innerHTML = `${esc(ch.title)}${ch.active ? '' : ' <span class="badge off">inactive</span>'}<span class="acc-sub">${esc(ACC_KINDS[ch.kind].label)}${ch.sub ? ' · ' + esc(ch.sub) : ''}</span>`;
+  const pw = card.querySelector('.mg-pw');
+  if (pw && !ch.provider_password) pw.remove();
+  if (!pw && ch.provider_password) card.insertAdjacentHTML('beforeend', `<div class="mg-pw">
       <button class="btn tiny" type="button" data-mg-act="password">Change password…</button>
       <span class="yc-hint">Sets a new password for the mailbox itself. The person's mail apps will ask for it; YisraCase is not affected.</span>
-    </div>` : ''}
-  </div>`;
+    </div>`);
 }
 
-/** This channel as the page holds it now: another change may have redrawn the cards since `ch` was read. Null = not mine any more. */
-const mgNow = (ch) => _mgChannels.find(c => c.key === ch.key) || null;
-
-function mgCardEl(ch) {
-  return [...E('mgCards').children].find(c => c.dataset.mg === ch.key) || null;
-}
-
-function mgRenderCard(ch) {
-  const holder = document.createElement('div');
-  holder.innerHTML = mgCardHtml(ch);
-  const card = holder.firstElementChild;
-  const old = mgCardEl(ch);
-  if (old) old.replaceWith(card); else E('mgCards').appendChild(card);
-}
-
-/** The card's one message line; an ok one fades like setStatus. */
-function mgMsg(ch, msg, ok = false) {
-  ch.msg = msg || '';
-  ch.msgOk = !!ok;
-  ch.refused = '';
-  const el = mgCardEl(ch)?.querySelector('[data-mg-msg]');
-  if (!el) return;
-  el.textContent = ch.msg;
-  el.className = 'status mg-msg ' + (ok ? 'ok' : 'err');
-  if (ok) setTimeout(() => { if (_mgChannels.includes(ch) && ch.msg === msg) mgMsg(ch, ''); }, 3000);
-}
-
-/** A change went through: said on the card as it is now, unless what is stored could not be read back. */
-function mgDone(ch, words) {
-  const now = mgNow(ch);
-  if (now && now.grants !== null) mgMsg(now, words, true);
-}
-
-/** A change was refused, or its answer lost: what the page held may be old, so the card and My access are read again. */
-async function mgRefused(ch, err) {
-  await mgLoadGrants(ch, refusedWords(err));
-  loadMyAccess(true);
-}
-
-/** Give the focus back to the control `sel` when a redraw took it away — never away from where the person has gone since. */
-function refocus(sel) {
-  const at = document.activeElement;
-  if (at && at !== document.body) return;
-  const el = document.querySelector(sel);
-  if (el && !el.disabled) el.focus();
-}
-
-/** A refused change in words, for mgLoadGrants to show once it has read what is stored. */
-function refusedWords(err) {
-  const words = String(err.message || 'Update failed').replace(/[.\s]+$/, '');
-  return (err.status === 409 || err.status === 404 ? 'Someone else changed this meanwhile. ' : '') + words + '.';
-}
-
-/** The cards were redrawn while this one was being read: they read for themselves, but do not know of the refusal. */
-function mgSuperseded(ch, refused) {
-  const now = refused ? mgNow(ch) : null;
-  return now ? mgLoadGrants(now, refused) : undefined;
-}
-
-/** Reads and draws what is stored; `refused` = why a change was turned down (or its answer lost), kept on screen. */
-async function mgLoadGrants(ch, refused = '') {
-  try {
-    const data = await api(mgGrantUrl(ch));
-    if (!_mgChannels.includes(ch)) return mgSuperseded(ch, refused); // by a newer loadMyAccess()
-    const all = Array.isArray(data?.grants) ? data.grants : [];
-    ch.grants = all.filter(g => g.everyone !== true);
-    ch.everyone = all.find(g => g.everyone === true) || null; // undefined = not loaded: its ticks are off limits
-    ch.loadError = false;
-    if (refused) ch.refused = refused;
-    if (ch.refused) { ch.msg = `${ch.refused} What is shown now is what is stored.`; ch.msgOk = false; }
-  } catch (err) {
-    if (!_mgChannels.includes(ch)) return mgSuperseded(ch, refused);
-    ch.grants = null;
-    ch.everyone = undefined;
-    ch.loadError = true;
-    if (refused) ch.refused = refused;
-    ch.msg = `${ch.refused ? ch.refused + ' ' : ''}Couldn't load access: ${err.message || err}`;
-    ch.msgOk = false;
-  }
-  mgRenderCard(ch);
-}
-
-async function mgToggleFlag(ch, g, input) {
-  const flag = input.dataset.mgFlag;
-  const on = input.checked;
-  const next = { can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage, [flag]: on };
-  if (!ACC_FLAGS.some(f => next[f])) {
-    input.checked = true;
-    return mgMsg(ch, 'A grant keeps at least one box ticked — use Remove to take access away.');
-  }
-  const self = Number(g.user) === accMe();
-  if (self && flag === 'can_manage' && !on &&
-      !confirm(`Stop managing ${ch.title}? You can't give Manage back to yourself — a superuser or another manager would have to.`)) {
-    input.checked = true;
-    return;
-  }
-  mgMsg(ch, '');
-  const held = document.activeElement === input;
-  input.disabled = true;
-  try {
-    const data = await api(mgGrantUrl(ch, g.id), 'PATCH', { [flag]: on });
-    Object.assign(g, data?.grant || next);
-    if (self) { loadMyAccess(); return; } // my own access changed: redraw both sections
-    const now = mgNow(ch);
-    if (now && !input.isConnected) await mgLoadGrants(now); // redrawn while this was on its way
-    mgDone(ch, 'Access updated');
-  } catch (err) {
-    await mgRefused(ch, err);
-  } finally {
-    input.disabled = false;
-    if (held) refocus(`[data-mg="${ch.key}"] tr[data-grant="${g.id}"] [data-mg-flag="${flag}"]`);
-  }
-}
-
-/** The first tick makes the Everyone grant, a later one changes it, unticking the last removes it. */
-async function mgToggleEveryone(ch, input) {
-  const g = ch.everyone;
-  if (g === undefined) return;
-  const boxes = [...mgCardEl(ch).querySelectorAll('[data-mg-all]')];
-  const next = Object.fromEntries(boxes.map(b => [b.dataset.mgAll, b.checked]));
-  mgMsg(ch, '');
-  const held = document.activeElement === input;
-  boxes.forEach(b => { b.disabled = true; });
-  try {
-    if (!g) await api(mgGrantUrl(ch), 'POST', { everyone: true, ...next });
-    else if (!boxes.some(b => b.checked)) await api(mgGrantUrl(ch, g.id), 'DELETE');
-    else await api(mgGrantUrl(ch, g.id), 'PATCH', { [input.dataset.mgAll]: input.checked });
-  } catch (err) {
-    await mgRefused(ch, err);
-    if (held) refocus(`[data-mg="${ch.key}"] [data-mg-all="${input.dataset.mgAll}"]`);
-    return;
-  }
-  loadMyAccess(); // everyone includes me: redraw both sections
-}
-
-async function mgAddGrant(ch, btn) {
-  const card = mgCardEl(ch);
-  const user = card.querySelector('[data-mg-user]').value;
-  if (!user) return;
-  const body = { user: Number(user) };
-  for (const f of ACC_FLAGS) body[f] = card.querySelector(`[data-mg-new="${f}"]`).checked;
-  if (!ACC_FLAGS.some(f => body[f])) return mgMsg(ch, 'Tick at least one of Read, Send, Manage.');
-  mgMsg(ch, '');
-  btn.disabled = true;
-  try {
-    await api(mgGrantUrl(ch), 'POST', body);
-  } catch (err) {
-    await mgRefused(ch, err);
-    return;
-  }
-  const now = mgNow(ch);
-  if (now) await mgLoadGrants(now);
-  mgDone(ch, 'Access granted');
-}
-
-async function mgRemoveGrant(ch, g) {
-  const self = Number(g.user) === accMe();
-  if (!confirm(self
-    ? `Remove your own access to ${ch.title}? You lose Manage on it too.`
-    : `Remove ${mgWho(g)}'s access to ${ch.title}?`)) return;
-  mgMsg(ch, '');
-  try {
-    await api(mgGrantUrl(ch, g.id), 'DELETE');
-  } catch (err) {
-    await mgRefused(ch, err);
-    return;
-  }
-  if (self) { loadMyAccess(); return; }
-  const now = mgNow(ch);
-  if (now) await mgLoadGrants(now);
-  mgDone(ch, 'Access removed');
-}
-
-function mgFind(el) {
-  const card = el.closest('[data-mg]');
-  const ch = card ? _mgChannels.find(c => c.key === card.dataset.mg) : null;
-  const tr = el.closest('tr[data-grant]');
-  const g = ch && tr ? (ch.grants || []).find(x => String(x.id) === tr.dataset.grant) : null;
-  return { ch, g };
-}
-
-// Delegated, bound once: the cards are re-rendered in place.
-function mgBind() {
-  E('mgCards').addEventListener('change', e => {
-    const all = e.target.closest('input[data-mg-all]');
-    if (all) {
-      const { ch } = mgFind(all);
-      if (ch) mgToggleEveryone(ch, all);
-      return;
-    }
-    const input = e.target.closest('input[data-mg-flag]');
-    if (!input) return;
-    const { ch, g } = mgFind(input);
-    if (ch && g) mgToggleFlag(ch, g, input);
+function mgMount({ ch, card }) {
+  return YCChannelAccess.mount(card.querySelector('[data-mg-access]'), {
+    apiSend: api,
+    kind: ch.kind,
+    channelId: ch.id,
+    title: ch.title,
+    users: accStaff,
+    viewer: { userId: accMe(), su: false },
+    person: 'Person',
+    empty: `No one has a grant on this ${ACC_KINDS[ch.kind].noun}.`,
+    hint: '', // the section says it once
+    // refused: the cards stay, one of them is saying why. Everyone includes me.
+    onChanged: c => { if (c.refused) loadMyAccess(true); else if (c.everyone || c.self) loadMyAccess(); },
   });
+}
+
+// Delegated, bound once.
+function mgBind() {
   E('mgCards').addEventListener('click', e => {
-    const b = e.target.closest('button[data-mg-act]');
+    const b = e.target.closest('button[data-mg-act="password"]');
     if (!b) return;
-    const { ch, g } = mgFind(b);
-    if (!ch) return;
-    if (b.dataset.mgAct === 'add') mgAddGrant(ch, b);
-    else if (b.dataset.mgAct === 'password') YCMailboxPassword.open({ id: ch.id, address: ch.address, api, opener: b });
-    else if (b.dataset.mgAct === 'remove' && g) mgRemoveGrant(ch, g);
+    const { ch } = _mgCards.get(b.closest('[data-mg]').dataset.mg);
+    YCMailboxPassword.open({ id: ch.id, address: ch.address, api, opener: b });
   });
 }
 

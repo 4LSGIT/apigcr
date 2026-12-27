@@ -37,30 +37,41 @@ const box = (id, over = {}) => ({
 });
 const LINE = { id: 3, phone_number: '2489655355', display_name: 'Rena', provider: 'quo', provider_id: 'PN3', credential_id: 2, active: 1, mms_capable: 0, credential_name: 'Quo', credential_type: 'api_key' };
 
+// The one Access screen (public/js/channelAccess.js), as both pages draw it.
+const SCREEN = {
+  entry: '.yc-acc-all', read: '[data-acc-all="can_read"]', send: '[data-acc-all="can_send"]', people: '[data-acc-people]',
+  msg: '[data-acc-msg]', picker: '[data-acc-user]', add: '[data-acc-act="add"]', remove: 'tr[data-grant="50"] [data-acc-act="remove"]',
+};
 const PAGES = {
   'a mailbox (mailboxAdmin.html)': {
-    html: pub('mailboxAdmin.html'), libs: [pub('js/mailboxColor.js')], grants: '/api/mailboxes/3/grants',
-    open: '#mb-tbody tr[data-id="3"] [data-act="grants"]', entry: 'gr-everyone', read: 'gr-all-read', send: 'gr-all-send', people: 'gr-tbody', msg: 'gr-msg', picker: 'gr-user', add: 'gr-add', remove: 'button[data-rm="50"]',
+    html: pub('mailboxAdmin.html'), libs: [pub('js/mailboxColor.js'), pub('js/channelAccess.js')], grants: '/api/mailboxes/3/grants',
+    open: '#mb-tbody tr[data-id="3"] [data-act="grants"]',
     empty: 'No grants — only superusers can use this mailbox.',
+    title: 'Access — box3@firm.test', question: "Remove Rena's access to box3@firm.test?",
   },
   'a phone line (connections.html)': {
-    html: pub('connections.html'), libs: [], grants: '/api/phone-lines/3/grants',
-    open: 'tr[data-id="3"] button[data-action="access"]', entry: 'phone-gr-everyone', read: 'phone-gr-all-read', send: 'phone-gr-all-send', people: 'phone-grants-tbody', msg: 'phone-grants-msg', picker: 'phone-gr-user', add: 'phone-gr-add', remove: 'button[data-rm="50"]',
+    html: pub('connections.html'), libs: [pub('js/channelAccess.js')], grants: '/api/phone-lines/3/grants',
+    open: 'tr[data-id="3"] button[data-action="access"]',
     empty: 'No grants — only superusers (and, read-only, attorneys) can use this line.',
+    title: 'Access — Rena (248) 965-5355', question: "Remove Rena's access to the Rena line?",
   },
 };
 
-async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)] } = {}) {
+for (const P of Object.values(PAGES)) Object.assign(P, SCREEN);
+
+async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)], me = 6, su = true, usersFail = '' } = {}) {
   // S.grants is what is stored: a test edits it to be someone else. S.lose: the next write lands, its answer does not.
   // S.hold: writes wait for it. S.holdRead: reads of this channel's access do.
-  const S = { grants: grants.map((g) => ({ ...g })), fail, lose: false, hold: null };
+  // S.late: when an array, each write lands and its answer waits for the { go } it adds there.
+  const S = { grants: grants.map((g) => ({ ...g })), fail, lose: false, hold: null, answer: true, listFail: '', late: null, usersFail };
+  const asked = [];
   const refuse = (status, message) => { throw Object.assign(new Error(message), { name: 'ApiError', status }); };
   const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://app.example/pane.html', runScripts: 'dangerously', pretendToBeVisual: true });
   DOMS.push(dom);
   const { window } = dom; const doc = window.document;
   window.Element.prototype.scrollIntoView = function () {};
-  window.confirm = () => true;
-  window.firmData = { currentUser: { user_auth: 'authorized', roles: 'su' } };
+  window.confirm = (q) => { asked.push(q); return S.answer; };
+  window.firmData = { currentUser: { user: me, user_auth: 'authorized', roles: su ? 'su' : '' } };
   const writes = []; const errors = [];
   window.apiSend = async (url, method = 'GET', body = null) => {
     if (url.startsWith(P.grants)) {
@@ -70,7 +81,7 @@ async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)] } 
       if (method !== 'GET' && S.hold) await S.hold;
       const lost = method !== 'GET' && S.lose;
       if (lost) S.lose = false;
-      const answer = (x) => { if (lost) throw new TypeError('Failed to fetch'); return x; };
+      const answer = async (x) => { if (S.late) await new Promise((go) => S.late.push({ go })); if (lost) throw new TypeError('Failed to fetch'); return x; };
       const id = Number(url.slice(P.grants.length + 1));
       if (method === 'GET') return { grants: S.grants.map((g) => ({ ...g })) };
       if (method === 'POST') {
@@ -87,9 +98,11 @@ async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)] } 
       return answer({ status: 'success' });
     }
     if (url === P.grants.replace('/3/', '/4/')) return { grants: [] }; // the other channel: nobody
-    if (url === '/api/mailboxes') return { mailboxes, viewer: { su: true } };
-    if (url === '/api/phone-lines/admin') return { phone_lines: [{ ...LINE }, { ...LINE, id: 4, phone_number: '2489655356', display_name: 'Spare' }], providers: {} };
-    if (url === '/api/users') return { users: [{ user: 0, username: 'automations' }, { user: 22, user_name: 'Rena', user_auth: 'authorized' }, { user: 9, user_name: 'Nobody', user_auth: 'authorized' }] };
+    if (S.listFail && ['/api/mailboxes', '/api/email-credentials', '/api/phone-lines/admin'].includes(url)) refuse(500, S.listFail);
+    if (url === '/api/mailboxes') return { mailboxes, viewer: { su } };
+    if (url === '/api/phone-lines/admin') return { phone_lines: [{ ...LINE, ...S.line }, { ...LINE, id: 4, phone_number: '2489655356', display_name: 'Spare' }], providers: {} };
+    if (url === '/api/users' && S.usersFail) refuse(500, S.usersFail);
+    if (url === '/api/users') return { users: [{ user: 8, user_name: 'Gone', user_auth: 'disabled' }, { user: 0, username: 'automations' }, { user: 22, user_name: 'Rena', user_auth: 'authorized' }, { user: 9, user_name: 'Nobody', user_auth: 'authorized' }] };
     if (/^\/api\/credentials/.test(url)) return { credentials: [] };
     if (url === '/api/email-credentials') return { email_credentials: [] };
     throw new Error(`not modelled: ${method} ${url}`);
@@ -101,13 +114,13 @@ async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)] } 
   expect(inline).toHaveLength(1); // a second inline block means this harness is stale
   for (const src of [...P.libs, inline[0]]) { const s = doc.createElement('script'); s.textContent = src; doc.body.appendChild(s); }
   await settle(window);
-  const E = (id) => doc.getElementById(id);
+  const E = (sel) => doc.querySelector(sel);
   return {
-    window, doc, E, S, writes, errors,
+    window, doc, E, S, writes, errors, asked,
     open: async (id = 3) => { doc.querySelector(P.open.replace('"3"', `"${id}"`)).click(); await settle(window); },
     msg: () => E(P.msg).textContent.replace(/\s+/g, ' ').trim(),
-    person: () => [...E(P.people).querySelectorAll('input[data-grant="50"]')],
-    pressPerson: async (flag) => { E(P.people).querySelector(`input[data-grant="50"][data-flag="${flag}"]`).click(); await settle(window); },
+    person: () => [...E(P.people).querySelectorAll('tr[data-grant="50"] [data-acc-flag]')],
+    pressPerson: async (flag) => { E(P.people).querySelector(`tr[data-grant="50"] [data-acc-flag="${flag}"]`).click(); await settle(window); },
     ticks: () => [E(P.read).checked, E(P.send).checked],
     press: async (id) => { E(id).click(); await settle(window); },
     text: (el) => el.textContent.replace(/\s+/g, ' ').trim(),
@@ -115,6 +128,21 @@ async function boot(P, { grants = [], fail = {}, mailboxes = [box(3), box(4)] } 
 }
 
 describe.each(Object.entries(PAGES))('Access on %s', (_name, P) => {
+  test('the page loads the one screen, has none of its own, and names the channel its own way', async () => {
+    expect(P.html.split('<script src="/js/channelAccess.js"></script>')).toHaveLength(2);
+    expect(/What is shown now|granted by|data-grant/i.test(P.html)).toBe(false);
+    const t = await boot(P, { grants: [RENA] });
+    await t.open();
+    expect(t.text(t.E('.yc-acc-title'))).toBe(P.title);
+    t.S.answer = false;
+    await t.press(P.remove);
+    expect(t.asked).toEqual([P.question]);
+    expect(t.writes).toEqual([]);
+    await t.press('[data-acc-act="close"]');
+    expect(t.E('.yc-acc')).toBe(null);
+    expect(t.errors).toEqual([]);
+  });
+
   test('one entry above the people: Read and Send, no Manage, one hint, by the shared classes', async () => {
     const t = await boot(P, { grants: [RENA, ALL({ can_send: true })] });
     await t.open();
@@ -122,7 +150,7 @@ describe.each(Object.entries(PAGES))('Access on %s', (_name, P) => {
     expect(t.text(entry)).toBe('Everyone (all staff) Read Send Every staff member, now and in future, gets what is ticked here; untick both to take it away. Manage is always given by name.');
     expect(entry.querySelector('.yc-flabel').textContent).toBe('Everyone (all staff)');
     expect(entry.querySelectorAll('.yc-hint')).toHaveLength(1);
-    expect([...entry.querySelectorAll('input, select, button')].map((x) => [x.type, x.dataset.flag, x.disabled])).toEqual([['checkbox', 'can_read', false], ['checkbox', 'can_send', false]]);
+    expect([...entry.querySelectorAll('input, select, button')].map((x) => [x.type, x.dataset.accAll, x.disabled])).toEqual([['checkbox', 'can_read', false], ['checkbox', 'can_send', false]]);
     expect(t.ticks()).toEqual([true, true]);
     // eslint-disable-next-line no-bitwise
     expect(entry.compareDocumentPosition(t.E(P.people)) & t.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -256,6 +284,49 @@ describe.each(Object.entries(PAGES))('Access on %s', (_name, P) => {
     expect([t.msg(), t.ticks(), t.text(t.E(P.people))]).toEqual(['', [false, false], P.empty]);
   });
 
+  const flagsOf = (g) => [g.can_read, g.can_send, g.can_manage];
+  test.each([
+    ['two ticks of a person', {}, ['can_send', 'can_manage'], [true, true, true]],
+    ['two unticks of a person', { can_send: true, can_manage: true }, ['can_send', 'can_manage'], [true, false, false]],
+    ['Everyone, then a person', {}, ['all', 'can_manage'], [true, false, true]],
+    ['a person, then Everyone', {}, ['can_manage', 'all'], [true, false, true]],
+  ])('%s, the later one answered first: what is shown is what is stored', async (_n, flags, press, left) => {
+    const t = await boot(P, { grants: [{ ...RENA, can_send: false, ...flags }, ALL()] });
+    await t.open();
+    const late = t.S.late = [];
+    for (const x of press) await (x === 'all' ? t.press(P.send) : t.pressPerson(x));
+    expect(late).toHaveLength(2);
+    t.S.late = null;
+    for (const x of late.reverse()) { x.go(); await settle(t.window); }
+    expect([flagsOf(t.S.grants[0]), t.person().map((i) => i.checked), t.person().map((i) => i.disabled)]).toEqual([left, left, [false, false, false]]);
+    expect(t.ticks()).toEqual([t.S.grants[1].can_read, t.S.grants[1].can_send]);
+    expect(t.errors).toEqual([]);
+  });
+
+  test('the later tick answered while the earlier one is still on its way: that box stays pressed and held', async () => {
+    const t = await boot(P, { grants: [{ ...RENA, can_send: false }] });
+    await t.open();
+    let go; t.S.hold = new Promise((r) => { go = r; });
+    await t.pressPerson('can_send');
+    t.S.hold = null;
+    await t.pressPerson('can_manage');
+    expect([flagsOf(t.S.grants[0]), t.person().map((i) => i.checked), t.person().map((i) => i.disabled)]).toEqual([[true, false, true], [true, true, true], [false, true, false]]);
+    go(); await settle(t.window);
+    expect([flagsOf(t.S.grants[0]), t.person().map((i) => i.checked)]).toEqual([[true, true, true], [true, true, true]]);
+  });
+
+  test('the Add list: no disabled user; the users could not be read → said, and nobody offered', async () => {
+    const t = await boot(P);
+    await t.open();
+    expect([...t.E(P.picker).options].map((o) => o.textContent)).toEqual(['Rena', 'Nobody']);
+    const f = await boot(P, { usersFail: 'no users today' });
+    await f.open();
+    expect([f.msg(), f.text(f.E(P.picker)), f.E(P.add).disabled]).toEqual(["Couldn't load users: no users today", '—', true]);
+    f.S.usersFail = '';
+    await f.press(P.read); // the next read asks again
+    expect([f.msg(), [...f.E(P.picker).options].map((o) => o.textContent)]).toEqual(['', ['Rena', 'Nobody']]);
+  });
+
   test('access that could not be read: both boxes off limits, a press sends nothing', async () => {
     const t = await boot(P, { grants: [ALL()], fail: { GET: 'down' } });
     await t.open();
@@ -288,30 +359,27 @@ describe.each(Object.entries(PAGES))('Access on %s', (_name, P) => {
     expect([t.writes.map((w) => w[0]), t.msg()]).toEqual([['POST', 'POST'], '']);
   });
 
-  // the phone page redraws its whole Add row, and still offers it again (ref/plans.md)
-  if (P.add === 'gr-add') {
-    test.each([['the people are read again', {}], ['they cannot be read', { GET: 'down' }]])('Add on its way while another change is refused (%s): not offered again until its own answer', async (_n, fail) => {
-      const t = await boot(P, { grants: [{ ...RENA }] });
-      await t.open();
-      let go; t.S.hold = new Promise((r) => { go = r; });
-      await t.press(P.add);
-      t.S.hold = null;
-      t.S.fail = { PATCH: 'No.', ...fail };
-      await t.pressPerson('can_manage');
-      expect(t.E(P.add).disabled).toBe(true);
-      await t.press(P.add);
-      expect(t.writes.map((w) => w[0])).toEqual(['POST', 'PATCH']);
-      await t.open(4); // another mailbox has an Add of its own
-      expect(t.E(P.add).disabled).toBe(false);
-      await t.open(3);
-      expect(t.E(P.add).disabled).toBe(true);
-      t.S.fail = {};
-      t.S.grants = []; // so that someone is left to add
-      go();
-      await settle(t.window);
-      expect([[...t.E(P.picker).options].map((o) => o.value), t.E(P.add).disabled]).toEqual([['22'], false]);
-    });
-  }
+  test.each([['the people are read again', {}], ['they cannot be read', { GET: 'down' }]])('Add on its way while another change is refused (%s): not offered again until its own answer', async (_n, fail) => {
+    const t = await boot(P, { grants: [{ ...RENA }] });
+    await t.open();
+    let go; t.S.hold = new Promise((r) => { go = r; });
+    await t.press(P.add);
+    t.S.hold = null;
+    t.S.fail = { PATCH: 'No.', ...fail };
+    await t.pressPerson('can_manage');
+    expect(t.E(P.add).disabled).toBe(true);
+    await t.press(P.add);
+    expect(t.writes.map((w) => w[0])).toEqual(['POST', 'PATCH']);
+    await t.open(4); // another mailbox has an Add of its own
+    expect(t.E(P.add).disabled).toBe(false);
+    await t.open(3);
+    expect(t.E(P.add).disabled).toBe(true);
+    t.S.fail = {};
+    t.S.grants = []; // so that someone is left to add
+    go();
+    await settle(t.window);
+    expect([[...t.E(P.picker).options].map((o) => o.value), t.E(P.add).disabled]).toEqual([['22'], false]);
+  });
 
   test('Remove: refused → the row is gone if it is gone, and stands if it stands, under the server\'s words', async () => {
     const t = await boot(P, { grants: [{ ...RENA }] });
@@ -327,8 +395,8 @@ describe.each(Object.entries(PAGES))('Access on %s', (_name, P) => {
     expect(t.msg()).toBe('Someone else changed this meanwhile. Grant not found here. What is shown now is what is stored.');
   });
 
-  const PERSON = '#PEOPLE input[data-grant="50"][data-flag="can_manage"]';
-  test.each([['Everyone', (p) => `#${p.send}`], ['a person', (p) => PERSON.replace('PEOPLE', p.people)]])('%s: the keyboard stays on the box after a refusal redrew it — unless the person has gone elsewhere', async (_who, at) => {
+  const PERSON = 'tr[data-grant="50"] [data-acc-flag="can_manage"]';
+  test.each([['Everyone', (p) => p.send], ['a person', () => PERSON]])('%s: the keyboard stays on the box after a refusal redrew it — unless the person has gone elsewhere', async (_who, at) => {
     const t = await boot(P, { grants: [RENA, ALL()], fail: { PATCH: 'No' } });
     await t.open();
     const el = () => t.doc.querySelector(at(P));
@@ -379,4 +447,107 @@ test('the mailbox list too is read again after a refusal', async () => {
   await t.press(P.read);
   expect(t.doc.querySelector('#mb-tbody tr[data-id="3"] td.num').textContent).toBe('0 + everyone');
   expect(t.msg()).toMatch(/^Someone else changed this meanwhile/);
+});
+
+describe('mailboxAdmin.html', () => {
+  const P = PAGES['a mailbox (mailboxAdmin.html)'];
+  const MINE = { ...RENA, id: 70, user: 5, user_name: 'Shoshana', can_manage: true };
+  const mine = (access) => box(3, { access: { can_read: true, can_send: true, can_manage: true, ...access } });
+
+  test('a manager who is no superuser: giving up their own Manage asks first; then the list is read again and the screen goes', async () => {
+    const mailboxes = [mine()];
+    const t = await boot(P, { mailboxes, me: 5, su: false, grants: [MINE] });
+    await t.open();
+    const manage = 'tr[data-grant="70"] [data-acc-flag="can_manage"]';
+    t.S.answer = false;
+    await t.press(manage);
+    expect([t.asked, t.writes, t.E(manage).checked]).toEqual([["Stop managing box3@firm.test? You can't give Manage back to yourself — a superuser or another manager would have to."], [], true]);
+    t.S.answer = true;
+    mailboxes[0] = mine({ can_manage: false }); // still theirs to read
+    await t.press(manage);
+    expect([t.writes, t.E('.yc-acc'), t.E('[data-act="grants"]')]).toEqual([[['PATCH', '/70', { can_manage: false }]], null, null]);
+  });
+
+  test('the pane shown again: the list and the open Access are read again; a box taken away meanwhile closes it', async () => {
+    const mailboxes = [box(3), box(4)];
+    const t = await boot(P, { mailboxes, grants: [RENA] });
+    await t.open();
+    t.S.grants[0].can_send = false;
+    mailboxes[0] = box(3, { address: 'renamed@firm.test' });
+    t.window.ycBecameVisible();
+    await settle(t.window);
+    expect([t.person().map((i) => i.checked), t.text(t.E('.yc-acc-title'))]).toEqual([[true, false, false], 'Access — renamed@firm.test']);
+    mailboxes.splice(0, 1);
+    t.window.ycBecameVisible();
+    await settle(t.window);
+    expect([t.E('.yc-acc'), t.errors]).toEqual([null, []]);
+  });
+
+  test('a superuser is not asked about their own', async () => {
+    const t = await boot(P, { me: 5, grants: [MINE] });
+    await t.open();
+    await t.press('tr[data-grant="70"] [data-acc-flag="can_manage"]');
+    expect([t.asked, t.writes.length]).toEqual([[], 1]);
+  });
+
+  test('the list could not be read again: "—", and typing in the filter does not bring the old rows back; the next good read does', async () => {
+    const t = await boot(P);
+    const list = () => t.text(t.E('#mb-tbody'));
+    const type = (v) => { t.E('#f-q').value = v; t.E('#f-q').dispatchEvent(new t.window.Event('input', { bubbles: true })); };
+    expect(list()).toMatch(/box3@firm\.test/);
+    t.S.listFail = 'down';
+    await t.press('#refresh-btn');
+    expect([list(), t.text(t.E('#list-error')), t.E('#status').textContent]).toEqual(['—', "Couldn't load mailboxes: down", '']);
+    type('box');
+    expect(list()).toBe('—');
+    t.S.listFail = '';
+    await t.press('#refresh-btn');
+    expect([list(), t.text(t.E('#list-error')), t.E('#status').textContent]).toEqual([expect.stringMatching(/box3@firm\.test.*box4@firm\.test/), '', '2 of 2 mailboxes']);
+  });
+
+  test('a good read that finds no mailbox, after a failed one, says there is none — not "—"', async () => {
+    const t = await boot(P, { mailboxes: [] });
+    t.S.listFail = 'down';
+    await t.press('#refresh-btn');
+    expect(t.text(t.E('#mb-tbody'))).toBe('—');
+    t.S.listFail = '';
+    await t.press('#refresh-btn');
+    expect(t.text(t.E('#mb-tbody'))).toBe('No mailboxes yet — add one.');
+  });
+});
+
+describe('connections.html', () => {
+  const P = PAGES['a phone line (connections.html)'];
+
+  test('Access is not drawn again with the list of lines: the keyboard, and the person chosen to add, stay', async () => {
+    const t = await boot(P, { grants: [RENA] });
+    await t.open();
+    const screen = t.E('.yc-acc'); const row = t.E('#phone-list tr[data-id="3"]');
+    t.E(P.send).focus();
+    await t.window.eval('loadPhone()');
+    expect([t.E('#phone-list tr[data-id="3"]') === row, t.E('.yc-acc') === screen, t.doc.activeElement === t.E(P.send)]).toEqual([false, true, true]);
+    t.S.line = { display_name: 'Front desk', active: 0 }; // renamed and switched off, by someone else
+    await t.window.eval('loadPhone()');
+    expect(t.text(t.E('.yc-acc-title'))).toBe('Access — Front desk (248) 965-5355 inactive');
+    t.S.listFail = 'down';
+    await t.window.eval('loadPhone()');
+    expect(t.E('.yc-acc')).toBe(screen);
+  });
+
+  test('Email Senders: a failed read\'s words go with the next good one, but not the editor\'s own', async () => {
+    const t = await boot(P);
+    const said = () => { const e = t.E('#panel-email .inline-error'); return e && e.textContent; };
+    t.S.listFail = 'down';
+    await t.window.eval('loadEmails()');
+    expect(said()).toBe('down');
+    t.S.listFail = '';
+    await t.window.eval('loadEmails()');
+    expect(said()).toBe(null);
+    await t.press('#email-new');
+    await t.press('#email-save');
+    expect(said()).toBe('From name is required.');
+    await t.window.eval('loadEmails()'); // the refresh button, over the editor
+    await t.window.eval('renderEmail()');
+    expect(said()).toBe('From name is required.');
+  });
 });
