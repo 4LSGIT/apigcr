@@ -986,8 +986,8 @@ describe('the sealed host: confirming a call that reaches outside', () => {
   const VIEW_SRC = fs.readFileSync(path.join(ROOT, 'public/js/ycSnippetView.js'), 'utf8');
   const sha = (s) => nodeCrypto.createHash('sha256').update(s, 'utf8').digest('hex');
   const RUN = 'X-YC-Code-Run', CONFIRM = 'X-YC-Code-Confirm';
-  const need = (label = 'send an email', code = 'code_run_confirm_required') => Object.assign(new Error('This call reaches outside YisraCase. It is sent only after you confirm it.'),
-    { status: 428, body: { error: 'This call reaches outside YisraCase. It is sent only after you confirm it.', code, label } });
+  const need = (label = 'send an email', code = 'code_run_confirm_required') => Object.assign(new Error('This call needs your confirmation. It is sent only after you confirm it.'),
+    { status: 428, body: { error: 'This call needs your confirmation. It is sent only after you confirm it.', code, label } });
   let h;
   afterEach(() => { if (h) h.close(); h = null; });
 
@@ -1015,9 +1015,12 @@ describe('the sealed host: confirming a call that reaches outside', () => {
     };
     x.dialog = () => x.w.document.getElementById('ycSealedConfirm');
     x.el = (sel) => x.dialog().querySelector(sel);
-    // Real turns of the event loop (the digest is not a microtask), bounded.
+    // Real turns of the event loop (the digest is not a microtask: it finishes on a worker thread, which on a
+    // loaded machine can take longer than any fixed number of turns — a CI run failed on 300). Bounded by the
+    // real clock instead: three seconds, read from hrtime, which no fake timer moves.
     x.until = async (cond, what = 'the condition') => {
-      for (let i = 0; i < 300 && !cond(); i++) { await new Promise((r) => setImmediate(r)); await x.tick(); }
+      const end = process.hrtime.bigint() + 3000000000n;
+      while (!cond() && process.hrtime.bigint() < end) { await new Promise((r) => setImmediate(r)); await x.tick(); }
       if (!cond()) throw new Error(what + ' never came');
     };
     x.shown = () => x.until(() => !!x.dialog(), 'the confirmation');
@@ -1052,7 +1055,7 @@ describe('the sealed host: confirming a call that reaches outside', () => {
     const T = h.w.ycSealedBox._confirmText;
     const box = h.el('.ysc-box');
     expect([box.getAttribute('role'), box.getAttribute('aria-modal')]).toEqual(['alertdialog', 'true']);
-    expect(h.el('h2').textContent).toBe('The code you are running wants to reach outside YisraCase');
+    expect(h.el('h2').textContent).toBe('The code you are running needs your OK before it does this');
     expect(h.el('.ysc-what').textContent).toBe('It asks to send an email.');
     expect(h.el('.ysc-how').textContent).toBe('Nothing has been sent, and the code is waiting for your answer. Below is the request it will send if you agree. Read it before you choose.');
     expect(h.el('.ysc-req').textContent).toBe('POST /api/mail/send');

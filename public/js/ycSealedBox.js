@@ -194,7 +194,7 @@
   var CONFIRM_CLASS = 'yc-sealed-confirm';
   var CONFIRM_ID = 'ycSealedConfirm';
   var T = Object.freeze({
-    title: 'The code you are running wants to reach outside YisraCase',
+    title: 'The code you are running needs your OK before it does this',
     what: 'It asks to {label}.',
     how: 'Nothing has been sent, and the code is waiting for your answer. Below is the request it will send if you agree. Read it before you choose.',
     request: 'Request',

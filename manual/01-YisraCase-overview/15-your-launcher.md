@@ -562,9 +562,10 @@ Things to know about a sealed run:
   login can do. Sealing keeps the code from reading your login and gives it
   no network of its own; it does not make a request you would regret any
   safer. Read the code first, as always.
-- **It asks before reaching outside.** When the code makes a request that
-  reaches someone outside YisraCase, nothing is sent yet. A window titled
-  "The code you are running wants to reach outside YisraCase" says what the
+- **It asks before reaching outside, and before other changes that matter.**
+  When the code makes a request that reaches someone outside YisraCase, or
+  one of the other changes listed below, nothing is sent yet. A window titled
+  "The code you are running needs your OK before it does this" says what the
   request does in plain words (for example "It asks to send an email."),
   then shows the request itself: its method and address, and its content.
   Where the address carries parameters, they are also listed below it in
