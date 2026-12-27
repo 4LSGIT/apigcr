@@ -193,7 +193,7 @@ from no other. Set it on the brand (Config → Brands, **Marketing email
 sender**):
 
 - **Marketing sender** — the address of a sender marked **Bulk** in
-  [Connections](../04-Integrations/01-connections.md). One brand per sender:
+  [Admin → Channels → Senders](../08-Admin-Tools/08-mailboxes.md#the-senders--admin--channels--senders). One brand per sender:
   an address another brand already has is refused, and so is an address that
   is not marked Bulk.
 - **Replies go to** — where a reply to the brand's marketing email lands.

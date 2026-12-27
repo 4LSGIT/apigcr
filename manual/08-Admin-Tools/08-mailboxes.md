@@ -1,13 +1,14 @@
-# Channels (SU): mailboxes and phone lines
+# Channels (SU): mailboxes, phone lines and outgoing addresses
 
 The email addresses YisraCase reads over IMAP — and, when a send credential is
 attached, sends from — plus **who may use each one**. This is the foundation of
 the comms hub (design: `ref/MAILBOX_SYSTEM_DESIGN.md`).
 
-**Where:** Admin → **Channels**. The page has two tabs: **Mailboxes**, where it
-opens, and **Phone lines** ([below](#the-lines--admin--channels--phone-lines)).
+**Where:** Admin → **Channels**. The page has three tabs: **Mailboxes**, where it
+opens, **Phone lines** ([below](#the-lines--admin--channels--phone-lines)) and
+**Senders** ([below](#the-senders--admin--channels--senders)).
 Adding and editing is SU only and asks for [elevation](README.md) like the other
-SU tools; looking at either list does not.
+SU tools; looking at a list does not.
 
 > **Polling, reading and sending are live (S1–S3).** Every active mailbox with
 > **Ingest enabled** is read over IMAP every 2 minutes and stored in
@@ -18,7 +19,7 @@ SU tools; looking at either list does not.
 
 Each row holds only what a mail client would: the **address**, an IMAP
 **host / port / login**, a **secret**, and optionally a **send credential** (a
-Connections sender). Nothing about the provider is baked in, so moving a box
+[sender](#the-senders--admin--channels--senders)). Nothing about the provider is baked in, so moving a box
 from one host to another is just editing the row.
 
 - **Address** is stored lower-cased and must be unique. Its domain is derived
@@ -112,7 +113,7 @@ its own: an SMTP sender at Migadu, for the same address, not a marketing
 sender and not used by another mailbox. Otherwise sending is left as it was
 and the line under the button says why. **A sender left alone that signs in
 with the mailbox's own password still stops when that password changes**,
-until the new one is entered in Connections → Email Senders.
+until the new one is entered in Admin → Channels → Senders.
 
 **Send-as addresses that share the sender** (the line names them) then send
 through the new login too. Whether Migadu lets it send as those addresses has
@@ -152,7 +153,7 @@ read. The change itself also looks for a sender or another mailbox here that
 signs in with the same password, directly or through an extra login at Migadu,
 because that one would stop working. The message says which (a superuser also
 sees its address), and the password stays as it was. Give that sender or mailbox a login of its own (senders:
-Connections → Email Senders), then try again.
+Admin → Channels → Senders), then try again.
 
 Other answers:
 
@@ -211,7 +212,7 @@ and you do not need to know it.
 
 **What you get:** a mailbox in the list, active, with **Ingest enabled** off. No
 mail is read, nobody is given access, and the mailbox is not linked to a sender, so
-it cannot send from Comms. If Connections → Email Senders already has a sender for
+it cannot send from Comms. If Admin → Channels → Senders already has a sender for
 the address, it is left as it is, but it now belongs to this mailbox: a person needs
 **Send** on the mailbox to use it, where until now every staff member could. Switching
 the mailbox off does not undo that.
@@ -560,8 +561,8 @@ Click **Access** on a row. Each person gets any mix of:
 - **Automations need no grant**: workflow and sequence sends are not checked
   against mailbox access (and the automations user cannot hold one). A campaign is
   checked when a person creates or resumes it, not at each send.
-- **An address no mailbox has is open to every staff member**: a sender in
-  Connections → Email Senders that is neither linked to a mailbox nor has a
+- **An address no mailbox has is open to every staff member**: a sender on
+  Admin → Channels → Senders that is neither linked to a mailbox nor has a
   mailbox's address. Once a mailbox has it — even one that is switched off — a
   person needs **Send** on that mailbox. When a mailbox and its send-as addresses
   share a sender, Send on the send-as address does not give the main address.
@@ -883,7 +884,7 @@ anyone who may send from at least one box.
   still works by hand.
 - **The message** is plain text — a blank line starts a new paragraph.
   **Add signature** (ticked when the box has a signature of its own —
-  Connections → Email Senders) adds it under your text. A reply quotes the
+  Admin → Channels → Senders) adds it under your text. A reply quotes the
   original under your text; **Original message** → untick **Include it** to
   leave it out.
 - **Files** attaches documents the firm already has on file — the Documents
@@ -966,7 +967,7 @@ rest — are one Google account (Stuart's): mail to any of them lands in the
 send as one of those addresses, give that address its **own box** — a
 *send-only* box:
 
-1. Connections → Email Senders: the address must already be a Google sender
+1. Admin → Channels → Senders: the address must already be a Google sender
    there (it@4lsg.com, billing@4lsg.com … are).
 2. Admin → Channels → **Add** → pick **Send-as address of an existing
    box**: Address = that address (e.g. it@4lsg.com); **Of mailbox** =
@@ -1030,7 +1031,7 @@ fred@ as a second address of an office@ mailbox:
   delivered into the mailbox. On Migadu that is an **identity** on the
   mailbox with **its own password** (the mailbox's password is refused for
   it, and the mailbox's login may not send as it).
-- **Connections → Email Senders**: a sender for the address that signs in
+- **Admin → Channels → Senders**: a sender for the address that signs in
   as the address itself, with that password.
 - **Admin → Channels → Add → Send-as address of an existing box**: Of
   mailbox = the real mailbox; **Gmail label** blank; Send credential = the
@@ -1039,6 +1040,33 @@ fred@ as a second address of an office@ mailbox:
   rules unticked). YisraCase saves the copy of what the address sends into
   that mailbox's Sent folder, using the mailbox's own login; it shows under
   **Sent** only when the folder is read. A new mailbox reads `INBOX` only.
+
+## The senders — Admin → Channels → Senders
+
+A **sender** is one address YisraCase sends email from: its name, how it signs in
+to send (an SMTP login, a Google credential, or Pabbly) and its signature. A
+mailbox sends through one; other addresses are senders alone. Superusers. The list
+opens without a password; everything pressed on a sender asks for it, and if you
+cancel the prompt nothing is changed. Senders are listed in three groups:
+
+| Group | What is in it |
+|---|---|
+| **Mailbox senders** | A mailbox sends through it, or has its address; the row names the mailbox. Staff need **Send** on the mailbox with the same address; when no mailbox has it, on a mailbox linked to the sender. "Has the same address, but is not linked to this sender": the mailbox itself sends through another sender, or has none and cannot send from Comms. To link them, **Edit** the mailbox and choose this sender as its send credential |
+| **Other senders** | No mailbox has it. Marked **open to all staff**: any staff member can send from it |
+| **Marketing senders** | Marked Bulk: only campaigns send through it ([what Bulk does](../04-Integrations/01-connections.md#marketing-transport-smtp-senders-only)). **Held** says since when and why; while it is held, no marketing email goes out through it ([Transport hold](../01-YisraCase-overview/11-campaign-manager.md#transport-hold)) |
+
+- **+ New sender** and **Edit** open the same form. The stored password is not shown;
+  leave the box empty to keep it. **Show** displays it for 30 seconds and is recorded.
+- **Owner** is the person who may edit the signature in their own Settings. It gives
+  nobody the right to send.
+- **Test** sends a real email from the address (not offered on a marketing sender).
+- **Verify aliases** (Google senders) asks Google whether the account may send as the
+  address. If it may not, Google sends the mail from the account's own address instead,
+  without an error. Saving a Google sender checks this too, and says so only when
+  something is wrong.
+- **Delete** is refused while a mailbox sends through the sender; the message names the
+  mailbox and what to do first. Campaigns, brands, settings and automation steps that
+  name the address are not checked: they fail afterwards as an unknown sender.
 
 ## Phone lines — Comms
 

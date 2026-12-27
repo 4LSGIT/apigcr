@@ -91,7 +91,7 @@ describe('the question', () => {
     v.mailboxes = v.mailboxes.map((m) => (m.yc ? m : { ...m, sender_id: null, is_contact_email: false, ...box }));
     return v;
   };
-  const SENDER = 'The mailbox is not linked to a sender, so it cannot send from Comms; Connections → Email Senders already has a sender for this address (#9), which is left as it is; from now on staff need Send on this mailbox to send from it.';
+  const SENDER = 'The mailbox is not linked to a sender, so it cannot send from Comms; Admin → Channels → Senders already has a sender for this address (#9), which is left as it is; from now on staff need Send on this mailbox to send from it.';
   const FIRST = "This is the first mailbox at example-firm.test in YisraCase. From then on every address at example-firm.test counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.";
   const CONTACT = "This address is also a contact's email. Once it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this.";
   const asked = async (top, box) => {

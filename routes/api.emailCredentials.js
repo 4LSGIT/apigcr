@@ -1,7 +1,7 @@
 // routes/api.emailCredentials.js
 //
 /**
- * Email Credentials API — sender accounts for the Connections system.
+ * Email Credentials API — sender accounts, managed on Admin → Channels → Senders.
  * routes/api.emailCredentials.js
  *
  * GET    /api/email-credentials                       — list, any auth user

@@ -11,7 +11,7 @@
  * preselect), so anchoring edit rights to it would let anyone point their
  * default at stuart@4lsg.com and rewrite the lead attorney's signature.
  * Instead, email_credentials.owner_user is assigned by a superuser in
- * Connections → Email Senders. One user may own several rows (e.g. a
+ * Admin → Channels → Senders. One user may own several rows (e.g. a
  * personal address plus a shared billing box); rows with NULL owner
  * (automated senders) are editable by nobody here — admin only.
  *

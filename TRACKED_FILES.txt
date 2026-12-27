@@ -1238,6 +1238,9 @@ scripts/mobile-survey/fixtures/api/cta.json
 scripts/mobile-survey/fixtures/api/cta/10/executions.json
 scripts/mobile-survey/fixtures/api/cta/2/executions.json
 scripts/mobile-survey/fixtures/api/documents.json
+scripts/mobile-survey/fixtures/api/email-credentials.json
+scripts/mobile-survey/fixtures/api/email-credentials/1.json
+scripts/mobile-survey/fixtures/api/email-credentials/2/verify-aliases.json
 scripts/mobile-survey/fixtures/api/email-senders/sendable.json
 scripts/mobile-survey/fixtures/api/entitlements.json
 scripts/mobile-survey/fixtures/api/field-defs.json
@@ -1803,6 +1806,7 @@ tests/channelEveryone.mysql.test.js
 tests/channelEveryone.pane.test.js
 tests/channelEveryoneComment.mysql.test.js
 tests/channelsPhone.pane.test.js
+tests/channelsSenders.pane.test.js
 tests/checklistView.autoGrow.test.js
 tests/checklistView.sync.test.js
 tests/checklists.s1notes.test.js

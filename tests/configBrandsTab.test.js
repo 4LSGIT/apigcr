@@ -348,7 +348,7 @@ describe('the marketing sender (BR14)', () => {
     const t = await boot({ brands: [{ ...VMC, marketing_sender: 'news@news.vmc.example', marketing_reply_to: null }, ALPHA] });
     await t.open(1);
     expect([t.$('#br-marketing_sender').value, t.$('#br-marketing_reply_to').value]).toEqual(['news@news.vmc.example', '']);
-    expect(t.hint('marketing_sender')).toBe('The address of a sender marked Bulk in Connections, used by this brand only. Blank = none: this brand sends no marketing email.');
+    expect(t.hint('marketing_sender')).toBe('The address of a sender marked Bulk in Admin → Channels → Senders, used by this brand only. Blank = none: this brand sends no marketing email.');
     expect(t.hint('marketing_reply_to')).toBe("Blank = this brand's email above; if that is blank too, replies go to the marketing sender.");
     expect(t.$('#br-save').disabled).toBe(true);
     t.setVal('br-marketing_reply_to', ' replies@vmc.example ');

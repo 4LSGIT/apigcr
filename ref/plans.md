@@ -3017,6 +3017,16 @@ Active surfaces with known next steps.
 
 ## Security cleanups (mostly blocked on legacy frontend retirement)
 
+- **Stored signature HTML is put into staff pages unsanitized.** A sender's
+  owner writes it (`PUT /api/me/signatures/:id` checks type and length only)
+  and `routes/api.firmData.js` sends every non-bulk signature to every staff
+  browser. `public/communicate.html` (`sigBlock.innerHTML = em.signature_html`)
+  and `public/campaign.html` (`block.innerHTML = em.signature_html`) make it part
+  of the page, so an event handler in it runs as whoever picks that sender;
+  `public/settings.html` `#sigPreview` is a `srcdoc` frame without `sandbox`. The
+  sender editor's preview (`public/mailboxAdmin.html`) is sandboxed. Its own
+  slice: one decision for all three, and what an edited signature block may hold.
+
 - **The `yc_pabbly` database account is locked, not dropped** (2026-12-25). It
   holds every right on tenant 1's schema, from one address, and nothing had
   logged in as it in the 11 days the server had been up. Locked as the
@@ -4385,9 +4395,9 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   no field for other names of an item.
 - **Connections: a list that failed to load keeps its error after a good load.**
   API Credentials (`loadCreds`, `state.creds.error` in `public/connections.html`)
-  still does what Email Senders did until E2a: the words stay above the good list
-  until an editor is opened. Both tabs also go on showing the old rows under the
-  error. Clear it as `loadEmails` does.
+  keeps the words above the good list until an editor is opened, and goes on
+  showing the old rows under the error. Do as `loadLines` / `loadSenders` in
+  `public/mailboxAdmin.html` do.
 - **The gate keeps a use stored in ANY version of the same definition.** A
   duplicate of the definition keeps them too. A
   caller without `automations.manage` can copy a credentialed step to another
@@ -4466,7 +4476,9 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      Access screen.
      Its server side is built (E2b): each mailbox's sender and its state, each sender's
      mailboxes, the refusal to delete a sender in use, and the lines a person manages
-     without reading them (same section, "Senders and their mailboxes").
+     without reading them (same section, "Senders and their mailboxes"). The page has
+     its three tabs: mailboxes, phone lines (E2c), senders (E2d-1). Left (E2d-2): a
+     sender's state on the mailbox row, "link it", editing the sender from there.
   4. M5b and M5c, below.
   5. E3: shared read state for mail and phone. One read state per message for everyone;
      each reader's own row is kept as history, with a "Read by" line. No guard for

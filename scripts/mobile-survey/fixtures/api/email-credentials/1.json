@@ -1,0 +1,20 @@
+{
+ "status": "success",
+ "email_credential": {
+  "id": 1,
+  "email": "accounts.receivable.and.billing@example-firm.test",
+  "from_name": "The Billing and Accounts Receivable Department of the Example Law Firm",
+  "smtp_host": "smtp.mail-provider-with-a-long-name.example.test",
+  "smtp_port": 465,
+  "smtp_user": "accounts.receivable.and.billing@example-firm.test",
+  "smtp_secure": 1,
+  "provider": "smtp",
+  "credential_id": null,
+  "owner_user": 1,
+  "bulk_ok": 0,
+  "events_driver": null,
+  "signature_html": "<p><b>Billing Department</b><br>Example Law Firm</p>",
+  "signature_text": "Billing Department\nExample Law Firm",
+  "driver_config": null
+ }
+}

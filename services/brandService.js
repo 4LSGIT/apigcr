@@ -265,7 +265,7 @@ async function assertSenders(db, values, selfId = null) {
     // two brands on one transport would share its reputation and its List-Id.
     const [[cred]] = await db.query('SELECT id, bulk_ok FROM email_credentials WHERE email = ? LIMIT 1', [values.marketing_sender]);
     if (!cred) throw bad(`Marketing sender ${values.marketing_sender} has no sending credentials.`);
-    if (!Number(cred.bulk_ok)) throw bad(`Marketing sender ${values.marketing_sender} is not a marketing transport — tick Bulk on it in Connections first.`);
+    if (!Number(cred.bulk_ok)) throw bad(`Marketing sender ${values.marketing_sender} is not a marketing transport — tick Bulk on it in Admin → Channels → Senders first.`);
     const owner = await marketingTransportOwner(db, values.marketing_sender);
     if (owner && owner.id !== validId(selfId)) throw bad(`Marketing sender ${values.marketing_sender} is already ${owner.name}'s — a transport belongs to one brand.`);
   }

@@ -548,24 +548,3 @@ describe('the Phone lines tab of mailboxAdmin.html', () => {
     expect([t.writes.length, said()]).toEqual([1, ['1 + everyone', 'quo · 1 grant + everyone']]);
   });
 });
-
-describe('connections.html', () => {
-  const P = { html: pub('connections.html'), libs: [], grants: '/api/phone-lines/3/grants' };
-
-  test('Email Senders: a failed read\'s words go with the next good one, but not the editor\'s own', async () => {
-    const t = await boot(P);
-    const said = () => { const e = t.E('#panel-email .inline-error'); return e && e.textContent; };
-    t.S.listFail = 'down';
-    await t.window.eval('loadEmails()');
-    expect(said()).toBe('down');
-    t.S.listFail = '';
-    await t.window.eval('loadEmails()');
-    expect(said()).toBe(null);
-    await t.press('#email-new');
-    await t.press('#email-save');
-    expect(said()).toBe('From name is required.');
-    await t.window.eval('loadEmails()'); // the refresh button, over the editor
-    await t.window.eval('renderEmail()');
-    expect(said()).toBe('From name is required.');
-  });
-});

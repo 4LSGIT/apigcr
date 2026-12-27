@@ -809,7 +809,7 @@ async function add(db, { address, local, domain }, actor, { pauseMs, timeoutMs }
       `A separate login for YisraCase, ${login}, was made at ${driver.label}. It was tested: it can read the mailbox and sign in to send.`,
       `The mailbox is in YisraCase${id == null ? '' : ` as #${id}`}${label === address ? '' : `, named ${label}`}. Reading is switched off, so no mail is read.`,
       sender === null ? 'It cannot send from YisraCase yet: no sender is set up for it.'
-        : `The mailbox is not linked to a sender, so it cannot send from Comms${sender ? `; Connections → Email Senders already has a sender for this address (#${sender.id}), which was left as it is; staff now need Send on this mailbox to send from it` : ''}.`,
+        : `The mailbox is not linked to a sender, so it cannot send from Comms${sender ? `; Admin → Channels → Senders already has a sender for this address (#${sender.id}), which was left as it is; staff now need Send on this mailbox to send from it` : ''}.`,
       ...(left.length ? [`YisraCase could not remove what it made earlier at ${driver.label}: ${left.join(', ')}. Nothing uses it.`] : []),
     ],
   };
@@ -900,7 +900,7 @@ async function changePassword(db, mailboxId, password, actor, { su, pauseMs, tim
     const who = !su ? user.row
       : `${user.row} (${user.address})${user.login ? `, through the extra login ${user.login},` : ''}`;
     throw httpError(409, `${PASSWORD_KEPT} YisraCase signs in with this mailbox's password for ${who} and would stop working there. `
-      + 'Give YisraCase its own login first: a superuser does that in Admin → Channels (senders: Connections → Email Senders).');
+      + 'Give YisraCase its own login first: a superuser does that in Admin → Channels (senders: the Senders tab there).');
   }
 
   let doubt = null;                  // why the outcome cannot be told

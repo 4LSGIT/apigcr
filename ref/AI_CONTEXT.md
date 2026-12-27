@@ -1619,13 +1619,20 @@ body. Governing migrations in `ref/migrations/`.*
     (`tests/channelAccess.pane.test.js`).
   - **Admin → Channels is `mailboxAdmin.html`** (registry key `adminMailboxes`,
     panel `mailboxesDiv`: users' stored layouts name the key), superusers only,
-    two tabs. Its lists ask for no step-up: the phone lines come from
+    three tabs. Its lists ask for no step-up: the phone lines come from
     `GET /api/phone-lines/readable` (a superuser's are all in `lines`, with
     `grant_count` / `grant_everyone`; `managed_lines` is then empty), and
     `/api/phone-lines/admin` is read only when the editor opens. A cancelled
     prompt (`err.body.code` `elevation_required`) is not an error to show
-    (`tests/channelsPhone.pane.test.js`). The Phone Lines tab of
-    `connections.html` only opens this page.
+    (`tests/channelsPhone.pane.test.js`). The senders come from
+    `GET /api/email-credentials`, grouped by the server's `kind`; one the page
+    cannot place is shown under Other senders, never left out. The same answer
+    fills the mailbox editor's send-credential picker (`readSenders`), and a
+    sender saved or deleted reads the mailbox list again too. The editor reads
+    `/:id` and `/api/admin/users` first, both behind the step-up. A signature is
+    HTML its owner typed: its preview is a frame with `sandbox=""`
+    (`tests/channelsSenders.pane.test.js`). The Phone Lines and Email Senders
+    tabs of `connections.html` only open this page.
   - **A staff login needs Send on the mailbox behind a From, outside Comms too**
     (`mailboxService.staffEmailSendGate`): `POST /internal/email/send`, an
     operational email campaign (create and resume), a live
@@ -3600,8 +3607,8 @@ status. System-only credentials are in neither, and not in the rule / trigger
 editors' meta (`emailIngestMetaService` / `phoneIngestMetaService`
 `targets.credentials`); a capability holder gets them with exactly
 `?system=1` — the Connections credential table and the settings picker
-(`public/js/ycSettingRows.js`) ask that way; no automation editor, nor
-Connections' own sender and phone-line dropdowns, does. The diagnostic
+(`public/js/ycSettingRows.js`) ask that way; no automation editor, nor the
+sender and phone-line dropdowns on Channels (`public/mailboxAdmin.html`), does. The diagnostic
 `/internal/email-test/*` routes (an OAuth credential list, and a send that
 takes `credential_id_override`, from a staff login only a superuser's) need
 `automations.manage` too. Consequence

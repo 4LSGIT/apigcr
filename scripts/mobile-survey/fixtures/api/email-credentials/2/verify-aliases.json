@@ -1,0 +1,18 @@
+{
+ "ok": true,
+ "row_email": "intake@example-firm.test",
+ "matches": false,
+ "matched_entry": null,
+ "all_aliases": [
+  {
+   "sendAsEmail": "accounts.receivable.and.billing.workspace@example-firm.test",
+   "isPrimary": true,
+   "verificationStatus": "accepted"
+  },
+  {
+   "sendAsEmail": "front.desk@example-firm.test",
+   "isPrimary": false,
+   "verificationStatus": "pending"
+  }
+ ]
+}

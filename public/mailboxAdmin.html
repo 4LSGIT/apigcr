@@ -11,10 +11,11 @@
 <script src="/js/channelAccess.js"></script>
 <script src="/js/ycNoTranscribe.js"></script>
 <style>
-  /* Channels (SU) — Admin-tab pane, two tabs: Mailboxes and Phone lines.
+  /* Channels (SU) — Admin-tab pane, three tabs: Mailboxes, Phone lines, Senders.
      Spec: ref/MAILBOX_SYSTEM_DESIGN.md (§3 schema, §4.4 grant admin, D6) ·
      API: routes/api.mailboxes.js, routes/api.phoneComms.js (the list of lines),
-     routes/api.phoneLines.js (changing one) · service: services/mailboxService.js.
+     routes/api.phoneLines.js (changing one), routes/api.emailCredentials.js
+     (senders) · service: services/mailboxService.js.
      Component shapes follow ctaManager.html (list table, .btn, badges, modal,
      toast, inline errors). Access: js/channelAccess.js, the one screen for
      mailboxes and phone lines. */
@@ -147,6 +148,20 @@
     border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-size: 12px; font-family: inherit;
   }
 
+  /* ── Senders ───────────────────────────────────────────────── */
+  table.list .group-row th { padding-top: 14px; text-transform: none; letter-spacing: 0; white-space: normal; color: var(--text); }
+  .group-row h3 { margin: 0; font-size: var(--fs); }
+  .group-row .yc-hint { margin-top: 2px; }
+  .used-by { overflow-wrap: anywhere; }
+  .t-warn { color: var(--warn); }
+  .t-bad { color: var(--danger); }
+  .fld textarea.code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+  .pw-row { display: flex; gap: 6px; }
+  /* #fff stays a literal: the frame shows the signature as an email RECIPIENT sees
+     it, so the white is the mail client's canvas. Only the border follows the theme. */
+  #email-sig-preview { display: block; width: 100%; height: 200px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+  #sender-error, #sd-msg { outline: none; }
+
   /* ── Modal ─────────────────────────────────────────────────── */
   .modal-backdrop {
     position: fixed; inset: 0; background: var(--backdrop);
@@ -231,6 +246,7 @@
 <div class="tabs" role="tablist" aria-label="Channels" id="tabs">
   <button type="button" class="tab active" role="tab" id="tab-mailboxes" data-sec="mailboxes" aria-controls="sec-mailboxes" aria-selected="true">Mailboxes</button>
   <button type="button" class="tab" role="tab" id="tab-phones" data-sec="phones" aria-controls="sec-phones" aria-selected="false">Phone lines</button>
+  <button type="button" class="tab" role="tab" id="tab-senders" data-sec="senders" aria-controls="sec-senders" aria-selected="false">Senders</button>
 </div>
 
 <div class="panel" id="sec-mailboxes" role="tabpanel" aria-labelledby="tab-mailboxes">
@@ -339,6 +355,30 @@
   </div>
   <!-- Access to one line; not drawn again with the list -->
   <div id="phone-access-host"></div>
+</div>
+
+<!-- ── Senders (email_credentials). Read each time the tab is opened (loadSenders). ── -->
+<div class="panel" id="sec-senders" role="tabpanel" aria-labelledby="tab-senders" hidden>
+  <div class="toolbar">
+    <h2>Senders</h2>
+    <button class="btn" type="button" id="sender-refresh">Refresh</button>
+    <button class="btn primary" type="button" id="email-new">+ New sender</button>
+  </div>
+  <div id="sender-error" tabindex="-1"></div>
+  <div class="table-box">
+    <table class="list" id="sender-list">
+      <thead>
+        <tr>
+          <th>Sender</th>
+          <th class="col-wide">Provider</th>
+          <th class="col-wide">SMTP host / credential</th>
+          <th class="col-wide">Used by</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody><tr class="empty-row"><td colspan="5">Loading…</td></tr></tbody>
+    </table>
+  </div>
 </div>
 
 <!-- ── Add a mailbox that exists at the mail provider (openAdd() fills it) ── -->
@@ -451,7 +491,7 @@
         <div class="fld">
           <label class="yc-flabel" for="mb-cred">Send credential</label>
           <select id="mb-cred"></select>
-          <span class="yc-hint">The Connections sender this box sends through. None = read-only mailbox.</span>
+          <span class="yc-hint">The sender this box sends through (the Senders tab). None = read-only mailbox.</span>
         </div>
       </div>
 
@@ -546,6 +586,164 @@
   </div>
 </div>
 
+<!-- ── Add / edit sender ── -->
+<div class="modal-backdrop" id="sd-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sd-title">
+    <h3 id="sd-title">Sender</h3>
+    <div class="modal-err" id="sd-msg" role="alert" tabindex="-1"></div>
+    <form id="sd-form" autocomplete="off" novalidate>
+      <div class="fgrid">
+        <div class="fld">
+          <label class="yc-flabel" for="email-from-name">From name</label>
+          <input type="text" id="email-from-name" maxlength="64">
+        </div>
+        <div class="fld">
+          <label class="yc-flabel" for="email-email">Email address</label>
+          <input type="text" id="email-email" spellcheck="false">
+        </div>
+        <div class="fld">
+          <label class="yc-flabel" for="email-owner">Owner</label>
+          <select id="email-owner"></select>
+          <span class="yc-hint">The owner can edit this sender's signature themselves in Settings → Email Signature. Leave unassigned to keep the signature editable here only. Does not affect who can send from this address.</span>
+        </div>
+        <div class="fld">
+          <label class="yc-flabel" for="email-provider">Provider</label>
+          <select id="email-provider">
+            <option value="smtp">smtp</option>
+            <option value="pabbly">pabbly</option>
+            <option value="gmail">gmail</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-section" data-provider="pabbly">
+        <h4>Pabbly</h4>
+        <span class="yc-hint">Pabbly senders are configured at pabbly.com — only the email address is needed here for routing.</span>
+      </div>
+
+      <div class="form-section" data-provider="gmail">
+        <h4>Gmail (OAuth2)</h4>
+        <div class="fld">
+          <label class="yc-flabel" for="email-credential-id">Credential</label>
+          <div id="email-credential-host"></div>
+          <span class="yc-hint">The oauth2 credentials row that authorizes this send. Multiple senders (Send-as aliases) can share a single credential — each row represents one verified alias on that Google account.</span>
+          <span class="yc-hint"><b>Note:</b> the alias address (this row's Email address) must be a verified Send-as alias in Gmail Settings → Accounts → Send mail as on the credential's Google account. Unverified aliases are silently rewritten by Gmail to the account's primary address. Click <i>Verify aliases</i> after saving to confirm.</span>
+        </div>
+      </div>
+
+      <div class="form-section" data-provider="smtp">
+        <h4>SMTP</h4>
+        <div class="fgrid">
+          <div class="fld">
+            <label class="yc-flabel" for="email-smtp-host">SMTP host</label>
+            <input type="text" id="email-smtp-host" spellcheck="false" placeholder="smtp.example.com">
+          </div>
+          <div class="fld">
+            <label class="yc-flabel" for="email-smtp-port">SMTP port</label>
+            <input type="number" id="email-smtp-port">
+          </div>
+          <div class="fld">
+            <label class="yc-flabel" for="email-smtp-user">SMTP user</label>
+            <input type="text" id="email-smtp-user" spellcheck="false" autocomplete="off" placeholder="often the same as the email address">
+          </div>
+          <div class="fld">
+            <label class="yc-flabel" for="email-pw-pass">SMTP password</label>
+            <div class="pw-row">
+              <!-- new-password: as #mb-secret above -->
+              <input type="password" id="email-pw-pass" autocomplete="new-password" spellcheck="false">
+              <button class="btn" type="button" id="email-pw-pass-show">Show</button>
+            </div>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="email-smtp-secure"> SMTP secure (TLS)</label>
+        <span class="yc-hint">Checked = TLS-from-handshake (port 465). Unchecked = STARTTLS upgrade (port 587).</span>
+      </div>
+
+      <div class="form-section" data-provider="smtp" style="margin-top:12px">
+        <h4>Marketing sender</h4>
+        <label class="check"><input type="checkbox" id="email-bulk-ok"> This sender is for marketing campaigns only (bulk)</label>
+        <span class="yc-hint">A bulk sender disappears from every From picker (Comms, workflows, campaigns, Casey) and nothing but a marketing campaign can send from it. Its SMTP login may not be shared with any other sender, and no mailbox may send through it.</span>
+        <div class="fgrid" style="margin-top:10px">
+          <div class="fld">
+            <label class="yc-flabel" for="email-events-driver">Events driver</label>
+            <select id="email-events-driver">
+              <option value="">— none (plain SMTP) —</option>
+              <option value="ses">ses (Amazon SES)</option>
+            </select>
+            <span class="yc-hint">Bulk senders only. The provider whose delivery, bounce and complaint events this sender reports. It adds the provider's own tracking headers to each send.</span>
+          </div>
+          <div class="fld">
+            <label class="yc-flabel" for="email-config-set">Configuration set</label>
+            <input type="text" id="email-config-set" maxlength="64" spellcheck="false" placeholder="e.g. yisramail-marketing">
+            <span class="yc-hint">SES only. Leave blank to use the sending identity's default configuration set.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-section" style="margin-top:12px">
+        <h4>Signature</h4>
+        <span class="yc-hint" style="margin-bottom:10px">Appended to outgoing mail from this address, when the sending screen asks for it. Leave blank for automated senders.</span>
+        <div class="fld">
+          <label class="yc-flabel" for="email-sig-html">Signature (HTML)</label>
+          <textarea class="code" id="email-sig-html" rows="8" spellcheck="false" placeholder="&lt;table role=&quot;presentation&quot;&gt;…&lt;/table&gt;"></textarea>
+        </div>
+        <div class="fld" style="margin-top:10px">
+          <label class="yc-flabel" for="email-sig-text">Signature (plain text)</label>
+          <textarea class="code" id="email-sig-text" rows="6" spellcheck="false" placeholder="Used for the plain-text half of the message."></textarea>
+        </div>
+        <div class="fld" style="margin-top:10px">
+          <span class="yc-flabel">Preview</span>
+          <!-- sandbox="": a signature is HTML its owner typed; nothing in it may run here -->
+          <iframe id="email-sig-preview" title="Signature preview" sandbox=""></iframe>
+          <span class="yc-hint">Rendered in isolation, so page styling can't distort it. Images load from their live URLs — a broken image here is broken for recipients.</span>
+        </div>
+      </div>
+    </form>
+    <div class="modal-actions" id="sd-actions">
+      <button class="btn danger" type="button" id="email-delete">Delete</button>
+      <button class="btn" type="button" id="email-verify">Verify aliases</button>
+      <button class="btn" type="button" id="email-test">Test</button>
+      <button class="btn" type="button" id="email-cancel">Cancel</button>
+      <button class="btn primary" type="button" id="email-save">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Test email (after the editor: it opens over it) ── -->
+<div class="modal-backdrop" id="testEmailDialog">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="testEmailTitle">
+    <h3 id="testEmailTitle">Send test email</h3>
+    <div class="modal-err" id="testEmailMsg" role="alert"></div>
+    <div class="fgrid">
+      <div class="fld">
+        <span class="yc-flabel">From</span>
+        <span class="used-by" id="testEmailFromLabel"></span>
+      </div>
+      <div class="fld">
+        <label class="yc-flabel" for="testEmailTo">To</label>
+        <input type="text" id="testEmailTo" placeholder="recipient@example.com">
+      </div>
+    </div>
+    <span class="yc-hint used-by" id="testEmailResult" role="status"></span>
+    <div class="modal-actions">
+      <button class="btn" type="button" id="testEmailCancel">Cancel</button>
+      <button class="btn primary" type="button" id="testEmailSend">Send Test</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── What Gmail says about a sender's address (showAliasResult fills it) ── -->
+<div class="modal-backdrop" id="aliasResultDialog">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="aliasResultTitle">
+    <h3 id="aliasResultTitle"></h3>
+    <div class="used-by" id="aliasResultBody" role="status"></div>
+    <div class="modal-actions">
+      <a class="btn" href="https://mail.google.com/mail/u/0/#settings/accounts" target="_blank" rel="noopener">Open Gmail Settings ↗</a>
+      <button class="btn primary" type="button" id="aliasResultClose">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -566,7 +764,8 @@ const state = {
   listFailed: false, // the last read of the list failed: rows is empty because nothing is known
   users: [],        // GET /api/users (user > 0)
   usersError: null, // … or why it could not be read
-  creds: [],        // GET /api/email-credentials
+  creds: [],        // the senders a mailbox may send through (readSenders)
+  senderReads: 0,   // counts readSenders() calls: only the last one fills creds
   refsLoaded: false,
   editing: null,    // null = create; else the row being edited
   loginBusy: false, // an own-login call is running (Save waits for it)
@@ -586,6 +785,16 @@ const state = {
     line: null,              // the open editor: { original: the stored row, null = a new line; saving }
     test: null,              // the open test dialog: { id, from, sending }
     accessFor: null, access: null,
+  },
+  senders: {
+    rows: [], failed: false, // the senders, as the last read left them; failed: nothing is known
+    load: 0,                 // counts loadSenders() calls: only the last one draws
+    opening: false,          // the editor is being fetched (the password prompt may be up)
+    // the open editor: { row: the stored sender, null = a new one; owners: known; creds: null = not
+    // read; credsError; busy: a request is on its way; typed; hide: takes the shown password away }
+    edit: null,
+    test: null,              // the open test dialog: { id, sending }
+    checking: false,         // Gmail is being asked about an address
   },
 };
 
@@ -624,15 +833,22 @@ function randomColor() {
 // ── References (users, senders) ─────────────────────────────
 async function loadRefs() {
   if (state.refsLoaded) return;
-  const [u, c] = await Promise.allSettled([api('/api/users', 'GET'), api('/api/email-credentials', 'GET')]);
+  const [u, c] = await Promise.allSettled([api('/api/users', 'GET'), readSenders()]);
   state.users = (u.status === 'fulfilled' && Array.isArray(u.value && u.value.users) ? u.value.users : [])
     .filter((x) => Number(x.user) > 0);
   state.usersError = u.status === 'rejected' ? u.reason : null;
+  state.refsLoaded = u.status === 'fulfilled' && c.status === 'fulfilled';
+}
+
+/** Every sender. What a mailbox may send through is taken from the same answer. */
+async function readSenders() {
+  const mine = ++state.senderReads;
+  const data = await api('/api/email-credentials', 'GET');
+  if (!Array.isArray(data && data.email_credentials)) throw new Error('the answer had no list of senders');
   // A bulk_ok row (a marketing transport, YisraMail T1) is never a mailbox's
   // send credential — the server refuses it (400); the picker never offers it.
-  state.creds = (c.status === 'fulfilled' && Array.isArray(c.value && c.value.email_credentials) ? c.value.email_credentials : [])
-    .filter((x) => !Number(x.bulk_ok));
-  state.refsLoaded = u.status === 'fulfilled' && c.status === 'fulfilled';
+  if (mine === state.senderReads) state.creds = data.email_credentials.filter((x) => !Number(x.bulk_ok));
+  return data.email_credentials;
 }
 
 // ── List ────────────────────────────────────────────────────
@@ -948,7 +1164,7 @@ function openAdd(target) {
       "The person's own password is not changed, and you do not need to know it.",
       'No mail is read until you switch reading on.',
       target.senderId == null ? 'It cannot send from YisraCase yet: no sender is set up for it.'
-        : `The mailbox is not linked to a sender, so it cannot send from Comms; Connections → Email Senders already has a sender for this address (#${target.senderId}), which is left as it is; from now on staff need Send on this mailbox to send from it.`,
+        : `The mailbox is not linked to a sender, so it cannot send from Comms; Admin → Channels → Senders already has a sender for this address (#${target.senderId}), which is left as it is; from now on staff need Send on this mailbox to send from it.`,
       'You give people access on the mailbox\'s own row in the list. Staff with the attorney role need no access given: they see the mailbox as soon as it is added, and its mail once reading is on.',
       ...(target.firstOnDomain ? [`This is the first mailbox at ${target.domain} in YisraCase. From then on every address at ${target.domain} counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.`] : []),
       ...(target.contactEmail ? ["This address is also a contact's email. Once it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this."] : []),
@@ -1429,6 +1645,7 @@ function showSection(name) {
     E(t.getAttribute('aria-controls')).hidden = !on;
   }
   if (name === 'phones') loadLines();
+  if (name === 'senders') loadSenders();
 }
 
 // ── Phone lines ─────────────────────────────────────────────
@@ -1580,7 +1797,7 @@ async function openLine(id) {
     if (row === undefined) { phoneError('Phone line not found in current list — refresh and try again.'); return; }
     let credsError = '';
     try {
-      ph.creds = await readLineCreds();
+      ph.creds = await readApiCreds();
     } catch (err) {
       ph.creds = [];
       credsError = `Could not load credentials: ${err.message}`;
@@ -1598,8 +1815,8 @@ async function openLine(id) {
   }
 }
 
-/** The plain list: a system-only credential cannot work a phone line. */
-async function readLineCreds() {
+/** The plain list: a system-only credential cannot work a phone line, nor send mail for a sender. */
+async function readApiCreds() {
   return (await api('/api/credentials', 'GET')).credentials || [];
 }
 
@@ -1607,7 +1824,7 @@ async function readLineCreds() {
 async function refreshLineCreds() {
   const { line } = state.phone;
   let creds;
-  try { creds = await readLineCreds(); } catch (_) { return; } // the list it has still serves
+  try { creds = await readApiCreds(); } catch (_) { return; } // the list it has still serves
   if (state.phone.line !== line) return;
   const at = E('phone-credential-id');
   // No list to pick from was drawn (the first read failed): the stored one stands.
@@ -1798,6 +2015,589 @@ function initPhones() {
   }
 }
 
+// ── Senders ─────────────────────────────────────────────────
+// The list is GET /api/email-credentials, which asks for no password and tells a
+// superuser whose each sender is. Everything else under it, one stored sender
+// included, does.
+const SENDERS = '/api/email-credentials';
+
+function senderError(msg, fromList = false) {
+  state.senders.listError = fromList && !!msg;
+  E('sender-error').innerHTML = msg ? `<div class="inline-error" role="alert">${esc(msg)}</div>` : '';
+  if (msg && !fromList) E('sender-error').focus(); // said about a row that may be far below it
+}
+
+async function loadSenders() {
+  const s = state.senders;
+  const mine = ++s.load;
+  let rows = [];
+  let failed = '';
+  try {
+    rows = await readSenders();
+  } catch (err) {
+    failed = err.message || 'unknown error';
+  }
+  if (mine !== s.load) return;
+  if (failed) state.refsLoaded = false; // the mailbox editor asks again when it opens
+  Object.assign(s, { rows, failed: !!failed });
+  renderSenders();
+  // A good read takes back only what a read said, as in loadLines.
+  if (failed) senderError(`Couldn't load the senders: ${failed}`, true);
+  else if (s.listError) senderError('');
+}
+
+/** A sender was saved or deleted: the mailboxes name theirs, and their editor offers them. */
+function sendersChanged() {
+  loadSenders();
+  loadList({ silent: true });
+}
+
+// `kind` is the server's (mailboxService.senderOwners).
+const SENDER_GROUPS = [
+  { kind: 'mailbox', name: 'Mailbox senders', hint: 'Addresses that belong to a mailbox. Staff need Send on the mailbox with the same address or, when no mailbox has it, on a mailbox linked to the sender.' },
+  { kind: 'open', name: 'Other senders', hint: 'Addresses of no mailbox. Any staff member can send from one marked “open to all staff”.' },
+  { kind: 'marketing', name: 'Marketing senders', hint: 'Only campaigns send through these. They are offered nowhere else as an address to send from.' },
+];
+
+function renderSenders() {
+  const { rows, failed } = state.senders;
+  // A kind that was not said, or is not known here, is no reason to leave a sender out.
+  const groupOf = (r) => (SENDER_GROUPS.some((g) => g.kind === r.kind) ? r.kind : 'open');
+  // The server tells only a superuser: with no kind on any row there is nothing to group by, or to claim.
+  const untold = rows.length > 0 && rows.every((r) => r.kind == null);
+  const list = E('sender-list');
+  for (const old of [...list.tBodies]) old.remove();
+  list.insertAdjacentHTML('beforeend', (untold ? [{ kind: 'all', name: 'Senders' }] : SENDER_GROUPS).map((g) => {
+    const mine = untold ? rows : rows.filter((r) => groupOf(r) === g.kind);
+    return `<tbody data-kind="${g.kind}">
+      <tr class="group-row"><th colspan="5" scope="rowgroup"><h3>${g.name}${failed ? '' : ` (${mine.length})`}</h3>${g.hint ? `<span class="yc-hint">${g.hint}</span>` : ''}</th></tr>
+      ${mine.map(senderRow).join('') || `<tr class="empty-row"><td colspan="5">${failed ? '—' : 'None.'}</td></tr>`}
+    </tbody>`;
+  }).join(''));
+}
+
+function senderRow(r) {
+  const bulk = Number(r.bulk_ok) === 1;
+  const provider = `<span class="badge">${esc(r.provider)}</span>${bulk ? ' <span class="badge warn" title="Marketing transport — not a sender anywhere else">bulk</span>' : ''}`;
+  let via = '<span class="muted">—</span>';
+  if (r.provider === 'smtp') via = esc(r.smtp_host || '—');
+  else if (r.provider === 'gmail') {
+    via = r.credential_name ? esc(r.credential_name)
+      : r.credential_id ? `<span class="t-warn">credential #${esc(r.credential_id)} (missing)</span>` : '<span class="t-bad">no credential linked</span>';
+  }
+  const usedBy = senderUsedBy(r);
+  return `<tr data-id="${esc(r.id)}">
+      <td class="name-cell">${esc(r.email)}<span class="sub">#${esc(r.id)}${r.from_name ? ` · ${esc(r.from_name)}` : ''}</span><span class="sub sub-phone">${provider} ${via}</span>${usedBy ? `<span class="sub sub-phone">${usedBy}</span>` : ''}</td>
+      <td class="col-wide">${provider}</td>
+      <td class="col-wide used-by">${via}</td>
+      <td class="col-wide used-by">${usedBy || '<span class="muted">—</span>'}</td>
+      <td class="actions-cell"><div class="acts">
+        <button class="btn small" type="button" data-action="edit">Edit</button>
+        ${bulk ? '' : '<button class="btn small" type="button" data-action="test">Test</button>'}
+        ${r.provider === 'gmail' ? '<button class="btn small" type="button" data-action="verify">Verify aliases</button>' : ''}
+        <button class="btn small danger" type="button" data-action="delete">Delete</button></div>
+      </td>
+    </tr>`;
+}
+
+/** Whose the sender is, as the server said it; '' when it said nothing. */
+function senderUsedBy(r) {
+  if (r.kind === 'open') return 'open to all staff';
+  if (r.kind === 'mailbox') {
+    const boxes = Array.isArray(r.mailboxes) ? r.mailboxes : [];
+    if (!boxes.length) return '';
+    const names = (list) => esc(list.map((m) => m.address || `mailbox #${m.id}`).join(', '));
+    // mailboxService.grantedSender: when a mailbox has the sender's address, Send on that one alone counts.
+    const own = boxes.filter((m) => m.same_address);
+    const others = boxes.filter((m) => !m.same_address);
+    const unlinked = own.filter((m) => m.how === 'same_address');
+    return `<div>${boxes.length === 1 ? 'Mailbox' : 'Mailboxes'}: ${names(boxes)}</div>${
+      unlinked.length ? `<div>${names(unlinked)} has the same address, but is not linked to this sender.</div>` : ''}${
+      own.length && others.length ? `<div>Staff need Send on ${names(own)}. Send on ${names(others)} does not count.</div>` : ''}`;
+  }
+  if (r.kind === 'marketing' && r.held_at) {
+    const at = new Date(r.held_at);
+    return `<span class="t-warn">held${Number.isNaN(at.getTime()) ? '' : ` since ${esc(at.toLocaleString())}`}: ${esc(r.held_reason || 'no reason recorded')}</span>`
+      + '<div>No marketing email goes out through it until a superuser releases it.</div>';
+  }
+  return '';
+}
+
+// ── Sender: add / edit ──
+function senderFormError(msg) {
+  E('sd-msg').textContent = msg || '';
+  E('sd-msg').classList.toggle('show', !!msg);
+  if (msg) E('sd-msg').focus(); // the form is longer than the screen, and this is its top
+}
+
+/** id null = a new sender. The password is asked for here, by the first of these reads. */
+async function openSender(id) {
+  const s = state.senders;
+  if (s.opening || s.edit) return;
+  s.opening = true;
+  senderError('');
+  try {
+    let row = null;
+    if (id != null) {
+      row = (await api(`${SENDERS}/${id}`, 'GET')).email_credential;
+      if (!row) throw new Error('the answer had no sender');
+    }
+    let owners = null;
+    try {
+      owners = (await api('/api/admin/users', 'GET')).users || [];
+    } catch (err) {
+      if (declined(err)) throw err;
+    }
+    const edit = { row, owners: !!owners, creds: null, credsError: '', busy: false, typed: false, hide: null };
+    if (row && row.provider === 'gmail') await readSenderCreds(edit);
+    if (E('sec-senders').hidden) return; // left for another tab meanwhile: nothing opens over it
+    s.edit = edit;
+    drawSender(owners);
+    senderFormError(edit.credsError);
+    E('sd-backdrop').classList.add('open');
+    E('email-from-name').focus();
+  } catch (err) {
+    if (!declined(err)) senderError(`Couldn't open the sender: ${err.message}`);
+  } finally {
+    s.opening = false;
+  }
+}
+
+async function readSenderCreds(edit) {
+  try {
+    edit.creds = await readApiCreds();
+    edit.credsError = '';
+  } catch (err) {
+    edit.creds = [];
+    edit.credsError = `Could not load credentials: ${err.message}`;
+  }
+}
+
+function drawSender(owners) {
+  const { row } = state.senders.edit;
+  const e = row || { smtp_port: 587, smtp_secure: 1, provider: 'smtp' };
+  E('sd-title').textContent = row ? `Edit sender #${row.id}` : 'New sender';
+  E('email-from-name').value = e.from_name || '';
+  E('email-email').value = e.email || '';
+  E('email-owner').innerHTML = owners
+    ? '<option value="">— Unassigned (signature edited here only) —</option>'
+      + owners.map((u) => `<option value="${esc(u.user)}">${esc(u.user_name || u.username)} (${esc(u.username)})</option>`).join('')
+    : '<option value="">(failed to load users)</option>';
+  E('email-owner').value = owners && e.owner_user != null ? String(e.owner_user) : '';
+  if (E('email-owner').selectedIndex < 0) E('email-owner').value = '';
+  E('email-provider').value = e.provider;
+  E('email-smtp-host').value = e.smtp_host || '';
+  E('email-smtp-port').value = e.smtp_port ?? 587;
+  E('email-smtp-user').value = e.smtp_user || '';
+  E('email-smtp-secure').checked = !!e.smtp_secure;
+  resetSenderPassword();
+  E('email-bulk-ok').checked = Number(e.bulk_ok) === 1;
+  E('email-events-driver').value = e.events_driver === 'ses' ? 'ses' : '';
+  E('email-config-set').value = (e.driver_config && typeof e.driver_config === 'object' && e.driver_config.configuration_set) || '';
+  E('email-sig-html').value = e.signature_html || '';
+  E('email-sig-text').value = e.signature_text || '';
+  paintSignature();
+  E('email-delete').hidden = !row;
+  E('email-test').hidden = !row || Number(row.bulk_ok) === 1;
+  E('email-verify').hidden = !row || row.provider !== 'gmail';
+  E('email-credential-host').replaceChildren();
+  syncSenderProvider();
+}
+
+/** The section of the provider picked; Gmail's needs the list of API credentials. */
+async function syncSenderProvider(picked) {
+  const { edit } = state.senders;
+  const provider = E('email-provider').value;
+  for (const part of E('sd-form').querySelectorAll('[data-provider]')) part.hidden = part.dataset.provider !== provider;
+  if (provider !== 'gmail' || E('email-credential-id')) return;
+  if (!edit.creds || (picked && edit.credsError)) {
+    E('email-credential-host').innerHTML = '<span class="yc-hint">Loading credentials…</span>';
+    await readSenderCreds(edit);
+    if (state.senders.edit !== edit) return;
+    if (edit.credsError) senderFormError(edit.credsError);
+  }
+  drawSenderCreds(edit.row ? edit.row.credential_id : null);
+}
+
+/** Connected oauth2 credentials. The one stored on the sender stays an option of its own when it is not among them. */
+function drawSenderCreds(selected) {
+  const { creds, credsError, row } = state.senders.edit;
+  const fit = creds.filter((c) => c.type === 'oauth2' && c.oauth_status === 'connected');
+  const kept = selected != null && !fit.some((c) => Number(c.id) === Number(selected));
+  const host = E('email-credential-host');
+  if (!fit.length && !kept) {
+    host.innerHTML = '<span class="yc-hint warn">No connected oauth2 credentials found. Create one in Connections → API Credentials and complete the Authorize flow before linking it here.</span>';
+    return;
+  }
+  const option = (id, words) => `<option value="${esc(id)}">${esc(words)}</option>`;
+  const options = fit.map((c) => option(c.id, `${c.name} (#${c.id})`));
+  if (kept) {
+    const known = creds.find((c) => Number(c.id) === Number(selected));
+    const listed = row && state.senders.rows.find((r) => Number(r.id) === Number(row.id));
+    const name = (known && known.name) || (listed && Number(listed.credential_id) === Number(selected) && listed.credential_name) || 'Credential';
+    options.unshift(option(selected, `${name} (#${selected})${credsError ? '' : known ? ' — not connected' : ' — not in the list'}`));
+  }
+  if (selected == null) options.unshift(option('', '— select credential —'));
+  host.innerHTML = `<select id="email-credential-id">${options.join('')}</select>`;
+  E('email-credential-id').value = selected == null ? '' : String(selected);
+}
+
+/** Back on the page with the editor open: a credential added meanwhile can be picked. */
+async function refreshSenderCreds() {
+  const { edit } = state.senders;
+  if (E('email-provider').value !== 'gmail') return;
+  let creds;
+  try { creds = await readApiCreds(); } catch (_) { return; } // the list it has still serves
+  if (state.senders.edit !== edit) return;
+  const at = E('email-credential-id');
+  const chosen = at ? Number(at.value) || null : edit.row && edit.row.credential_id;
+  const said = edit.credsError;
+  Object.assign(edit, { creds, credsError: '' });
+  drawSenderCreds(chosen);
+  if (said && E('sd-msg').textContent === said) senderFormError('');
+}
+
+/**
+ * The signature as its recipient sees it, in a frame of its own: the page's CSS does not
+ * reach it, and it is HTML somebody typed, so the frame is sandboxed and never this document.
+ */
+function paintSignature() {
+  const body = E('email-sig-html').value.trim();
+  E('email-sig-preview').srcdoc = body
+    ? `<!doctype html><meta charset="utf-8"><body style="margin:8px;font-family:Calibri,Arial,sans-serif;">${body}</body>`
+    // #888 stays a literal: the frame is a document of its own, without this page's :root.
+    : '<!doctype html><meta charset="utf-8"><body style="margin:8px;font:13px system-ui;color:#888;">No signature set.</body>';
+}
+
+/** The password box as the editor opens it: a new sender's is typed in the open, a stored one is not shown. */
+function resetSenderPassword() {
+  const { edit } = state.senders;
+  const input = E('email-pw-pass');
+  const btn = E('email-pw-pass-show');
+  const stored = !!(edit && edit.row);
+  input.value = '';
+  input.type = edit && !stored ? 'text' : 'password';
+  input.placeholder = stored ? '(unchanged — leave empty to keep current)' : 'Enter value';
+  btn.hidden = !stored;
+  btn.disabled = false;
+  btn.textContent = 'Show';
+}
+
+/** Show the stored password for 30 seconds (GET …/:id/reveal, audited). */
+async function revealSenderPassword() {
+  const { edit } = state.senders;
+  if (edit.hide) return edit.hide();
+  const btn = E('email-pw-pass-show');
+  btn.disabled = true;
+  btn.textContent = 'Loading…';
+  let said = '';
+  let pass = null;
+  try {
+    const r = await api(`${SENDERS}/${edit.row.id}/reveal`, 'GET');
+    pass = r && r.revealed && r.revealed.smtp_pass;
+  } catch (err) {
+    said = declined(err) ? null : `Could not decrypt — ${err.message}`;
+  }
+  if (state.senders.edit !== edit) return; // closed meanwhile
+  btn.disabled = false;
+  btn.textContent = 'Show';
+  if (said) return senderFormError(said);
+  if (said === null) return;
+  if (!pass) return toast('No SMTP password stored');
+  E('email-pw-pass').value = String(pass);
+  E('email-pw-pass').type = 'text';
+  let secs = 30;
+  btn.textContent = `Hide (${secs}s)`;
+  const timer = setInterval(() => {
+    secs -= 1;
+    if (secs <= 0) edit.hide();
+    else btn.textContent = `Hide (${secs}s)`;
+  }, 1000);
+  edit.hide = () => { clearInterval(timer); edit.hide = null; resetSenderPassword(); };
+}
+
+function closeSender() {
+  const s = state.senders;
+  if (!s.edit || s.edit.busy) return; // the answer would have nowhere to go
+  if (s.edit.hide) s.edit.hide();
+  s.edit = null;
+  resetSenderPassword();
+  E('sd-backdrop').classList.remove('open');
+}
+
+/** Beside the dialog, or Escape: closes it only when that loses nothing. */
+function leaveSender() {
+  const { edit } = state.senders;
+  if (edit && edit.typed && !edit.busy) return toast('Not saved. Press Save, or Cancel to drop your changes.');
+  closeSender();
+}
+
+/** What Save sends: a new sender's every field; of a stored one, only what changed. Throws what is wrong. */
+function senderBody({ row, owners }) {
+  const text = (id) => E(id).value.trim();
+  // Blank is null, as it is stored: an untouched empty box is no change.
+  const signature = (id) => (text(id) === '' ? null : E(id).value);
+  const top = {
+    from_name: text('email-from-name'),
+    email: text('email-email'),
+    provider: E('email-provider').value,
+    signature_html: signature('email-sig-html'),
+    signature_text: signature('email-sig-text'),
+  };
+  // Only a list that was read says who owns it: one that failed must not clear the owner.
+  if (owners) top.owner_user = E('email-owner').value !== '' ? Number(E('email-owner').value) : null;
+  if (!top.from_name) throw new Error('From name is required.');
+  if (!top.email) throw new Error('Email address is required.');
+  if (!/^\S+@\S+\.\S+$/.test(top.email)) throw new Error('Email address looks invalid.');
+
+  const extra = {};
+  if (top.provider === 'smtp') {
+    const bulk = E('email-bulk-ok').checked;
+    Object.assign(extra, {
+      smtp_host: text('email-smtp-host'),
+      smtp_port: Number(E('email-smtp-port').value || 587),
+      smtp_user: text('email-smtp-user'),
+      smtp_secure: E('email-smtp-secure').checked ? 1 : 0,
+      // A driver and its configuration set belong to a bulk sender only.
+      bulk_ok: bulk ? 1 : 0,
+      events_driver: (bulk && E('email-events-driver').value) || null,
+      driver_config: bulk && text('email-config-set') ? { configuration_set: text('email-config-set') } : null,
+    });
+    const pass = E('email-pw-pass').value;
+    if (!row || pass !== '') extra.smtp_pass = pass;
+    if (!extra.smtp_host) throw new Error('SMTP host is required.');
+    if (!extra.smtp_user) throw new Error('SMTP user is required.');
+    if (!row && !pass) throw new Error('SMTP password is required for new senders.');
+  } else if (top.provider === 'gmail') {
+    const picked = E('email-credential-id');
+    if (!picked || !picked.value) throw new Error('Select a credential for gmail senders.');
+    extra.credential_id = Number(picked.value);
+  }
+  if (!row) return { ...top, ...extra };
+  const body = {};
+  for (const [k, v] of Object.entries(top)) if (v !== row[k]) body[k] = v;
+  for (const [k, v] of Object.entries(extra)) if (JSON.stringify(v) !== JSON.stringify(row[k])) body[k] = v;
+  // Moving to gmail always names its credential.
+  if (body.provider === 'gmail') body.credential_id = extra.credential_id;
+  return body;
+}
+
+/** One request at a time from the open editor, which stays until it is answered. → the answer, or null. */
+async function fromSenderEditor(edit, send, words) {
+  const buttons = [...E('sd-actions').children];
+  edit.busy = true;
+  buttons.forEach((b) => { b.disabled = true; });
+  senderFormError('');
+  try {
+    return await send() || {};
+  } catch (err) {
+    if (!declined(err)) senderFormError(words(err));
+    return null;
+  } finally {
+    edit.busy = false;
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+async function saveSender() {
+  const { edit } = state.senders;
+  if (!edit || edit.busy) return;
+  let body;
+  try {
+    body = senderBody(edit);
+  } catch (err) {
+    return senderFormError(err.message);
+  }
+  const { row } = edit;
+  if (row && !Object.keys(body).length) return closeSender();
+  E('email-save').textContent = 'Saving…';
+  const out = await fromSenderEditor(edit,
+    () => (row ? api(`${SENDERS}/${row.id}`, 'PUT', body) : api(SENDERS, 'POST', body)), (err) => err.message || 'Save failed');
+  E('email-save').textContent = 'Save';
+  if (!out) return;
+  const address = E('email-email').value.trim();
+  closeSender();
+  toast('Saved.');
+  sendersChanged();
+  // It is saved. Gmail's answer about the address is information, given only when it is not a plain yes.
+  const seen = out.alias_verification;
+  if (seen && seen.ok === false) showAliasResult({ kind: 'error', rowEmail: address, error: seen.error });
+  else if (seen && seen.ok === true && seen.matches === false) showAliasResult({ kind: 'no-match', rowEmail: seen.row_email, aliases: seen.all_aliases });
+}
+
+// ── Sender: delete ──
+const mayDeleteSender = (email) => confirm(`Delete email sender "${email}"?\n\nThis cannot be undone.`);
+/** 409: a mailbox sends through it, and the server's sentence says which and what to do. */
+const deleteRefused = (err) => (err.status === 409 ? err.message : `Delete failed: ${err.message}`);
+
+async function deleteSender(row, btn) {
+  if (btn.disabled || !mayDeleteSender(row.email)) return;
+  btn.disabled = true;
+  senderError('');
+  try {
+    await api(`${SENDERS}/${row.id}`, 'DELETE');
+    toast('Deleted.');
+    sendersChanged();
+  } catch (err) {
+    if (!declined(err)) senderError(deleteRefused(err));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteOpenSender() {
+  const { edit } = state.senders;
+  if (!edit || edit.busy || !mayDeleteSender(edit.row.email)) return;
+  if (!await fromSenderEditor(edit, () => api(`${SENDERS}/${edit.row.id}`, 'DELETE'), deleteRefused)) return;
+  closeSender();
+  toast('Deleted.');
+  sendersChanged();
+}
+
+// ── Sender: test email ──
+function testEmailError(msg) {
+  E('testEmailMsg').textContent = msg || '';
+  E('testEmailMsg').classList.toggle('show', !!msg);
+}
+
+function openTestEmail(row) {
+  state.senders.test = { id: row.id, sending: false };
+  E('testEmailFromLabel').textContent = row.email;
+  E('testEmailTo').value = P.firmData?.currentUser?.email || '';
+  E('testEmailSend').disabled = !E('testEmailTo').value;
+  E('testEmailResult').textContent = '';
+  testEmailError('');
+  E('testEmailDialog').classList.add('open');
+  E('testEmailTo').focus();
+}
+
+function closeTestEmail() {
+  const s = state.senders;
+  if (!s.test || s.test.sending) return;
+  s.test = null;
+  E('testEmailDialog').classList.remove('open');
+}
+
+async function sendTestEmail() {
+  const { test } = state.senders;
+  const to = E('testEmailTo').value.trim();
+  if (!test || test.sending || !to) return;
+  const btn = E('testEmailSend');
+  test.sending = true;
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  E('testEmailResult').textContent = '';
+  testEmailError('');
+  try {
+    const r = await api(`${SENDERS}/${test.id}/test`, 'POST', { to });
+    E('testEmailResult').textContent = `Test email sent to ${r.recipient || to} — check the inbox.`;
+  } catch (err) {
+    if (!declined(err)) testEmailError(`Send failed: ${err.message}`);
+  } finally {
+    test.sending = false;
+    btn.disabled = false;
+    btn.textContent = 'Send Test';
+  }
+}
+
+// ── Sender: is its address one the Google account may send as? ──
+async function verifySender(row) {
+  const s = state.senders;
+  if (s.checking) return;
+  s.checking = true;
+  showAliasResult({ kind: 'loading', rowEmail: row.email });
+  let face;
+  try {
+    const r = await api(`${SENDERS}/${row.id}/verify-aliases`, 'GET');
+    if (!r || r.ok === false) face = { kind: 'error', rowEmail: row.email, error: (r && r.error) || 'Unknown error' };
+    else if (r.matches) face = { kind: 'match', rowEmail: r.row_email, matchedEntry: r.matched_entry };
+    else face = { kind: 'no-match', rowEmail: r.row_email, aliases: r.all_aliases };
+  } catch (err) {
+    if (!declined(err)) face = { kind: 'error', rowEmail: row.email, error: err.message };
+  }
+  s.checking = false;
+  if (face) showAliasResult(face);
+  else closeAliasResult();
+}
+
+function closeAliasResult() {
+  if (state.senders.checking) return;
+  E('aliasResultDialog').classList.remove('open');
+}
+
+/** kind: 'loading' | 'match' | 'no-match' | 'error' */
+function showAliasResult({ kind, rowEmail, error, matchedEntry, aliases }) {
+  const primaryBadge = (a) => (a.isPrimary ? ' <span class="badge">primary</span>' : '');
+  const title = {
+    loading: 'Checking aliases…',
+    error: '<span class="t-bad">⚠</span> Alias verification failed',
+    match: '✓ Alias verified',
+    'no-match': '<span class="t-warn">⚠</span> Alias not verified',
+  }[kind];
+  let body;
+  if (kind === 'loading') {
+    body = `<span class="muted">Probing Gmail for ${esc(rowEmail)}…</span>`;
+  } else if (kind === 'error') {
+    body = `<p>Could not retrieve the alias list for <b>${esc(rowEmail)}</b>.</p>
+      <div class="inline-error">${esc(error)}</div>
+      <span class="yc-hint">Common causes: the credential's <code>oauth_status</code> is no longer <i>connected</i>, the access token can't be refreshed, or the credential is missing the <code>gmail.settings.basic</code> scope (re-authorize it in Connections → API Credentials to grant additional scopes).</span>`;
+  } else if (kind === 'match') {
+    const entry = matchedEntry || {};
+    body = `<p><b>${esc(rowEmail)}</b> is a recognized Send-as alias on the credential's Google account.</p>
+      <p>Verification status: <b>${esc(entry.verificationStatus || 'unknown')}</b>${primaryBadge(entry)}</p>
+      ${entry.displayName ? `<p>Display name: <b>${esc(entry.displayName)}</b></p>` : ''}`;
+  } else {
+    const all = Array.isArray(aliases) ? aliases : [];
+    const primary = all.find((a) => a.isPrimary);
+    body = `<p><b>${esc(rowEmail)}</b> is <b>not</b> a verified Send-as alias on this credential's Google account. ${
+      primary ? `Sends from this row will silently arrive from <b>${esc(primary.sendAsEmail)}</b>.` : 'Sends from this row may be silently rewritten by Gmail.'}</p>
+      <p class="muted">To fix: open <i>Gmail Settings → Accounts → Send mail as</i> and verify the alias, then click <i>Verify aliases</i> again here.</p>
+      <span class="yc-flabel">Available verified aliases on this credential</span>
+      ${all.length ? `<ul>${all.map((a) => `<li><code>${esc(a.sendAsEmail || '?')}</code>${primaryBadge(a)} <span class="muted">— ${esc(a.verificationStatus || 'unknown')}</span></li>`).join('')}</ul>`
+        : '<span class="muted">No aliases returned.</span>'}`;
+  }
+  E('aliasResultTitle').innerHTML = title;
+  E('aliasResultBody').innerHTML = body;
+  E('aliasResultClose').disabled = kind === 'loading';
+  E('aliasResultDialog').classList.add('open');
+  E('aliasResultClose').focus();
+}
+
+function initSenders() {
+  E('sender-refresh').addEventListener('click', () => { senderError(''); loadSenders(); });
+  E('email-new').addEventListener('click', () => openSender(null));
+  E('sender-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-action]');
+    const row = b && state.senders.rows.find((r) => String(r.id) === b.closest('tr').dataset.id);
+    if (!row) return;
+    if (b.dataset.action === 'edit') openSender(row.id);
+    else if (b.dataset.action === 'test') openTestEmail(row);
+    else if (b.dataset.action === 'verify') verifySender(row);
+    else deleteSender(row, b);
+  });
+  E('email-provider').addEventListener('change', () => syncSenderProvider(true));
+  E('email-sig-html').addEventListener('input', paintSignature);
+  E('email-pw-pass-show').addEventListener('click', revealSenderPassword);
+  E('sd-form').addEventListener('submit', (e) => e.preventDefault());
+  for (const ev of ['input', 'change']) E('sd-form').addEventListener(ev, () => { if (state.senders.edit) state.senders.edit.typed = true; });
+  E('email-save').addEventListener('click', saveSender);
+  E('email-delete').addEventListener('click', deleteOpenSender);
+  E('email-test').addEventListener('click', () => openTestEmail(state.senders.edit.row));
+  E('email-verify').addEventListener('click', () => verifySender(state.senders.edit.row));
+  E('email-cancel').addEventListener('click', closeSender);
+  E('testEmailTo').addEventListener('input', () => { E('testEmailSend').disabled = !E('testEmailTo').value.trim(); });
+  E('testEmailSend').addEventListener('click', sendTestEmail);
+  E('testEmailCancel').addEventListener('click', closeTestEmail);
+  E('aliasResultClose').addEventListener('click', closeAliasResult);
+  // Two of them open over the editor: Escape closes the one on top.
+  const boxes = [['aliasResultDialog', closeAliasResult], ['testEmailDialog', closeTestEmail], ['sd-backdrop', leaveSender]];
+  for (const [box, leave] of boxes) E(box).addEventListener('click', (e) => { if (e.target === E(box)) leave(); });
+  document.addEventListener('keydown', (e) => {
+    const top = e.key === 'Escape' && boxes.find(([box]) => E(box).classList.contains('open'));
+    if (top) top[1]();
+  });
+}
+
 // ── Wiring ──────────────────────────────────────────────────
 function init() {
   E('tabs').addEventListener('click', (e) => {
@@ -1805,6 +2605,7 @@ function init() {
     if (b) showSection(b.dataset.sec);
   });
   initPhones();
+  initSenders();
   E('f-q').addEventListener('input', renderList);
   E('refresh-btn').addEventListener('click', () => loadList());
   E('new-btn').addEventListener('click', () => openForm(null));
@@ -1880,6 +2681,8 @@ window.ycBecameVisible = () => {
   loadList({ silent: true });
   if (state.access) state.access.reload();
   if (state.phone.line) return refreshLineCreds();
+  if (state.senders.edit) return refreshSenderCreds();
+  if (!E('sec-senders').hidden) return loadSenders();
   if (E('sec-phones').hidden) return;
   loadLines();
   if (state.phone.access) state.phone.access.reload();

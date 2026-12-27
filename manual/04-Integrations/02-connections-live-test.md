@@ -339,8 +339,8 @@ Expect: `status = 'success'`, `output_data` contains the `{attempted, succeeded,
 
 **Steps**
 
-1. Connections → Email Senders tab.
-2. Create a new SMTP sender with real creds (provider, host, port, user, pass, from_name, email).
+1. Admin → Channels → **Senders** tab.
+2. **+ New sender**: create a new SMTP sender with real creds (provider, host, port, user, pass, from_name, email).
 3. Click "Test".
 4. Enter your own email address as recipient, send.
 

@@ -458,7 +458,7 @@ document.addEventListener('change', e => {
 
 /* ── Email Signature (self-service) ─────────────────────────────
    Edits signature_html/_text on email_credentials rows the current
-   user OWNS (owner_user, assigned by a superuser in Connections).
+   user OWNS (owner_user, assigned by a superuser in Admin → Channels → Senders).
    Multiple owned rows (e.g. personal + billing box) get a picker. */
 let _sigRows = [];
 function _sigCurrent() {
@@ -487,8 +487,8 @@ async function loadMySignatures() {
     if (!_sigRows.length) {
       E('sigEmpty').style.display = '';
       E('sigEmpty').innerHTML = data.default_email
-        ? 'You don\'t own a sending address, so there\'s no signature for you to edit here. Your default sender is <b>' + esc(data.default_email) + '</b> — ask an administrator to set you as its owner in <b>Connections → Email Senders</b>. You can still send from it either way.'
-        : 'You don\'t own a sending address, so there\'s no signature for you to edit here. Ask an administrator to assign you one in <b>Connections → Email Senders</b>.';
+        ? 'You don\'t own a sending address, so there\'s no signature for you to edit here. Your default sender is <b>' + esc(data.default_email) + '</b> — ask an administrator to set you as its owner in <b>Admin → Channels → Senders</b>. You can still send from it either way.'
+        : 'You don\'t own a sending address, so there\'s no signature for you to edit here. Ask an administrator to assign you one in <b>Admin → Channels → Senders</b>.';
       return;
     }
     E('sigEditor').style.display = '';

@@ -3584,7 +3584,7 @@ function buildComposer(c) {
 
   ui.sigBox = h('input', { type: 'checkbox', className: 'sig-box' });
   ui.sigBox.addEventListener('change', () => { c.signature = ui.sigBox.checked; touch(c); });
-  ui.sigLabel = h('label', { className: 'check sig-label', title: 'The mailbox\'s own signature (Connections → Email Senders), added below your text' }, ui.sigBox, 'Add signature');
+  ui.sigLabel = h('label', { className: 'check sig-label', title: 'The mailbox\'s own signature (Admin → Channels → Senders), added below your text' }, ui.sigBox, 'Add signature');
 
   ui.caseField = h('div', { className: 'cf-field chips', style: 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding-top:4px' });
   ui.files = h('div', { className: 'cf-field cf-files' });

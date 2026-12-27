@@ -5,10 +5,11 @@ YisraCase's "Connections" system manages firm-wide credentials used by outbound 
 Hosted at `/connections.html`, loaded as a lazy iframe from the Admin tab in
 `index.html` (the **Connections (SU)** button). Admin-only — non-SU users get "Admin only" on load.
 Phone lines are on Admin → **Channels** ([chapter](../08-Admin-Tools/08-mailboxes.md#the-lines--admin--channels--phone-lines)); the **Phone Lines** tab here only opens that page.
+Email senders are there too ([chapter](../08-Admin-Tools/08-mailboxes.md#the-senders--admin--channels--senders)), and the **Email Senders** tab here does the same.
 
 ## What it stores
 
-Two tables, two tabs in the UI:
+Two tables. The first is managed here, the second on Admin → Channels → Senders:
 
 ### `credentials` — API auth credentials
 
@@ -80,19 +81,20 @@ Per-sender config (`host`/`port`/`user`/`pass`/`secure`/`from_name`) plus `provi
 
 #### Marketing transport (SMTP senders only)
 
-The SMTP section of the Email Senders editor has a **Marketing transport** block with three fields (YisraMail T1 — `ref/YISRAMAIL_DESIGN.md` §5.2):
+On an SMTP sender the editor (Admin → Channels → Senders → **Edit**) has a **Marketing sender** block with three fields (YisraMail T1 — `ref/YISRAMAIL_DESIGN.md` §5.2):
 
-- **Bulk / marketing transport** (`bulk_ok`) — marks the sender as a newsletter transport (today: the firm's `news@news.4lsg.com` through Amazon SES). A Bulk sender is the firm's unless a brand names it as its **Marketing sender** (Config → Brands); then only that brand's marketing email goes out from it. What staff see: the address **disappears from every From picker** — Comms, the sending form, workflow and sequence steps, campaigns, Casey's proposals, the Settings default-sender list — and nothing but a marketing campaign can send from it. Automations, workflows, operational campaigns and the diagnostic sender are refused (`bulk_sender_refused`); the comms hub never offers it as an identity, refuses to assign it as a mailbox's send credential, and answers a send through it with a 409 (`bulk_transport`). The Mailboxes admin's send-credential picker leaves it out, and the editor's **Test** button is hidden for it (a test send would be refused too). Its SMTP login may not be shared with any other sender, and no mailbox may send through it — the editor refuses either with a message naming the other row or mailbox. Only SMTP senders can be bulk.
+- **This sender is for marketing campaigns only (bulk)** (`bulk_ok`) — marks the sender as a newsletter transport (today: the firm's `news@news.4lsg.com` through Amazon SES). A Bulk sender is the firm's unless a brand names it as its **Marketing sender** (Config → Brands); then only that brand's marketing email goes out from it. What staff see: the address **disappears from every From picker** — Comms, the sending form, workflow and sequence steps, campaigns, Casey's proposals, the Settings default-sender list — and nothing but a marketing campaign can send from it. Automations, workflows, operational campaigns and the diagnostic sender are refused (`bulk_sender_refused`); the comms hub never offers it as an identity, refuses to assign it as a mailbox's send credential, and answers a send through it with a 409 (`bulk_transport`). The mailbox editor's send-credential picker leaves it out, and the editor's **Test** button is hidden for it (a test send would be refused too). Its SMTP login may not be shared with any other sender, and no mailbox may send through it — the editor refuses either with a message naming the other row or mailbox. Only SMTP senders can be bulk.
 - **Events driver** (`events_driver`) — blank (plain SMTP) or `ses`; **bulk senders only** (the editor refuses it on any other). The driver adds the provider's own tracking headers to each send and will read its delivery / bounce / complaint events (T2).
 - **Configuration set** (stored in `driver_config` as `{"configuration_set": "…"}`) — SES only, bulk senders only; blank uses the sending identity's default configuration set.
 
-Unticking Bulk clears the driver and the configuration set; switching a sender away from SMTP clears all three. The list shows a **BULK** badge on such a sender.
+Unticking Bulk clears the driver and the configuration set; switching a sender away from SMTP clears all three. The list shows a **BULK** badge on such a sender, under **Marketing senders**.
 
 ## Architecture
 
 ```
                           ┌─────────────────────────┐
-                          │  public/connections.html │  (admin UI, Admin tab)
+                          │  public/connections.html │  (admin UI, Admin tab; the senders'
+                          │                          │   is public/mailboxAdmin.html)
                           └────────────┬─────────────┘
                                        │
               ┌────────────────────────┼─────────────────────────────┐
@@ -203,7 +205,7 @@ Reveal endpoint (`GET /api/credentials/:id/reveal`) decrypts and returns plainte
 | `GET /auth/oauth/callback` | **public** | OAuth provider redirect target. Security via unguessable `state`. |
 | `POST /api/credentials/:id/refresh` | admin | manual refresh trigger |
 | `POST /api/credentials/:id/revoke` | admin | revoke + clear |
-| `GET /api/email-credentials` | any auth user | the editor's list and the mailbox admin's send-credential picker — every row, bulk ones included (compose pickers read `firmData.emailFrom`, which leaves bulk rows out). A superuser also gets each sender's `kind` (`mailbox`, `open`, `marketing`), its mailboxes, and a marketing sender's hold |
+| `GET /api/email-credentials` | any auth user | the Senders list and the mailbox editor's send-credential picker, both on Admin → Channels — every row, bulk ones included (compose pickers read `firmData.emailFrom`, which leaves bulk rows out). A superuser also gets each sender's `kind` (`mailbox`, `open`, `marketing`), its mailboxes, and a marketing sender's hold |
 | `GET /api/email-credentials/:id` | admin | full row with `smtp_pass` scrubbed — `GET /api/email-credentials/:id/reveal` (admin, audited) returns it decrypted |
 | `POST/PUT/DELETE /api/email-credentials` | admin | CRUD. A sender a mailbox sends through cannot be deleted (409, naming the mailboxes): choose another sender for them, or switch their sending off, first |
 | `POST /api/email-credentials/:id/test` | admin | send test email; a send that fails answers 422 with the mail server's reason (no alert is raised) |
@@ -253,7 +255,7 @@ The daily refresh isn't auto-seeded on startup (no seeder pattern exists in this
 - `routes/api.hooks.js` — credentials CRUD
 - `routes/api.oauth.js` — OAuth flow + reveal
 - `routes/api.emailCredentials.js` — email CRUD + test
-- `public/connections.html` — admin UI
+- `public/connections.html` — admin UI (API credentials); `public/mailboxAdmin.html` — the senders' (Admin → Channels)
 - Internal function `refresh_expiring_oauth_credentials` in `lib/internal_functions/connections.js`
 
 ## Required env vars
@@ -284,7 +286,7 @@ or OAuth2 bearer). Examples: Clio API calls, Slack webhooks, Mailchimp,
 HubSpot, OpenAI, generic webhook endpoints exposed by partners.
 
 **Don't use Connections for:**
-- SMTP password — those live in `email_credentials` (a separate table, same UI tab)
+- SMTP password — those live in `email_credentials` (a separate table, managed on Admin → Channels → Senders)
 - Inbound auth on YisraCase routes — that's `lib/auth.jwtOrApiKey` and
   `lib/auth.superuser`
 - Pabbly bridge URLs — those are URLs, not credentials. Stored in env vars

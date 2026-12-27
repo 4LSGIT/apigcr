@@ -1053,9 +1053,9 @@ until C2 calls it.
   a bulk one throws ("Operational campaigns cannot send from a marketing
   transport") — within the operational cap; since C1 an operational campaign
   confirmed over the cap may name one (D16, §6.1 "As built (C1)"). `mailboxService.assertSendCredential` refuses a bulk row (400)
-  and the Mailboxes admin's send-credential picker leaves it out; the hub's
+  and the mailbox editor's send-credential picker leaves it out; the hub's
   `whyNot` reports `bulk_transport` (picker + 409 at send). The
-  sender editor (`routes/api.emailCredentials.js`, `connections.html`) exposes
+  sender editor (`routes/api.emailCredentials.js`, `mailboxAdmin.html` → Senders) exposes
   the three columns on SMTP rows only and refuses (400): `bulk_ok` /
   `events_driver` / `driver_config` on a non-SMTP row, a driver or config set
   on a row that is not bulk (un-marking bulk clears both), an unknown driver,

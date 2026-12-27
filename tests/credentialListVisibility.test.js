@@ -96,12 +96,11 @@ describe('GET /api/credentials', () => {
   test('the pages that need every credential ask for it; the pickers do not', () => {
     const fs = require('fs');
     const pub = (f) => fs.readFileSync(require('path').join(__dirname, '..', 'public', f), 'utf8');
-    // Connections: the credential table asks for every credential; its sender dropdown,
-    // and Channels' phone-line one, take the plain list (a system-only credential works neither)
+    // Connections: the credential table asks for every credential. Channels' sender and
+    // phone-line dropdowns share one read of the plain list (a system-only credential works neither)
     const conn = pub('connections.html');
     expect(conn.match(/apiSend\('\/api\/credentials\?system=1'\)/g)).toHaveLength(1);
-    expect(conn.match(/apiSend\('\/api\/credentials'\)/g)).toHaveLength(1);
-    expect(conn).toContain("const r = await P.apiSend('/api/credentials');\n    state.email.credentialsCache = r.credentials || [];");
+    expect(conn).not.toMatch(/apiSend\('\/api\/credentials'\)/);
     expect(pub('mailboxAdmin.html').match(/api\('\/api\/credentials'/g)).toHaveLength(1);
     expect(pub('mailboxAdmin.html')).not.toMatch(/credentials\?system/);
     expect(pub('js/ycSettingRows.js')).toMatch(/path: '\/api\/credentials\?system=1'/);
@@ -124,7 +123,8 @@ describe('every page that reads the credential list is known', () => {
     'automation/scheduledJobs.html', 'automation/sequences.html', 'automation/triggers.html', 'automation/workflows.html',
   ];
   const OTHER = [     // not a step picker: the credential table itself, the settings picker (keeps an unknown id: tests/ycSettingRows.test.js),
-    // and a phone line's (a stored id it cannot list has to be replaced by hand — Save refuses: tests/channelsPhone.pane.test.js)
+    // and Channels': a phone line's (a stored id it cannot list has to be replaced by hand — Save refuses: tests/channelsPhone.pane.test.js)
+    // and an email sender's (keeps it: tests/channelsSenders.pane.test.js)
     'connections.html', 'js/ycSettingRows.js', 'mailboxAdmin.html',
   ];
   const MENTIONS = [  // the word in prose or a comment only — no list is read

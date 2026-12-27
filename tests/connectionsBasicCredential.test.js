@@ -45,7 +45,6 @@ async function boot() {
     if (method === 'GET' && url === '/api/credentials/5') return { credential: JSON.parse(JSON.stringify(ROW)) };
     if (method === 'PUT' && url === '/api/credentials/5') return { status: 'success' };
     if (method === 'POST' && url === '/api/credentials') return { status: 'success', id: 6 };
-    if (method === 'GET' && url === '/api/email-credentials') return { email_credentials: [] };
     throw new Error(`unexpected ${method} ${url}`);
   };
   const { bodyHtml, inline } = inlineScripts(CONN);

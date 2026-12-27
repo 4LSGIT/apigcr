@@ -173,7 +173,7 @@ describe('the change', () => {
 async function guarded(row, more, list) {
   before = rows();
   const text = (who) => `The password was not changed. YisraCase signs in with this mailbox's password for ${who} and would stop working there. `
-    + 'Give YisraCase its own login first: a superuser does that in Admin → Channels (senders: Connections → Email Senders).';
+    + 'Give YisraCase its own login first: a superuser does that in Admin → Channels (senders: the Senders tab there).';
   for (const [opts, who] of [[FAST, row], [{ ...FAST, su: true }, row + more]]) {
     script(...(list ? [list] : []));
     const e = await failure(1, NEW, opts);

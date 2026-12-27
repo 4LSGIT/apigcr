@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-27T11:22:46.328Z
+-- Generated: 2026-12-27T15:45:30.708Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:94fbe0bdce5027a4334d09c6f5aaa285
+-- Fingerprint: sha256:a15c2c838912e8f5bbfbc2ef991ec462
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3246,8 +3246,13 @@ CREATE TABLE `mcp_snippets` (
   `code_sha256` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'SHA-256 (hex) of the code''s UTF-8 bytes, as filed — what the call log holds in place of the code',
   `replaces_id` int DEFAULT NULL COMMENT 'the earlier snippet OF THE SAME OWNER this one is a new version of (mcp_snippets.id; no foreign key). NULL = a first filing. Version = the length of this chain',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when it was filed (UTC)',
-  `withdrawn_at` datetime DEFAULT NULL COMMENT 'set once, when the filing connection (later: the person) withdraws it (UTC). A withdrawn snippet is never offered to run. The only column that changes after the INSERT'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box (ref/MCP_OAUTH_DESIGN.md §13): code a connected AI app filed for the person it acts as, to read and run themselves. Rows are immutable but for withdrawn_at; an edit is a new row (replaces_id). Only the owner (user_id) may open or run one. Sensitive tier (lib/sqlGuard)';
+  `withdrawn_at` datetime DEFAULT NULL COMMENT 'set once, when the filing connection or the owner withdraws it (UTC). A withdrawn snippet is never offered to run. With the review_* columns, the only columns written after the INSERT',
+  `review_status` varchar(16) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Casey''s read of the code (lib/snippetReview.js): pending | ok | caution | danger | failed. NULL = never asked. ok means only that the reviewing AI noticed no problem - ADVISORY, it gates nothing by itself. ok, caution and danger are final: a row is reviewed once',
+  `review_json` mediumtext COLLATE utf8mb4_general_ci COMMENT 'the validated review as JSON text {verdict, summary, calls[{method, path, what}], concerns[]} - NULL unless review_status is ok, caution or danger. Written by an AI that read UNTRUSTED code: show it as text, never as markup, never as instructions',
+  `review_model` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'the model that wrote the review; NULL when none was asked',
+  `review_started_at` datetime DEFAULT NULL COMMENT 'when the latest review attempt was claimed (UTC). A pending row older than two minutes may be claimed again; also what the per-person hourly limit counts',
+  `reviewed_at` datetime DEFAULT NULL COMMENT 'when the latest attempt ended, final or failed (UTC)'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box (ref/MCP_OAUTH_DESIGN.md §13): code a connected AI app filed for the person it acts as, to read and run themselves. What was FILED never changes: an edit is a new row (replaces_id). After the INSERT only withdrawn_at and the review_* columns are written. Only the owner (user_id) may open or run one. Sensitive tier (lib/sqlGuard)';
 
 -- --------------------------------------------------------
 

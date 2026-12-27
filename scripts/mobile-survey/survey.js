@@ -631,16 +631,18 @@ async function walk(page, W, record) {
       await page.evaluate((hub, id) => document.querySelector(`#${hub} > [data-target="${id}"]`).click(), hub, id); await sleep(2000);
       const fr = await frameOf(page, `document.querySelector('#${id} iframe')`);
       await record(`panel:${id}`, await measure(page, fr), await shot('panel_' + id));
-      // Connections → Phone Lines: the sentence and button that send the reader to Channels
+      // Connections → Email Senders, Phone Lines: the sentence and button that send the reader to Channels
       if (id === 'connectionsDiv' && fr) {
-        const pointer = await fr.evaluate(() => {
-          document.querySelector('.tab[data-tab="phone"]').click();
-          const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
-          return tall(document.querySelector('#panel-phone p')) && tall(document.getElementById('phone-open-channels'));
-        });
-        if (!pointer) throw new Error('connectionsDiv: the Phone Lines tab does not show its sentence and the button to Channels');
-        await sleep(300);
-        await record('panel:connectionsDiv:phone-pointer', await measure(page, fr), await shot('panel_connections_phone_pointer'));
+        for (const tab of ['email', 'phone']) {
+          const pointer = await fr.evaluate((tab) => {
+            document.querySelector(`.tab[data-tab="${tab}"]`).click();
+            const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
+            return tall(document.querySelector(`#panel-${tab} p`)) && tall(document.getElementById(`${tab}-open-channels`));
+          }, tab);
+          if (!pointer) throw new Error(`connectionsDiv: the ${tab} tab does not show its sentence and the button to Channels`);
+          await sleep(300);
+          await record(`panel:connectionsDiv:${tab}-pointer`, await measure(page, fr), await shot(`panel_connections_${tab}_pointer`));
+        }
       }
       // YisraVideo → an open video's editor, then the Views tab, fixtures/api/videos*. Clicked
       // bare: a tab that has gone away must fail the run, not pass as an unmeasured surface.
@@ -840,7 +842,36 @@ async function walk(page, W, record) {
         await fr.evaluate(() => { document.getElementById('pl-cancel').click(); document.getElementById('phone-notx').click(); }); await sleep(1500);
         if (!await fr.evaluate(() => { const d = document.getElementById('noTxDialog'); return !!d && d.open && d.querySelectorAll('#noTxBody button').length >= 2; })) throw new Error('mailboxesDiv: Do-not-transcribe did not open with its fixture numbers');
         await record('panel:mailboxesDiv:phone-no-transcribe', await measure(page, fr), await shot('panel_mailboxes_phone_no_transcribe'));
-        await fr.evaluate(() => { document.getElementById('noTxDialog').close(); document.getElementById('tab-mailboxes').click(); });
+        // The Senders tab: the three groups (fixtures/api/email-credentials.json — an overlong address and name, a
+        // mailbox with the address and another linked in its place, a held marketing sender), the editor on the SMTP one (its longest
+        // form; email-credentials/1, admin/users), the test dialog, and what Verify aliases found (2/verify-aliases).
+        await fr.evaluate(() => { document.getElementById('noTxDialog').close(); document.getElementById('tab-senders').click(); }); await sleep(1000);
+        const senders = await fr.evaluate(() => {
+          const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
+          const group = (k) => [...document.querySelectorAll(`#sender-list tbody[data-kind="${k}"] tr[data-id]`)].filter(tall);
+          const words = (k) => group(k).map((r) => r.innerText).join(' ');
+          return {
+            groups: ['mailbox', 'open', 'marketing'].every((k) => group(k).length === 1),
+            unlinked: /is not linked to this sender[^]*does not count/.test(words('mailbox')), open: /open to all staff/.test(words('open')), held: /held since/.test(words('marketing')),
+          };
+        });
+        if (!Object.values(senders).every(Boolean)) throw new Error(`mailboxesDiv: the Senders tab did not draw its three groups (${JSON.stringify(senders)})`);
+        await record('panel:mailboxesDiv:senders', await measure(page, fr), await shot('panel_mailboxes_senders'));
+        await fr.evaluate(() => document.querySelector('#sender-list tr[data-id="1"] [data-action="edit"]').click()); await sleep(1000);
+        const senderForm = await fr.evaluate(() => {
+          const tall = (n) => !!n && n.getBoundingClientRect().height > 0;
+          return tall(document.querySelector('#sd-backdrop .modal')) && document.getElementById('email-smtp-port').value === '465'
+            && ['email-smtp-host', 'email-config-set', 'email-sig-preview'].every((id) => tall(document.getElementById(id))) && document.getElementById('email-owner').options.length > 1;
+        });
+        if (!senderForm) throw new Error('mailboxesDiv: the sender editor did not open with its SMTP fields, owners and signature');
+        await record('panel:mailboxesDiv:sender-editor', await measure(page, fr), await shot('panel_mailboxes_sender_editor'));
+        await fr.evaluate(() => { document.getElementById('email-cancel').click(); document.querySelector('#sender-list tr[data-id="1"] [data-action="test"]').click(); }); await sleep(500);
+        if (!await fr.evaluate(() => document.getElementById('testEmailSend').getBoundingClientRect().height > 0)) throw new Error('mailboxesDiv: the sender test dialog did not open');
+        await record('panel:mailboxesDiv:sender-test', await measure(page, fr), await shot('panel_mailboxes_sender_test'));
+        await fr.evaluate(() => { document.getElementById('testEmailCancel').click(); document.querySelector('#sender-list tr[data-id="2"] [data-action="verify"]').click(); }); await sleep(1000);
+        if (!await fr.evaluate(() => { const b = document.getElementById('aliasResultBody'); return b.getBoundingClientRect().height > 0 && b.querySelectorAll('li').length === 2; })) throw new Error('mailboxesDiv: Verify aliases did not draw its two fixture aliases');
+        await record('panel:mailboxesDiv:sender-aliases', await measure(page, fr), await shot('panel_mailboxes_sender_aliases'));
+        await fr.evaluate(() => { document.getElementById('aliasResultClose').click(); document.getElementById('tab-mailboxes').click(); });
       }
       // Manuals (manuals-ui S1): the real routes/manuals.js serves the repo's
       // manual/ (server.js), so these are real chapters. The pane's whole body

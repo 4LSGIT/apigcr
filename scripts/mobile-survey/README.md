@@ -196,7 +196,13 @@ refusal's done / not done, drawn by the page, nothing sent); that page's Phone l
 tab (`panel:mailboxesDiv:phone-lines`, from `phone-lines/readable` — an overlong name, an
 inactive line, a line open to Everyone; `:phone-access`, from `phone-lines/1/grants` and `users`;
 `:phone-editor`, from `phone-lines/admin` and `credentials`; `:phone-no-transcribe`, from
-`comms-archive/no-transcribe` — a long note, an unbroken one), each a failure when it did not draw;
+`comms-archive/no-transcribe` — a long note, an unbroken one), and its Senders tab
+(`panel:mailboxesDiv:senders`, from `email-credentials` — one sender in each of the three groups, an
+overlong name and address, a mailbox that only has the address beside a linked one with another, a held
+marketing sender;
+`:sender-editor`, the SMTP form, its longest, from `email-credentials/1` and `admin/users`;
+`:sender-test`, nothing sent; `:sender-aliases`, from `email-credentials/2/verify-aliases`), each a
+failure when it did not draw;
 the Firm tab's setting History
 (`panel:caseConfigDiv:firm-setting-history`); every other Config sub-tab as
 the holder (`panel:caseConfigDiv:<id>` — Contact Roles, Lists, System and the
@@ -261,7 +267,8 @@ the two-step confirm box all draw,
 (`calendar-range` — one row per action-cell shape, surveyed as
 `tab:tabCalendar:list`; Grid is `tab:tabCalendar:grid`, against an empty
 `calendar-feed`), the
-Connections → Phone Lines pointer to Channels (`panel:connectionsDiv:phone-pointer`), the
+Connections → Email Senders and Phone Lines pointers to Channels
+(`panel:connectionsDiv:email-pointer`, `:phone-pointer`), the
 Scratch Browser list (`admin/scratch` — an unbroken overlong key, a stale and
 an oversized row; plus `admin/scratch/fred/demo_state` for opening a value by
 hand), the Shared values list (`shared` — a 64-character name, an unbroken

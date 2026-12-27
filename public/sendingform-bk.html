@@ -660,7 +660,7 @@ function renderDropdowns() {
     const has = emailSelect.selectedOptions[0]?.dataset.hasSignature === '1';
     sigChk.disabled = !has;
     sigChk.checked = has ? sigUserChoice : false;
-    sigLbl.title = has ? '' : 'Selected sender has no signature configured (Connections → Email Senders)';
+    sigLbl.title = has ? '' : 'Selected sender has no signature configured (Admin → Channels → Senders)';
     sigLbl.style.opacity = has ? '' : '0.5';
   }
   emailSelect.addEventListener('change', syncSigCheckbox);
