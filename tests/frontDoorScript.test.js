@@ -44,6 +44,11 @@ const realFetch = global.fetch;
 beforeAll(() => { global.fetch = async (u) => { unstubbed.push('fetch ' + String(u)); throw new Error('UNSTUBBED fetch'); }; });
 afterAll(() => { global.fetch = realFetch; });
 afterEach(() => { const seen = unstubbed.splice(0); expect(seen).toEqual([]); });
+
+/** A temp directory this file made: all of them go when the file ends, or every run leaves hundreds behind. */
+const tmpDirs = [];
+const makeTmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); tmpDirs.push(d); return d; };
+afterAll(() => { for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 const noRequest = async (url) => { unstubbed.push('request ' + String(url)); throw new Error('UNSTUBBED request ' + url); };
 const noRun = async (cmd, args) => { unstubbed.push('child ' + [cmd, ...(args || [])].join(' ').slice(0, 120)); throw new Error('UNSTUBBED child ' + cmd); };
 const noDns = async (servers, name, type) => { unstubbed.push(`dns ${type} ${name}`); throw new Error('UNSTUBBED dns ' + name); };
@@ -404,7 +409,7 @@ describe('the arguments', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function configFile(extra = '', { account = ACCOUNT, other = OTHER, zone = 'example-platform.test' } = {}) {
-  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-fd-test-')), 'front-door.env');
+  const f = path.join(makeTmpDir('yc-fd-test-'), 'front-door.env');
   fs.writeFileSync(f, `CLOUDFLARE_ACCOUNT_ID=${account}\nFRONT_DOOR_OTHER_ACCOUNT_ID=${other}\nWRANGLER_VERSION=4.168.0\n${zone ? `FRONT_DOOR_APP_ZONE=${zone}\n` : ''}${extra}`);
   return f;
 }
@@ -583,7 +588,7 @@ describe('main: how wrangler is started', () => {
   });
 
   test('the temp log directory is made under TMPDIR and is gone when the call returns — also when the child throws', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-fd-tmp-'));
+    const tmp = makeTmpDir('yc-fd-tmp-');
     const seen = [];
     const run = async (cmd, args, opts) => {
       if (cmd !== 'npx') return { code: 1, stdout: '', stderr: '', ms: 1 };
@@ -604,7 +609,7 @@ describe('main: how wrangler is started', () => {
 describe('the Worker\'s directory is checked by a listing before wrangler ever runs', () => {
   const REAL = path.join(__dirname, '..', 'cloudflare', 'front-door');
   function dirWith(extra = {}, { dropSrc = [], noToml = false } = {}) {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-fd-wdir-'));
+    const d = makeTmpDir('yc-fd-wdir-');
     fs.mkdirSync(path.join(d, 'src'));
     for (const f of ['handler.js', 'index.mjs']) if (!dropSrc.includes(f)) fs.copyFileSync(path.join(REAL, 'src', f), path.join(d, 'src', f));
     if (!noToml) fs.copyFileSync(path.join(REAL, 'wrangler.toml'), path.join(d, 'wrangler.toml'));
@@ -4382,7 +4387,7 @@ describe('interrupts: Ctrl-C, SIGTERM and SIGHUP', () => {
   test('the environment the spawned CLI gets cannot reach a database: a stage that opens one at once ends on ENOTFOUND for the .invalid name', async () => {
     expect(NO_DATABASE.host).toMatch(/\.invalid$/);
     const { spawn } = require('child_process');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-fd-nodb-'));
+    const dir = makeTmpDir('yc-fd-nodb-');
     // `host` without --apply: the config file, then the database — no wrangler, no git
     const child = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'host', '--host', 'firm.example-platform.test', '--config', configFile()], {
       env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir, ...NO_DATABASE }, stdio: ['ignore', 'pipe', 'pipe'],
@@ -4410,7 +4415,7 @@ describe('interrupts: Ctrl-C, SIGTERM and SIGHUP', () => {
 
   /** The script as Fred runs it, with an `npx` that hangs: the first wrangler call never returns. */
   function hangingCli(stageArgs) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-fd-int-'));
+    const dir = makeTmpDir('yc-fd-int-');
     const bin = path.join(dir, 'bin');
     const tmp = path.join(dir, 'tmp');
     fs.mkdirSync(bin); fs.mkdirSync(tmp);
@@ -6467,7 +6472,7 @@ describe('a saved export of a DNS zone (scripts/front-door/zoneExport.js)', () =
     const { spawnSync } = require('child_process');
     const CLI = path.join(__dirname, '..', 'scripts', 'front-door', 'zoneExport.js');
     const run = (args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', timeout: 20000, env: { PATH: process.env.PATH } });
-    const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yc-zone-cli-'));
+    const dir = () => makeTmpDir('yc-zone-cli-');
 
     test('writes the JSON the stage reads, prints counts and names — never a value — and names the dead records; an existing file is not overwritten', () => {
       const d = dir();
@@ -6553,7 +6558,7 @@ describe('zone: a zone\'s DNS records at Cloudflare against a saved export — r
    * (default: the export — every record of it, the dead under their doubled names and the dropped alike).
    */
   function zoneWorld({ ex = EXPORT(), cf = null, served = null, old = null, publicNs = OLD_NS, zoneOver = {}, zoneList = null, pages = null, env = { FRONT_DOOR_CF_API_TOKEN: API_TOKEN }, dnsBend = null, raw = null, nsAddr = NS_ADDR, oldAddr = OLD_ADDR } = {}) {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-zone-'));
+    const d = makeTmpDir('yc-zone-');
     const file = path.join(d, 'export.json');
     fs.writeFileSync(file, raw != null ? raw : JSON.stringify(ex));
     const cfRecords = cf || ex.records.map((r) => cfOf(r));

@@ -57,6 +57,11 @@ beforeAll(() => { global.fetch = async (u) => { unstubbed.push('fetch ' + String
 afterAll(() => { global.fetch = realFetch; });
 afterEach(() => { const seen = unstubbed.splice(0); expect(seen).toEqual([]); });
 
+/** A temp directory this file made: all of them go when the file ends, or every run leaves hundreds behind. */
+const tmpDirs = [];
+const makeTmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); tmpDirs.push(d); return d; };
+afterAll(() => { for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+
 const ACCOUNT = 'a1'.repeat(16);
 const OTHER = 'b2'.repeat(16);
 const ORIGIN = 'https://svc-abc123-ue.a.run.app';
@@ -942,7 +947,7 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
   // ───────────────────────────────────────────────────────────────────────────
   describe('the secret and rotate stages (main)', () => {
     function configFile(extra = 'FRONT_DOOR_APP_ZONE=example-platform.test\n') {
-      const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-fd-twin-')), 'front-door.env');
+      const f = path.join(makeTmpDir('yc-fd-twin-'), 'front-door.env');
       fs.writeFileSync(f, `CLOUDFLARE_ACCOUNT_ID=${ACCOUNT}\nFRONT_DOOR_OTHER_ACCOUNT_ID=${OTHER}\nWRANGLER_VERSION=4.168.0\n${extra}`);
       return f;
     }
@@ -1587,7 +1592,7 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
   // ───────────────────────────────────────────────────────────────────────────
   describe('the host stage, as Fred runs it (the CLI, rehearsal mode on the scratch database)', () => {
     function cli(args, zoneLine = 'FRONT_DOOR_APP_ZONE=example-platform.test\n') {
-      const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-fd-cli-')), 'front-door.env');
+      const f = path.join(makeTmpDir('yc-fd-cli-'), 'front-door.env');
       fs.writeFileSync(f, `CLOUDFLARE_ACCOUNT_ID=${ACCOUNT}\nFRONT_DOOR_OTHER_ACCOUNT_ID=${OTHER}\nWRANGLER_VERSION=4.168.0\n${zoneLine}`);
       // --allow-unlanded: the rehearsal flag — the tree under test is a work in progress (the git check: tests/frontDoorScript.test.js)
       const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'frontDoor.js'), ...args, ...(args.includes('--apply') ? ['--allow-unlanded'] : []), '--config', f], {
@@ -2835,7 +2840,7 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         for (const t of texts) { expect(t).not.toContain(API_TOKEN); expect(t).not.toContain('TTTT'); }
       });
       const configFile = () => {
-        const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-fd-saas-')), 'front-door.env');
+        const f = path.join(makeTmpDir('yc-fd-saas-'), 'front-door.env');
         fs.writeFileSync(f, `CLOUDFLARE_ACCOUNT_ID=${ACCOUNT}\nFRONT_DOOR_OTHER_ACCOUNT_ID=${OTHER}\nWRANGLER_VERSION=4.168.0\nFRONT_DOOR_APP_ZONE=${ZONE}\nFRONT_DOOR_PLATFORM_ZONE=${PZ}\n`);
         return f;
       };
