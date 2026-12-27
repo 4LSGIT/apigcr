@@ -201,6 +201,21 @@
   .call-note { color: var(--muted); font-size: 14px; margin-top: 12px; }
   /* Centred like the head it replaces; the view's logo is put back above it. */
   .thankyou { padding: 24px 4px; text-align: center; }
+
+  /* ── The visitor's own time, and "Add to calendar" ──────────
+     .local-time only ever shows when the visitor's clock differs from the
+     firm's. Blocks and a wrapping row: nothing here can be wider than .wrap. */
+  .local-time { color: var(--muted); font-size: 13px; margin: 6px 2px 0; overflow-wrap: anywhere; }
+  .booked-extras { margin-top: 18px; }
+  .booked-extras .local-time { margin: 0 0 12px; font-size: 14px; }
+  .cal-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .cal-btn {
+    display: inline-block; padding: 9px 14px; max-width: 100%;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); color: var(--accent);
+    font-size: 14px; font-weight: 600; text-decoration: none;
+  }
+  .cal-btn:hover { border-color: var(--accent); }
   .hidden { display: none !important; }
 
   /* ── Per-view footer (cfg.footer_html, admin-trusted) ───────
@@ -275,6 +290,7 @@
       </div>
       <div class="msg error" id="step2-msg"></div>
       <div class="section-label">Pick a time <span class="tz-note" id="tz-note"></span></div>
+      <div class="local-time hidden" id="tz-local-note"></div>
       <div id="slots-region">
         <div class="slots-msg">Loading…</div>
       </div>
@@ -286,6 +302,7 @@
         <span class="val" id="sum3-slot"></span>
         <a class="change" data-goto="2">change time</a>
       </div>
+      <div class="local-time hidden" id="sum3-local"></div>
 
       <div class="section-label">Your details</div>
 
@@ -440,6 +457,63 @@
     return d.toISOString().slice(0, 10);
   }
 
+  // ── The visitor's own time zone (display only) ──────────────
+  // Every time on this page is the FIRM's wall clock, and what is submitted
+  // is that same string — nothing below changes it. A visitor whose own clock
+  // reads differently is told so, and shown what the chosen time is on their
+  // clock. "Differently" is judged by the clocks, not the zone names: two
+  // zones that read the same at that moment show nothing extra.
+  var VISITOR_TZ = null;
+  try { VISITOR_TZ = new Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) {}
+
+  // The wall clock of zone `tz` at instant `ms`, as zero-padded strings.
+  function clockIn(tz, ms) {
+    var parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+    }).formatToParts(new Date(ms));
+    var o = {};
+    for (var i = 0; i < parts.length; i++) o[parts[i].type] = parts[i].value;
+    return { ymd: o.year + '-' + o.month + '-' + o.day, hhmm: o.hour + ':' + o.minute };
+  }
+  // A firm-local slot 'YYYY-MM-DD HH:mm' as an instant (ms). null for a wall
+  // time the firm's zone never shows (the hour a clock change skips).
+  function firmInstant(slot) {
+    var want = Date.UTC(Number(slot.slice(0, 4)), Number(slot.slice(5, 7)) - 1, Number(slot.slice(8, 10)),
+      Number(slot.slice(11, 13)), Number(slot.slice(14, 16)));
+    var guess = want;
+    for (var i = 0; i < 3; i++) {
+      var c = clockIn(FIRM_TZ, guess);
+      var got = Date.UTC(Number(c.ymd.slice(0, 4)), Number(c.ymd.slice(5, 7)) - 1, Number(c.ymd.slice(8, 10)),
+        Number(c.hhmm.slice(0, 2)), Number(c.hhmm.slice(3, 5)));
+      if (got === want) return guess;
+      guess += want - got;
+    }
+    return null;
+  }
+  // The slot on the visitor's clock — '11:30 AM your time (Pacific Time)',
+  // with the date when it falls on another day — or null when their clock
+  // reads the same as the firm's, or either zone cannot be read.
+  function localEquivalent(slot) {
+    if (!slot || !FIRM_TZ || !VISITOR_TZ || VISITOR_TZ === FIRM_TZ) return null;
+    try {
+      var at = firmInstant(slot);
+      if (at == null) return null;
+      var mine = clockIn(VISITOR_TZ, at);
+      if (mine.ymd + ' ' + mine.hhmm === slot) return null;
+      var words = zoneWords(VISITOR_TZ);
+      return (mine.ymd === slot.slice(0, 10) ? '' : fmtDateLong(mine.ymd) + ' \u00B7 ') +
+        fmtTime(mine.hhmm) + ' your time' + (words ? ' (' + words + ')' : '');
+    } catch (e) { return null; }
+  }
+  // Fill (or hide) a .local-time line.
+  function setLocalLine(id, text) {
+    var el = E(id);
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('hidden', !text);
+  }
+
   // ── API ─────────────────────────────────────────────────────
   function apiGet(path) {
     return fetch(path, { headers: { 'Accept': 'application/json' } })
@@ -488,9 +562,15 @@
       E('sum2-date').textContent = fmtDateLong(selectedDate);
       E('sum2-provider').textContent = providerLabel();
       setMsg('step2-msg', null);
+      // Only for a visitor whose clock differs on that day (judged at noon).
+      setLocalLine('tz-local-note', localEquivalent(selectedDate + ' 12:00')
+        ? 'Times are in ' + zoneWords(FIRM_TZ) + ', which is not your device\u2019s time zone. You will see your own time once you pick one.'
+        : '');
     }
     if (n === 3) {
       E('sum3-slot').textContent = fmtSlotLong(selectedSlot);
+      var localEq = localEquivalent(selectedSlot);
+      setLocalLine('sum3-local', localEq ? fmtTime(selectedSlot.slice(11, 16)) + ' ' + zoneWords(FIRM_TZ) + ' \u2014 ' + localEq : '');
       updateBookBtn();
     }
     try { window.scrollTo(0, 0); } catch (e) {}
@@ -1006,6 +1086,49 @@
     try { return new URL(v).href; } catch (e) { return null; }
   }
 
+  // Under the thank-you message: the booked time on the visitor's own clock
+  // (only when it differs from the firm's) and "Add to calendar". The links
+  // are the server's (body.calendar — routes/booking.js bookedCalendar), set
+  // as properties on elements built here, never as markup, and only in the
+  // two shapes expected: this page's own /api/book/ path, and Google's
+  // calendar. Nothing about the visitor is in either.
+  function bookedExtras(body) {
+    var ty = E('thankyou');
+    if (!ty) return;
+    var box = document.createElement('div');
+    box.className = 'booked-extras';
+    var localEq = localEquivalent(selectedSlot);
+    if (localEq) {
+      var line = document.createElement('div');
+      line.className = 'local-time';
+      line.textContent = fmtSlotLong(selectedSlot) + ' ' + zoneWords(FIRM_TZ) + ' \u2014 ' + localEq;
+      box.appendChild(line);
+    }
+    var cal = (body && body.calendar) || {};
+    var links = [];
+    if (typeof cal.ics_url === 'string' && /^\/api\/book\/[^\/]+\/calendar\.ics\?/.test(cal.ics_url)) {
+      links.push({ text: 'Add to calendar', href: cal.ics_url, download: true });
+    }
+    if (typeof cal.google_url === 'string' && /^https:\/\/calendar\.google\.com\//.test(cal.google_url)) {
+      links.push({ text: 'Google Calendar', href: cal.google_url, download: false });
+    }
+    if (links.length) {
+      var row = document.createElement('div');
+      row.className = 'cal-actions';
+      links.forEach(function (l) {
+        var a = document.createElement('a');
+        a.className = 'cal-btn';
+        a.textContent = l.text;
+        a.href = l.href;
+        if (l.download) a.setAttribute('download', 'appointment.ics');
+        else { a.target = '_blank'; a.rel = 'noopener'; }
+        row.appendChild(a);
+      });
+      box.appendChild(row);
+    }
+    if (box.childNodes.length) ty.appendChild(box);
+  }
+
   function handleBookResponse(r) {
     if (r.ok && r.body && r.body.success) {
       // thankyou_html is trusted admin content (booking_views.thankyou_html).
@@ -1020,6 +1143,7 @@
         tyLogo.src = cfg.logo_url;
         E('thankyou').insertBefore(tyLogo, E('thankyou').firstChild);
       }
+      bookedExtras(r.body);
       hide('main');
       show('thankyou');
       try { window.scrollTo(0, 0); } catch (e) {}

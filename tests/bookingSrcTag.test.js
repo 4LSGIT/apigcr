@@ -221,7 +221,9 @@ describe('POST /api/book/:slug — body.src reaches createAppt as the composed a
   test('with src: createAppt receives "<slug>:<tag>" on a view without a source_tag', async () => {
     const r = await book('bk-consult', { src: 'ditchurdebt' });
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ success: true, thankyou_html: '<p>Booked.</p>', redirect_url: 'https://ditchurdebt.example.com/thanks' });
+    expect(r.body).toEqual({ success: true, thankyou_html: '<p>Booked.</p>', redirect_url: 'https://ditchurdebt.example.com/thanks',
+      // leads L1: the thank-you's "Add to calendar" (tests/leadsL1.calendar.test.js)
+      calendar: { ics_url: `/api/book/bk-consult/calendar.ics?start=${encodeURIComponent(START)}`, google_url: expect.stringMatching(/^https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE&/) } });
     expect(apptService.createAppt).toHaveBeenCalledTimes(1);
     expect(lastCreate()).toMatchObject({ appt_source: 'bk-consult:ditchurdebt', appt_view_id: 7, contact_id: 77, source: 'client' });
     expect(db.unmatched).toEqual([]);

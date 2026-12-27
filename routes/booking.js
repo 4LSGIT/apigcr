@@ -20,6 +20,8 @@
  *                                   (see routes/pageLanding.js).
  *   GET  /api/book/:slug/config   — public-safe view config + ts/sig pair
  *   GET  /api/book/:slug/slots    — open slot starts for one civil day
+ *   GET  /api/book/:slug/calendar.ics?start= — "Add to calendar" for the
+ *                                   thank-you step (see bookedEvent)
  *   POST /api/book/:slug          — book a slot (identity → provider →
  *                                   lock → re-verify → createAppt →
  *                                   fire-and-forget confirmations; the
@@ -127,6 +129,8 @@ const { alert }        = require('../lib/alerting');
 const dbLock           = require('../lib/dbLock');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
 const { generateToken, PUBLIC_TOKEN_RE } = require('../lib/token');
+const apptIcs          = require('../lib/apptIcs');
+const shellMeta        = require('../lib/shellMeta');
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -400,9 +404,19 @@ function dateWithinHorizon(dateStr, horizonDays) {
 // ─────────────────────────────────────────────────────────────
 
 // '/b/:slug' is an ALIAS, not a redirect — see the header block.
-router.get(['/book/:slug', '/b/:slug'], (req, res) => {
+//
+// An ACTIVE view's shell goes out with its own title, description, Open Graph
+// tags and its brand's tab icon written into <head> (lib/shellMeta.js): a
+// texted link is previewed from the static head alone, before any script
+// runs. An unknown or inactive slug — and a view or brand that cannot be
+// read — is the file itself, exactly as before.
+router.get(['/book/:slug', '/b/:slug'], async (req, res) => {
   if (!SLUG_RE.test(String(req.params.slug || ''))) {
     return res.status(404).type('text').send('Not found');
+  }
+  const html = await shellMeta.book(req, req.db, req.params.slug);   // never throws; null = the file
+  if (html != null) {
+    return res.status(200).set('Cache-Control', 'no-cache').type('html').send(html);
   }
   const file = path.join(__dirname, '..', 'public', 'book.html');
   res.sendFile(file, err => {
@@ -668,6 +682,40 @@ router.get('/api/book/:slug/slots', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────────
+// GET /api/book/:slug/calendar.ics?start=YYYY-MM-DD HH:mm
+// ─────────────────────────────────────────────────────────────
+//
+// The thank-you step's "Add to calendar" file (bookedEvent above says why it
+// is made from the view and the start, and needs no token). `start` is TEXT
+// of the slot shape or the answer is 400 — a repeated ?start= arrives as an
+// array — and a day outside the view's booking window is not found: the file
+// is only ever for a time this view could have booked.
+
+router.get('/api/book/:slug/calendar.ics', async (req, res) => {
+  try {
+    if (readLimited(getClientIp(req))) {
+      return res.status(429).json({ status: 'error', code: 'rate_limited' });
+    }
+    const view = await loadView(req.db, req.params.slug);
+    if (!view) return res.status(404).json({ status: 'error', code: 'not_found' });
+
+    const start = req.query.start;
+    if (typeof start !== 'string' || !START_RE.test(start)) {
+      return res.status(400).json({ status: 'error', code: 'invalid_start' });
+    }
+    if (!dateWithinHorizon(start.slice(0, 10), view.horizon_days)) {
+      return res.status(404).json({ status: 'error', code: 'not_found' });
+    }
+    const text = apptIcs.build(await bookedEvent(req.db, view, start));
+    if (!text) return res.status(400).json({ status: 'error', code: 'invalid_start' });
+    return apptIcs.send(res, text);
+  } catch (err) {
+    console.error('GET /api/book/:slug/calendar.ics error:', err);
+    res.status(500).json({ status: 'error', message: 'Internal error' });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
 // POST /api/book/:slug — the booking pipeline
 // ─────────────────────────────────────────────────────────────
 
@@ -675,8 +723,65 @@ router.get('/api/book/:slug/slots', async (req, res) => {
  * The fake-success response. Indistinguishable from a real booking from the
  * client's perspective; used for honeypot / too-fast / POST-rate-limit drops.
  */
-function fakeSuccess(res, view) {
-  return res.json(successBody(view));
+async function fakeSuccess(req, res, view) {
+  return res.json(successBody(view, await bookedCalendar(req.db, view, (req.body || {}).start)));
+}
+
+/**
+ * "Add to calendar" for the slot a visitor just booked on `view` — what the
+ * calendar event says. Built from the view and the start, NOT from the
+ * appointment row, and that is deliberate:
+ *
+ *   The row's own download is GET /api/m/<token>/calendar.ics (routes/manage.js),
+ *   authorised by the manage token. The thank-you step cannot use it, because
+ *   the booking response must never carry that token: on the public path a
+ *   booking attaches to whichever contact owns the phone number typed in, so
+ *   the token would hand a stranger that client's first name and their other
+ *   appointments (GET /api/m/:token `others`, each with its own manage token).
+ *   The token goes only to the phone and email on file, as it always has.
+ *
+ *   Nothing here needs authorising instead: the visitor chose the start, and
+ *   the type, length and platform are the view's public config (/config). No
+ *   contact, provider or appointment id is read or written. The start is the
+ *   string the booking stored in appt_date, turned into an instant with the
+ *   same zone (firmTz()), so the time is the appointment's.
+ *
+ * The UID is the one the manage page's file gives the same appointment
+ * (view + start), so adding it from both places makes one event.
+ * → the arguments of lib/apptIcs build() / googleUrl().
+ */
+async function bookedEvent(db, view, start) {
+  const name = await shellMeta.nameFor(db, view.brand_id);   // the view's brand, else the firm
+  const type = String(view.appt_type || '').trim() || 'Appointment';
+  return {
+    uid:       apptIcs.uidFor(`view:${view.id}|${start}`),
+    start,
+    lengthMin: view.appt_length,
+    zone:      firmTz(),
+    summary:   name ? `${type} \u2014 ${name}` : type,
+    location:  apptIcs.platformLabel(view.platform),
+  };
+}
+
+/**
+ * The success body's `calendar`: { ics_url, google_url }, or null when the
+ * start is not a slot string. Real and fake successes get the same answer for
+ * the same request — it is made from the request and the view alone. Never
+ * throws: a calendar link must not fail a booking that has been made.
+ */
+async function bookedCalendar(db, view, start) {
+  try {
+    if (typeof start !== 'string' || !START_RE.test(start)) return null;
+    const google = apptIcs.googleUrl(await bookedEvent(db, view, start));
+    if (!google) return null;
+    return {
+      ics_url: `/api/book/${encodeURIComponent(view.slug)}/calendar.ics?start=${encodeURIComponent(start)}`,
+      google_url: google,
+    };
+  } catch (err) {
+    console.warn('[booking] calendar links not made:', err && err.message);
+    return null;
+  }
 }
 
 /**
@@ -684,9 +789,10 @@ function fakeSuccess(res, view) {
  * https-validated on save) tells public/book.html where to send the visitor
  * after it has shown thankyou_html; null = stay on the thank-you. Re-checked
  * here so a hand-edited row can never hand the widget a javascript: or http:
- * target.
+ * target. `calendar` (bookedCalendar) is the thank-you's "Add to calendar":
+ * present when there is one, absent otherwise.
  */
-function successBody(view) {
+function successBody(view, calendar) {
   let redirect = null;
   if (view.redirect_url) {
     try {
@@ -698,6 +804,7 @@ function successBody(view) {
     success: true,
     thankyou_html: view.thankyou_html || DEFAULT_THANKYOU_HTML,
     redirect_url: redirect,
+    ...(calendar ? { calendar } : {}),
   };
 }
 
@@ -977,18 +1084,18 @@ router.post('/api/book/:slug', async (req, res) => {
     const ip = getClientIp(req);
 
     // ── 1. Rate limit (silent fake success — bots can't tell) ──
-    if (postLimited(ip)) return fakeSuccess(res, view);
+    if (postLimited(ip)) return fakeSuccess(req, res, view);
 
     // ── 2. Abuse guards ──
     if (body.website != null && String(body.website).trim() !== '') {
-      return fakeSuccess(res, view);             // honeypot → silent drop
+      return fakeSuccess(req, res, view);        // honeypot → silent drop
     }
     const ts = Number(body.ts);
     if (!Number.isFinite(ts) || !sigValid(ts, body.sig, req.tenant)) {
       return res.status(400).json({ status: 'error', code: 'invalid_request' });
     }
     const age = Date.now() - ts;
-    if (age < MIN_FILL_MS) return fakeSuccess(res, view);   // too fast → bot
+    if (age < MIN_FILL_MS) return fakeSuccess(req, res, view);   // too fast → bot
     if (age > MAX_FORM_AGE) {
       return res.status(400).json({
         status: 'error', code: 'stale_form',
@@ -1075,8 +1182,9 @@ router.post('/api/book/:slug', async (req, res) => {
       apptId: booked.apptId, contactId, providerId, start,
     });
 
-    // ── 8. Response: nothing but success + thank-you HTML + redirect ──
-    return res.json(successBody(view));
+    // ── 8. Response: nothing but success + thank-you HTML + redirect +
+    //    the calendar links of the slot (never the appointment's id or token) ──
+    return res.json(successBody(view, await bookedCalendar(req.db, view, start)));
   } catch (err) {
     console.error('POST /api/book/:slug error:', err);
     return res.status(500).json({ status: 'error', message: 'Internal error' });
@@ -1124,4 +1232,4 @@ router.post('/api/contacts/:id/booking-link', jwtOrApiKey, async (req, res) => {
 module.exports = router;
 // Test-only surface (tests/optout.mysql.test.js): the post-create side effects
 // (the confirmation's opted-out skip). Rides along on the router export.
-module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs, bookUnderLock };
+module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs, bookUnderLock, bookedEvent, bookedCalendar };

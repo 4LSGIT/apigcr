@@ -182,6 +182,7 @@ function booked(cfg, body) {
     scheduleResize: (f) => calls.push(['resize', f]),
     afterBooked: (u) => calls.push(['afterBooked', u]),
     finishSubmit: () => calls.push(['finishSubmit']),
+    bookedExtras: () => calls.push(['bookedExtras']),   // leads L1: the local time + "Add to calendar" (tests/leadsL1.page.test.js)
   };
   vm.createContext(ctx);
   vm.runInContext(fnSrc(SRC, 'handleBookResponse') + '\nhandleBookResponse(r);', Object.assign(ctx, { r: { ok: true, body: { success: true, ...body } } }));

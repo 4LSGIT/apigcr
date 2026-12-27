@@ -8,6 +8,7 @@
  *   GET  /m/:token                    — serve public/manage.html
  *   GET  /api/m/:token                — appt summary (first name only, no PII)
  *   GET  /api/m/:token/slots?date=    — reschedule picker slots
+ *   GET  /api/m/:token/calendar.ics   — "Add to calendar" (Scheduled only)
  *   POST /api/m/:token/cancel         — cancel (full apptService side effects)
  *   POST /api/m/:token/reschedule     — reschedule (Scheduled) or rebook
  *                                       (Canceled); same provider/type/length
@@ -127,6 +128,8 @@ const { alert }       = require('../lib/alerting');
 const dbLock          = require('../lib/dbLock');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
 const { PUBLIC_TOKEN_RE } = require('../lib/token');
+const apptIcs         = require('../lib/apptIcs');
+const shellMeta       = require('../lib/shellMeta');
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -512,9 +515,20 @@ function serveManageShell(req, res) {
   // calls next() because public/m.html doesn't exist, so this route (mounted
   // in the routes/ scan) is reached. /m/<token> is ≥2 segments and never
   // touches the catch-all (same reasoning as /p/:slug, /book/:slug).
+  //
+  // An appointment of a BRAND — or any link opened on a brand's address —
+  // gets the brand's name in the title and its tab icon written into the
+  // static head (lib/shellMeta.js), so a texted manage link previews as the
+  // brand's before any script runs. That is one indexed read of brand_id by
+  // the token; nothing of the appointment and nothing of the token is
+  // written into the page. The firm's page stays the file, byte for byte.
   const file = path.join(__dirname, '..', 'public', 'manage.html');
-  res.sendFile(file, err => {
+  const sendFile = () => res.sendFile(file, err => {
     if (err) res.status(404).type('text').send('Not found');
+  });
+  return shellMeta.manage(req, req.db, req.params.token).then((html) => {   // never rejects; null = the file
+    if (html == null) return sendFile();
+    return res.status(200).set('Cache-Control', 'no-cache').type('html').send(html);
   });
 }
 
@@ -624,6 +638,18 @@ router.get('/api/m/:token', async (req, res) => {
     const others = await loadOtherUpcoming(req.db, appt);
     const fb     = resolveFallback(cfg);
 
+    // "Add to calendar" — a Scheduled appointment only. A link that cannot be
+    // made (a legacy row with no length) is left off; the page works without.
+    let calendar = null;
+    if (appt.appt_status === 'Scheduled') {
+      try {
+        const google = apptIcs.googleUrl(await calendarEvent(req.db, appt, req.params.token));
+        if (google) calendar = { ics_url: `/api/m/${req.params.token}/calendar.ics`, google_url: google };
+      } catch (e) {
+        console.warn('[manage] calendar links not made:', e.message);
+      }
+    }
+
     // First name ONLY — no last name, phone, email, or ids anywhere here.
     res.json({
       status: appt.appt_status,
@@ -646,6 +672,7 @@ router.get('/api/m/:token', async (req, res) => {
       cutoff_min:   cfg.cutoff_min,
       horizon_days: cfg.horizon_days,
       others,                                      // [] or [{type,start,provider_name,manage_token}]
+      calendar,                                    // { ics_url, google_url } | null (Scheduled only)
       // Booking-CTA fallback for no-action states (page decides when to use).
       fallback: {                                  // { kind, url, button_text }
         kind:        fb.kind,
@@ -666,6 +693,70 @@ router.get('/api/m/:token', async (req, res) => {
     });
   } catch (err) {
     console.error('GET /api/m/:token error:', err);
+    res.status(500).json({ status: 'error', message: 'Internal error' });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// GET /api/m/:token/calendar.ics — "Add to calendar"
+// ─────────────────────────────────────────────────────────────
+//
+// The file for ONE Scheduled appointment, made from its row: appt_start is
+// firm-local naive and is turned into UTC instants with firmTz() (lib/apptIcs).
+// Authorised by the manage token alone, as every route here is. It says what
+// the page already shows this client — the type, the time, who it is with,
+// how — plus the manage link the client is holding; no name, phone, email or
+// id. Any status but Scheduled is the same 404 as an unknown token: a
+// canceled or moved appointment is not put into a calendar.
+
+/**
+ * What the calendar event says for `appt` (a loadApptByToken row).
+ * → the arguments of lib/apptIcs build() / googleUrl(). The UID is the
+ * booking page's for the same appointment (view + start) so the two files
+ * make one event; an appointment with no view is keyed on a hash of its token.
+ */
+async function calendarEvent(db, appt, token) {
+  const name = await shellMeta.nameFor(db, appt.brand_id);   // the appointment's brand, else the firm
+  const type = String(appt.appt_type || '').trim() || 'Appointment';
+  const provider = workingName(appt);   // lib/staffName: never user_real_name
+  return {
+    uid: apptIcs.uidFor(appt.appt_view_id != null
+      ? `view:${appt.appt_view_id}|${appt.appt_start}`
+      : `token:${token}`),
+    start:     appt.appt_start,
+    lengthMin: Number(appt.appt_length),
+    zone:      firmTz(),
+    summary:   name ? `${type} \u2014 ${name}` : type,
+    description: provider ? `With ${provider}` : '',
+    location:  apptIcs.platformLabel(appt.appt_platform),
+  };
+}
+
+router.get('/api/m/:token/calendar.ics', async (req, res) => {
+  try {
+    if (readLimited(getClientIp(req))) {
+      return res.status(429).json({ status: 'error', code: 'rate_limited' });
+    }
+    // TEXT of the token's shape before it is a SQL parameter.
+    const token = req.params.token;
+    if (typeof token !== 'string' || !TOKEN_RE.test(token)) return res.status(404).json(NOT_FOUND);
+    const appt = await loadApptByToken(req.db, token);
+    if (!appt || appt.appt_status !== 'Scheduled') return res.status(404).json(NOT_FOUND);
+
+    const ev = await calendarEvent(req.db, appt, token);
+    // The link the client is holding, on the host this request was served on
+    // when that is one of the app's own (lib/shellMeta servedOrigin) — in the
+    // FILE only, which stays with its owner; never in the Google link below.
+    const origin = shellMeta.servedOrigin(req);
+    if (origin) {
+      ev.url = `${origin}/m/${token}`;
+      ev.description = (ev.description ? ev.description + '\n' : '') + `Need to change or cancel? ${ev.url}`;
+    }
+    const text = apptIcs.build(ev);
+    if (!text) return res.status(404).json(NOT_FOUND);
+    return apptIcs.send(res, text);
+  } catch (err) {
+    console.error('GET /api/m/:token/calendar.ics error:', err);
     res.status(500).json({ status: 'error', message: 'Internal error' });
   }
 });
@@ -953,4 +1044,5 @@ module.exports._test = {
   DEFAULT_ALLOW_RESCHEDULE,
   DEFAULT_ALLOW_REBOOK,
   fireManageSms,   // tests/optout.mysql.test.js — the opted-out number skip
+  calendarEvent,
 };

@@ -137,6 +137,12 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
 
+  /* ── Add to calendar (inside the appointment card) ──────── */
+  .cal-links { margin-top: 10px; font-size: 14px; overflow-wrap: anywhere; }
+  .cal-links a { color: var(--accent); font-weight: 600; text-decoration: none; }
+  .cal-links a:hover { text-decoration: underline; }
+  .cal-links .sep { color: var(--muted); }
+
   /* ── Other upcoming appointments (slice 10) ─────────────── */
   .other-item {
     display: block; padding: 10px 12px; margin-bottom: 8px;
@@ -184,6 +190,10 @@
       <div class="type" id="appt-type"></div>
       <div class="when" id="appt-when"></div>
       <div class="meta" id="appt-meta"></div>
+      <!-- Add to calendar (a Scheduled appointment only — data.calendar) -->
+      <div class="cal-links hidden" id="cal-links">
+        <a id="cal-ics">Add to calendar</a><span class="sep hidden" id="cal-sep"> &middot; </span><a id="cal-google" target="_blank" rel="noopener">Google Calendar</a>
+      </div>
     </div>
 
     <!-- Actions (only when can_modify) -->
@@ -555,6 +565,25 @@
     if (a.platform)      meta.push(platformLabel(a.platform));
     if (a.length)        meta.push(a.length + ' min');
     E('appt-meta').textContent = meta.join(' \u00B7 ');
+    renderCalendar();
+  }
+
+  // "Add to calendar" — the server's two links (data.calendar, a Scheduled
+  // appointment only), set as properties and only in the shapes expected:
+  // this appointment's own .ics path, and Google's calendar. Hidden for every
+  // other status, and again after a cancel re-reads the appointment.
+  function renderCalendar() {
+    var cal = (data && data.calendar) || {};
+    var ics = typeof cal.ics_url === 'string' && /^\/api\/m\/[A-Za-z0-9_-]+\/calendar\.ics$/.test(cal.ics_url) ? cal.ics_url : '';
+    var google = typeof cal.google_url === 'string' && /^https:\/\/calendar\.google\.com\//.test(cal.google_url) ? cal.google_url : '';
+    var icsLink = E('cal-ics'), googleLink = E('cal-google');
+    if (ics) { icsLink.href = ics; icsLink.setAttribute('download', 'appointment.ics'); }
+    else icsLink.removeAttribute('href');
+    if (google) googleLink.href = google; else googleLink.removeAttribute('href');
+    icsLink.classList.toggle('hidden', !ics);
+    googleLink.classList.toggle('hidden', !google);
+    E('cal-sep').classList.toggle('hidden', !(ics && google));
+    E('cal-links').classList.toggle('hidden', !(ics || google));
   }
 
   // Slice 10 — same-contact upcoming appts. Each LINKED item points at its

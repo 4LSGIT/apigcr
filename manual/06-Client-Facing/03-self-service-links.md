@@ -9,6 +9,8 @@ https://4lsg.com/m/<32-character token>
 A client who opens it sees their appointment — type, date, provider — and,
 depending on policy, buttons to **cancel**, **reschedule**, or (after a
 cancellation) **pick a new time**. No login; the token *is* the authorization.
+While the appointment is scheduled the page also offers **Add to calendar**
+(a calendar file) and **Google Calendar**; they go away once it is canceled.
 Which of those buttons actually appear is controlled entirely by settings —
 this chapter is about those settings: what each one does, how to change them,
 and the combinations that make sense.
@@ -131,6 +133,8 @@ the firm's wherever it does not:
 | The fallback button | The brand's fallback link, else `manage_fallback_url`; with neither, the brand's website, else the firm's. |
 | The phone number in "call us" | The brand's phone, else `fe-firm_phone`. |
 | The logo and where it links | The booking view's own logo first, then the brand's, then the firm's. |
+| The browser tab | "Manage Your Appointment | <brand's name>" and the brand's icon. The firm's page keeps the plain title and the firm's icon. |
+| The calendar entry | "<appointment type> — <brand's name>", else the firm's name. |
 
 The **policy toggles, the cutoff and the horizon are firm-wide**: no brand can
 allow what the firm has turned off. A link with a bad or missing token shows
@@ -227,7 +231,10 @@ GET https://4lsg.com/api/m/<token>
 
 Returns the status plus the resolved flags: `can_cancel`, `can_reschedule`,
 `can_rebook`, and the `fallback` object, `firm_phone`, `logo_url`,
-`logo_link_url` and `favicon_url` — already the brand's for a branded appointment. If the flags say `false`, the
+`logo_link_url` and `favicon_url` — already the brand's for a branded appointment — and
+`calendar` (`{ ics_url, google_url }` while Scheduled, else `null`; the file is
+`GET /api/m/<token>/calendar.ics`, see
+[Booking & Scheduling](04-booking-and-scheduling.md)). If the flags say `false`, the
 buttons cannot appear and the actions cannot succeed, whatever the page
 looks like in a stale browser tab (a cached page might *show* a button, but
 the server rejects the action).

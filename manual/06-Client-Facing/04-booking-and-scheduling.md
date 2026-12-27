@@ -93,6 +93,35 @@ genuine `4lsg.com` booking link that ends on a fake "pay your deposit" page. For
 a different thank-you page, make a generic thank-you page in Landing Pages and
 point the view at it, or make a separate booking view for each site.
 
+### What the visitor is offered besides the time
+
+- **Add to calendar.** The thank-you message is followed by two links:
+  **Add to calendar** downloads a calendar file (`appointment.ics`) that Apple
+  Calendar, Outlook and most others open, and **Google Calendar** opens Google's
+  own "new event" form, filled in. The entry says what the page says: the
+  appointment type, the brand's name (the firm's without a brand), the time and
+  how the meeting is held (by phone, by Zoom, in person). It carries no name,
+  number or address of the client. The same two links are on the appointment's
+  [manage page](03-self-service-links.md) for as long as it is scheduled.
+- **Their own time zone.** Every time on the page is the firm's clock, and the
+  page says so ("Times shown in Eastern Time"). A visitor whose device is on a
+  different clock is also told that on the time step, and once they pick a
+  time they see it on their own clock beside it — "2:30 PM Eastern Time —
+  11:30 AM your time (Pacific Time)" — on the details step and again under the
+  thank-you. A visitor on the firm's clock sees nothing extra. The appointment
+  booked is the same either way: the second time is shown, never sent.
+
+### How a booking link looks when it is shared
+
+Pasted into a text message, an email or a social post, a booking link shows a
+small preview. It is made from the view: its **title**, its **subtitle** as the
+description (without one, "Book an appointment with" and the brand's or firm's
+name) and its **logo** (its own, else its brand's) as the picture. The browser
+tab carries the same title and, when the view's brand has an icon, that icon.
+Apps keep a preview for days once they have read it, so a changed title or
+logo shows on new links at once and on already-shared ones when the app next
+looks. A view that is switched off has no preview of its own.
+
 ### Putting a booking page on another website
 
 **Embed help** (next to **+ New View**) opens a popup for one view with three
@@ -203,7 +232,9 @@ only then writes. If the slot went while the visitor was typing they get a clear
 ### Files
 
 ```
-routes/booking.js                    Public: GET /book/:slug, /b/:slug, config, slots, POST
+routes/booking.js                    Public: GET /book/:slug, /b/:slug, config, slots, POST, calendar.ics
+lib/shellMeta.js                     The link preview and title written into book.html / manage.html
+lib/apptIcs.js                       The calendar file (.ics) and the Google Calendar link
 routes/api.bookingViews.js           Staff CRUD for booking_views
 routes/api.availability.js           GET /api/availability — the internal slots face
 routes/availabilityAdmin.js          user_availability, availability_blocks CRUD; firm_blocks read
@@ -317,7 +348,8 @@ per view.
 
 `POST /api/book/:slug` answers every success, real or the anti-abuse fake,
 through one function, `successBody` in `routes/booking.js`:
-`{ success, thankyou_html, redirect_url }`. `redirect_url` is the view's
+`{ success, thankyou_html, redirect_url, calendar }` (`calendar`: Add to
+calendar, below). `redirect_url` is the view's
 default, https-validated on save (`routes/api.bookingViews.js`, refused past
 500 characters, never truncated) and again here, so a hand-edited row cannot
 hand the widget an `http:` or `javascript:` target.
@@ -349,6 +381,80 @@ and its visitors stay on the thank-you message until the code is re-copied.
 `book.html` sets `<meta name="referrer" content="strict-origin">`: a prefill
 link's URL carries the contact's bearer token (`?c=`), and a redirect to a
 `4lsg.com` page would otherwise send that full URL as the Referer.
+
+### Link preview: the shell's `<head>`
+
+`GET /book/:slug` and `/b/:slug` (and a pinned address that opens a view,
+`routes/pageLanding.js`) send `public/book.html` with its head rewritten by
+`lib/shellMeta.js` `book`, because a link-preview crawler runs no script and
+reads only the first response. Written: `<title>` (the view's title),
+`description` / `og:description` (the subtitle, else "Book an appointment with
+<brand or firm name>."), `og:title`, `og:type`, `og:image` (the view's
+`logo_url`, else its brand's; only an absolute `http(s)` address),
+`twitter:card`, and the brand's favicon in place of the file's three icon
+links. Every value is attribute-escaped. `og:url` and `canonical` are the
+address the page was asked for, and only when the host is one the app knows
+(`lib/frontDoor` `hostOf` + `kindOfHost` = `public` or `app`): with the front
+door off the host comes from a header a client can set, so an unknown one is
+never written back. No appointment or contact detail, and no token, goes into
+the head: the query string (`?c=`, `?src=`) is not part of `og:url`.
+
+It is one light read of `booking_views` (`slug` + `active = 1`) per page
+load. An unknown or inactive slug, a failed read, or a `book.html` whose title
+and icon lines are not where the rewrite expects them, sends the file exactly
+as before. The file is read per request, not cached in the module. A rewritten
+page goes out `Cache-Control: no-cache`.
+
+### Add to calendar
+
+`successBody`'s `calendar` is `{ ics_url, google_url }` or absent, from
+`bookedCalendar`; `book.html` `bookedExtras` draws the two links under the
+thank-you, and only when `ics_url` is this page's own
+`/api/book/<slug>/calendar.ics?start=…` and `google_url` starts
+`https://calendar.google.com/`.
+
+`GET /api/book/:slug/calendar.ics?start=YYYY-MM-DD HH:mm` builds the file from
+the VIEW and the start alone (`bookedEvent`): type, the brand's or firm's
+name, the view's length and platform. It reads no appointment, so it is not
+signed: anyone can already see those facts on the page, and it answers only
+for an active view and a start inside the view's horizon (`start` must be a
+string of that shape; 400 / 404 otherwise; rate-limited with the other reads).
+
+The booking response deliberately does NOT carry the appointment's manage
+token, which would have let the page ask for the appointment's own file. The
+public form attaches a booking to whichever contact owns the phone number
+typed, and `GET /api/m/:token` shows that contact's first name and their other
+appointments, each with its own manage link — so a token in the response
+would hand those to anyone who types someone else's number. The anti-abuse
+fake success returns the same `calendar` as a real one, so the two stay
+indistinguishable.
+
+The manage page's file is the appointment's own:
+`GET /api/m/:token/calendar.ics` (`routes/manage.js` `calendarEvent`), 404
+unless the appointment is `Scheduled`; it adds "With <provider's working
+name>" and, on a known host, the manage link. `GET /api/m/:token` carries the
+same `calendar` pair for a Scheduled appointment, `null` otherwise.
+
+`lib/apptIcs.js` is the one builder. `appt_date` is firm-local naive: the
+zone is `firmTz()` per call and the file carries UTC `DTSTART` / `DTEND`
+(Luxon), so no `VTIMEZONE` is needed and a clock change is the calendar app's
+to show. `UID` is a hash of view id + start (a manage-token hash for an
+appointment with no view), so the thank-you's file and the manage page's are
+ONE entry in the client's calendar rather than two; a rescheduled appointment
+is a new entry, and the old one stays until the client removes it. Text is
+escaped per RFC 5545, lines end CRLF and fold at 75 octets. Both files are
+sent `text/calendar`, `attachment`, `nosniff`, `no-store`. The Google link
+never carries the manage link.
+
+### The visitor's time zone
+
+`book.html` only. `localEquivalent(slot)` turns the firm-local slot into an
+instant (`firmInstant`, from `firm_tz` in the config) and reads it on the
+browser's clock; it returns nothing when the two clocks show the same date
+and time for that instant — so Detroit and New York are "the same", and the
+comparison is made for the day booked, not today. The lines are
+`#tz-local-note` (step 2), `#sum3-local` (step 3) and `.local-time` under the
+thank-you. The POST body is untouched: `start` stays the firm-local string.
 
 ### Attribution: `?src=<tag>`
 
@@ -407,6 +513,7 @@ implementation of the same contract.
 | `/api/book/:slug/slots` | GET | Open slots |
 | `/api/book/:slug/contact` | GET | Prefill lookup by contact token |
 | `/api/book/:slug` | POST | Book it |
+| `/api/book/:slug/calendar.ics` | GET | The calendar file for `?start=` on this view |
 
 **Staff** (`jwtOrApiKey`, not admin-gated):
 

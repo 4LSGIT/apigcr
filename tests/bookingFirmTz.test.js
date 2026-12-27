@@ -121,7 +121,8 @@ describe('the answers, against the capture recorded on the base', () => {
     const config = await get(CONFIG);
     const summary = await get(SUMMARY);
     expect([config.status, summary.status]).toEqual([200, 200]);
-    const now = { config: pairs(without(config.body, 'firm_tz')), summary: pairs(without(summary.body, 'firm_tz')) };
+    // `calendar` (leads L1, tests/leadsL1.calendar.test.js) joined the summary after the capture, as firm_tz did.
+    const now = { config: pairs(without(config.body, 'firm_tz')), summary: pairs(without(without(summary.body, 'firm_tz'), 'calendar')) };
     if (RECORD) {
       expect('firm_tz' in config.body || 'firm_tz' in summary.body).toBe(false);   // recorded BEFORE the routes change
       fs.writeFileSync(GOLDEN_FILE, JSON.stringify(now, null, 1) + '\n');

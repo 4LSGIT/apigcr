@@ -647,11 +647,11 @@ const F_ROUTE_RE   = /^\/f\/[^/]+$/;
 // set here has been stable since scheduler slices 6a/9/10; adding to it
 // should be a deliberate edit of this list.
 const BOOK_ROUTE_RE     = /^\/(?:book|b)\/[^/]+$/;                     // shell (+ /b alias)
-const API_BOOK_GET_RE   = /^\/api\/book\/[^/]+\/(?:config|contact|slots)$/;
+const API_BOOK_GET_RE   = /^\/api\/book\/[^/]+\/(?:config|contact|slots|calendar\.ics)$/;
 const API_BOOK_POST_RE  = /^\/api\/book\/[^/]+$/;                     // the booking pipeline
 const FRONT_DOOR_DIAG   = '/api/readonly/front-door';
 const M_ROUTE_RE        = /^\/m(?:\/[^/]*)?$/;                        // /m, /m/, /m/:token
-const API_M_GET_RE      = /^\/api\/m\/[^/]+(?:\/slots)?$/;
+const API_M_GET_RE      = /^\/api\/m\/[^/]+(?:\/(?:slots|calendar\.ics))?$/;
 const API_M_POST_RE     = /^\/api\/m\/[^/]+\/(?:cancel|reschedule)$/;
 
 // ── Video landing (routes/videoLanding.js) — 2026-08-17 slice ───────────────
@@ -1009,11 +1009,16 @@ async function servePin(req, res, next, db, pin, groupPrimary, host) {
   if (!isRead) return notAllowed('GET, HEAD');
 
   if (pin.kind === 'booking') {
+    // The view named in the shell, then its own title, preview tags and its
+    // brand's tab icon written into <head> (lib/shellMeta.js — never throws;
+    // null = a view that is not active or could not be read: the shell as is).
+    const shell = bookShell.renderPinned(pin.target, pin.src_tag);
+    const branded = await require('../lib/shellMeta').book(req, db, pin.target, shell);   // lazy require (convention)
     res.status(200)
       .set('Content-Type', 'text/html; charset=utf-8')
       .set('Cache-Control', 'no-cache')
       .set('X-Robots-Tag', 'noindex, nofollow')
-      .send(bookShell.renderPinned(pin.target, pin.src_tag));
+      .send(branded == null ? shell : branded);
     return true;
   }
 

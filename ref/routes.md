@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-27T22:35:12.976Z_  
-_925 routes total — DELETE: 73, GET: 384, PATCH: 61, POST: 360, PUT: 45, _ALL: 2_
+_Generated 2026-12-27T22:49:59.286Z_  
+_927 routes total — DELETE: 73, GET: 386, PATCH: 61, POST: 360, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -104,6 +104,7 @@ _925 routes total — DELETE: 73, GET: 384, PATCH: 61, POST: 360, PUT: 45, _ALL:
 | DELETE | `/api/availability-blocks/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/availability-blocks/:id` | `jwtOrApiKey` | — |
 | POST | `/api/book/:slug` | — | — |
+| GET | `/api/book/:slug/calendar.ics` | — | — |
 | GET | `/api/book/:slug/config` | — | — |
 | GET | `/api/book/:slug/contact` | — | — |
 | GET | `/api/book/:slug/slots` | — | — |
@@ -513,6 +514,7 @@ _925 routes total — DELETE: 73, GET: 384, PATCH: 61, POST: 360, PUT: 45, _ALL:
 | GET | `/api/log/case-docket-preview` | `jwtOrApiKey` | — |
 | GET | `/api/log/orphan-earliest` | `jwtOrApiKey` | — |
 | GET | `/api/m/:token` | — | — |
+| GET | `/api/m/:token/calendar.ics` | — | — |
 | POST | `/api/m/:token/cancel` | — | — |
 | POST | `/api/m/:token/reschedule` | — | — |
 | GET | `/api/m/:token/slots` | — | — |
@@ -1190,4 +1192,4 @@ _925 routes total — DELETE: 73, GET: 384, PATCH: 61, POST: 360, PUT: 45, _ALL:
 
 ---
 
-_925 routes total — DELETE: 73, GET: 384, PATCH: 61, POST: 360, PUT: 45, _ALL: 2_
+_927 routes total — DELETE: 73, GET: 386, PATCH: 61, POST: 360, PUT: 45, _ALL: 2_

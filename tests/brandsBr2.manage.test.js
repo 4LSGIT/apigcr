@@ -119,6 +119,8 @@ describe('GET /api/m/:token', () => {
     logo_url: 'https://firm.example/logo.png', logo_link_url: 'https://firm.example',
     accent_color: null, firm_phone: '(248) 555-0100', favicon_url: null,
     firm_tz: 'America/Detroit',   // T8d-3: the page's zone rides this answer (tests/bookingFirmTz.test.js)
+    // leads L1: "Add to calendar" for a Scheduled appointment (tests/leadsL1.calendar.test.js)
+    calendar: { ics_url: `/api/m/${TOKEN}/calendar.ics`, google_url: expect.stringMatching(/^https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE&/) },
   });
 
   test('REGRESSION no brand: the firm\'s response, key for key, and no brand statement', async () => {

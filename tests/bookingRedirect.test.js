@@ -171,8 +171,12 @@ describe('routes/booking.js — the one success shape', () => {
 
   test('the real booking and the bot-facing fake success answer through it alike', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'booking.js'), 'utf8');
-    expect(fnSrc(src, 'fakeSuccess')).toContain('res.json(successBody(view))');
-    expect(src).toContain('return res.json(successBody(view));');
+    // leads L1: both hand successBody the same second argument — the calendar
+    // links of the REQUEST's start (bookedCalendar: the view and the start
+    // alone, no appointment), so the two answers still cannot be told apart.
+    expect(fnSrc(src, 'fakeSuccess')).toContain('res.json(successBody(view, await bookedCalendar(req.db, view, (req.body || {}).start)))');
+    expect(src).toContain('return res.json(successBody(view, await bookedCalendar(req.db, view, start)));');
+    expect(src.match(/successBody\(/g)).toHaveLength(3);   // the definition and those two
     // no second thank-you response literal that could drift from it
     expect(src.match(/thankyou_html: view\.thankyou_html \|\| DEFAULT_THANKYOU_HTML/g)).toHaveLength(1);
   });

@@ -29,6 +29,7 @@ lib/alertLastResort.js
 lib/alerting.js
 lib/apiKeys.js
 lib/appBuild.js
+lib/apptIcs.js
 lib/auditShape.js
 lib/auth.formDev.js
 lib/auth.impersonation.js
@@ -192,6 +193,7 @@ lib/settingRefs.js
 lib/settingsRegistry.js
 lib/shellFraming.js
 lib/shellLinks.js
+lib/shellMeta.js
 lib/signatureHtml.js
 lib/signatureValidation.js
 lib/snippetReview.js
@@ -2379,6 +2381,10 @@ tests/launcherS6c5editor.test.js
 tests/leadChannelDialogs.test.js
 tests/leadSummary.mysql.test.js
 tests/leadSummary.test.js
+tests/leadsL1.calendar.test.js
+tests/leadsL1.ics.test.js
+tests/leadsL1.page.test.js
+tests/leadsL1.preview.test.js
 tests/leadsService.mysql.test.js
 tests/leadsService.test.js
 tests/leadsUi.test.js
