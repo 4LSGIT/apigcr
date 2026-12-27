@@ -68,6 +68,15 @@ function makeDb({ setting = '1', users = { 6: SU_ROW }, snippets, grants, table 
       if (/^SELECT g\.id, g\.user_id, g\.revoked_at, g\.jwt_version, u\.user_auth, EXISTS \(.*\) AS has_key FROM mcp_grants g LEFT JOIN users u ON u\.user = g\.user_id WHERE g\.id = \? LIMIT 1$/.test(s)) {
         return [g[params[0]] ? [g[params[0]]] : []];
       }
+      // S4 (people the owner named): asked only once the caller is known not to be the owner. Nobody is named in
+      // this file — tests/codeBoxSnippetOpeners.test.js is where someone is — so every expectation here is also
+      // the proof that, with no one named, a snippet is its owner's alone.
+      if (/^SELECT id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH\(code\) AS bytes, replaces_id, created_at, withdrawn_at FROM mcp_snippets WHERE id = \? LIMIT 1$/.test(s)) {
+        if (typeof params[0] !== 'number') throw new Error('a non-number reached the id comparison: ' + JSON.stringify(params));
+        const r = rows.find((x) => x.id === params[0]);
+        return [r ? [{ ...r, bytes: Buffer.byteLength(r.code, 'utf8') }] : []];
+      }
+      if (/^SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u\.user = o\.opener_user_id WHERE o\.owner_user_id = \? AND o\.opener_user_id = \? AND u\.user_auth LIKE 'authorized%' AND u\.user_type <> 0 LIMIT 1$/.test(s)) return [[]];
       if (/^SELECT id, replaces_id FROM mcp_snippets WHERE user_id = \?$/.test(s)) return [rows.filter((x) => x.user_id === params[0]).map((x) => ({ id: x.id, replaces_id: x.replaces_id }))];
       if (/^SELECT MAX\(id\) AS id FROM mcp_snippets WHERE replaces_id = \? AND user_id = \? AND withdrawn_at IS NULL$/.test(s)) {
         const ids = rows.filter((x) => x.replaces_id === params[0] && x.user_id === params[1] && x.withdrawn_at == null).map((x) => x.id);
@@ -132,8 +141,11 @@ describe('GET /api/code-box/snippets/:id', () => {
     expect(await get(db, 5)).toEqual({ status: 200, body: { status: 'success', snippet: {
       id: 5, title: 'Close the Smith file', purpose: 'Sets the case status to Closed.', client_name: 'Example AI',
       created_at: '2026-12-26T15:04:05.000Z', version: 1, bytes: Buffer.byteLength(CODE, 'utf8'), sha256: sha(CODE), code: CODE,
-      runnable: true, reason: null, withdrawn: false, newer_id: null,
+      runnable: true, reason: null, withdrawn: false, newer_id: null, mine: true, may_run: true,
     } } });
+    // may_run is the server's own answer, from the row read now: the same person, no longer a superuser, may read and not run
+    const plain = (await get(makeDb({ users: { 6: { user_auth: 'authorized', roles: 'staff' } } }), 5)).body.snippet;
+    expect([plain.mine, plain.runnable, plain.may_run, 'owner_name' in plain]).toEqual([true, true, false, false]);
   });
 
   test('every other case is ONE answer: a missing id, another person\'s, and every id that is not a whole number above zero', async () => {
@@ -142,7 +154,7 @@ describe('GET /api/code-box/snippets/:id', () => {
       expect([id, await get(db, id)]).toEqual([id, NOT_FOUND]);
     }
     // none of the malformed ids reached the table, and the stub would have thrown on a non-number
-    expect(db.seen.filter((s) => /FROM mcp_snippets WHERE id = \?/.test(s))).toHaveLength(2);   // '6' and '999' only
+    expect(db.seen.filter((s) => /FROM mcp_snippets WHERE id = \? AND user_id = \?/.test(s))).toHaveLength(2);   // '6' and '999' only
   });
 
   test('the setting is a real switch: anything but exactly 1 is the same 404, and the table is never read', async () => {
@@ -177,7 +189,7 @@ describe('GET /api/code-box/snippets/:id', () => {
     ]) {
       const db = makeDb({ grants: grant ? { 11: grant } : {} });
       const r = await get(db, 5);
-      expect([what, r.status, r.body.snippet.runnable, r.body.snippet.reason, r.body.snippet.withdrawn]).toEqual([what, 200, false, reason, false]);
+      expect([what, r.status, r.body.snippet.runnable, r.body.snippet.reason, r.body.snippet.withdrawn, r.body.snippet.may_run]).toEqual([what, 200, false, reason, false, false]);
       expect(r.body.snippet.code).toBe(CODE);   // still readable
     }
     const db = makeDb();
@@ -324,14 +336,22 @@ describe('POST /api/code-box/runs with snippet_id', () => {
     expect(db.audits).toEqual([]);
   });
 
-  test('who may open a sealed run is unchanged, and is decided BEFORE the snippet is looked at: a non-superuser learns nothing about an id', async () => {
+  test('someone who is not a superuser and whom nobody named learns nothing about an id: ONE refusal, the same bytes for their own snippet, another person\'s, a missing id, a malformed one, the switch off, no table', async () => {
     const refused = { status: 403, body: { status: 'error', message: 'Sealed runs are not open to your account.' } };
-    for (const id of [5, 6, 999, '5']) {
-      const db = makeDb({ users: { 6: { user_auth: 'authorized', roles: 'staff' } } });
-      expect(await run(db, { snippet_id: id, mode: 'sealed' })).toEqual(refused);
-      expect(db.seen.some((s) => /mcp_snippets|app_settings/.test(s))).toBe(false);
+    const plain = { users: { 6: { user_auth: 'authorized', roles: 'staff' }, 9: SU_ROW } };
+    const answers = [];
+    for (const id of [5, 6, 999, '5', [5], null, 5.5, 0]) {
+      const db = makeDb(plain);
+      answers.push(JSON.stringify(await run(db, { snippet_id: id, mode: 'sealed' })));
       expect(db.audits).toEqual([]);
     }
+    for (const o of [{ setting: '0' }, { table: false }]) answers.push(JSON.stringify(await run(makeDb({ ...plain, ...o }), { snippet_id: 5, mode: 'sealed' })));
+    expect([...new Set(answers)]).toEqual([JSON.stringify(refused)]);
+    // free-form sealed code is a superuser's alone, as before: refused before anything else is read
+    const db = makeDb(plain);
+    expect(await run(db, { code: 'return 1;', mode: 'sealed' })).toEqual(refused);
+    expect(db.seen.some((s) => /mcp_snippets|app_settings/.test(s))).toBe(false);
+    expect(db.audits).toEqual([]);
     // read-only View-as reaches this route (it may open a page-mode run): sealed is refused, snippet or not
     const t = token({ sub: 6, extra: { view_as: true, view_as_mode: 'readonly', act: { sub: '2', username: 'other' } } });
     expect(await run(makeDb({ users: { 6: SU_ROW, 2: SU_ROW } }), { snippet_id: 5, mode: 'sealed' }, t)).toEqual(refused);
@@ -418,7 +438,7 @@ describe('what the connecting AI app is told', () => {
     expect(said.split('To change anything else').length).toBe(2);          // the rule is stated once
     expect(G.FILED_NOTE).toMatch(/File it with snippet_save and give the person the link it returns\./);
     expect(G.FILED_NOTE).toMatch(/Filing runs nothing, and you are never told whether it ran or what it returned: ask the person\./);
-    expect(G.FILED_NOTE).toMatch(/For now only a superuser can run a filed snippet; anyone else can read it there\./);
+    expect(G.FILED_NOTE).toMatch(/For now a filed snippet is run by a superuser, or by a person that superuser has named in YisraCase; its owner can always read it there\./);
     expect(G.FILED_NOTE).toMatch(/If it cannot be filed, or the person cannot run it there, hand the same code over instead: they paste it into the Code window/);
     expect(G.FILED_NOTE.indexOf('snippet_save')).toBeLessThan(G.FILED_NOTE.indexOf('Code window'));
     expect(G.FILED_NOTE.endsWith(require('../services/mcp/actTools').NEVER_WRITE)).toBe(true);

@@ -227,6 +227,7 @@ d('snippet box S2b: the owner reads, discards and runs a filed snippet, on real 
       id, title: 'Close the Smith file', purpose: 'Sets the case status to Closed.', client_name: 'Example AI',
       created_at: expect.stringMatching(/^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/), version: 1,
       bytes: Buffer.byteLength(CODE, 'utf8'), sha256: sha(CODE), code: CODE, runnable: true, reason: null, withdrawn: false, newer_id: null,
+      mine: true, may_run: true,                                              // S4 (§13.6): whose it is, and the server's own "may I run it"
     } });
     expect([Number(bytes), hash]).toEqual([Buffer.byteLength(CODE, 'utf8'), sha(CODE)]);
     expect(Math.abs(Date.parse(r.body.snippet.created_at) - Date.now())).toBeLessThan(120000);   // UTC in, UTC out

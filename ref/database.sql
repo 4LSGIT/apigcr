@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-27T15:45:30.708Z
+-- Generated: 2026-12-27T22:35:20.163Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:a15c2c838912e8f5bbfbc2ef991ec462
+-- Fingerprint: sha256:0c119bab4b1365c4acdad5c2a19a2140
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2773,7 +2773,7 @@ CREATE TABLE `hosts` (
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
   `cf_custom_hostname_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Cloudflare''s id of this host''s custom hostname on the platform zone (Cloudflare for SaaS: a client''s own hostname, attached by scripts/frontDoor.js hostname add). NULL = not attached that way. Written and read by that script only: the app does not read it',
   `cf_adopted_at` datetime DEFAULT NULL COMMENT 'UTC. Set when a host the app already served (an active row) was attached as a client hostname (scripts/frontDoor.js hostname add --adopt), in the statement that writes cf_custom_hostname_id. While set, that script never switches the row off: hostname remove refuses it. Cleared, with the id, by hostname release. NULL = not adopted. Written and read by that script only: the app does not read it'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The host names the firm answers on (lib/publicHosts.js is the one reader). Which hosts are public is a security boundary: authored page HTML serves only on a public host, never on the app host that holds the staff login. Rows are changed in the SU db console; the app picks a change up within 60 s.';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The host names the firm answers on (lib/publicHosts.js is the one reader). Which hosts are public is a security boundary: authored page HTML serves only on a public host, never on the app host that holds the staff login. Rows are written by scripts/frontDoor.js (its host and hostname stages), which writes the name''s row in the tenant registry in the same transaction; a row changed in the SU db console does not reach the registry (the script''s check stage shows the difference). The app picks a change up within 60 s.';
 
 -- --------------------------------------------------------
 
@@ -3227,6 +3227,19 @@ CREATE TABLE `mcp_grants` (
   `revoked_reason` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'user | admin | client (its own /oauth/revoke) | password_change | user_disabled | idle | code_replay | refresh_reuse | jwt_version',
   `revoked_by` tinyint DEFAULT NULL COMMENT 'users.user who revoked it; NULL when the system did'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='MCP OAuth: one row per connection a staff member approved (§8). Sensitive tier (lib/sqlGuard)';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `mcp_snippet_openers`
+--
+
+DROP TABLE IF EXISTS `mcp_snippet_openers`;
+CREATE TABLE `mcp_snippet_openers` (
+  `owner_user_id` int NOT NULL COMMENT 'users.user — the person whose AI connections filed the code, and who named opener_user_id. No foreign key',
+  `opener_user_id` int NOT NULL COMMENT 'users.user — the person named. Never the owner. Counts only while this person is active staff (user_auth authorized…, user_type not 0), asked at every read. No foreign key',
+  `added_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when the owner last saved a list that holds this person (UTC). Saving replaces every row of the owner, so it is the time of the last save, not of the first naming'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box S4 (ref/MCP_OAUTH_DESIGN.md §13.6): one row per person an owner has named. A named person may open, read and run, as themselves, the code that the owner''s AI connections filed (mcp_snippets.user_id = owner_user_id). A row counts only while the named person is active staff. Written by services/mcpSnippets.js setOpeners only, the owner''s whole list at a time. Sensitive tier (lib/sqlGuard)';
 
 -- --------------------------------------------------------
 
@@ -5956,6 +5969,12 @@ ALTER TABLE `mcp_grants`
   ADD PRIMARY KEY (`id`),
   ADD KEY `idx_mcp_grants_user` (`user_id`,`revoked_at`),
   ADD KEY `idx_mcp_grants_client` (`mcp_client_id`);
+
+--
+-- Indexes for table `mcp_snippet_openers`
+--
+ALTER TABLE `mcp_snippet_openers`
+  ADD PRIMARY KEY (`owner_user_id`,`opener_user_id`);
 
 --
 -- Indexes for table `mcp_snippets`

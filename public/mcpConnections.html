@@ -34,6 +34,13 @@
       is CONTAINED (CLAUDE.md, the password rule;
       tests/passwordAutofill.test.js): a real form with its own hidden
       username input. Removing asks nothing. Both repaint from the answer.
+    - who else may open the code one's AI connections file (snippet box S4,
+      ref/MCP_OAUTH_DESIGN.md §13.6; routes/api.codeBox.js): a card of its
+      own, asked for in a request of its own and drawn only when the SERVER
+      says this person may name people (can_name). If that request fails the
+      card stays hidden and the rest of the page works. A tick-box per staff
+      member, the names written as text; Save sends the ticked people's
+      NUMBERS, and the server asks for the password through the shell.
 -->
 <style>
   body { margin: 0; padding: 16px; background: var(--page-bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; }
@@ -101,6 +108,18 @@
     </div>
   </form>
 </template>
+
+<div class="card" id="openers" hidden>
+  <h1>Who else may open code your AI connections file</h1>
+  <p class="muted">The people you tick can open a link to code that one of your AI connections filed, read it, and run it as themselves. They cannot discard it. Casey's read does not stop them: they get the same warning and tick-box you do, so name only people you would trust to run anything your connections file.</p>
+  <div id="openersList"></div>
+  <p id="openersNone" hidden>There is nobody else to name.</p>
+  <p class="muted" id="openersNote"></p>
+  <div class="row">
+    <button type="button" class="go" id="openersSave">Save</button>
+  </div>
+  <div class="status" id="openersStatus" role="status" aria-live="polite"></div>
+</div>
 
 <div class="card" id="settings" hidden>
   <h1>The connector</h1>
@@ -435,6 +454,57 @@
   }
   const entries = (id) => E(id).value.split('\n').map((s) => s.trim()).filter(Boolean);
 
+  // ── who else may open the code one's AI connections file (the header's last rule) ──
+  let naming = null;         // the last answer of GET /api/code-box/snippet-openers, kept only when it says can_name
+
+  function drawOpeners() {
+    const box = E('openersList');
+    while (box.firstChild) box.removeChild(box.firstChild);
+    const named = new Set(naming.openers.map((o) => o.user));
+    for (const s of naming.staff) {
+      const row = el('label', 'pick');
+      const tick = el('input');
+      tick.type = 'checkbox';
+      tick.value = String(s.user);
+      tick.checked = named.has(s.user);
+      row.appendChild(tick);
+      row.appendChild(document.createTextNode(' '));
+      row.appendChild(el('span', '', s.user_name ? String(s.user_name) : 'user ' + s.user));
+      box.appendChild(row);
+    }
+    E('openersNone').hidden = naming.staff.length > 0;
+    E('openersSave').hidden = naming.staff.length === 0;
+    E('openersNote').textContent = 'At most ' + naming.max + ' people. Saving needs your password (asked again after 15 minutes) and is recorded.';
+  }
+
+  // A request of its own, apart from the list above: whatever goes wrong here, the card stays hidden and nothing else changes.
+  async function loadOpeners() {
+    try {
+      const r = await P.apiSend('/api/code-box/snippet-openers', 'GET');
+      if (!r || r.status !== 'success' || r.can_name !== true || !Array.isArray(r.openers) || !Array.isArray(r.staff)) return;
+      naming = r;
+      drawOpeners();
+      E('openers').hidden = false;
+    } catch (_) { /* not offered */ }
+  }
+
+  async function saveOpeners() {
+    if (busy || !naming) return;
+    const users = [...E('openersList').querySelectorAll('input[type=checkbox]')].filter((t) => t.checked).map((t) => Number(t.value));
+    if (users.length > naming.max) { say('openersStatus', 'At most ' + naming.max + ' people can be named.', true); return; }
+    busy = true; E('openersSave').disabled = true;
+    say('openersStatus', 'Saving…');
+    try {
+      const r = await P.apiSend('/api/code-box/snippet-openers', 'PUT', { users });
+      if (!r || r.status !== 'success' || !Array.isArray(r.openers)) throw new Error('It could not be saved.');
+      naming.openers = r.openers;
+      drawOpeners();
+      say('openersStatus', r.openers.length ? 'Saved. The people ticked can now open code your AI connections file.' : 'Saved. Nobody else can open code your AI connections file.');
+    } catch (e) {
+      say('openersStatus', (e && e.message) || 'It could not be saved.', true);
+    } finally { busy = false; E('openersSave').disabled = false; }
+  }
+
   function init() {
     if (!P || P === window || P !== TOP) { say('status', 'Open this page from inside YisraCase.', true); return; }
     E('everyone').addEventListener('change', () => load(E('everyone').checked));
@@ -444,7 +514,9 @@
     E('redirectsDefault').addEventListener('click', () => saveSetting('redirectUris', null, 'Saved: the built-in list is in force.'));
     E('hostsSave').addEventListener('click', () => saveSetting('clientHosts', entries('hosts'), 'Saved.'));
     E('hostsDefault').addEventListener('click', () => saveSetting('clientHosts', null, 'Saved: the built-in list is in force.'));
+    E('openersSave').addEventListener('click', saveOpeners);
     load(false);
+    loadOpeners();
   }
 
   (function waitForParent() {

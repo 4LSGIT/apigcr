@@ -195,6 +195,9 @@ const PROP_READERS = {
   'routes/api.mailboxes.js': [
     "return !stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant);",
   ],
+  'routes/api.codeBox.js': [
+    "if (stepupEnabled() && !verifyElevationToken(req.headers['x-su-elevation'], me, req.tenant)) {",
+  ],
   'routes/api.mcpOauthConnections.js': [
     "if (!stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant)) return true;",
   ],

@@ -17,7 +17,10 @@
 //   - everything from the snippet is text, hidden characters made visible;
 //   - Run posts the id and never the code, runs what the SERVER answered, and
 //     only when that is the text on screen;
-//   - who is shown Run; Discard; the newer version; Close; the one 404 line;
+//   - who is shown Run (the server's may_run, never a role this page knows); Discard; the newer version; Close; the one 404 line;
+//   - another person's snippet, for someone that person named (S4, §13.6):
+//     whose it is, as text; no Discard; Casey's read, the tick-box and
+//     review_ack exactly as for the owner;
 //   - Casey's read (S3, §13.5): the panel's exact words for each state, that
 //     every reviewer string is text with hidden characters marked, the
 //     tick-box that gates Run, the bounded wait (on a clock the test drives:
@@ -39,7 +42,7 @@ const INDEX = read('public/index.html');
 
 const CODE = 'const c = await apiSend("/api/cases/5");\nreturn c.status;';
 const SNIP = (over = {}) => ({ id: 5, title: 'Close the Smith file', purpose: 'Sets the case status to Closed.\nNothing else.', client_name: 'Example AI',
-  created_at: '2026-12-26T15:04:05.000Z', version: 2, bytes: 57, sha256: 'a'.repeat(64), code: CODE, runnable: true, reason: null, withdrawn: false, newer_id: null, ...over });
+  created_at: '2026-12-26T15:04:05.000Z', version: 2, bytes: 57, sha256: 'a'.repeat(64), code: CODE, runnable: true, reason: null, withdrawn: false, newer_id: null, mine: true, may_run: true, ...over });
 const apiError = (status, body) => Object.assign(new Error('HTTP ' + status), { name: 'ApiError', status, body, url: '/x', method: 'GET' });
 
 /** A clock the test drives, in place of the page's setTimeout: advance(ms) runs what falls due, in order. */
@@ -650,10 +653,19 @@ describe('who is shown Run (display only: the server decides)', () => {
     expect(t.log.filter((l) => l[1] === '/api/code-box/runs')).toEqual([]);
     expect(t.runs).toEqual([]);
   };
-  test('not a superuser: the code, and a line in place of Run', () => noRun({ roles: 'staff' }, 'Running filed code is limited to superusers for now. You can read it here; it cannot be run from your account.'));
-  test('a role that only contains the letters', () => noRun({ roles: 'staff,super,suite' }, 'Running filed code is limited to superusers for now. You can read it here; it cannot be run from your account.'));
-  test('no user loaded', () => noRun({ roles: null }, 'Running filed code is limited to superusers for now. You can read it here; it cannot be run from your account.'));
-  test('under View-as, though the roles say su', () => noRun({ viewAs: true }, 'Running filed code is limited to superusers for now. You can read it here; it cannot be run from your account.'));
+  const SU_ONLY = 'Running filed code is limited to superusers for now. You can read it here; it cannot be run from your account.';
+  test('the server says may_run false (not a superuser): the code, and a line in place of Run — whatever role this page holds', () => noRun({ snippets: { 5: SNIP({ may_run: false }) } }, SU_ONLY));
+  test.each([[1], ['true'], [null], [undefined], [{}]])('may_run must be exactly true: %p offers no Run', (v) => noRun({ snippets: { 5: SNIP({ may_run: v }) } }, SU_ONLY));
+  test('a server that says nothing of may_run (one that predates it): no Run', async () => { const s = SNIP(); delete s.may_run; await noRun({ snippets: { 5: s } }, SU_ONLY); });
+  test('under View-as, though the server says may_run', () => noRun({ viewAs: true }, SU_ONLY));
+  test('the page\'s own idea of the person\'s roles is not asked: Run is offered on the server\'s word with no su role, and with no user loaded', async () => {
+    for (const roles of ['staff', 'staff,super,suite', null]) {
+      await opened({ roles });
+      expect([String(roles), t.shown('.ysv-run'), t.shown('.ysv-state')]).toEqual([String(roles), true, false]);
+      t.close(); t = null;
+    }
+    expect(VIEW_SRC).not.toMatch(/firmData|currentUser|\.roles\b/);
+  });
   test('the sealed box is not on the page', () => noRun({ box: false }, 'Running is not available on this page.'));
   test('not runnable: the server\'s reason, no Run — for a superuser too', () => noRun({ snippets: { 5: SNIP({ runnable: false, reason: 'The AI connection that filed this snippet is no longer active. It can no longer be run.' }) } },
     'The AI connection that filed this snippet is no longer active. It can no longer be run.'));
@@ -747,7 +759,7 @@ describe('the newer version, Discard, Close, and the one line for "no"', () => {
 
   test('"no" is one line, whatever the cause: another person\'s, a missing id, the switch off', async () => {
     await opened({ snippets: {} });
-    expect(t.q('.ysv-msg').textContent).toBe('No snippet opens from this link for your account. A link opens only for the person whose AI connection filed it.');
+    expect(t.q('.ysv-msg').textContent).toBe('No snippet opens from this link for your account. A link opens for the person whose AI connection filed it, and for people that person has named.');
     expect(['.ysv-run', '.ysv-discard', '.ysv-code', '.ysv-warn', '.ysv-copy'].map((s) => t.shown(s))).toEqual([false, false, false, false, false]);
     expect(t.shown('.ysv-close')).toBe(true);
     t.q('.ysv-run').click();
@@ -1057,7 +1069,7 @@ describe('Casey\'s read of the code: a panel of text above the code, and a tick-
   });
 
   test('someone who is not shown Run sees the review and no tick-box; a snippet that cannot be run and has no review is not sent for one', async () => {
-    await opened({ roles: 'staff', rv: { get: RV('danger') } });
+    await opened({ snippets: { 5: SNIP({ may_run: false }) }, rv: { get: RV('danger') } });
     expect([panel().verdict, t.shown('.ysv-ack'), t.shown('.ysv-run')]).toEqual([WORDS.danger, false, false]);
     t.close();
     await opened({ snippets: { 5: SNIP({ runnable: false, reason: 'This snippet was discarded. It can no longer be run.', withdrawn: true }) }, rv: { get: null, post: () => Promise.resolve({ status: 'success', review: RV('ok') }) } });
@@ -1091,5 +1103,146 @@ describe('Casey\'s read of the code: a panel of text above the code, and a tick-
     expect(css).toMatch(/#ycSnippetView \.ysv-ack \{[^}]*flex: 1 1 100%;[^}]*overflow-wrap: anywhere;/);
     expect(css).toContain('#ycSnippetView .ysv-ack[hidden] { display: none; }');
     expect(css).toContain('#ycSnippetView .ysv-review > [hidden] { display: none; }');
+  });
+});
+
+// ── another person's snippet (snippet box S4; ref/MCP_OAUTH_DESIGN.md §13.6) ─
+describe('a snippet filed for someone else, opened by a person that owner named', () => {
+  const RV = (status) => ({ status, verdict: status, summary: 'Reads case 5 and returns its status.', calls: [], concerns: status === 'ok' ? [] : ['A path is built at run time.'], reviewed_at: '2026-12-27T10:00:00.000Z' });
+  const THEIRS = (over = {}) => SNIP({ mine: false, owner_name: 'Olive Owner', ...over });
+  const ACK = { danger: 'Casey flagged this code. I have read it myself and want to run it anyway.', none: 'Casey could not read this code. I have read it myself and want to run it.' };
+  const runPosts = () => t.log.filter((l) => l[1] === '/api/code-box/runs').map((l) => l[3]);
+  const hold = () => t.q('.ysv-hold');                 // the sentence S4 first shipped with: gone
+  const box = () => (t.shown('.ysv-ack') ? [t.q('.ysv-ack span').textContent, t.q('.ysv-ack input').checked, t.q('.ysv-run').disabled] : null);
+
+  test('the first line says whose AI connection filed it and that a run is the reader\'s own; there is no Discard; the warning does not speak of "your AI app"', async () => {
+    await opened({ snippets: { 5: THEIRS() }, rv: { get: RV('ok') } });
+    expect(t.q('.ysv-from').textContent).toBe('Filed by the AI connection of Olive Owner. That person may not have seen this code. You run it as yourself, with your own access.');
+    expect(Array.from(t.q('.ysv-body').children).filter((n) => !n.hidden)[0]).toBe(t.q('.ysv-from'));          // the first thing shown
+    expect([t.shown('.ysv-discard'), t.shown('.ysv-run'), t.shown('.ysv-close'), t.q('.ysv-code').textContent]).toEqual([false, true, true, CODE]);
+    expect(t.q('.ysv-warn:not(.ysv-hidden) span').textContent).toBe('If you press Run, this code runs as you, in the sealed box: whatever it asks YisraCase for is done with your access, sends included. '
+      + 'Read it first. Run it only if you know what it is for. If you cannot tell what it does, do not run it — ask IT. A run that starts is recorded with its code.');
+    // a hidden Discard pressed by hand: nothing is asked, nothing is sent
+    t.q('.ysv-discard').click(); await t.flush();
+    expect([t.swalCalls.length, t.log.filter((l) => /withdraw/.test(l[1])).length]).toEqual([0, 0]);
+    // the owner's own view of the same snippet is what it was
+    t.close();
+    await opened({ rv: { get: RV('ok') } });
+    expect([t.q('.ysv-from').textContent, t.shown('.ysv-discard')]).toEqual(['Filed by an AI connection of yours.', true]);
+    expect(t.q('.ysv-warn:not(.ysv-hidden) span').textContent).toContain('Run it only if you asked your AI app for exactly this.');
+  });
+
+  test('the owner\'s name is TEXT: markup makes no element, hidden characters are shown, `$&` rewrites nothing; no name → "another person"', async () => {
+    const name = '<img src=x onerror=alert(1)><b>Olive</b> $& {n} \u202Eevil';
+    await opened({ snippets: { 5: THEIRS({ owner_name: name }) } });
+    expect(t.q('.ysv-from').textContent).toBe('Filed by the AI connection of <img src=x onerror=alert(1)><b>Olive</b> $& {n} ⟨U+202E⟩evil. That person may not have seen this code. You run it as yourself, with your own access.');
+    expect(t.d.querySelectorAll('#ycSnippetView img, #ycSnippetView b').length).toBe(0);
+    expect(t.q('.ysv-from').children.length).toBe(0);
+    for (const owner_name of ['', '   ', null, undefined, 7, ['Olive'], { name: 'x' }]) {
+      t.close();
+      await opened({ snippets: { 5: THEIRS({ owner_name }) } });
+      expect([JSON.stringify(owner_name), t.q('.ysv-from').textContent]).toEqual([JSON.stringify(owner_name), 'Filed by the AI connection of another person. That person may not have seen this code. You run it as yourself, with your own access.']);
+    }
+  });
+
+  test('`mine` must be exactly false: anything else is the owner\'s view', async () => {
+    for (const mine of [true, 0, null, 'false', undefined]) {
+      await opened({ snippets: { 5: SNIP({ mine, owner_name: 'Olive Owner' }) } });
+      expect([String(mine), t.q('.ysv-from').textContent, t.shown('.ysv-discard')]).toEqual([String(mine), 'Filed by an AI connection of yours.', true]);
+      t.close(); t = null;
+    }
+  });
+
+  test('Run is offered on the server\'s may_run alone; without it, a line of their own in its place — never the superusers sentence', async () => {
+    await opened({ snippets: { 5: THEIRS({ may_run: false }) }, rv: { get: RV('ok') } });
+    expect([t.shown('.ysv-run'), t.shown('.ysv-state'), t.q('.ysv-state').textContent, hold()]).toEqual([false, true, 'You can read this code here. Running it is not open to your account.', null]);
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([]);
+    t.close();
+    await opened({ snippets: { 5: THEIRS() }, viewAs: true, rv: { get: RV('ok') } });
+    expect([t.shown('.ysv-run'), t.q('.ysv-state').textContent]).toEqual([false, 'You can read this code here. Running it is not open to your account.']);
+    t.close();
+    await opened({ snippets: { 5: THEIRS({ runnable: false, may_run: false, reason: 'This snippet was discarded. It can no longer be run.', withdrawn: true }) } });
+    expect([t.shown('.ysv-run'), t.q('.ysv-state').textContent, hold()]).toEqual([false, 'This snippet was discarded. It can no longer be run.', null]);
+  });
+
+  test.each(['ok', 'caution'])('Casey\'s read is %s: Run is enabled, no tick-box — and the run is posted WITHOUT review_ack and runs the server\'s code', async (status) => {
+    await opened({ snippets: { 5: THEIRS() }, rv: { get: RV(status) } });
+    expect([t.shown('.ysv-run'), t.q('.ysv-run').disabled, t.shown('.ysv-ack'), hold()]).toEqual([true, false, false, null]);
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([{ snippet_id: 5, mode: 'sealed' }]);
+    expect(t.runs.map((r) => [r.code, r.opts.runId])).toEqual([[CODE, 9]]);
+  });
+
+  test('flagged, or could not be read: the SAME tick-box and words the owner gets; Run stays off until the reader ticks; the tick is sent as review_ack and lasts one run', async () => {
+    const cases = [
+      ['danger', { get: RV('danger') }, 'danger'],
+      ['the read failed', { get: { status: 'failed', reviewed_at: null }, post: () => Promise.resolve({ status: 'success', review: { status: 'failed', reviewed_at: null } }) }, 'none'],
+      ['the request for a read failed', { get: null, post: () => Promise.reject(new Error('down')) }, 'none'],
+    ];
+    for (const [what, rv, word] of cases) {
+      await opened({ snippets: { 5: THEIRS() }, rv });
+      expect([what, t.shown('.ysv-run'), box(), hold()]).toEqual([what, true, [ACK[word], false, true], null]);
+      t.q('.ysv-run').disabled = false;                 // even with the attribute taken off by hand, an unticked box posts nothing
+      t.q('.ysv-run').click();
+      t.q('.ysv-run').focus(); t.key(t.q('.ysv-run'), 'Enter');
+      await t.flush();
+      expect([what, runPosts(), t.runs.length]).toEqual([what, [], 0]);
+      t.q('.ysv-ack input').click();
+      expect([what, box()]).toEqual([what, [ACK[word], true, false]]);
+      t.q('.ysv-run').click(); await t.flush();
+      expect([what, runPosts(), t.runs.map((r) => r.code)]).toEqual([what, [{ snippet_id: 5, mode: 'sealed', review_ack: word }], [CODE]]);
+      expect([what, t.q('.ysv-ack input').checked]).toEqual([what, false]);      // one tick is one run
+      t.close(); t = null;
+    }
+  });
+
+  test('Casey\'s read off (the server says nothing of it): no panel, no tick-box, Run enabled, and the run carries no review_ack — as for the owner', async () => {
+    await opened({ snippets: { 5: THEIRS() } });
+    expect([t.shown('.ysv-run'), t.q('.ysv-run').disabled, box(), hold(), t.q('.ysv-review')]).toEqual([true, false, null, null, null]);
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([{ snippet_id: 5, mode: 'sealed' }]);
+  });
+
+  test('a tick with nothing to answer is never sent: on an ok read a box ticked by hand is cleared and the run carries no review_ack', async () => {
+    await opened({ snippets: { 5: THEIRS() }, rv: { get: RV('ok') } });
+    const input = t.q('.ysv-ack input');
+    input.checked = true;
+    input.dispatchEvent(new t.w.Event('change', { bubbles: true }));
+    expect(input.checked).toBe(false);
+    t.q('.ysv-run').click(); await t.flush();
+    expect(runPosts()).toEqual([{ snippet_id: 5, mode: 'sealed' }]);
+    expect(VIEW_SRC.split('review_ack: need').length).toBe(2);       // the ONE place the word is sent, for the owner and a named person alike
+  });
+
+  test('while Casey is reading: Run waits and no box is shown yet; then ok enables it, and anything else brings the tick-box', async () => {
+    for (const [answer, shown] of [[RV('ok'), null], [RV('danger'), [ACK.danger, false, true]], [null, [ACK.none, false, true]]]) {
+      let resolve; const p = new Promise((r) => { resolve = r; });
+      await opened({ snippets: { 5: THEIRS() }, rv: { get: null, post: () => p } });
+      expect([t.q('.ysv-rv-verdict').textContent, t.q('.ysv-run').disabled, box()]).toEqual(['Casey is reading the code…', true, null]);
+      expect(t.log.filter((l) => l[1] === '/api/code-box/snippets/5/review')).toHaveLength(1);       // a named person's view asks for the read too
+      resolve(answer ? { status: 'success', review: answer } : { status: 'success', review: { status: 'failed', reviewed_at: null } });
+      await t.flush();
+      expect([box(), t.q('.ysv-run').disabled, hold()]).toEqual([shown, shown !== null, null]);
+      t.close(); t = null;
+    }
+  });
+
+  test('the server refuses the run because the review moved on: its words are shown, nothing runs, the review is read again and the tick-box appears', async () => {
+    let now = RV('ok');
+    const msg = 'Casey flagged this code. Open the snippet, read the code yourself, and tick the box there to run it anyway.';
+    await opened({ snippets: { 5: THEIRS() }, rv: { get: () => now }, open: () => Promise.reject(apiError(409, { status: 'error', code: 'snippet_review_ack_required', review_ack: 'danger', message: msg })) });
+    expect([t.q('.ysv-run').disabled, box()]).toEqual([false, null]);
+    now = RV('danger');
+    t.q('.ysv-run').click(); await t.flush();
+    expect(t.runs).toHaveLength(0);
+    expect(t.q('.ysv-out').textContent).toBe(msg);
+    expect(box()).toEqual([ACK.danger, false, true]);
+  });
+
+  test('nothing of the sentence S4 first shipped with is left: no element, no rule, no text, no code for the retired refusal', async () => {
+    await opened({ snippets: { 5: THEIRS() }, rv: { get: RV('danger') } });
+    expect(t.d.querySelector('.ysv-hold')).toBeNull();
+    expect(VIEW_SRC).not.toMatch(/ysv-hold|ownerOnly|heldForOwner|snippet_review_owner_only|until Casey has read it/);
   });
 });

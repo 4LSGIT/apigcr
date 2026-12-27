@@ -253,7 +253,7 @@ describe('snippet_save: what is filed, returned and logged', () => {
     expect(Object.keys(out)).toEqual(['id', 'version', 'link', 'note']);
     expect([out.id, out.version, out.link]).toEqual([100, 1, 'https://firm-two.example.test/?snippet=100']);
     expect(out.note).toMatch(/NOTHING HAS RUN/);
-    expect(out.note).toMatch(/ For now only a superuser can run it there; anyone else can read it\. You are not told whether it ran\.$/);
+    expect(out.note).toMatch(/ For now a superuser runs it there, or a person that superuser has named in YisraCase; its owner can always read it\. You are not told whether it ran\.$/);
     expect(db.snippets[0]).toMatchObject({ user_id: ME, grant_id: MY_GRANT, client_name: 'Example AI', title: GOOD.title, purpose: GOOD.purpose, code: GOOD.code, code_sha256: sha(GOOD.code), replaces_id: null, withdrawn_at: null });
     expect(db.calls[0].outcome).toBe('ok');
   });

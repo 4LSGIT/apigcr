@@ -34,9 +34,11 @@
  * every request that run makes carries X-YC-Code-Run: <run id>, judged by
  * lib/codeRunGate.js before any route runs. A page-mode row is written exactly
  * as before (no `mode` key), and its run id is not a sealed run to that gate.
- * Sealed is superuser-only in this slice, decided HERE from the users row read
+ * Sealed is superuser-only, decided HERE from the users row read
  * now (services/mailboxService isSuperuser), never from the token and never by the dialog hiding
  * its switch; it is refused under View-as and to an AI connection's token.
+ * The one exception is a FILED snippet run by a person its owner named
+ * (PEOPLE THE OWNER NAMED, below): free-form sealed code stays superuser-only.
  * The answer to a sealed open also says `mode: 'sealed'` — the dialog runs
  * nothing sealed unless it reads that back, so a server that predates this
  * cannot be taken for one that tags and judges the run's calls.
@@ -45,17 +47,21 @@
  *
  * FILED SNIPPETS (snippet box S2b; ref/MCP_OAUTH_DESIGN.md §13.3). A connected
  * AI app files code for its person (services/mcp/snippetTools.js); these are
- * the routes that person's own shell uses (public/js/ycSnippetView.js):
+ * the routes a person's own shell uses (public/js/ycSnippetView.js):
  *   GET  /api/code-box/snippets/:id            the snippet, with its code
  *   POST /api/code-box/snippets/:id/withdraw   the owner discards it
  *   POST /api/code-box/runs { snippet_id, mode: 'sealed' }   opens its run
- * - OWNER ONLY, and the owner is the token's own user id. Every other case is
+ * - THE OWNER'S, and the owner is the token's own user id — and, to open and
+ *   read, the people the owner named (below). Every other case is
  *   ONE answer (SNIPPET_404, the same status and body): an id that is not a
- *   whole number above zero, no such snippet, another person's, the setting
+ *   whole number above zero, no such snippet, another person's who has not
+ *   named the caller, the setting
  *   mcp_snippets_enabled not '1' (the switch is a real kill switch: off, no
  *   snippet is shown, discarded or run), the table not there, View-as, a
  *   connected AI app's token. Nothing here says whether an id exists.
- * - A snippet runs SEALED only, and only its owner opens the run. The code
+ *   Discarding is the owner's alone: a named person gets that 404.
+ * - A snippet runs SEALED only, opened by its owner or by a person the owner
+ *   named. The code
  *   comes FROM THE ROW: a body that carries `code` beside `snippet_id` is
  *   refused, so what runs and what is recorded is the filed text and the
  *   page cannot put another in its place. The row is checked against its
@@ -64,9 +70,52 @@
  *   the answer hands the code back with the run id.
  * - Runnable is asked NOW (services/mcpSnippets isRunnable): not withdrawn,
  *   and the connection that filed it still live. Otherwise 409 with the
- *   reason in words — to the owner, who may read the snippet anyway.
- * - Everything else about the run is the sealed run above, unchanged:
+ *   reason in words — to someone who may read the snippet anyway.
+ * - Everything else about the OWNER'S run is the sealed run above, unchanged:
  *   superuser by the stored row, never View-as, never a connection.
+ *
+ * PEOPLE THE OWNER NAMED (snippet box S4; ref/MCP_OAUTH_DESIGN.md §13.6). An
+ * owner names staff who may open the code the owner's AI connections file
+ * (the table mcp_snippet_openers; services/mcpSnippets readFor / isOpener):
+ *   GET /api/code-box/snippet-openers   the caller's list, and — for someone
+ *                                       who may name people — whom to pick from
+ *   PUT /api/code-box/snippet-openers { users: [ids] }   replaces that list
+ * - A named person OPENS and READS the owner's snippet at its link, and may
+ *   ask for Casey's read of it (counted against the owner's hourly limit).
+ *   The answer says mine: false and the owner's name, and nothing else of
+ *   the owner. Named is asked NOW, with every request: the row is there AND
+ *   the named person is active staff.
+ * - A named person RUNS it as THEMSELVES — the run's row, its gate and every
+ *   call it makes are the caller's own — only while ALL of these hold, each
+ *   read from the database at that moment: the caller is named; the OWNER is
+ *   a superuser (else 403, the sealed refusal); the snippet is runnable and
+ *   matches its hash. Casey's read asks of a named person exactly what it
+ *   asks of the owner (CASEY'S READ, below): ok or caution runs; danger, or
+ *   no review to show, needs the caller's own review_ack; with the read off
+ *   nothing is asked. So Casey's read does not bar a named person from any
+ *   snippet — being named is the check. The caller need NOT be a
+ *   superuser: that is the point. A superuser the owner named is still a
+ *   named person here, held to the same rules; the owner's rules apply only
+ *   when the snippet's user_id is the caller's own.
+ * - WHO LEARNS WHAT. Someone who is not a superuser and may not run a snippet
+ *   is answered the sealed refusal (403), byte for byte the same for a
+ *   snippet that is not theirs to open, for one that does not exist, for a
+ *   malformed id and for their own — so a run request says nothing about an
+ *   id. A superuser gets the one 404 for a snippet they may not open.
+ * - The run's row gains snippet_owner_user_id when the caller is not the
+ *   owner. Its user is the caller, as for every run.
+ * - THE LIST is the caller's own, never another person's. Naming is limited
+ *   to superusers by the stored row, with the password step-up
+ *   (X-SU-Elevation; 401 elevation_required is the shell's cue to ask and
+ *   replay) and an admin_audit_log row holding the list before and after.
+ *   At most OPENERS_MAX people, each active staff, never the owner. `users`
+ *   is an array of numbers before anything reads it. Both routes are a plain
+ *   staff session's only: View-as and a connection's token get 404. No tool
+ *   sets the list, and no tool is told who is named — except that the table
+ *   and its audit rows are in the sensitive tier, which a developer-level
+ *   connection's readonly_sql reads (lib/sqlGuard.js).
+ * - With the table missing (scripts/mcpSnippetOpenersS4Migrate.js has not
+ *   run) nobody is named: every route answers as before S4, and PUT is 503.
  * - No route here tells a connection anything: nothing is written that a
  *   tool reads, and lib/caseySensitivity.js closes /api/code-box to Casey
  *   and to a connection's api_get. A sealed run cannot call them either
@@ -75,7 +124,7 @@
  * CASEY'S READ (snippet box S3; ref/MCP_OAUTH_DESIGN.md §13.5). A second AI
  * reads a filed snippet's code once and says in plain words what it does
  * (lib/snippetReview.js: a side call that holds only the title and the code).
- *   POST /api/code-box/snippets/:id/review   asks for it; the owner's view does
+ *   POST /api/code-box/snippets/:id/review   asks for it; the view does
  *   GET  /api/code-box/snippets/:id          also answers review_enabled, review
  * - ADVISORY. It adds words and, at most, one tick-box: it removes, relaxes
  *   and skips no check above or below. The reviewer read untrusted code, so
@@ -85,8 +134,10 @@
  *   on every request. Off — or the review columns not there yet
  *   (scripts/mcpSnippetsS3Migrate.js) — nothing is asked, stored, shown or
  *   required: every route answers as it did before S3.
- * - The review route is the owner's, with the one 404 of the other snippet
- *   routes, and a sealed run cannot call it (rule `code-runs`). A row is
+ * - The review route is for whoever may open the snippet (its owner, a
+ *   person the owner named), with the one 404 of the other snippet
+ *   routes, and a sealed run cannot call it (rule `code-runs`). Its claim and
+ *   its hourly limit are the OWNER'S, whoever asked. A row is
  *   reviewed ONCE: ok / caution / danger are final. Otherwise the request
  *   CLAIMS the row with one conditional UPDATE (services/mcpSnippets
  *   claimReview) — two requests at once make one side call; the loser is
@@ -95,14 +146,15 @@
  *   At most REVIEW_HOUR_LIMIT of a person's snippets start a review in any
  *   hour (429), and a failed one waits REVIEW_RETRY_S before another try.
  * - A `danger` review alerts IT once per snippet (lib/alerting, severity
- *   error): the snippet's id and title, its owner, the verdict and HOW MANY
+ *   error): the snippet's id, its owner, the verdict and HOW MANY
  *   concerns — never the code, never the review's text.
- * - A RUN, with the setting on, needs the person's acknowledgement unless the
+ * - A RUN — the owner's, or a named person's (below) — with the setting on, needs the caller's own acknowledgement unless the
  *   review is ok or caution: body.review_ack 'danger' for a danger review,
  *   'none' when there is no usable review (never asked, pending, failed).
  *   Without it: 409, code snippet_review_ack_required, naming the one needed.
  *   The run's row records review_status and review_ack, and a run of a
- *   `danger` snippet alerts IT (a person's deliberate override).
+ *   `danger` snippet alerts IT (a person's deliberate override; the alert
+ *   says whether the owner or a named person, by user id, ticked).
  *
  * CONFIRMING ONE CALL (snippet box S2c; ref/MCP_OAUTH_DESIGN.md §13.4).
  *   POST /api/code-box/runs/:id/confirm { method, path, body_sha256 }
@@ -131,7 +183,7 @@ const express = require('express');
 const router = express.Router();
 const requireAuth = require('../lib/auth.requireAuth');
 const { markViewAsControl } = require('../lib/auth.impersonation');
-const { auditAdminAction } = require('../lib/auth.superuser');
+const { auditAdminAction, stepupEnabled, verifyElevationToken } = require('../lib/auth.superuser');
 const codeBoxFrame = require('../lib/codeBoxFrame');
 const { RUN_LIFETIME_MIN, liveSealedRun } = require('../lib/codeRunGate');
 const codeRunRules = require('../lib/codeRunRules');
@@ -146,6 +198,9 @@ const SNIPPET_404 = Object.freeze({ status: 'error', message: 'Snippet not found
 const SNIPPET_SEALED_ONLY = "A filed snippet runs sealed only: send mode 'sealed'";
 const SNIPPET_NO_CODE = 'code is not sent with snippet_id: the filed code is what runs';
 const SNIPPET_ID_RE = /^[1-9]\d{0,15}$/;
+const OPENERS_404 = Object.freeze({ status: 'error', message: 'Not found' });
+const OPENERS_SU_ONLY = 'Naming people is limited to superusers for now.';
+const OPENERS_NOT_SET_UP = 'Naming people is not set up on this server yet.';
 // Why a snippet is not offered to run, in the owner's words.
 const NOT_RUNNABLE = Object.freeze({
   withdrawn: 'This snippet was discarded. It can no longer be run.',
@@ -153,23 +208,39 @@ const NOT_RUNNABLE = Object.freeze({
 });
 
 /**
- * The caller's OWN snippet `id` (a whole number above zero), or null. Null is every "no" there is — see the
- * header — and the caller answers SNIPPET_404 for all of them. Throws only on a database fault.
+ * The caller's own user id on a PLAIN staff session, as a number — or null: View-as (either side of it), a
+ * connected AI app's token, an id that is not a whole number above zero (a token may carry it as text).
  */
-async function ownSnippet(req, id) {
+function plainUserId(req) {
   if (req.auth.viewAs || req.auth.impersonator || req.auth.mcpGrant) return null;
-  // The token's own user id, as a number or nothing (a token may carry it as text).
   const sub = req.auth.userId;
   const userId = typeof sub === 'number' ? sub : (typeof sub === 'string' && SNIPPET_ID_RE.test(sub) ? Number(sub) : null);
-  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(userId) || userId < 1) return null;
+  return Number.isSafeInteger(userId) && userId >= 1 ? userId : null;
+}
+/** Snippet `id` as `read(db, id, userId)` hands it to this caller, or null — every "no" there is (see the header). */
+async function snippetBy(req, id, read) {
+  const userId = plainUserId(req);
+  if (!Number.isSafeInteger(id) || id < 1 || userId === null) return null;
   try {
     if (!(await snippets.enabled(req.db))) return null;
-    return await snippets.readOwned(req.db, id, userId);
+    return await read(req.db, id, userId);
   } catch (e) {
     if (snippets.tableMissing(e)) return null;
     throw e;
   }
 }
+/**
+ * The caller's OWN snippet `id` (a whole number above zero), or null. Null is every "no" there is — see the
+ * header — and the caller answers SNIPPET_404 for all of them. Throws only on a database fault.
+ */
+const ownSnippet = (req, id) => snippetBy(req, id, snippets.readOwned);
+/**
+ * Snippet `id` when the caller may OPEN it — their own, or one whose owner has named them (asked now) — or
+ * null, with the same refusals as ownSnippet. The row's user_id says whose it is.
+ */
+const openableSnippet = (req, id) => snippetBy(req, id, snippets.readFor);
+/** Is this snippet row the caller's own? */
+const isMine = (req, row) => Number(row.user_id) === plainUserId(req);
 /** → 'withdrawn' | 'connection' | null (runnable now). */
 async function whyNot(req, row) {
   const { currentJwtVersion } = require('../services/mcpOauthTokens'); // lazy require (convention)
@@ -258,25 +329,39 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
   if (filed && !sealed) return res.status(400).json({ status: 'error', message: SNIPPET_SEALED_ONLY });
   const actor = req.auth.impersonator || null;   // View-as: the real person at the keyboard
   try {
+    const { isSuperuser } = require('../services/mailboxService'); // lazy require (convention)
+    let superuser = false;
     if (sealed) {
       // Superuser, by the row as it is now. Never under View-as (the run would act as
       // the target), never for a connected AI app's token.
       if (req.auth.viewAs || actor || req.auth.mcpGrant) {
         return res.status(403).json({ status: 'error', message: SEALED_REFUSED });
       }
-      // The one place that reads the superuser role from the row (it answers no under a connection).
-      const { isSuperuser } = require('../services/mailboxService'); // lazy require (convention)
-      if (!(await isSuperuser(req.db, req.auth.userId))) {
+      // The superuser role, read from the row (it answers no under a connection). Free-form sealed code is a
+      // superuser's alone; a FILED snippet may also be run by a person its owner named — decided below.
+      superuser = await isSuperuser(req.db, req.auth.userId);
+      if (!superuser && !filed) {
         return res.status(403).json({ status: 'error', message: SEALED_REFUSED });
       }
     }
     let snippet = null;
+    let mine = true;       // the snippet is the caller's own (false: the caller is a person its owner named)
     let reviewed = null;   // { review_status, review_ack } for the run's row, when Casey's read is on
     if (filed) {
-      // Only now, after the sealed checks: whoever may not open a sealed run learns nothing about an id.
+      // Whoever may not run learns nothing about an id: to someone who is not a superuser every "no" below is
+      // the sealed refusal itself, the same bytes for a missing id, a malformed one, another person's and their own.
+      const refused = () => res.status(403).json({ status: 'error', message: SEALED_REFUSED });
       // A number, or nothing: "5", [5] and { } are not ids (the engine would read [5] as 5).
-      snippet = await ownSnippet(req, typeof body.snippet_id === 'number' ? body.snippet_id : null);
-      if (!snippet) return res.status(404).json(SNIPPET_404);
+      snippet = await openableSnippet(req, typeof body.snippet_id === 'number' ? body.snippet_id : null);
+      if (!snippet) return superuser ? res.status(404).json(SNIPPET_404) : refused();
+      mine = isMine(req, snippet);
+      if (mine) {
+        if (!superuser) return refused();             // one's own filed code: a superuser's to run, as free-form code is
+      } else {
+        // A person the owner named (readFor proved it a moment ago), a superuser or not.
+        // The OWNER must be a superuser NOW: the code was filed for that person, on that person's standing.
+        if (!(await isSuperuser(req.db, Number(snippet.user_id)))) return refused();
+      }
       const why = await whyNot(req, snippet);
       if (why) return res.status(409).json({ status: 'error', code: 'snippet_not_runnable', message: NOT_RUNNABLE[why] });
       // The filed text, exactly, or nothing: a row that no longer matches its own hash is not run.
@@ -290,7 +375,7 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
             group_key: 'code_box:snippet_hash_mismatch',
             title: 'A filed snippet no longer matches its stored hash — it was not run',
             message: `Snippet ${snippet.id} (owner user ${snippet.user_id}, AI connection ${snippet.grant_id}): the code in mcp_snippets does not match its stored SHA-256. `
-              + 'Its owner pressed Run and the run was refused; nothing ran. The code of a row never changes after it is filed, so find out what wrote to it.',
+              + `${mine ? 'Its owner' : `User ${plainUserId(req)}, a person its owner named,`} pressed Run and the run was refused; nothing ran. The code of a row never changes after it is filed, so find out what wrote to it.`,
             ref_table: 'mcp_snippets', ref_id: snippet.id,
           })).catch(() => {});
         } catch (_) { /* the refusal below stands whatever the alert does */ }
@@ -300,6 +385,7 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
       // Casey's read, when it is on: anything but an ok or caution review needs the person's own word for it.
       // This ADDS a refusal; every check above already passed and none below is skipped.
       const rv = await reviewFor(req, snippet);
+      // The same rule for the owner and for a person the owner named: the word is the caller's own.
       if (rv.enabled) {
         const shown = shownReview(rv.state);
         const st = shown ? shown.status : null;
@@ -323,6 +409,7 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
         code,
         ...(sealed ? { mode: 'sealed' } : {}),
         ...(snippet ? { snippet_id: snippet.id, snippet_sha256: snippet.code_sha256 } : {}),
+        ...(snippet && !mine ? { snippet_owner_user_id: Number(snippet.user_id) } : {}),
         ...(reviewed || {}),
         ...(actor ? { target_user_id: req.auth.userId, target_username: req.auth.username } : {}),
       },
@@ -334,7 +421,7 @@ router.post('/api/code-box/runs', markViewAsControl, requireAuth({ audience: 'st
         group_key: 'code_box:snippet_danger_run',
         title: 'A filed snippet that Casey flagged was run anyway',
         message: `Snippet ${snippet.id} (owner user ${snippet.user_id}, AI connection ${snippet.grant_id}): Casey's read of its code was "danger". `
-          + `Its owner ticked the box that says they read the code themselves and pressed Run — a deliberate override by a person, not a fault. Run ${result.insertId} in admin_audit_log (tool code_box) holds the code that ran.`,
+          + `${mine ? 'Its owner' : `User ${plainUserId(req)}, a person its owner named,`} ticked the box that says they read the code themselves and pressed Run — a deliberate override by a person, not a fault. Run ${result.insertId} in admin_audit_log (tool code_box) holds the code that ran.`,
         ref_table: 'mcp_snippets', ref_id: snippet.id,
       });
     }
@@ -417,12 +504,22 @@ router.post('/api/code-box/runs/:id/confirm', requireAuth({ audience: 'staff' })
   }
 });
 
-// ── filed snippets, for their owner (header: FILED SNIPPETS) ────────────────
+// ── filed snippets, for their owner and the people the owner named (header: FILED SNIPPETS) ──
 router.get('/api/code-box/snippets/:id', requireAuth({ audience: 'staff' }), async (req, res) => {
   try {
-    const row = await ownSnippet(req, paramId(req.params.id));
+    const row = await openableSnippet(req, paramId(req.params.id));
     if (!row) return res.status(404).json(SNIPPET_404);
+    const mine = isMine(req, row);
     const why = await whyNot(req, row);
+    // Would a run by this caller be accepted now, Casey's read apart? Runnable, and the OWNER a superuser by the
+    // row: for one's own snippet that is the caller; for a named person's view, being named was proved just now.
+    const { isSuperuser } = require('../services/mailboxService'); // lazy require (convention)
+    const mayRun = why === null && (await isSuperuser(req.db, Number(row.user_id)));
+    let ownerName = null;
+    if (!mine) {
+      const [[owner]] = await req.db.query('SELECT user_name FROM users WHERE user = ? LIMIT 1', [Number(row.user_id)]);
+      ownerName = owner && owner.user_name != null ? String(owner.user_name) : '';
+    }
     const version = (await snippets.versionsOf(req.db, row.user_id))(row.id);
     const newer = await snippets.newerOf(req.db, row.id, row.user_id);
     const rv = await reviewFor(req, row);
@@ -434,6 +531,8 @@ router.get('/api/code-box/snippets/:id', requireAuth({ audience: 'staff' }), asy
         id: row.id, title: row.title, purpose: row.purpose, client_name: row.client_name == null ? null : String(row.client_name),
         created_at: iso(row.created_at), version, bytes: Number(row.bytes), sha256: row.code_sha256, code: row.code,
         runnable: why === null, reason: why === null ? null : NOT_RUNNABLE[why], withdrawn: row.withdrawn_at != null, newer_id: newer,
+        // S4: whose it is — and of the owner, to a named person, the name alone — and the server's own answer to "may I run it".
+        mine, ...(mine ? {} : { owner_name: ownerName }), may_run: mayRun,
       },
     });
   } catch (err) {
@@ -442,11 +541,12 @@ router.get('/api/code-box/snippets/:id', requireAuth({ audience: 'staff' }), asy
   }
 });
 
-// Casey's read of the caller's own snippet: made once, by whichever request claims it (header: CASEY'S READ).
+// Casey's read of a snippet the caller may open: made once, by whichever request claims it (header: CASEY'S READ).
+// Every statement below names row.user_id — the OWNER — so the claim and the hourly limit are the owner's, whoever asked.
 router.post('/api/code-box/snippets/:id/review', requireAuth({ audience: 'staff' }), async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const row = await ownSnippet(req, paramId(req.params.id));
+    const row = await openableSnippet(req, paramId(req.params.id));
     if (!row) return res.status(404).json(SNIPPET_404);
     const rv = await reviewFor(req, row);
     if (!rv.enabled) return res.status(409).json({ status: 'error', code: 'snippet_review_off', message: REVIEW_OFF });
@@ -487,7 +587,7 @@ router.post('/api/code-box/snippets/:id/review', requireAuth({ audience: 'staff'
         title: "Casey's read of a filed snippet came back: danger",
         // No title: it is the filing AI's own text, and inside this sentence it could finish the sentence its own way.
         message: `Snippet ${row.id} (owner user ${row.user_id}, AI connection ${row.grant_id}): verdict danger, ${out.review.concerns.length} concern(s) listed. `
-          + 'Nothing ran: the review is advice to the owner, who is shown it and must tick a box to run the code anyway. Neither the code nor the review is in this message; the owner sees both at the snippet\'s link.',
+          + 'Nothing ran: the review is advice to the owner and to anyone the owner named, who are shown it and must tick a box to run the code anyway. Neither the code nor the review is in this message; they see both at the snippet\'s link.',
         ref_table: 'mcp_snippets', ref_id: row.id,
       });
     }
@@ -499,6 +599,7 @@ router.post('/api/code-box/snippets/:id/review', requireAuth({ audience: 'staff'
   }
 });
 
+// Discarding is the OWNER'S alone (ownSnippet): a person the owner named gets the one 404.
 router.post('/api/code-box/snippets/:id/withdraw', requireAuth({ audience: 'staff' }), async (req, res) => {
   try {
     const row = await ownSnippet(req, paramId(req.params.id));
@@ -512,8 +613,71 @@ router.post('/api/code-box/snippets/:id/withdraw', requireAuth({ audience: 'staf
   }
 });
 
+// ── the people the caller has named (header: PEOPLE THE OWNER NAMED) ────────
+router.get('/api/code-box/snippet-openers', requireAuth({ audience: 'staff' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const me = plainUserId(req);
+  if (me === null) return res.status(404).json(OPENERS_404);
+  try {
+    const { isSuperuser } = require('../services/mailboxService'); // lazy require (convention)
+    const canName = await isSuperuser(req.db, me);
+    return res.json({
+      status: 'success', can_name: canName, max: snippets.OPENERS_MAX,
+      openers: await snippets.openersOf(req.db, me),
+      // The pick list goes only to someone who may use it.
+      ...(canName ? { staff: await snippets.staffToName(req.db, me) } : {}),
+    });
+  } catch (err) {
+    console.error('[api.codeBox] openers read failed:', err.message);
+    return res.status(500).json({ status: 'error', message: 'The list could not be read' });
+  }
+});
+
+router.put('/api/code-box/snippet-openers', requireAuth({ audience: 'staff' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const me = plainUserId(req);
+  if (me === null) return res.status(404).json(OPENERS_404);
+  const row = (status, details) => auditAdminAction(req.db, {
+    tool: TOOL, userId: me, username: req.auth.username, route: req.originalUrl, method: req.method, status,
+    ip: getClientIp(req), userAgent: req.headers['user-agent'] || 'unknown', details,
+  }).catch((e) => { console.error('[api.codeBox] audit write failed:', e && e.message); });
+  try {
+    const { isSuperuser } = require('../services/mailboxService'); // lazy require (convention)
+    if (!(await isSuperuser(req.db, me))) return res.status(403).json({ status: 'error', message: OPENERS_SU_ONLY });
+    // An array of numbers, before anything reads it: a JSON body can make `users` text, an object, a list of lists.
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const users = Object.prototype.hasOwnProperty.call(body, 'users') ? body.users : undefined;
+    // Judged before the password is asked for: a list that cannot be stored is refused at once.
+    try {
+      snippets.checkOpenerIds(me, users);
+    } catch (e) {
+      if (e && e.status === 400) return res.status(400).json({ status: 'error', message: e.message });
+      throw e;
+    }
+    // The password step-up, as routes/api.mcpOauthConnections.js asks it. No other 401 is sent from here.
+    if (stepupEnabled() && !verifyElevationToken(req.headers['x-su-elevation'], me, req.tenant)) {
+      await row('openers_refused', { reason: 'no_elevation' });
+      return res.status(401).json({ error: 'Confirm your password to continue.', code: 'elevation_required' });
+    }
+    let done;
+    try {
+      done = await snippets.setOpeners(req.db, me, users.slice());
+    } catch (e) {
+      if (e && e.status === 400) return res.status(400).json({ status: 'error', message: e.message });
+      if (snippets.openersTableMissing(e)) return res.status(503).json({ status: 'error', code: 'snippet_openers_not_set_up', message: OPENERS_NOT_SET_UP });
+      throw e;
+    }
+    await row('openers_set', { before: done.before, after: done.after });
+    return res.json({ status: 'success', openers: await snippets.openersOf(req.db, me) });
+  } catch (err) {
+    console.error('[api.codeBox] openers write failed:', err.message);
+    return res.status(500).json({ status: 'error', message: 'The list could not be saved' });
+  }
+});
+
 module.exports = router;
 module.exports.CODE_MAX = CODE_MAX;
+module.exports.OPENERS_SU_ONLY = OPENERS_SU_ONLY;
 module.exports.SNIPPET_404 = SNIPPET_404;
 module.exports.NOT_RUNNABLE = NOT_RUNNABLE;
 module.exports.REVIEW_ACK_NEEDED = REVIEW_ACK_NEEDED;

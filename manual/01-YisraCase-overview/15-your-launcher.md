@@ -686,9 +686,10 @@ piece of code for you instead of asking you to paste it. It gives you a link.
 Filing runs nothing.
 
 - **The link opens the code for you to read.** Sign in if you are asked; the
-  code then opens in its own window, read-only. It opens only for the person
-  whose connection filed it. Anyone else is told that no snippet opens from
-  the link for their account.
+  code then opens in its own window, read-only. It opens for the person
+  whose connection filed it, and for the people that person has named (see
+  "Letting other people open your filed code" below). Anyone else is told
+  that no snippet opens from the link for their account.
 - **What you see.** The name the AI app gave itself, on its own line (its
   own word, not verified), when it was filed, how many lines and bytes it
   is, what the AI says the code does (its own claim, which nobody has
@@ -729,8 +730,9 @@ Filing runs nothing.
   as above; any other change it makes is not. Read it first, and run it only if you asked your
   AI app for exactly this. If you cannot tell what it does, do not run it —
   ask IT.
-- **Only a superuser can run it, for now.** Everyone else can read the code
-  and is told so.
+- **Only a superuser can run their own filed code, for now.** Everyone else
+  can read their own and is told so. People a superuser has named can run
+  that superuser's filed code (below).
 - **The AI app is not told** whether you opened the code, ran it, or what it
   returned. The result stays on your screen, with **Copy output**. It can see
   that a snippet was discarded.
@@ -740,6 +742,34 @@ Filing runs nothing.
 - **Every run that starts is recorded**, with the code that ran, as any
   sealed run is. An attempt that is refused starts no run; it is in the
   request log only.
+
+### Letting other people open your filed code
+
+The link opens for you alone unless you name other people. On the **AI
+connections** page (More → AI Connections), the card **Who else may open
+code your AI connections file** lists the active staff with a tick-box each.
+Tick the people, press **Save**, and type your password when asked. You can
+name up to 20 people, the change is recorded, and for now only a superuser
+can name anyone. The people you tick can open any code your AI connections
+file, now and later, until you untick them and save again.
+
+**If someone named you**, their link opens the code for you too:
+
+- A line at the top says whose AI connection filed it, and that you are
+  running it as yourself, with your own access. Whatever it does is done
+  under your name and recorded as your run, with a note of whose code it
+  was.
+- You can read it and run it, even if you are not a superuser, as long as
+  the person who named you is one.
+- **Casey's read works for you as it does for the owner.** When Casey
+  flags the code, or could not read it, a box appears beside **Run** and
+  **Run** stays off until you tick it. Ticking it is your own statement
+  that you read the code; IT is told, with your user number, when flagged
+  code is run. If it is flagged and you did not expect that, do not run
+  it — ask the person whose code it is, or IT.
+- You cannot discard it. Only the person whose connection filed it can.
+- Read it first, exactly as you would your own. If you cannot tell what it
+  does, do not run it.
 
 ## What your firm controls
 

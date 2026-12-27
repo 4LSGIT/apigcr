@@ -1,6 +1,7 @@
 /* public/js/ycSnippetView.js — the view of ONE code snippet that an AI
- * connection filed for the signed-in person (snippet box S2b;
- * ref/MCP_OAUTH_DESIGN.md §13.3). It is the one door for filed code, and it
+ * connection filed for the signed-in person, or for someone who has named
+ * the signed-in person (snippet box S2b, S4;
+ * ref/MCP_OAUTH_DESIGN.md §13.3, §13.6). It is the one door for filed code, and it
  * is not the Code window (public/js/ycCodeBox.js), whose draft nothing fills.
  *
  *   window.ycSnippetView.openPending()   opens the snippet THIS PAGE'S OWN
@@ -23,8 +24,9 @@
  *      a frame and no pane can name a snippet to open. The only other id this
  *      file ever opens is the `newer_id` the server gave for the snippet on
  *      screen, when the person presses that control.
- *   2. OWNER ONLY, DECIDED BY THE SERVER. GET /api/code-box/snippets/:id
- *      answers for the snippet's owner and with ONE 404 for everything else.
+ *   2. WHO MAY OPEN IT IS DECIDED BY THE SERVER. GET /api/code-box/snippets/:id
+ *      answers for the snippet's owner and for the people that owner has
+ *      named, and with ONE 404 for everything else.
  *      This file shows that 404 as one sentence, whatever the cause.
  *   3. NOTHING RUNS ON OPEN. Opening fetches and shows. Run is the person's
  *      own act on the Run button, and ONE act starts ONE run: a click, or
@@ -50,8 +52,9 @@
  *      runs what that answer carries, in the sealed box
  *      (public/js/ycSealedBox.js), only when the answer says 'sealed', names
  *      this snippet and carries exactly the text that is on screen. The
- *      server decides who may run (a superuser, for now); what this file
- *      knows of the person's roles only chooses which line to show.
+ *      server decides who may run, and says so with the snippet (`may_run`,
+ *      true and nothing else): this file reads no role of the person's, and
+ *      offers Run on that word alone — never under View-as.
  *   6. THE RESULT STAYS HERE. Output is drawn in this view and can be copied
  *      by the person. Nothing reports a run, or what it returned, to the
  *      connection that filed the code.
@@ -72,6 +75,14 @@
  *      open; every wait for it is bounded (REVIEW_WAIT_MS, REVIEW_POLLS), and
  *      when it ends with no review the panel says Casey could not read the
  *      code. With review_enabled absent the view is what it was before S3.
+ *   8. SOMEONE ELSE'S SNIPPET (S4; ref/MCP_OAUTH_DESIGN.md §13.6). When the
+ *      server says `mine: false` the snippet was filed for a person who named
+ *      the reader. The first line says whose AI connection filed it — the
+ *      owner's name is the server's text, put on the page with textContent —
+ *      and that a run is the reader's own, with the reader's access. There is
+ *      no Discard. Casey's read, the tick-box and review_ack are rule 7's,
+ *      the same for this reader as for the owner. Every other rule above
+ *      holds unchanged.
  *
  * Output, console lines, Stop and the time limit are the Code window's
  * sealed mode: the same box, the same text for each way a run ends
@@ -102,10 +113,13 @@
   var T = Object.freeze({
     heading: 'Code filed by an AI connection',
     loading: 'Loading…',
-    notFound: 'No snippet opens from this link for your account. A link opens only for the person whose AI connection filed it.',
+    notFound: 'No snippet opens from this link for your account. A link opens for the person whose AI connection filed it, and for people that person has named.',
     loadFailed: 'The snippet could not be loaded. Close this and open the link again.',
     filedNamed: 'Filed by an AI connection of yours.',
     filedUnnamed: 'Filed by an AI connection of yours. It gave no name.',
+    filedByA: 'Filed by the AI connection of ',
+    filedByB: '. That person may not have seen this code. You run it as yourself, with your own access.',
+    someone: 'another person',
     nameLabel: 'The name it gave itself — its own word, not verified',
     claimLabel: 'What the AI says it does — its own claim, not checked',
     codeLabel: 'The code',
@@ -115,7 +129,10 @@
     letters: 'This code contains letters that are not plain A–Z. Letters from other alphabets can look exactly like English ones, so two names that look the same may be different names. Check names carefully.',
     newer: 'A newer version of this snippet has been filed.',
     openNewer: 'Open the newer version',
+    warnOther: 'If you press Run, this code runs as you, in the sealed box: whatever it asks YisraCase for is done with your access, sends included. '
+      + 'Read it first. Run it only if you know what it is for. If you cannot tell what it does, do not run it — ask IT. A run that starts is recorded with its code.',
     suOnly: 'Running filed code is limited to superusers for now. You can read it here; it cannot be run from your account.',
+    noRunOther: 'You can read this code here. Running it is not open to your account.',
     noBox: 'Running is not available on this page.',
     discardTitle: 'Discard this snippet?',
     discardText: 'It will no longer be offered to run. This cannot be undone.',
@@ -338,7 +355,8 @@
     var warn = el('div', 'ysv-warn');
     warn.setAttribute('role', 'note');
     warn.appendChild(el('i', 'fa-solid fa-triangle-exclamation'));
-    warn.appendChild(el('span', null, T.warn));
+    var warnText = el('span', null, T.warn);
+    warn.appendChild(warnText);
     var hid = el('div', 'ysv-warn ysv-hidden');
     hid.setAttribute('role', 'note');
     hid.appendChild(el('i', 'fa-solid fa-eye-slash'));
@@ -414,7 +432,7 @@
     ack.addEventListener('change', syncRun);
     back.addEventListener('mousedown', function (e) { e.preventDefault(); });
     D = { root: root, box: boxEl, x: x, msg: msg, from: from, nameWrap: nameWrap, name: name, letters: letters, title: title, facts: facts, claimWrap: claimWrap, claim: claim,
-      warn: warn, hid: hid, hidText: hidText, newer: newer, openNewer: openNewer, codeWrap: codeWrap, code: code,
+      warn: warn, warnText: warnText, hid: hid, hidText: hidText, newer: newer, openNewer: openNewer, codeWrap: codeWrap, code: code,
       state: state, stateText: stateText, status: status, out: out, copy: copy, discard: discard, close: close, stop: stop, run: run,
       reviewWrap: reviewWrap, review: review, rvVerdict: rvVerdict, rvSummary: rvSummary, rvCallsLabel: rvCallsLabel, rvCalls: rvCalls,
       rvConcernsLabel: rvConcernsLabel, rvConcerns: rvConcerns, ackWrap: ackWrap, ack: ack, ackText: ackText, body: body, foot: foot };
@@ -436,14 +454,12 @@
     [D.copy, D.discard, D.stop, D.run].forEach(function (n) { n.hidden = true; n.disabled = false; });
   }
 
-  // ── who is shown Run (display only: the server decides) ──────────────
-  function superuserHere() {
-    try {
-      var u = window.firmData && window.firmData.currentUser;
-      if (!u || document.body.classList.contains('view-as-active')) return false;
-      return String(u.roles || '').split(',').map(function (r) { return r.trim(); }).indexOf('su') >= 0;
-    } catch (_) { return false; }
+  // ── who is shown Run (display only: the server decides, and says so as may_run) ──
+  function viewAsHere() {
+    try { return document.body.classList.contains('view-as-active'); } catch (_) { return true; }
   }
+  /** Rule 8: the snippet on screen is another person's, who named the reader. Only the server's own `false` says so. */
+  function notMine(s) { return !!s && s.mine === false; }
 
   function setStatus(t) { D.status.textContent = t; }
 
@@ -480,7 +496,11 @@
     blank();
     D.msg.hidden = true;
     var name = s.client_name == null ? '' : String(s.client_name).trim();
-    D.from.textContent = name ? T.filedNamed : T.filedUnnamed;
+    var other = notMine(s);
+    var owner = other && typeof s.owner_name === 'string' ? visible(s.owner_name).trim() : '';
+    // Rule 8: whose it is, as text. The page's own words stand on both sides of the name; nothing is built from it.
+    D.from.textContent = other ? T.filedByA + (owner || T.someone) + T.filedByB : (name ? T.filedNamed : T.filedUnnamed);
+    D.warnText.textContent = other ? T.warnOther : T.warn;
     D.name.textContent = visible(name);          // alone on its own labelled line: it cannot pass for this page's words
     D.title.textContent = visible(s.title);
     var facts = [];
@@ -501,16 +521,16 @@
     D.letters.hidden = !hasOtherLetters(s.code);
     var hasNewer = Number.isSafeInteger(s.newer_id) && s.newer_id > 0 && s.newer_id !== s.id;
     D.newer.hidden = !hasNewer;
-    // Run is offered only for a snippet the server calls runnable, to someone the shell knows as a superuser.
+    // Run is offered only for a snippet the server calls runnable, to someone the server says may run it.
     var why = '';
     if (s.runnable !== true) why = typeof s.reason === 'string' && s.reason ? s.reason : 'This snippet can no longer be run.';
-    else if (!superuserHere()) why = T.suOnly;
+    else if (s.may_run !== true || viewAsHere()) why = other ? T.noRunOther : T.suOnly;
     else if (!window.ycSealedBox) why = T.noBox;
     D.stateText.textContent = why;
     D.state.hidden = !why;
     D.warn.hidden = !!why;
     D.run.hidden = !!why;
-    D.discard.hidden = s.withdrawn === true;   // already discarded: nothing left to discard
+    D.discard.hidden = other || s.withdrawn === true;   // not the reader's to discard; or already discarded
     drawReview(mine);
   }
 

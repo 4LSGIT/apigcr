@@ -12,9 +12,16 @@
 //     that chain. After the INSERT only withdrawn_at is written, and (S3,
 //     §13.5) the five review_* columns: Casey's read of the code, made once —
 //     claimReview / storeReview below, lib/snippetReview.js for the reading.
-//   - The OWNER is user_id, the person the filing connection acts as. Only
-//     that person may ever open or run one (readOwned, withdrawOwned: the
+//   - The OWNER is user_id, the person the filing connection acts as. That
+//     person may open, run and discard one (readOwned, withdrawOwned: the
 //     owner is always the caller's own id, never a value from a request).
+//   - PEOPLE THE OWNER NAMED (S4, §13.6; the table mcp_snippet_openers, made
+//     by scripts/mcpSnippetOpenersS4Migrate.js) may open one too: readFor.
+//     A named person counts only while they are active staff, asked at every
+//     read (ACTIVE_STAFF, taskService.findAssignableStaff's own test). The
+//     list is the owner's, replaced whole in one transaction (setOpeners),
+//     and with the table missing nobody is named. What a named person may DO
+//     with a snippet is the route's to decide (routes/api.codeBox.js).
 //   - Ending a connection deletes nothing: its snippets stay as history, and
 //     a reader treats the snippets of a connection that is no longer LIVE as
 //     withdrawn (isRunnable) — a condition asked at read time, never a
@@ -35,6 +42,12 @@ const REVIEW_FINAL = Object.freeze(['ok', 'caution', 'danger']);   // a row hold
 const REVIEW_STALE_S = 120;       // a `pending` claim older than this may be taken over (the side call's own limit is 60 s)
 const REVIEW_RETRY_S = 900;       // a `failed` row may be claimed again only this long after its attempt began (15 minutes: the hourly limit counts snippets, not attempts, so this is what bounds retries of one)
 const REVIEW_HOUR_LIMIT = 20;     // snippets one person may have a review attempted on in any hour
+const OPENERS_TABLE = 'mcp_snippet_openers';
+const OPENERS_MAX = 20;           // people one owner may name
+// Active staff, as services/taskService.js findAssignableStaff asks it — over the users row aliased `u`.
+const ACTIVE_STAFF = "u.user_auth LIKE 'authorized%' AND u.user_type <> 0";
+// What a reader of one snippet is handed: readOwned and readFor select the same columns.
+const READ_COLUMNS = 'id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH(code) AS bytes, replaces_id, created_at, withdrawn_at';
 
 /** SHA-256 (hex) of the code's UTF-8 bytes. */
 const sha256Of = (code) => crypto.createHash('sha256').update(Buffer.from(code, 'utf8')).digest('hex');
@@ -106,9 +119,108 @@ async function ownedBy(db, id, userId) {
 /** The person's snippet `id` WITH its code (and its byte length), or null — one answer for a missing id and for another person's. */
 async function readOwned(db, id, userId) {
   const [[row]] = await db.query(
-    `SELECT id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH(code) AS bytes, replaces_id, created_at, withdrawn_at
+    `SELECT ${READ_COLUMNS}
        FROM ${TABLE} WHERE id = ? AND user_id = ? LIMIT 1`, [id, userId]);
   return row || null;
+}
+
+// ── people the owner named (S4): the table mcp_snippet_openers ──────────────
+/** The openers table is not there (scripts/mcpSnippetOpenersS4Migrate.js has not run): nobody is named. */
+const openersTableMissing = (e) => !!e && e.code === 'ER_NO_SUCH_TABLE' && String(e.sqlMessage || e.message).includes(OPENERS_TABLE);
+const isId = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1;
+
+/** The people `ownerId` has named who are STILL active staff, by name → [{ user, user_name }]. No table: []. */
+async function openersOf(db, ownerId) {
+  if (!isId(ownerId)) return [];
+  try {
+    const [rows] = await db.query(
+      `SELECT u.user, u.user_name FROM ${OPENERS_TABLE} o JOIN users u ON u.user = o.opener_user_id
+        WHERE o.owner_user_id = ? AND ${ACTIVE_STAFF} ORDER BY u.user_name, u.user`, [ownerId]);
+    return rows.map((r) => ({ user: Number(r.user), user_name: r.user_name == null ? '' : String(r.user_name) }));
+  } catch (e) {
+    if (openersTableMissing(e)) return [];
+    throw e;
+  }
+}
+
+/** Every active staff member but `exceptId`, by name → [{ user, user_name }]: whom an owner may name. */
+async function staffToName(db, exceptId) {
+  const [rows] = await db.query(`SELECT u.user, u.user_name FROM users u WHERE ${ACTIVE_STAFF} AND u.user <> ? ORDER BY u.user_name, u.user`, [exceptId]);
+  return rows.map((r) => ({ user: Number(r.user), user_name: r.user_name == null ? '' : String(r.user_name) }));
+}
+
+/** Has `ownerId` named `userId`, and is `userId` active staff NOW? Both are numbers, or the answer is no. No table: no. */
+async function isOpener(db, ownerId, userId) {
+  if (!isId(ownerId) || !isId(userId) || ownerId === userId) return false;
+  try {
+    const [rows] = await db.query(
+      `SELECT 1 AS named FROM ${OPENERS_TABLE} o JOIN users u ON u.user = o.opener_user_id
+        WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND ${ACTIVE_STAFF} LIMIT 1`, [ownerId, userId]);
+    return rows.length === 1;
+  } catch (e) {
+    if (openersTableMissing(e)) return false;
+    throw e;
+  }
+}
+
+/** A refusal the route answers 400 with, in words for the person. */
+const badList = (message) => Object.assign(new Error(message), { status: 400 });
+
+/**
+ * What can be said of a list before the database is asked: `ids` is an array of at most OPENERS_MAX distinct
+ * whole numbers above zero, none the owner's own. Anything else throws an Error with status 400 and a plain
+ * message. A JSON body can make `ids` anything, so each test is on the type first. → the ids, ascending.
+ */
+function checkOpenerIds(ownerId, ids) {
+  if (!Array.isArray(ids)) throw badList('users must be a list of user ids');
+  if (ids.length > OPENERS_MAX) throw badList(`At most ${OPENERS_MAX} people can be named`);
+  if (!ids.every(isId)) throw badList('users must be a list of user ids: whole numbers above zero');
+  if (new Set(ids).size !== ids.length) throw badList('A person is named once');
+  if (ids.includes(ownerId)) throw badList('You do not name yourself: your own snippets already open for you');
+  return ids.slice().sort((a, b) => a - b);
+}
+
+/**
+ * REPLACE the whole list of `ownerId` with `ids`, in ONE transaction: the old rows go and the new ones come
+ * together, or nothing changes. `ids` passes checkOpenerIds and every one is active staff NOW — anything
+ * else throws an Error with status 400 and a
+ * plain message, and nothing is written. The staff test is the INSERT's own (it selects from users), so a
+ * person who is not active staff is never written, whatever a check made earlier said.
+ * → { before, after }: the ids named before and now, ascending. Throws the engine's error when the table is
+ * not there (openersTableMissing).
+ */
+async function setOpeners(db, ownerId, ids) {
+  if (!isId(ownerId)) throw new Error(`${OPENERS_TABLE}: the owner is not a user id`);
+  const after = checkOpenerIds(ownerId, ids);
+  const { withTransaction } = require('../lib/withTransaction');   // lazy require (convention)
+  // A pure-DB span: nothing outside the database happens in it, so the one retry of a dead connection is safe.
+  return withTransaction(db, async (conn) => {
+    const [had] = await conn.query(`SELECT opener_user_id FROM ${OPENERS_TABLE} WHERE owner_user_id = ? ORDER BY opener_user_id FOR UPDATE`, [ownerId]);
+    await conn.query(`DELETE FROM ${OPENERS_TABLE} WHERE owner_user_id = ?`, [ownerId]);
+    if (after.length) {
+      const [r] = await conn.query(
+        `INSERT INTO ${OPENERS_TABLE} (owner_user_id, opener_user_id, added_at)
+         SELECT ?, u.user, UTC_TIMESTAMP() FROM users u WHERE u.user IN (?) AND ${ACTIVE_STAFF}`, [ownerId, after]);
+      // Fewer rows than names: one of them is not active staff. Thrown inside the span, so the DELETE is undone too.
+      if (!r || r.affectedRows !== after.length) throw badList('Everyone named must be an active staff member');
+    }
+    return { before: had.map((x) => Number(x.opener_user_id)), after };
+  });
+}
+
+/**
+ * Snippet `id` for someone who may OPEN it: its owner (exactly what readOwned returns), or a person its owner
+ * has named who is active staff now (isOpener). Anyone else, and a missing id: null — one answer. The row says
+ * whose it is (user_id); the caller compares that with its own id to know which of the two it is serving.
+ */
+async function readFor(db, id, userId) {
+  if (!isId(id) || !isId(userId)) return null;
+  const own = await readOwned(db, id, userId);
+  if (own) return own;
+  const [[row]] = await db.query(`SELECT ${READ_COLUMNS}
+       FROM ${TABLE} WHERE id = ? LIMIT 1`, [id]);
+  if (!row) return null;
+  return (await isOpener(db, Number(row.user_id), userId)) ? row : null;
 }
 
 // ── Casey's read (S3): the review_* columns ─────────────────────────────────
@@ -228,4 +340,5 @@ module.exports = {
   TABLE, TITLE_MAX, PURPOSE_MAX, CODE_MAX_BYTES, HELD_MAX, DAY_LIMIT, ENABLED_SETTING,
   REVIEW_FINAL, REVIEW_STALE_S, REVIEW_RETRY_S, REVIEW_HOUR_LIMIT, reviewColumnsMissing, reviewOf, claimReview, storeReview, reviewsLastHour,
   sha256Of, enabled, isRunnable, whyNotRunnable, grantOf, tableMissing, versionsOf, ownedBy, readOwned, newerOf, withdrawOwned, heldBy, filedToday, file, listFiledBy, withdraw,
+  OPENERS_TABLE, OPENERS_MAX, ACTIVE_STAFF, openersTableMissing, openersOf, staffToName, isOpener, checkOpenerIds, setOpeners, readFor,
 };

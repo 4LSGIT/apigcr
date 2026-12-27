@@ -28,7 +28,11 @@
  *     the password is typed in the panel's own contained form, each time,
  *     goes into that one request and is emptied at once (the shell's real
  *     apiSend, lifted from public/index.html, shows its own password dialog
- *     plays no part); removing asks nothing and repaints from the answer.
+ *     plays no part); removing asks nothing and repaints from the answer;
+ *   - who else may open the code one's AI connections file (snippet box S4):
+ *     the card appears only on the server's can_name, names are text, Save
+ *     sends the ticked people's numbers, and a failed read of it leaves the
+ *     rest of the page working.
  *
  * Every name and address is made up (example.test).
  */
@@ -58,13 +62,23 @@ const asRoot = (over = {}) => answer({ me: { userId: 6, superuser: true }, setti
 
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 
-async function page({ get = answer(), send = { status: 'ok', changed: true, settings: SETTINGS }, framed = false, noParent = false, apiSend = null } = {}) {
+// `naming` (snippet box S4): what GET /api/code-box/snippet-openers answers — by default a refusal, so every test
+// above the last describe is also the proof that, with that request failing, the page is what it was. `named`:
+// what PUT answers. Calls to that route are kept in `namingCalls`, apart from `calls`.
+async function page({ get = answer(), send = { status: 'ok', changed: true, settings: SETTINGS }, framed = false, noParent = false, apiSend = null, naming = new Error('Not found'), named = null } = {}) {
   const dom = new JSDOM(HTML.replace('<script src="/themeSync.js"></script>', ''), { runScripts: 'outside-only', url: 'https://app.example.test/mcpConnections.html', pretendToBeVisual: true });
   const w = dom.window; const d = w.document;
   const calls = [];
-  const state = { get, send };
+  const namingCalls = [];
+  const state = { get, send, naming, named };
   const parent = {
     apiSend: async (p, method = 'GET', body) => {
+      if (p === '/api/code-box/snippet-openers') {
+        namingCalls.push({ p, method, body });
+        const out = method === 'GET' ? state.naming : state.named;
+        if (out instanceof Error) throw out;
+        return typeof out === 'function' ? out(body) : out;
+      }
       calls.push({ p, method, body });
       if (apiSend && method !== 'GET') return apiSend(p, method, body);
       const out = method === 'GET' ? state.get : state.send;
@@ -79,7 +93,7 @@ async function page({ get = answer(), send = { status: 'ok', changed: true, sett
   const E = (id) => d.getElementById(id);
   const click = async (node) => { node.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); await settle(); };
   const buttons = (box) => [...box.querySelectorAll('button')].filter((b) => !b.hidden).map((b) => b.textContent);
-  return { w, d, E, click, calls, state, buttons, boxes: () => [...d.querySelectorAll('#list .conn')] };
+  return { w, d, E, click, calls, namingCalls, state, buttons, boxes: () => [...d.querySelectorAll('#list .conn')] };
 }
 
 describe('where it may run', () => {
@@ -656,5 +670,102 @@ describe('developer tools (P1c-3b)', () => {
       expect(SCRIPT).toContain(`function ${name}(`);
       expect([name, name in doc, name in doc.createElement('button'), name in doc.querySelector('form')]).toEqual([name, false, false, false]);
     }
+  });
+});
+
+// ── who else may open the code one's AI connections file (snippet box S4; ref/MCP_OAUTH_DESIGN.md §13.6) ──
+describe('the people one names to open filed code', () => {
+  const EVIL_NAME = '<img src=x onerror="window.__pwned=3"><i>Nat</i> Named';
+  const NAMING = (over = {}) => ({ status: 'success', can_name: true, max: 20, openers: [{ user: 8, user_name: 'Sam Super' }],
+    staff: [{ user: 10, user_name: 'Abe Other' }, { user: 7, user_name: EVIL_NAME }, { user: 8, user_name: 'Sam Super' }], ...over });
+  const ticks = (p) => [...p.d.querySelectorAll('#openersList input[type=checkbox]')];
+  const state = (p) => ticks(p).map((t) => [t.value, t.checked, t.parentNode.querySelector('span').textContent]);
+
+  test('the card is drawn only when the server says can_name — exactly true; else it stays hidden and holds no tick-box', async () => {
+    const p = await page({ get: asRoot(), naming: NAMING() });
+    expect(p.namingCalls).toEqual([{ p: '/api/code-box/snippet-openers', method: 'GET', body: undefined }]);
+    expect(p.E('openers').hidden).toBe(false);
+    expect(p.E('openers').querySelector('h1').textContent).toBe('Who else may open code your AI connections file');
+    expect(p.E('openers').querySelector('p.muted').textContent).toBe('The people you tick can open a link to code that one of your AI connections filed, read it, and run it as themselves. They cannot discard it. Casey\'s read does not stop them: they get the same warning and tick-box you do, so name only people you would trust to run anything your connections file.');
+    expect(p.E('openersNote').textContent).toBe('At most 20 people. Saving needs your password (asked again after 15 minutes) and is recorded.');
+    for (const naming of [NAMING({ can_name: false }), NAMING({ can_name: 1 }), NAMING({ can_name: 'true' }), { status: 'success', can_name: false, max: 20, openers: [] },
+      NAMING({ status: 'ok' }), NAMING({ staff: undefined }), NAMING({ openers: 'x' }), null, 'x']) {
+      const q = await page({ get: asRoot(), naming });
+      expect([JSON.stringify(naming), q.E('openers').hidden, ticks(q).length]).toEqual([JSON.stringify(naming), true, 0]);
+      await q.click(q.E('openersSave'));                 // a hidden Save pressed by hand: nothing is sent
+      expect(q.namingCalls.filter((c) => c.method !== 'GET')).toEqual([]);
+    }
+  });
+
+  test('a tick-box per staff member, ticked for the people already named; every name is TEXT', async () => {
+    const p = await page({ naming: NAMING() });
+    expect(state(p)).toEqual([['10', false, 'Abe Other'], ['7', false, EVIL_NAME], ['8', true, 'Sam Super']]);
+    expect(p.d.querySelectorAll('#openers img, #openers i').length).toBe(0);
+    expect(p.w.__pwned).toBeUndefined();
+    expect(ticks(p).every((t) => t.parentNode.tagName === 'LABEL' && t.parentNode.className === 'pick')).toBe(true);   // the pane's own label class
+    expect([p.E('openersNone').hidden, p.E('openersSave').hidden]).toEqual([true, false]);
+    // a member with no name is still a row; nobody to name: said, and no Save
+    const odd = await page({ naming: NAMING({ staff: [{ user: 12, user_name: '' }], openers: [] }) });
+    expect(state(odd)).toEqual([['12', false, 'user 12']]);
+    const none = await page({ naming: NAMING({ staff: [], openers: [] }) });
+    expect([none.E('openers').hidden, none.E('openersNone').hidden, none.E('openersNone').textContent, none.E('openersSave').hidden]).toEqual([false, false, 'There is nobody else to name.', true]);
+  });
+
+  test('Save sends the ticked people\'s ids as NUMBERS in one PUT, repaints from the answer and says so', async () => {
+    const p = await page({ naming: NAMING(), named: (body) => ({ status: 'success', openers: body.users.map((u) => ({ user: u, user_name: 'x' })) }) });
+    await p.click(ticks(p)[0]);                           // tick 10
+    ticks(p)[0].checked = true;
+    ticks(p)[2].checked = false;                          // untick 8
+    await p.click(p.E('openersSave'));
+    expect(p.namingCalls.filter((c) => c.method !== 'GET')).toEqual([{ p: '/api/code-box/snippet-openers', method: 'PUT', body: { users: [10] } }]);
+    expect(p.namingCalls[1].body.users.every((u) => typeof u === 'number')).toBe(true);
+    expect(state(p).map((r) => [r[0], r[1]])).toEqual([['10', true], ['7', false], ['8', false]]);
+    expect([p.E('openersStatus').textContent, p.E('openersStatus').className, p.E('openersSave').disabled]).toEqual(['Saved. The people ticked can now open code your AI connections file.', 'status', false]);
+    // nobody ticked: an empty list is sent, and the words say what that means
+    for (const t of ticks(p)) t.checked = false;
+    await p.click(p.E('openersSave'));
+    expect(p.namingCalls[2]).toEqual({ p: '/api/code-box/snippet-openers', method: 'PUT', body: { users: [] } });
+    expect(p.E('openersStatus').textContent).toBe('Saved. Nobody else can open code your AI connections file.');
+    expect(p.calls.every((c) => c.p.startsWith('/api/mcp-oauth/'))).toBe(true);    // the other card's routes saw none of it
+  });
+
+  test('a refusal shows the server\'s own words and leaves the ticks as the person set them; an answer that is not a list is not believed', async () => {
+    const p = await page({ naming: NAMING(), named: Object.assign(new Error('Everyone named must be an active staff member'), { status: 400 }) });
+    ticks(p)[1].checked = true;
+    await p.click(p.E('openersSave'));
+    expect([p.E('openersStatus').textContent, p.E('openersStatus').className, p.E('openersSave').disabled]).toEqual(['Everyone named must be an active staff member', 'status err', false]);
+    expect(state(p).map((r) => r[1])).toEqual([false, true, true]);
+    p.state.named = { status: 'success' };
+    await p.click(p.E('openersSave'));
+    expect([p.E('openersStatus').textContent, p.E('openersStatus').className]).toEqual(['It could not be saved.', 'status err']);
+    // more ticked than the server allows: said here, and nothing is sent
+    const few = await page({ naming: NAMING({ max: 1 }) });
+    for (const t of ticks(few)) t.checked = true;
+    await few.click(few.E('openersSave'));
+    expect([few.E('openersStatus').textContent, few.namingCalls.length]).toEqual(['At most 1 people can be named.', 1]);
+  });
+
+  test('the read of it fails, or never answers: the card stays hidden and the rest of the page works as it did', async () => {
+    for (const naming of [new Error('Not found'), Object.assign(new Error('HTTP 500'), { status: 500 }), () => new Promise(() => {}), () => { throw new Error('boom'); }]) {
+      const p = await page({ get: asRoot(), naming });
+      expect([p.E('openers').hidden, p.E('status').textContent, p.E('status').className]).toEqual([true, '', 'status']);
+      expect(p.boxes()).toHaveLength(2);
+      expect(p.E('settings').hidden).toBe(false);
+      await p.click(p.E('modeOff'));                      // a setting still saves
+      expect(p.calls[p.calls.length - 1]).toEqual({ p: '/api/mcp-oauth/settings', method: 'PUT', body: { setting: 'mode', value: '0' } });
+      const end = p.boxes()[0].querySelector('button.end');
+      await p.click(end);                                 // and a connection can still be ended
+      expect(p.buttons(p.boxes()[0])).toEqual(['Keep it', 'Yes, end it']);
+    }
+  });
+
+  test('the source: its own request, made once at start and not awaited by the list; no handler named after a document member; no second password field', () => {
+    expect(SCRIPT.split("P.apiSend('/api/code-box/snippet-openers', 'GET')").length).toBe(2);
+    expect(SCRIPT).toMatch(/load\(false\);\n\s+loadOpeners\(\);\n/);
+    expect(SCRIPT).toContain("E('openersSave').addEventListener('click', saveOpeners);");
+    for (const name of ['drawOpeners', 'loadOpeners', 'saveOpeners']) expect([name, name in new JSDOM('').window.document]).toEqual([name, false]);
+    const card = HTML.slice(HTML.indexOf('<div class="card" id="openers" hidden>'), HTML.indexOf('<div class="card" id="settings" hidden>'));
+    expect(card.length).toBeGreaterThan(300);
+    expect(card).not.toMatch(/style=|type="password"|<input/);          // labels and hints by class; the tick-boxes are made by the script
   });
 });

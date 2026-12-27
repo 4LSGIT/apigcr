@@ -2326,19 +2326,19 @@ limit; the call log holds the SHA-256, not the code.
 `ref/MCP_OAUTH_DESIGN.md` §13.2.
 
 **The snippet link and view (snippet box S2b):** `/?snippet=<digits>` opens
-ONE view for the snippet's owner (`public/js/ycSnippetView.js`, called from
+ONE view for the snippet's owner or a person the owner named (`public/js/ycSnippetView.js`, called from
 `public/index.html` after sign-in; the id lives in the module's memory, never
 in storage, and sign-out forgets it), over `GET /api/code-box/snippets/:id`,
 `POST …/:id/withdraw` and `POST /api/code-box/runs {snippet_id, mode:'sealed'}`
-(`routes/api.codeBox.js`). Invariants: owner only, by the token's own user id,
-with ONE identical 404 for every other case (the setting off, View as and a
+(`routes/api.codeBox.js`). Invariants: the owner, by the token's own user id,
+or a person the owner named, with ONE identical 404 for every other case (the setting off, View as and a
 connection's token included); opening never runs — one click on Run, or one
 Enter / Space on the focused Run button, starts one run, and the view moves
 the focus off Run as a run starts; the code that runs comes from the row,
 checked against its SHA-256 (a mismatch: 500, an error alert, nothing runs),
 and a posted `code` beside `snippet_id` is refused; what the snippet carries
 is drawn as text with hidden characters and unusual spaces shown by number
-(an aid, not a check); sealed only, superusers
+(an aid, not a check); sealed only, and for the owner superusers
 only, decided by the server; the view is the only door for filed code — the
 Code window takes none, no launcher action, pane or message opens the view;
 nothing about an open, a run or its result reaches the AI app; `/api/code-box`
@@ -2347,6 +2347,14 @@ connection's `api_get` (`lib/caseySensitivity.js`). A new way to open the
 view, or a new caller of these routes, breaks one of these.
 `ref/MCP_OAUTH_DESIGN.md` §13.3, which also lists what is owed before the
 setting may be turned on.
+People the owner named (S4, table `mcp_snippet_openers`, `GET|PUT
+/api/code-box/snippet-openers` — the caller's own list; naming is superuser +
+step-up + audited): a named person, active staff at that request, opens and
+reads, and runs AS THEMSELVES without being a superuser only while the OWNER
+is a superuser; Casey's read asks of them what it asks of the owner (their own
+`review_ack` on `danger` or no review), so it bars nothing and being named is
+the only real check; they never discard. A run refusal to a non-superuser is one
+identical 403 whatever the id. §13.6.
 
 **Casey's read of a filed snippet (snippet box S3):** when the owner opens a
 snippet, a second model reads the code in a side call (`lib/snippetReview.js`:

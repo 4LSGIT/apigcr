@@ -52,7 +52,7 @@ const NOT_FOUND = 'NOT_FOUND: Snippet not found. A connection sees only the snip
 const SAVE_FAILED = 'The snippet could not be saved. It may or may not have been filed: look with snippet_list before trying again, and tell the person.';
 const READ_FAILED = 'The snippets could not be read. Nothing was changed. Tell the person.';
 const WITHDRAW_FAILED = 'The snippet could not be withdrawn. It may or may not have been: look with snippet_list, and tell the person.';
-const SAVED_NOTE = 'Filed. NOTHING HAS RUN. Give the person this link and say in plain words what the code will do. It runs only if they open the link in YisraCase, read it and press Run themselves — as them, in the sealed box. For now only a superuser can run it there; anyone else can read it. You are not told whether it ran.';
+const SAVED_NOTE = 'Filed. NOTHING HAS RUN. Give the person this link and say in plain words what the code will do. It runs only if they open the link in YisraCase, read it and press Run themselves — as them, in the sealed box. For now a superuser runs it there, or a person that superuser has named in YisraCase; its owner can always read it. You are not told whether it ran.';
 
 // What the AI reads about where the code will run — the sealed box's contract (views/codeBoxFrame/prelude.js).
 const BOX = 'The code runs LATER, and only if the person opens the link in YisraCase and presses Run: as that person, with their access, inside a sealed box whose only doors are '

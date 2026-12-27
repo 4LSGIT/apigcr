@@ -1,0 +1,14 @@
+{
+  "status": "success",
+  "can_name": true,
+  "max": 20,
+  "openers": [
+    { "user": 12, "user_name": "Example Person-With-A-Hyphenated-Surname" }
+  ],
+  "staff": [
+    { "user": 11, "user_name": "A. Short" },
+    { "user": 12, "user_name": "Example Person-With-A-Hyphenated-Surname" },
+    { "user": 13, "user_name": "unbrokenunbrokenunbrokenunbrokenunbrokenunbroken" },
+    { "user": 14, "user_name": "Another Made Up Staff Member With A Long Name" }
+  ]
+}

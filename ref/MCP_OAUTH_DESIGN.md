@@ -2449,7 +2449,7 @@ the code. What the person then sees and may do with it is §13.3.
   a field, or a version that was not passed, is not runnable. The cap of 500
   is narrower on purpose and goes by `revoked_at` alone: the snippets of a
   lapsed or signed-out connection still count as held. WHO is asking is the
-  reader's own check: only the owner may open or run one.
+  reader's own check: the owner, or a person the owner named (§13.6).
 - **No tool reports a run.** Nothing says whether a snippet was opened, run,
   or what it returned.
 - **What the AI is told** (the tool descriptions): the code runs later, only
@@ -2462,7 +2462,8 @@ the code. What the person then sees and may do with it is §13.3.
 
 ### 13.3 S2b — the link and the view (built)
 
-The link of §13.2 opens ONE view in the shell, for the snippet's owner: the
+The link of §13.2 opens ONE view in the shell, for the snippet's owner (and
+for a person the owner named, with the differences of §13.6): the
 code, read-only, with a **Run** button. It is the only way filed code reaches
 a run, and it is a different module from the Code window on purpose — the
 Code window still takes its text from the person's own typing or paste and
@@ -2480,11 +2481,14 @@ from nowhere else (`public/js/ycCodeBox.js` rule 1).
   name) closes an open view too (`login()` in `public/index.html`). Anything but one all-digit value is ignored.
   No launcher action, button, pane or message opens the view, and nothing
   can hand it code.
-- **Owner only, and the server decides.** `GET /api/code-box/snippets/:id`
+- **The owner and the people the owner named, and the server decides.**
+  `GET /api/code-box/snippets/:id`
   and `POST /api/code-box/snippets/:id/withdraw` (`routes/api.codeBox.js`)
-  take a staff sign-in only. The owner is the token's own user id. Every
+  take a staff sign-in only. The owner is the token's own user id; the read
+  also answers a person the owner named (§13.6), and withdraw the owner
+  alone. Every
   other case is one identical 404: an id that is not a whole number above
-  zero, no such snippet, another person's, the setting not `1`, the table
+  zero, no such snippet, another person's who has not named the caller, the setting not `1`, the table
   not there, View as, a connected AI app's token. With the setting off no
   filed snippet can be opened, discarded or run.
 - **Never run by opening, and one act is one run.** Opening makes one read
@@ -2533,9 +2537,11 @@ from nowhere else (`public/js/ycCodeBox.js` rule 1).
   and a button.
 - **Sealed, and superusers only.** The run is the sealed run of §13.1,
   unchanged: a superuser by the stored row, never View as, never a
-  connection's token. Everyone else can read their snippet and is told that
-  running is limited to superusers for now; that check is the server's, and
-  the view only chooses which line to show.
+  connection's token. Every other owner can read their snippet and is told that
+  running is limited to superusers for now; that check is the server's
+  (`may_run` in the read is its answer), and
+  the view only chooses which line to show. The one way a run reaches someone
+  who is not a superuser is §13.6.
 - **Discard** asks first, then sets `withdrawn_at` once — the owner's, for a
   snippet filed through any of their connections.
 - **No run goes back to the AI.** No tool reads whether a snippet was
@@ -2567,7 +2573,7 @@ Before the setting is turned on anywhere — it is off, and stays off:
   without being asked. (Saving a definition is asked about.)
 - **The superuser step-up bound to the run.** A password confirmation asked
   for by filed code must serve that run only.
-- **The outside-hosts door.** The routes of §13.6 that can make YisraCase
+- **The outside-hosts door.** The routes of §13.7 that can make YisraCase
   contact an address a stored definition names need their ruling first.
   Saving such a definition is asked about (§13.4); whether a run may save
   one at all is the part still open.
@@ -2887,7 +2893,7 @@ route, six widths; a negative control with a server that does not ask).
 
 ### 13.5 S3 — Casey's read of a filed snippet (built)
 
-When the owner opens a filed snippet (§13.3), a second AI reads the code in
+When its owner, or a person the owner named (§13.6), opens a filed snippet (§13.3), a second AI reads the code in
 a side call and says in plain words what it does. The view shows that above
 the code, as "Casey's read of this code".
 
@@ -2896,7 +2902,8 @@ and never approves one. It removes, relaxes and skips no check of §13.1–§13.
 the owner check, the superuser check, the hash check, the rules of a sealed
 run and the confirmation of each call that needs one all happen exactly as
 they do without it. The one thing it adds is a refusal: a run of a snippet
-whose review is not `ok` or `caution` needs the person's own tick first.
+whose review is not `ok` or `caution` needs the tick of the person running
+it first — the owner, or a person the owner named (§13.6), alike.
 
 What it does not do, stated because the panel looks more certain than it is:
 
@@ -2912,7 +2919,8 @@ What it does not do, stated because the panel looks more certain than it is:
   when the code runs.
 - **It is not re-made.** `ok`, `caution` and `danger` are final for the row.
   A new version is a new row (§13.2) and gets its own review.
-- **It does not gate who can open or run a snippet**, and with the setting
+- **It does not gate who can open or run a snippet** — not the owner, and
+  not a person the owner named (§13.6): the tick is theirs to give. With the setting
   off (below) nothing of this section happens: the read answers as in §13.3,
   the view is the view of §13.3, and Run asks for no tick.
 
@@ -2973,7 +2981,7 @@ changes.
   or the review with its status. A stored review is validated again on the
   way out, and its verdict must be the column's; one that fails either is
   shown, and counted for the run, as `failed`.
-- `POST /api/code-box/snippets/:id/review` — the owner's staff session only,
+- `POST /api/code-box/snippets/:id/review` — the staff session of the owner or of a person the owner named,
   with the one 404 of §13.3 for everyone and everything else; an API key is
   not a staff session, and a sealed run cannot call it (`code-runs`). A
   final review is returned as stored. Otherwise the request claims the row
@@ -2999,9 +3007,10 @@ changes.
 
 **IT hears twice** (`lib/alerting.js`, severity `error`): once per snippet
 when its review is stored as `danger` (kind `snippet_review_danger`; the
-snippet's id, its title, its owner, the verdict and the NUMBER of concerns),
+snippet's id, its owner, the verdict and the NUMBER of concerns),
 and at every run of a `danger` snippet (kind `snippet_danger_run`; the
-snippet, the owner and the run's id). Neither holds the code or any of the
+snippet, the owner, the run's id, and who ticked — the owner, or a named
+person by user number). Neither holds the code or any of the
 review's text.
 
 **The view** (`public/js/ycSnippetView.js`, rule 7 of its header). The panel
@@ -3030,7 +3039,105 @@ cap and the migration script on real MySQL), `tests/snippetView.test.js`
 wait) and `tests/codeBoxSealed.browser.test.js` (real Chrome: the panel and
 the tick-box at six widths, light and dark, every string at its cap).
 
-### 13.6 Not built
+### 13.6 S4 — people the owner names (built)
+
+A snippet's owner can name other staff members who may open the code the
+owner's AI connections file, read it, and run it as themselves. It exists so
+that the person who connected an AI app is not the only one who can use what
+it files. Whether a snippet's owner must be a superuser, and whether naming
+is, are the two rulings of §13.7 this slice leaves where they were.
+
+- **The list** (`mcp_snippet_openers`, `scripts/mcpSnippetOpenersS4Migrate.js`;
+  the sensitive tier of `lib/sqlGuard.js`): one row per owner and named
+  person, no foreign key, at most 20 people (`OPENERS_MAX`), each active
+  staff (`user_auth LIKE 'authorized%' AND user_type <> 0`), never the owner.
+  It covers every snippet any of the owner's connections files, now and
+  later — it is not per snippet. With the table missing nobody is named and
+  everything else answers as in §13.3.
+- **Named is asked at every request** (`isOpener`, `readFor` in
+  `services/mcpSnippets.js`): the row is there AND the named person is active
+  staff at that moment. A row for someone since disabled opens nothing — but
+  it stays, and the owner's card does not show it: re-enabled, that person
+  opens and runs again without being named again.
+- **What it does not do, knowingly.** The list is per owner, not per snippet,
+  and nothing requires the owner to have opened a snippet before a named
+  person runs it. For a named person Casey's read is what it is for the
+  owner: advice, plus a tick-box when the code is flagged or could not be
+  read, which the named person ticks themselves. It stops nobody. So being
+  named is the only real check: whoever is on the list can run any code the
+  owner's connections file, flagged code included, on their own say-so. A run already open goes on for its 30
+  minutes after the person is unticked, the owner stops being a superuser or
+  the snippet is discarded (the gate reads the run, not the list). The table
+  and the audit rows of each save are in the sensitive tier, so a
+  developer-level connection's `readonly_sql` can read who is named. The two
+  routes have no rate limit of their own.
+- **Setting it** — `GET` and `PUT /api/code-box/snippet-openers`
+  (`routes/api.codeBox.js`), a staff sign-in only (View as and a
+  connection's token get the one 404; an API key the staff gate's 401), and closed to sealed runs
+  and to Casey with the rest of `/api/code-box`. The list is the caller's
+  own; no route reads or writes another person's. `GET` answers the caller's
+  list, `can_name`, and — only to someone who can name — the active staff to
+  pick from. `PUT { users: [ids] }` replaces the list: superusers only by
+  the stored row (403), with the password step-up of
+  `PUT /api/mcp-oauth/settings` (401 `elevation_required`), and one
+  `admin_audit_log` row (tool `code_box`, status `openers_set`) holding the
+  list before and after; a save refused for want of the password is recorded
+  too (`openers_refused`). `users` is an array of whole numbers above zero,
+  with no repeat, not the caller, at most 20 — anything else is a 400 before
+  the password is asked for. The replace is ONE transaction
+  (`setOpeners`): the staff test is part of the INSERT, and a count that
+  does not match rolls the whole replace back, so a list is never left half
+  written or emptied by a refused save. These two routes do not read
+  `mcp_snippets_enabled`: the list can be set while filing is off.
+- **What a named person gets.** `GET /api/code-box/snippets/:id` and
+  `POST …/:id/review` answer them as they answer the owner, with
+  `mine: false` and `owner_name`, and nothing else of the owner. A review
+  they cause counts against the OWNER's hourly limit. `may_run` is the
+  server's own answer to "is a run open to this person", and the view shows
+  Run by it alone.
+- **What a named person does not get.** `POST …/:id/withdraw` is the owner's:
+  the one 404. That is the only thing withheld from them.
+- **A named person's run** (`POST /api/code-box/runs { snippet_id, mode:
+  'sealed' }`) is the caller's OWN sealed run — the row's user, the gate of
+  §13.4 and every call are the caller's, with the caller's access — and the
+  caller need not be a superuser. It is opened only while all of these hold,
+  each read from the database at that request: the caller is named; the
+  OWNER is a superuser by the stored row (else the sealed refusal, 403); the
+  snippet is runnable and matches its hash (§13.3). Casey's read (§13.5)
+  asks of them exactly what it asks of the owner, by the same code: `ok` or
+  `caution` runs; `danger` needs the caller's own `review_ack` `danger`; no
+  usable review (never asked, pending, failed) needs `review_ack` `none` —
+  else 409 `snippet_review_ack_required`; with the read switched off nothing
+  is asked. The run's row records `review_status` and `review_ack`, and the
+  `snippet_danger_run` alert says "User N, a person its owner named," ticked
+  (for the owner its words are unchanged). A superuser the owner named
+  is a named person here, held to the same rules.
+- **What a refusal says.** Someone who is not a superuser and may not run a
+  snippet gets the sealed refusal of §13.1, byte for byte the same for a
+  snippet they may not open, one that does not exist, a malformed id and
+  their own; a run request tells them nothing about an id. A superuser gets
+  the one 404 of §13.3 for a snippet they may not open.
+- **The record.** The run's row in `admin_audit_log` gains
+  `snippet_owner_user_id` when the caller is not the owner. `liveSealedRun`
+  (`lib/codeRunGate.js`) finds a run by its id, its user and its mode and
+  asks nothing about superusers, so a named person's run passes the gate as
+  any sealed run does.
+- **The view** (`public/js/ycSnippetView.js`, rule 8). For a named person:
+  a line saying whose AI connection filed the code and that it runs as the
+  reader, a warning worded for that, and no Discard. Casey's panel, the
+  tick-box and its words are the owner's, unchanged.
+- **The page.** AI connections (`public/mcpConnections.html`) shows a card
+  "Who else may open code your AI connections file" when its own read of the
+  list says `can_name`; that read failing leaves the page as it was.
+
+**Tests.** `tests/codeBoxSnippetOpeners.test.js` (the routes on a stub: who
+opens, who runs, every refusal and its bytes, the list's routes),
+`tests/codeBoxSnippetOpeners.mysql.test.js` (real MySQL: the migration, the
+active-staff test, the replace as one transaction, the missing table, a
+named person's run through the gate), `tests/snippetView.test.js` and
+`tests/mcpConnectionsPane.test.js`.
+
+### 13.7 Not built
 
 The plain-words summary of each call beyond the confirm class's label. Sealed runs reaching staff who are not superusers is a ruling for
 that slice, as is the question of which routes join the never-allowed list
