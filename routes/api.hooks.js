@@ -664,6 +664,11 @@ router.delete('/api/hooks/:id', manageHooks, async (req, res) => {
 // MANAGEMENT API — Targets
 // ─────────────────────────────────────────────────────────────
 
+// The dispatcher looks the name up as an object key, so ['send_email'] would
+// run send_email. An absent name is the callers' own question.
+const FUNCTION_NAME_NOT_TEXT = 'config.function_name must be text (the function\'s name)';
+const functionNameIsText = (cfg) => cfg.function_name == null || typeof cfg.function_name === 'string';
+
 /**
  * Validate a target payload based on its target_type.
  * @returns {string|null} error message, or null if valid
@@ -750,6 +755,7 @@ if (type === 'sequence') {
     if (!isUpdate && (missingConfig || !cfg.function_name)) {
       return 'internal_function targets require config.function_name (string)';
     }
+    if (cfg && !functionNameIsText(cfg)) return FUNCTION_NAME_NOT_TEXT;
     if (cfg && cfg.params_mapping !== undefined
         && (typeof cfg.params_mapping !== 'object' || Array.isArray(cfg.params_mapping))) {
       return 'config.params_mapping must be an object of { paramName: "source" }';
@@ -845,6 +851,12 @@ router.put('/api/hooks/targets/:id', manageHooks, async (req, res) => {
         target_type: req.body && req.body.target_type !== undefined ? req.body.target_type : (beforeT ? beforeT.target_type : undefined),
         config: req.body && req.body.config !== undefined ? req.body.config : prevCfg,
       };
+      // The body may leave target_type out, so validateTargetPayload never saw it as a function target.
+      // Text in place of the config object would be parsed and run at delivery, unread by the gate.
+      if (eff.target_type === 'internal_function' && (req.body.config !== undefined || req.body.target_type !== undefined) && eff.config != null) {
+        if (typeof eff.config !== 'object') return res.status(400).json({ status: 'error', message: 'config must be a JSON object' });
+        if (!functionNameIsText(eff.config)) return res.status(400).json({ status: 'error', message: FUNCTION_NAME_NOT_TEXT });
+      }
       if (eff.target_type === 'internal_function' && eff.config && typeof eff.config === 'object') {
         const promoU = refusePromotionalMapping(req.auth, eff.config.function_name, eff.config.params_mapping);
         if (promoU) return res.status(promoU.status).json({ status: 'error', message: promoU.message });

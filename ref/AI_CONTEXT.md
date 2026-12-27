@@ -1940,7 +1940,14 @@ general-practice firm), Google Cloud Run, ~8 staff accounts.
 - **Sequence** (`lib/sequenceEngine.js`) — contact-tied drip series that
   cancel themselves when the reason no longer applies.
 - **Scheduled jobs** (`routes/scheduled_jobs.js`) — one-time/cron actions, no
-  contact context.
+  contact context. A request, whoever sends it, sets `data.type` to `webhook`,
+  `internal_function` or `custom_code` only (`JOB_DATA_TYPES`, POST and PATCH).
+  `lib/job_executor.js` runs more (campaign, held, reminder, `mail_*` types) and
+  trusts the row, so a job holding any other type, and every `sequence_step` /
+  `workflow_resume` / `hook_retry`, keeps its `data`: 409 for everyone. Its
+  name, time and limits stay editable.
+  `tests/scheduledJobs.engineData.test.js` reads the executor's types from its
+  source: a new one joins that table.
 - **Trigger system** (§26) — rules on internal domain events.
 - Plus the rule layers that share the same primitives
   (`hookFilter`/`hookMapper`/`lib/actionDispatchers`): YisraHook (§16) and
@@ -3213,7 +3220,13 @@ footer, reaches opt-outs — D18); SMS promotional refused (D1). AUTHORING is
 D13-gated: `lib/promotionalSendGate.js` (campaigns.bulk) at EVERY writer —
 workflow steps/test-step/preview, sequence steps, scheduled jobs, trigger
 actions + hook targets (params_mapping: the KEY's presence is gated, fail
-closed); a new internal-function writer joins it in the same slice. CTA
+closed); a new internal-function writer joins it in the same slice. The gate
+judges what the engine runs: engines look `function_name` up as an object key
+(`['send_email']` runs `send_email`), so a name that is not a plain string, or
+holds a placeholder, counts as `send_email`; writers 400 a name that is not
+text; a live test-step is judged on the resolved config, a dry run on the
+written one. `tests/promotionalSendGate.test.js` holds the gate to the real
+lookups. CTA
 plans refuse promotional at mint (clicker text would be re-resolved by
 renderMarketing). Casey authors promotional (impact card states the
 marketing semantics; save gate still binds) but never invents design_id.
@@ -3520,10 +3533,8 @@ config as written AND as resolved. Both resolvers copy keys with
 `defineProperty`: assigned, an own `__proto__` key became the resolved
 config's prototype, unseen by any gate that reads own keys. A new engine or resolver keeps both properties.
 `PATCH /scheduled-jobs/:id` takes `data` as a plain object only (a JSON
-string skipped every gate there and was parsed back by the runner) and
-needs the capability to change the data of an engine row (`sequence_step`,
-`workflow_resume`, `hook_retry` — a retry's `target_id` picks any hook
-target).
+string skipped every gate there and was parsed back by the runner); an
+engine's job keeps its data whoever asks (§1, Scheduled jobs).
 Not covered: a templated URL resolved from run-time variables, and a rule
 action of type `hook` reusing a hook's credentialed targets (`ref/plans.md`).
 

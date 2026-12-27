@@ -497,6 +497,7 @@ const state = {
   loginBusy: false, // an own-login call is running (Save waits for it)
   colorNone: false, // the open form's box has no colour and the picker is untouched
   grantsFor: null,  // mailbox row whose grants are open
+  grantAdds: new Set(), // ids of the mailboxes whose Add is on its way
   grants: [],       // the people; the Everyone grant is `everyone`
   everyone: undefined, // the Everyone grant; null = none; undefined = not loaded (its ticks are off limits)
   providerLabel: '', // the mail provider's name once it has answered
@@ -1361,7 +1362,7 @@ async function loadGrants(refused = '') {
     state.everyone = undefined;
     renderEveryone();
     E('gr-tbody').innerHTML = '<tr class="empty-row"><td colspan="6">—</td></tr>';
-    E('gr-add').disabled = !E('gr-user').value; // an Add that was refused left it off
+    syncAdd(); // an Add that was refused left it off
     grantsError(`${refused ? refused + ' ' : ''}Couldn't load access: ${err.message}`);
     return false;
   }
@@ -1429,7 +1430,12 @@ function renderGrants() {
   E('gr-user').innerHTML = choices.length
     ? choices.map((u) => `<option value="${esc(u.user)}">${esc(userLabel(u))}</option>`).join('')
     : '<option value="">No one left to add</option>';
-  E('gr-add').disabled = !choices.length;
+  syncAdd();
+}
+
+/** Add waits for its own POST: a redraw another change caused must not offer it again meanwhile. */
+function syncAdd() {
+  E('gr-add').disabled = state.grantAdds.has(String(state.grantsFor.id)) || !E('gr-user').value;
 }
 
 async function toggleFlag(input) {
@@ -1475,9 +1481,10 @@ async function addGrant() {
     return;
   }
   grantsError('');
-  E('gr-add').disabled = true;
+  state.grantAdds.add(String(r.id));
+  syncAdd();
   try {
-    await api(`/api/mailboxes/${encodeURIComponent(r.id)}/grants`, 'POST', body);
+    await api(`/api/mailboxes/${encodeURIComponent(r.id)}/grants`, 'POST', body).finally(() => state.grantAdds.delete(String(r.id)));
     toast('Access granted');
     await loadGrants();
     loadList({ silent: true });

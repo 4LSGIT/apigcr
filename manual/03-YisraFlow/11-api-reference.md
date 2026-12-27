@@ -182,13 +182,13 @@ The shrinkage check is the only place a PUT can 409 — adding fields, reorderin
 | `/scheduled-jobs` | GET | List (filter: `status`, `type`, `internal`, `search`, `page`, `limit`) |
 | `/scheduled-jobs/:id` | GET | Single job + stats + latest exec (`?history=true` for full attempt history) |
 | `/scheduled-jobs` | POST | Create one-time or recurring |
-| `/scheduled-jobs/:id` | PATCH | Edit (only `pending`/`failed` jobs) |
+| `/scheduled-jobs/:id` | PATCH | Edit (only `pending`/`failed`/`cancelled` jobs) |
 | `/scheduled-jobs/:id` | DELETE | Delete |
 | `/process-jobs` | ALL | Heartbeat — claim batch, dispatch, record (called by Cloud Scheduler) |
 
 `POST /scheduled-jobs` body — see chapter 4 for full shapes. Key fields:
 - `type` — `one_time` or `recurring`
-- `job_type` — `webhook`, `internal_function`, `custom_code` (translates to `data.type`; for `custom_code`, `code_mode` `"safe"` is open to all staff, `"standard"`/absent needs automations.manage; so does naming a `credential_id` — on a job, a workflow or sequence step, or a rule action — see Connections, "Who may choose a credential"). On `PATCH`, `data` must be a JSON object, and changing the `data` of a sequence-step, workflow-resume or hook-retry job needs automations.manage
+- `job_type` — `webhook`, `internal_function`, `custom_code` (translates to `data.type`; for `custom_code`, `code_mode` `"safe"` is open to all staff, `"standard"`/absent needs automations.manage; so does naming a `credential_id` — on a job, a workflow or sequence step, or a rule action — see Connections, "Who may choose a credential"). On `PATCH`, `data` must be a JSON object whose `type` is one of these three; the `data` of a job another part of YisraCase created (see chapter 4, "Internal job types") cannot be changed
 - Either `delay` (`"30s"`, `"10m"`, `"2h"`, `"1d"`) or `scheduled_time` (ISO)
 - For `recurring`: `recurrence_rule`, optional `max_executions`, `expires_at`
 

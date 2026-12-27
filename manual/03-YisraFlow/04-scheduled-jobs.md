@@ -253,6 +253,8 @@ These are scheduled by other engines and you generally don't create them by hand
 
 These appear in `scheduled_jobs` and are processed by `/process-jobs` alongside everything else. The Scheduled Jobs UI hides `workflow_resume` and `sequence_step` by default.
 
+**What an internal job runs cannot be edited**, by anyone, from this screen or through `PATCH /scheduled-jobs/:id`. That covers the three engine types, and any job whose `data.type` is not `webhook`, `internal_function` or `custom_code`: a campaign send, a task reminder, a text or email held until the firm reopens, an email scheduled from Comms. Nor can an ordinary job be turned into one. Its name, time and limits can be changed; to change the message itself, use the page that made it.
+
 What this screen will and won't do to the three engine types:
 
 - **Delete** refuses `workflow_resume` and `sequence_step`.

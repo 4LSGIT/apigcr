@@ -268,14 +268,14 @@ describe('the diagnostic send', () => {
     expect([seen, sent]).toEqual([[], []]);
   });
   test('a display name that could end its quotes, or is not text → 400 for a login and a key alike, before any query', async () => {
-    const bad = [`x\\" <${OFFICE}> "`, 'a"b', 'a\\', 'a<b', 'a>b', 'a\r\nBcc: x@y.test', 'a\nb', 'a\rb', 'a\tb', 'a\0b', 'a\x7fb', 'a\u0085b', 'a\u2028b', 'n'.repeat(65), ['Office'], [`x" <${OFFICE}>`], { a: 1 }, 7, true];
+    const bad = [`x\\" <${OFFICE}> "`, 'a"b', 'a\\', 'a<b', 'a>b', 'a\r\nBcc: x@y.test', 'a\nb', 'a\rb', 'a\tb', 'a\0b', 'a\x7fb', 'a\u0085b', 'a\u2028b', 'n'.repeat(65), '=?utf-8?B?eCIgPGFAYi5jPg==?=', 'Me =?iso-8859-1?q?=22?=', ['Office'], [`x" <${OFFICE}>`], { a: 1 }, 7, true];
     for (const who of [as(SAM), KEY]) for (const name of bad) {
       const r = await diag({ from_id: 2, from_name_override: name }, who);
       expect([name, r.status, r.json.error]).toEqual([name, 400, expect.stringMatching(/^from_name_override must be plain text of at most 64 characters/)]);
     }
     expect([seen, sent]).toEqual([[], []]);
-    for (const name of ["Ren\u00e9 O'Neil, Esq. (Firm) \u05e9", 'n'.repeat(64), '', null]) expect([name, (await diag({ from_id: 2, from_name_override: name })).status]).toEqual([name, 200]);
-    expect(sent).toHaveLength(4);
+    for (const name of ["Ren\u00e9 O'Neil, Esq. (Firm) \u05e9", 'Why=? Because?', 'n'.repeat(64), '', null]) expect([name, (await diag({ from_id: 2, from_name_override: name })).status]).toEqual([name, 200]);
+    expect(sent).toHaveLength(5);
   });
   test('an id that is no sender keeps its 404; the marketing row its 400', async () => {
     expect((await diag({ from_id: 99 })).status).toBe(404);
@@ -309,6 +309,10 @@ describe('the default From on My profile', () => {
     expect((await save(OFFICE.toUpperCase())).status).toBe(200);
     expect(stored()).toEqual([OFFICE]);
     expect((await save('\u0130' + OFFICE)).status).toBe(400); // ASCII letters only
+    T.profile = undefined;
+    T.users.find((u) => u.user === RENA).default_email = 'desk@firm.test'; // plain toLowerCase() folds the Kelvin sign into its k
+    expect((await save('des\u212a@firm.test')).status).toBe(400);
+    expect(T.profile).toBe(undefined);
     T.users.find((u) => u.user === RENA).default_email = 'gone@firm.test';
     expect((await save('gone@firm.test')).status).toBe(200);
   });

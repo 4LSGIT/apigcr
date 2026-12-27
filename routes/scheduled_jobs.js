@@ -8,6 +8,7 @@ const internalFunctions = require("../lib/internal_functions"); // __validateFun
 const { refusePromotionalWithoutCapability } = require('../lib/promotionalSendGate'); // C7
 const { can } = require("../lib/capabilities");
 const { credentialUses, refuseCredentialUse } = require('../lib/credentialUseGate');
+const { plainNumber } = require('../lib/functionLookupKey');
 const { escapeLike } = require("../lib/escapeLike");
 const { idempotentRequest, sendIdempotencyError } = require("../lib/requestIdempotency");
 
@@ -19,6 +20,23 @@ function parseDelay(delayStr) {
     throw new Error(`Invalid delay format: "${delayStr}". Examples: 30s, 5m, 2h, 1d`);
   }
   return parsed;
+}
+
+// What a request may ask a job to run (data.type) — one list for POST and PATCH.
+// lib/job_executor.js runs more types than these: campaign sends and pumps,
+// held messages and calls, task reminders, a composer's scheduled mail. Their
+// services write those rows and the executor trusts what the row says (a
+// scheduled mail goes out AS its data.user), so no request sets one or rewrites
+// one, whoever is asking.
+const JOB_DATA_TYPES = ['webhook', 'internal_function', 'custom_code'];
+
+// Row types (scheduled_jobs.type) whose data is an engine's own as well.
+const ENGINE_JOB_TYPES = new Set(['sequence_step', 'workflow_resume', 'hook_retry']);
+
+// Fails closed: a stored row whose data.type is not on the list above is an engine's.
+function dataIsTheEngines(rowType, stored) {
+  const d = typeof stored === 'string' ? JSON.parse(stored) : stored;
+  return ENGINE_JOB_TYPES.has(rowType) || !JOB_DATA_TYPES.includes(d && d.type);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -55,13 +73,12 @@ async function validateWebhookJobData(db, data) {
     catch { return { status: 400, error: `webhook job: url is not a valid URL: ${url}` }; }
   }
   if (method !== undefined && method !== null && method !== '') {
-    const m = String(method).toUpperCase();
-    if (!ALLOWED_HTTP_METHODS.includes(m)) {
+    if (typeof method !== 'string' || !ALLOWED_HTTP_METHODS.includes(method.toUpperCase())) {
       return { status: 400, error: `webhook job: method must be one of ${ALLOWED_HTTP_METHODS.join(', ')}` };
     }
   }
   if (credential_id !== undefined && credential_id !== null && credential_id !== '') {
-    const n = Number(credential_id);
+    const n = plainNumber(credential_id);
     if (!Number.isInteger(n) || n <= 0) {
       return { status: 400, error: 'webhook job: credential_id must be a positive integer' };
     }
@@ -77,7 +94,7 @@ async function validateWebhookJobData(db, data) {
   }
   // body intentionally permissive — object, array, string, number all OK
   if (timeout_ms !== undefined && timeout_ms !== null) {
-    const n = Number(timeout_ms);
+    const n = plainNumber(timeout_ms);
     if (!Number.isInteger(n) || n <= 0 || n > MAX_TIMEOUT_MS) {
       return { status: 400, error: `webhook job: timeout_ms must be a positive integer <= ${MAX_TIMEOUT_MS}` };
     }
@@ -95,8 +112,6 @@ async function validateWebhookJobData(db, data) {
 // STANDARD (absent or 'standard') is arbitrary server-side execution and
 // needs automations.manage. Only the literal 'safe' passes ungated; an
 // unknown value is a 400, so the gate fails closed.
-const ENGINE_JOB_TYPES = new Set(['sequence_step', 'workflow_resume', 'hook_retry']);
-
 function refuseStandardCodeJob(auth, code_mode) {
   if (code_mode !== undefined && code_mode !== 'standard' && code_mode !== 'safe') {
     return { status: 400, error: 'code_mode must be "standard" or "safe"' };
@@ -142,7 +157,7 @@ router.post("/scheduled-jobs", jwtOrApiKey, async (req, res) => {
     return res.status(400).json({ error: "type must be 'one_time' or 'recurring'" });
   }
 
-  if (!["webhook", "internal_function", "custom_code"].includes(job_type)) {
+  if (!JOB_DATA_TYPES.includes(job_type)) {
     return res.status(400).json({ error: "job_type must be webhook, internal_function or custom_code" });
   }
 
@@ -171,10 +186,10 @@ router.post("/scheduled-jobs", jwtOrApiKey, async (req, res) => {
     jobData.body = body;
     if (credential_id !== undefined && credential_id !== null && credential_id !== '') {
       // Coerce to integer here — validation below confirms FK
-      jobData.credential_id = parseInt(credential_id, 10);
+      jobData.credential_id = typeof credential_id === 'object' ? credential_id : parseInt(credential_id, 10);
     }
     if (timeout_ms !== undefined && timeout_ms !== null && timeout_ms !== '') {
-      jobData.timeout_ms = parseInt(timeout_ms, 10);
+      jobData.timeout_ms = typeof timeout_ms === 'object' ? timeout_ms : parseInt(timeout_ms, 10);
     }
 
     const v = await validateWebhookJobData(db, jobData);
@@ -567,18 +582,25 @@ router.get("/scheduled-jobs", jwtOrApiKey, async (req, res) => {
 // PATCH /scheduled-jobs/:id — edit a job
 // Only pending/failed/cancelled jobs can be edited.
 // sequence_step rows: only while PENDING (see the guard below).
+// `data` may only be one of JOB_DATA_TYPES, on a row that already holds one: an
+// engine's row keeps its data whoever asks; its name, time and limits stay open.
+// An edit of `data` judges and writes the row under one lock.
 // ─────────────────────────────────────────────────────────────
 router.patch("/scheduled-jobs/:id", jwtOrApiKey, async (req, res) => {
   const db  = req.db;
   const { id } = req.params;
   const { name, description, scheduled_time, timezone, recurrence_rule, max_attempts, backoff_seconds, data, max_executions, expires_at } = req.body;
 
-  try {
-    const [[job]] = await db.query(`SELECT id, status, type FROM scheduled_jobs WHERE id = ?`, [id]);
-    if (!job) return res.status(404).json({ error: "Job not found" });
+  // Returns { refused: { status, body } } or { job, newScheduledDt }.
+  const refuse = (status, body) => ({ refused: { status, body } });
+  const edit = async (db, locked) => {
+    const [[job]] = locked
+      ? await db.query(`SELECT id, status, type, data FROM scheduled_jobs WHERE id = ? FOR UPDATE`, [id])
+      : await db.query(`SELECT id, status, type FROM scheduled_jobs WHERE id = ?`, [id]);
+    if (!job) return refuse(404, { error: "Job not found" });
 
     if (!['pending', 'failed', 'cancelled'].includes(job.status)) {
-      return res.status(409).json({
+      return refuse(409, {
         error: `Cannot edit a job with status '${job.status}'. Only pending, failed, or cancelled jobs can be edited.`
       });
     }
@@ -607,7 +629,7 @@ router.patch("/scheduled-jobs/:id", jwtOrApiKey, async (req, res) => {
     // refuses a live execution), and a hook retry is an explicit re-delivery.
     // Moving a PENDING step's time stays allowed — that is a reschedule.
     if (job.type === 'sequence_step' && job.status !== 'pending') {
-      return res.status(409).json({
+      return refuse(409, {
         error: `Cannot edit or retry a ${job.status} sequence step job. `
              + `To restart a stuck enrollment, open it and use "Recover stuck enrollment"; `
              + `to send a pending step early, use Fire Now.`
@@ -626,11 +648,11 @@ router.patch("/scheduled-jobs/:id", jwtOrApiKey, async (req, res) => {
         const { DateTime } = require('luxon');
         const naive = scheduled_time.replace('T', ' ').replace('Z', '').slice(0, 19);
         const localDt = DateTime.fromSQL(naive, { zone: timezone });
-        if (!localDt.isValid) return res.status(400).json({ error: `Invalid scheduled_time or timezone` });
+        if (!localDt.isValid) return refuse(400, { error: `Invalid scheduled_time or timezone` });
         dt = localDt.toUTC().toJSDate();
       } else {
         dt = new Date(scheduled_time);
-        if (isNaN(dt.getTime())) return res.status(400).json({ error: "Invalid scheduled_time" });
+        if (isNaN(dt.getTime())) return refuse(400, { error: "Invalid scheduled_time" });
       }
       updates.push("scheduled_time = ?"); params.push(dt);
       newScheduledDt = dt;
@@ -644,58 +666,54 @@ router.patch("/scheduled-jobs/:id", jwtOrApiKey, async (req, res) => {
       // '{"type":"custom_code",…}' sent as text passed every gate here
       // (found in review, 2026-12-25).
       if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-        return res.status(400).json({ error: "data must be a JSON object" });
+        return refuse(400, { error: "data must be a JSON object" });
       }
 
-      // An engine row's data (a sequence step, a workflow resume, a hook retry)
-      // names what the engine will run — a hook retry's target_id is delivered
-      // to with that target's credential, whichever hook it belongs to.
-      // Rewriting it is not an edit staff make in the jobs manager; moving its
-      // time stays open.
-      if (ENGINE_JOB_TYPES.has(job.type) && !can(req.auth, 'automations.manage')) {
-        return res.status(403).json({
-          error: `editing the data of a ${job.type} job requires the automations.manage capability`,
-          missingCapability: 'automations.manage',
-          message: 'This job belongs to a running automation. Its time can be moved; what it runs can only be changed by an administrator.',
-        });
+      // An engine's row names what the engine will run: a colleague's scheduled
+      // mail, a held text, a campaign send, a hook retry's target_id (delivered
+      // to with that target's credential, whichever hook it belongs to). Nobody
+      // rewrites or retypes one here; its own page changes or cancels it.
+      if (dataIsTheEngines(job.type, job.data)) {
+        return refuse(409, { error: "This job was created by another part of YisraCase, so what it runs cannot be changed here. Its name and time can." });
+      }
+      if (!JOB_DATA_TYPES.includes(data.type)) {
+        return refuse(400, { error: `data.type must be ${JOB_DATA_TYPES.slice(0, -1).join(", ")} or ${JOB_DATA_TYPES.at(-1)}` });
       }
 
       // Validate webhook job-data shape if the new data IS a webhook payload.
       const v = await validateWebhookJobData(db, data);
-      if (v) return res.status(v.status).json({ error: v.error });
+      if (v) return refuse(v.status, { error: v.error });
 
       // A PATCH replaces the whole data object: a caller without
       // automations.manage keeps the job's stored credential use or names none.
       {
         const credRefusal = await refuseCredentialUse(
-          req.auth, credentialUses(data && data.type, data),
+          req.auth, credentialUses(data.type, data),
           async () => {
-            const [[stored]] = await db.query(`SELECT data FROM scheduled_jobs WHERE id = ?`, [id]);
-            const sd = stored && (typeof stored.data === 'string' ? JSON.parse(stored.data) : stored.data);
-            return credentialUses(sd && sd.type, sd);
+            const sd = typeof job.data === 'string' ? JSON.parse(job.data) : job.data;
+            return credentialUses(sd.type, sd);
           });
-        if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
+        if (credRefusal) return refuse(credRefusal.status, credRefusal);
       }
 
       // custom_code data payloads are gated like the create route: a PATCH
       // replaces the whole data object, so it is a code writer too.
       if (data && typeof data === 'object' && data.type === 'custom_code') {
         const g = refuseStandardCodeJob(req.auth, data.code_mode);
-        if (g) return res.status(g.status).json({ error: g.error, message: g.message });
+        if (g) return refuse(g.status, { error: g.error, message: g.message });
       }
 
       // Slice 5 — validate internal_function job data (function_name presence
       // + metadata-driven param validation shared with the workflow routes).
-      // Unknown data types keep permissive pass-through.
       if (data && typeof data === 'object' && data.type === 'internal_function') {
         const fn = data.function_name;
         if (!fn || typeof fn !== 'string' || !fn.trim()) {
-          return res.status(400).json({ error: "internal_function job: function_name is required (non-empty string)" });
+          return refuse(400, { error: "internal_function job: function_name is required (non-empty string)" });
         }
         const promo = refusePromotionalWithoutCapability(req.auth, fn, data.params);
-        if (promo) return res.status(promo.status).json({ error: promo.error, message: promo.message });
+        if (promo) return refuse(promo.status, { error: promo.error, message: promo.message });
         const pv = internalFunctions.__validateFunctionParams(fn, data.params);
-        if (pv) return res.status(pv.status || 400).json({ error: pv.error });
+        if (pv) return refuse(pv.status || 400, { error: pv.error });
       }
 
       updates.push("data = ?"); params.push(JSON.stringify(data));
@@ -703,11 +721,11 @@ router.patch("/scheduled-jobs/:id", jwtOrApiKey, async (req, res) => {
     if (max_executions   !== undefined) { updates.push("max_executions = ?");   params.push(max_executions !== null ? parseInt(max_executions) : null); }
     if (expires_at       !== undefined) {
       const dt = expires_at ? new Date(expires_at) : null;
-      if (dt && isNaN(dt.getTime())) return res.status(400).json({ error: "Invalid expires_at" });
+      if (dt && isNaN(dt.getTime())) return refuse(400, { error: "Invalid expires_at" });
       updates.push("expires_at = ?"); params.push(dt || null);
     }
 
-    if (!updates.length) return res.status(400).json({ error: "Nothing to update" });
+    if (!updates.length) return refuse(400, { error: "Nothing to update" });
 
     // If rescheduling a failed/cancelled job, reset it to pending
     if (scheduled_time && ['failed', 'cancelled'].includes(job.status)) {
@@ -720,6 +738,14 @@ router.patch("/scheduled-jobs/:id", jwtOrApiKey, async (req, res) => {
       `UPDATE scheduled_jobs SET ${updates.join(", ")}, updated_at = NOW() WHERE id = ?`,
       params
     );
+    return { job, newScheduledDt };
+  };
+
+  try {
+    // The other fields do not depend on what the row holds: no lock.
+    const { refused, job, newScheduledDt } = data !== undefined
+      ? await db.withTransaction((conn) => edit(conn, true)) : await edit(db, false);
+    if (refused) return res.status(refused.status).json(refused.body);
 
     // Cloud Tasks accelerator (2026-08-23): an admin moving a job to
     // now/near-now expects it to run promptly, but this path UPDATEs in

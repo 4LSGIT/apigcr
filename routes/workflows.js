@@ -228,10 +228,11 @@ const validateInternalFunctionParams = internalFunctions.__validateFunctionParam
 // custom_code — see ref/plans.md.
 // ─────────────────────────────────────────────────────────────
 const { refuseCodeStepWithoutCapability } = require("../lib/codeStepGate");
-const { refusePromotionalStep } = require("../lib/promotionalSendGate");
+const { refusePromotionalStep, refusePromotionalAsWritten } = require("../lib/promotionalSendGate");
 const { emailFromOf, refuseNonTextFrom } = require("../lib/stepEmailFrom");
 const { staffEmailSendGate } = require("../services/mailboxService");
 const { credentialUses, usesOfRows, refuseCredentialUse, refuseCredentialTest } = require("../lib/credentialUseGate");
+const { functionLookupKey, plainNumber } = require("../lib/functionLookupKey");
 
 // The credential uses already stored in a workflow, every version — what a
 // caller without automations.manage may keep (lib/credentialUseGate.js).
@@ -322,13 +323,12 @@ async function validateWebhookConfig(db, type, config) {
     catch { return { status: 400, error: `webhook config.url is not a valid URL: ${url}` }; }
   }
   if (method !== undefined && method !== null && method !== '') {
-    const m = String(method).toUpperCase();
-    if (!ALLOWED_HTTP_METHODS_WF.includes(m)) {
+    if (typeof method !== 'string' || !ALLOWED_HTTP_METHODS_WF.includes(method.toUpperCase())) {
       return { status: 400, error: `webhook config.method must be one of ${ALLOWED_HTTP_METHODS_WF.join(', ')}` };
     }
   }
   if (credential_id !== undefined && credential_id !== null && credential_id !== '') {
-    const n = Number(credential_id);
+    const n = plainNumber(credential_id);
     if (!Number.isInteger(n) || n <= 0) {
       return { status: 400, error: 'webhook config.credential_id must be a positive integer' };
     }
@@ -344,7 +344,7 @@ async function validateWebhookConfig(db, type, config) {
   }
   // body intentionally permissive — object, array, string, number all OK
   if (timeout_ms !== undefined && timeout_ms !== null) {
-    const n = Number(timeout_ms);
+    const n = plainNumber(timeout_ms);
     if (!Number.isInteger(n) || n <= 0 || n > MAX_TIMEOUT_MS_WF) {
       return { status: 400, error: `webhook config.timeout_ms must be a positive integer <= ${MAX_TIMEOUT_MS_WF}` };
     }
@@ -386,7 +386,7 @@ async function validateStartWorkflowConfig(db, type, config) {
   // Placeholder → runtime concern.
   if (typeof wid === 'string' && /\{\{.*?\}\}/.test(wid)) return null;
 
-  const n = Number(wid);
+  const n = plainNumber(wid);
   if (!Number.isInteger(n) || n <= 0) {
     return { status: 400, error: `start_workflow params.workflow_id must be a positive integer or {{placeholder}} (got ${JSON.stringify(wid)})` };
   }
@@ -2696,6 +2696,16 @@ router.patch("/workflows/:id/steps/:stepNumber", jwtOrApiKey, async (req, res) =
     return res.status(400).json({ error: "At least one field is required" });
   }
 
+  // As POST and PUT ask, before any gate reads them. The column is an ENUM that
+  // takes "Custom_Code" (or ["custom_code"]) for custom_code, and a config sent
+  // as JSON text is parsed and run by the engine: either passed every gate below.
+  if (type !== undefined && !["webhook", "internal_function", "custom_code"].includes(type)) {
+    return res.status(400).json({ error: "Invalid step type" });
+  }
+  if (config !== undefined && (!config || typeof config !== "object")) {
+    return res.status(400).json({ error: "config object is required" });
+  }
+
   // Background-CPU slice — retry-ladder budget on error_policy (only when
   // supplied; an absent key leaves the column unchanged and the publish
   // gate re-checks the whole draft anyway).
@@ -3230,7 +3240,7 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
 
   const VALID_TYPES = ["webhook", "internal_function", "custom_code"];
   if (!VALID_TYPES.includes(step.type)) {
-    return res.status(400).json({ error: `Invalid step type: ${step.type}` });
+    return res.status(400).json({ error: `Invalid step type: ${functionLookupKey(step.type)}` });
   }
 
   // Parse config if it arrived as a string
@@ -3244,7 +3254,7 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   // string-bodied safe step must not be refused as standard.
   const codeRefusal = refuseCodeStepWithoutCapability(req.auth, step.type, config);
   if (codeRefusal) return res.status(codeRefusal.status).json(codeRefusal);
-  const promoTestRefusal = refusePromotionalStep(req.auth, step.type, config);
+  const promoTestRefusal = refusePromotionalAsWritten(req.auth, step.type, config); // a live run is judged again once resolved
   if (promoTestRefusal) return res.status(promoTestRefusal.status).json(promoTestRefusal);
   if (!dry_run) {
     const fromRefusal = refuseNonTextFrom(step.type, config); // before any query; judged again once resolved
@@ -3291,6 +3301,13 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   const strategy       = errorPolicy.strategy || "ignore";
   const policyRetries  = Number(errorPolicy.max_retries) || 0;
   const retriesSkipped = policyRetries > 0;
+
+  // The promotional question again, of the object that runs: a name or params
+  // the gate could not see through as written (lib/promotionalSendGate.js).
+  {
+    const promoRunRefusal = refusePromotionalStep(req.auth, step.type, resolvedConfig);
+    if (promoRunRefusal) return res.status(promoRunRefusal.status).json(promoRunRefusal);
+  }
 
   // Build job data. `type` LAST — see lib/workflow_engine.js: a config.type
   // would otherwise override the declared step type, which also means any

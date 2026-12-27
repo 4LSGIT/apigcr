@@ -1664,9 +1664,11 @@ function _validateActions(actions) {
         if (!c.slug || !String(c.slug).trim()) throw _badRequest(`actions[${i}]: slug required`);
         break;
       case 'internal_function': {
-        if (!c.function_name || !String(c.function_name).trim()) {
+        if (!c.function_name || (typeof c.function_name === 'string' && !c.function_name.trim())) {
           throw _badRequest(`actions[${i}]: function_name required`);
         }
+        // The dispatcher looks the name up as an object key: ['send_email'] would run send_email.
+        if (typeof c.function_name !== 'string') throw _badRequest(`actions[${i}]: function_name must be text (the function's name)`);
         // Same booby-trap argument as the id checks above, one level deeper: a
         // params_mapping can be syntactically fine and still resolve to a value
         // the function must reject, and until it is dispatched nothing says so.
@@ -1677,7 +1679,7 @@ function _validateActions(actions) {
         // reaches lib/domainEvents, which lazily reaches back here).
         const internalFunctions = require('../lib/internal_functions');
         const pmErr = internalFunctions.__validateParamsMapping(
-          String(c.function_name).trim(), c.params_mapping
+          c.function_name.trim(), c.params_mapping
         );
         if (pmErr) throw _badRequest(`actions[${i}]: ${pmErr.error}`);
         break;

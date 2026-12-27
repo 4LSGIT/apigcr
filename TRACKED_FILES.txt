@@ -87,6 +87,7 @@ lib/firmConfig.js
 lib/firmTime.js
 lib/freshFileLinks.js
 lib/frontDoor.js
+lib/functionLookupKey.js
 lib/guestCode.js
 lib/healthProbe.js
 lib/hookCredentialHeaders.js
@@ -2547,6 +2548,8 @@ tests/processGuards.twoTenants.test.js
 tests/processJobs.longJobConnection.test.js
 tests/processJobs.settingRefs.test.js
 tests/processJobs.targeted.test.js
+tests/promotionalSendGate.routes.test.js
+tests/promotionalSendGate.test.js
 tests/providerWorkingName.test.js
 tests/publicHosts.test.js
 tests/publicOriginLinks.test.js
@@ -2579,6 +2582,7 @@ tests/safeCodeMode.test.js
 tests/scheduleResume.accel.test.js
 tests/scheduledJobs.codeGate.test.js
 tests/scheduledJobs.doorbell.test.js
+tests/scheduledJobs.engineData.test.js
 tests/scheduledJobs.sequenceStepGuard.test.js
 tests/schemaCollationBin.test.js
 tests/schemaConventions.test.js

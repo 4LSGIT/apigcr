@@ -31,6 +31,7 @@ const { diffSequenceSteps, validateSequenceDraftShape, canonical, parseMaybeJson
 const internalFunctions = require('../lib/internal_functions'); // __validateSequenceFunctionStep (P11)
 const { refusePromotionalStep } = require('../lib/promotionalSendGate'); // C7: promotional send_email needs campaigns.bulk
 const { credentialUses, usesOfRows, refuseCredentialUse } = require('../lib/credentialUseGate');
+const { functionLookupKey, plainNumber } = require('../lib/functionLookupKey');
 
 // The credential uses already stored in a sequence, every version — what a
 // caller without automations.manage may keep (lib/credentialUseGate.js).
@@ -227,7 +228,7 @@ const ALLOWED_HTTP_METHODS  = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 async function validateStepConfig(db, action_type, action_config) {
   if (!ALLOWED_ACTION_TYPES.includes(action_type)) {
-    return { status: 400, error: `Invalid action_type: ${action_type}`, message: `Must be one of: ${ALLOWED_ACTION_TYPES.join(', ')}` };
+    return { status: 400, error: `Invalid action_type: ${functionLookupKey(action_type)}`, message: `Must be one of: ${ALLOWED_ACTION_TYPES.join(', ')}` };
   }
   if (action_config == null || typeof action_config !== 'object' || Array.isArray(action_config)) {
     return { status: 400, error: 'action_config must be a JSON object' };
@@ -258,13 +259,12 @@ async function validateStepConfig(db, action_type, action_config) {
       catch { return { status: 400, error: `webhook action_config.url is not a valid URL: ${url}` }; }
     }
     if (method !== undefined) {
-      const m = String(method).toUpperCase();
-      if (!ALLOWED_HTTP_METHODS.includes(m)) {
+      if (typeof method !== 'string' || !ALLOWED_HTTP_METHODS.includes(method.toUpperCase())) {
         return { status: 400, error: `webhook action_config.method must be one of ${ALLOWED_HTTP_METHODS.join(', ')}` };
       }
     }
     if (credential_id !== undefined && credential_id !== null && credential_id !== '') {
-      const n = Number(credential_id);
+      const n = plainNumber(credential_id);
       if (!Number.isInteger(n) || n <= 0) {
         return { status: 400, error: 'webhook action_config.credential_id must be a positive integer' };
       }
@@ -284,7 +284,7 @@ async function validateStepConfig(db, action_type, action_config) {
       }
     }
     if (timeout_ms !== undefined && timeout_ms !== null) {
-      const n = Number(timeout_ms);
+      const n = plainNumber(timeout_ms);
       if (!Number.isInteger(n) || n <= 0) {
         return { status: 400, error: 'webhook action_config.timeout_ms must be a positive integer' };
       }
@@ -300,7 +300,7 @@ async function validateStepConfig(db, action_type, action_config) {
     if (workflow_id == null || workflow_id === '') {
       return { status: 400, error: 'start_workflow action_config.workflow_id is required' };
     }
-    const n = Number(workflow_id);
+    const n = plainNumber(workflow_id);
     if (!Number.isInteger(n) || n <= 0) {
       return { status: 400, error: 'start_workflow action_config.workflow_id must be a positive integer' };
     }

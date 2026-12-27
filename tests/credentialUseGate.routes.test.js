@@ -113,12 +113,9 @@ function scriptedDb() {
     }
 
     // scheduled jobs
-    if (/^SELECT id, status, type FROM scheduled_jobs WHERE id = \?$/.test(s)) {
+    if (/^SELECT id, status, type(, data)? FROM scheduled_jobs WHERE id = \?( FOR UPDATE)?$/.test(s)) {
       const id = Number(params[0]);
-      return [[{ id, status: 'pending', type: id === 12 ? 'hook_retry' : id === 13 ? 'sequence_step' : 'one_time' }]];
-    }
-    if (/^SELECT data FROM scheduled_jobs WHERE id = \?$/.test(s)) {
-      return [[{ data: JSON.stringify({ type: 'webhook', ...STORED_HTTP }) }]];
+      return [[{ id, status: 'pending', type: id === 12 ? 'hook_retry' : id === 13 ? 'sequence_step' : 'one_time', data: JSON.stringify({ type: 'webhook', ...STORED_HTTP }) }]];
     }
 
     // trigger rules
@@ -633,6 +630,46 @@ describe('test-step judges what will run, not only what was written', () => {
   });
 });
 
+// JSON can carry an object String() and Number() throw on. Outside a try that
+// was a request nobody answered. Every send() here is bounded (8 s).
+describe('a webhook field that has no text form', () => {
+  const NONE = { toString: 1, valueOf: 1 };
+  const TIMING = { type: 'immediate' };
+  const ROUTES = {
+    'workflow step POST': ['POST', '/workflows/5/steps', (type, config) => ({ type, config })],
+    'workflow step PUT': ['PUT', '/workflows/5/steps/1', (type, config) => ({ type, config })],
+    'workflow step PATCH': ['PATCH', '/workflows/5/steps/1', (type, config) => ({ type, config })],
+    'workflow bulk POST': ['POST', '/workflows/bulk', (type, config) => ({ name: 'w', steps: [{ type, config }] })],
+    'sequence step POST': ['POST', '/sequences/templates/5/steps', (action_type, action_config) => ({ action_type, action_config, timing: TIMING })],
+    'sequence step PUT': ['PUT', '/sequences/templates/5/steps/1', (action_type, action_config) => ({ action_type, action_config, timing: TIMING })],
+    'sequence step PATCH': ['PATCH', '/sequences/templates/5/steps/1', (action_type, action_config) => ({ action_type, action_config })],
+    'scheduled job POST': ['POST', '/scheduled-jobs', (job_type, cfg) => ({ type: 'one_time', delay: '10m', job_type, ...cfg })],
+    'scheduled job PATCH': ['PATCH', '/scheduled-jobs/9', (type, cfg) => ({ data: { type, ...cfg } })],
+  };
+  test.each(Object.entries(ROUTES))('%s answers 4xx and stores nothing', async (_n, [method, url, body]) => {
+    for (const auth of [STAFF, ADMIN]) for (const field of ['type', 'method', 'url', 'credential_id', 'timeout_ms']) {
+      const r = await send(method, url, field === 'type' ? body(NONE, STORED_HTTP) : body('webhook', { ...STORED_HTTP, [field]: NONE }), auth);
+      expect([field, r.status, [400, 403].includes(r.status)]).toEqual([field, r.status, true]);
+      expect(db.writes()).toEqual([]);
+    }
+  });
+  test('a live test: staff are refused the credential whatever the field; a type is a 400', async () => {
+    for (const field of ['method', 'url', 'credential_id']) expectRefused(await send('POST', '/workflows/test-step', { step: { type: 'webhook', config: { ...STORED_HTTP, [field]: NONE } } }, STAFF));
+    for (const auth of [STAFF, ADMIN]) expect((await send('POST', '/workflows/test-step', { step: { type: NONE, config: STORED_HTTP } }, auth)).status).toBe(400);
+    expect(mockRan).toEqual([]);
+  });
+  test('the reduction does not throw, and equals no stored use', () => {
+    const stored = gate.credentialUses('webhook', STORED_HTTP);
+    for (const [type, cfg] of [[NONE, STORED_HTTP], ['webhook', { ...STORED_HTTP, method: NONE }], ['http', { ...STORED_HTTP, url: NONE }]]) {
+      const uses = gate.credentialUses(type, cfg);
+      expect(uses).toHaveLength(1);
+      expect(stored).not.toContain(uses[0]);
+    }
+    // nor the use of a config that leaves the field out
+    expect(gate.credentialUses('webhook', { ...STORED_HTTP, method: NONE })).not.toEqual(gate.credentialUses('webhook', { ...STORED_HTTP, method: '' }));
+  });
+});
+
 describe('PATCH /scheduled-jobs/:id data', () => {
   const CODE = JSON.stringify({ type: 'custom_code', code: 'return 1;' });
   test.each([...OTHERS, ...HOLDERS])('%s: data that is not a JSON object is a 400, nothing written', async (_n, auth) => {
@@ -643,11 +680,11 @@ describe('PATCH /scheduled-jobs/:id data', () => {
       expect(db.writes()).toEqual([]);
     }
   });
-  test.each(OTHERS)('%s: may not rewrite what an engine job runs — and may still move its time', async (_n, auth) => {
-    for (const id of [12, 13]) {
-      const r = await send('PATCH', `/scheduled-jobs/${id}`, { data: { execution_id: 5, target_id: 99 } }, auth);
-      expect(r.status).toBe(403);
-      expect(r.body.missingCapability).toBe('automations.manage');
+  test.each([...OTHERS, ...HOLDERS])('%s: may not rewrite what an engine job runs — and may still move its time', async (_n, auth) => {
+    for (const id of [12, 13]) for (const data of [{ execution_id: 5, target_id: 99 }, { type: 'webhook', ...NO_CRED }]) {
+      const r = await send('PATCH', `/scheduled-jobs/${id}`, { data }, auth);
+      expect(r.status).toBe(409);
+      expect(r.body.error).toMatch(/what it runs cannot be changed here/);
       expect(db.writes()).toEqual([]);
     }
     if (auth !== PORTAL) {
@@ -655,11 +692,6 @@ describe('PATCH /scheduled-jobs/:id data', () => {
       expect(moved.status).toBe(200);
       expect(db.writes().length).toBe(1);
     }
-  });
-  test.each(HOLDERS)('%s: may', async (_n, auth) => {
-    const r = await send('PATCH', '/scheduled-jobs/12', { data: { execution_id: 5, target_id: 99 } }, auth);
-    expect(r.status).toBe(200);
-    expect(db.writes().length).toBe(1);
   });
   test('staff: an ordinary job\'s data stays editable', async () => {
     const r = await send('PATCH', '/scheduled-jobs/9', { data: { type: 'webhook', ...NO_CRED } }, STAFF);

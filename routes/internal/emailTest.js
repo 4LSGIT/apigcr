@@ -42,7 +42,8 @@
  * login may send any of them, null included, only as a superuser; an API key is
  * not asked. For every caller from_email_override is one plain ASCII address,
  * and from_name_override (open to all who reach this route) cannot carry an
- * address: no quotes, backslashes, angle brackets or control characters.
+ * address: no quotes, backslashes, angle brackets, control characters or
+ * encoded words.
  *
  * Guarded by the automations.manage capability (automation credential
  * security S4, 2026-12-25): the OAuth list names stored credentials, and
@@ -71,6 +72,8 @@ const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
 // ends the quotes would put another address in the From.
 // eslint-disable-next-line no-control-regex
 const NAME_BREAKS_HEADER = /["\\<>\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+// =?charset?B?…?= is shown decoded, so it could spell any of the above.
+const ENCODED_WORD = /=\?.*\?=/;
 const FROM_NAME_MAX = 64;   // email_credentials.from_name
 
 const OVERRIDE_REFUSED = 'Only a superuser can override the sender address, provider or login on a test send. Pick a configured sender instead.';
@@ -217,8 +220,8 @@ router.post('/internal/email-test/send', manage, async (req, res) => {
   if (from_email_override != null && (typeof from_email_override !== 'string' || !PRINTABLE_ASCII.test(from_email_override) || !isOneAddress(from_email_override))) {
     return res.status(400).json({ ok: false, error: 'from_email_override must be one plain email address' });
   }
-  if (from_name_override != null && (typeof from_name_override !== 'string' || from_name_override.length > FROM_NAME_MAX || NAME_BREAKS_HEADER.test(from_name_override))) {
-    return res.status(400).json({ ok: false, error: `from_name_override must be plain text of at most ${FROM_NAME_MAX} characters, without quotes ("), backslashes, < or >, or line breaks` });
+  if (from_name_override != null && (typeof from_name_override !== 'string' || from_name_override.length > FROM_NAME_MAX || NAME_BREAKS_HEADER.test(from_name_override) || ENCODED_WORD.test(from_name_override))) {
+    return res.status(400).json({ ok: false, error: `from_name_override must be plain text of at most ${FROM_NAME_MAX} characters, without quotes ("), backslashes, < or >, line breaks or encoded words (=?…?=)` });
   }
 
   try {

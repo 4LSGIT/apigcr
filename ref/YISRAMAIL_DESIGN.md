@@ -2115,7 +2115,9 @@ campaign row — reached from a workflow / sequence `send_email` step with
   (those two map `params_mapping`, whose values resolve from the event at
   dispatch — so the PRESENCE of the promotional KEY is what is gated, fail
   closed on indirection; a {{placeholder}} in a step's promotional is refused
-  the same way). Relaxing this to "any automation author" is Fred's call
+  the same way, and so is a function_name the gate cannot read as plain text —
+  the engines look it up as an object key; a live test-step is judged on the
+  resolved config). Relaxing this to "any automation author" is Fred's call
   (`ref/plans.md`). A CTA plan may NOT carry promotional at all (review S1):
   the marketing path re-resolves merge tags over the FINAL text, so clicker
   input substituted into html/subject would resolve ({{contacts.contact_ssn}}

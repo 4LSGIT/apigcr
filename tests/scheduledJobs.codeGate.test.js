@@ -38,14 +38,13 @@ function app() {
   const a = express();
   a.use(express.json());
   a.use((req, _res, next) => {
-    req.db = {
-      query: async (sql) => {
-        if (/SELECT id, status, type FROM scheduled_jobs/.test(sql)) {
-          return [[{ id: 9, status: 'pending', type: 'one_time' }]];
-        }
-        throw new Error(`db touched: ${sql}`);
-      },
+    const query = async (sql) => {
+      if (/SELECT id, status, type(, data)? FROM scheduled_jobs/.test(sql)) {
+        return [[{ id: 9, status: 'pending', type: 'one_time', data: { type: 'webhook', url: 'https://a.example/x' } }]];
+      }
+      throw new Error(`db touched: ${sql}`);
     };
+    req.db = { query, withTransaction: async (fn) => fn({ query }) };
     next();
   });
   a.use(require('../routes/scheduled_jobs.js'));

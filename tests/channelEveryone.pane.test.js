@@ -288,6 +288,31 @@ describe.each(Object.entries(PAGES))('Access on %s', (_name, P) => {
     expect([t.writes.map((w) => w[0]), t.msg()]).toEqual([['POST', 'POST'], '']);
   });
 
+  // the phone page redraws its whole Add row, and still offers it again (ref/plans.md)
+  if (P.add === 'gr-add') {
+    test.each([['the people are read again', {}], ['they cannot be read', { GET: 'down' }]])('Add on its way while another change is refused (%s): not offered again until its own answer', async (_n, fail) => {
+      const t = await boot(P, { grants: [{ ...RENA }] });
+      await t.open();
+      let go; t.S.hold = new Promise((r) => { go = r; });
+      await t.press(P.add);
+      t.S.hold = null;
+      t.S.fail = { PATCH: 'No.', ...fail };
+      await t.pressPerson('can_manage');
+      expect(t.E(P.add).disabled).toBe(true);
+      await t.press(P.add);
+      expect(t.writes.map((w) => w[0])).toEqual(['POST', 'PATCH']);
+      await t.open(4); // another mailbox has an Add of its own
+      expect(t.E(P.add).disabled).toBe(false);
+      await t.open(3);
+      expect(t.E(P.add).disabled).toBe(true);
+      t.S.fail = {};
+      t.S.grants = []; // so that someone is left to add
+      go();
+      await settle(t.window);
+      expect([[...t.E(P.picker).options].map((o) => o.value), t.E(P.add).disabled]).toEqual([['22'], false]);
+    });
+  }
+
   test('Remove: refused → the row is gone if it is gone, and stands if it stands, under the server\'s words', async () => {
     const t = await boot(P, { grants: [{ ...RENA }] });
     await t.open();

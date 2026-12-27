@@ -4361,20 +4361,31 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   targets. Closing either means judging who may START a credentialed
   automation, not who may edit it.
 - **`hookService.executeRetry` loads its target by id alone.** It does not
-  check that the target belongs to the execution's hook. Staff can no longer
-  rewrite a `hook_retry` job's data (S3), so only a holder reaches it; the
-  check belongs in the service all the same.
-- **test-step's promotional-send gate reads the config as written.**
-  `refusePromotionalStep` in `POST /workflows/test-step` runs before
-  placeholders resolve, so `"params": "{{p}}"` may carry a promotional send
-  past it the way it carried a credential (closed for credentials in S3).
-  Reported by the S3 reviewer from reading; not reproduced.
-- **A scheduled job's `data.type` can be set to an engine-only type.** On a
-  `one_time` row a `PATCH` may set `data` to `{"type":"held_call", …}`; the
-  promotional and parameter checks there run only for `internal_function`.
-  Credential keys are still caught (the deep scan reads any type). Allowlist
-  the three user-facing types for callers without `automations.manage`.
-  Reported by the S3 reviewer from reading.
+  check that the target belongs to the execution's hook. No request can rewrite
+  a `hook_retry` job's data any more (`PATCH /scheduled-jobs/:id` refuses it for
+  every caller); the check belongs in the service all the same.
+- **`POST /scheduled-jobs` leaves a request unanswered on a bad `delay`.** The
+  route parses `delay`, `scheduled_time`, `max_executions` and `expires_at`
+  outside its `try`, so a typo such as `delay: "abc"` in the New Job dialog's
+  free-text box throws there: the page waits and gets no message. Nothing is
+  stored. Move that parsing inside the `try` and answer 400.
+- **The `workflow_id` half of the no-text-form check has no test.** Putting
+  `Number` back for `plainNumber` in the workflow and the sequence webhook
+  validators survives the suite; add `workflow_id` to the "a webhook field that
+  has no text form" block of `tests/credentialUseGate.routes.test.js`.
+- **Three writers judge the stored row before they lock it.** The ingest action
+  PUT, the sequence step PATCH and the hook target PUT merge the request with a
+  row read before the transaction or `UPDATE`. Two requests at once, one storing
+  a config under another type and one switching the type, could each pass the
+  gates. Fix: ask them again on the merged row, under the lock, as
+  `PATCH /scheduled-jobs/:id` does. From reading; not reproduced.
+- **The phone line Access screen offers Add again while an Add is on its way.**
+  `renderPhoneGrants` (`public/connections.html`) redraws the whole Add row, so
+  another change refused meanwhile re-enables the button, as the mailbox screen
+  did until it kept `state.grantAdds`. A second press is a 409, nothing worse.
+- **The mailbox Access screen can offer Add while one is on its way, after a
+  switch.** Leaving a mailbox whose Add is in flight and coming back can leave
+  the button enabled until its grants load. A second press is a 409.
 - **The gate keeps a use stored in ANY version of the same definition.** A
   duplicate of the definition keeps them too. A
   caller without `automations.manage` can copy a credentialed step to another
