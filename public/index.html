@@ -5882,7 +5882,7 @@
        would paint a mark at boot). */
     const APPTS_COLUMNS = [
       { key: 'id', label: 'ID', default_on: true,
-        render: (a) => `<a href="#" onclick="showAppt(${a.id})">${a.id}</a>` },
+        render: (a) => `<a href="#" onclick="showAppt(${Number(a.id)})">${escText(a.id)}</a>` },
       { key: 'format_date', label: 'Date ⇅', sort: 'date', default_on: true,
         th_extra: ' data-sort-upcoming="upcoming" title="Upcoming first → oldest first → newest first"',
         render: (a) => escText(a.format_date) },

@@ -1594,7 +1594,8 @@
                 } catch (err) {
                   Toast.fire({
                     icon: "error",
-                    title: data.action === "existing"
+                    // titleText, not title: SweetAlert2 reads title as HTML, and a contact's name is text.
+                    titleText: data.action === "existing"
                       ? `Couldn't add ${data.name || "contact"} to case`
                       : `Created ${data.name || "contact"}, but failed to add to case`,
                     text: err.message || ""
@@ -1751,18 +1752,19 @@ function updateHeader() {
   const c = window.entityData.case;
   if (!c) return;
 
-  E("leadID").innerHTML      = c.case_id || "";
+  E("leadID").textContent    = c.case_id || "";
 
   // Caption — shown only when set; Primary Client line always stays.
   const caption = (c.case_caption || "").trim();
   E("caption").textContent = caption;
   E("captionLine").style.display = caption ? "" : "none";
 
-  E("clientName").innerHTML  = PC?.contact_name || "";
-  E("phone").innerHTML       = PC?.contact_phone
+  // Stored values are text, never markup: each of these spans holds only its value.
+  E("clientName").textContent = PC?.contact_name || "";
+  E("phone").textContent     = PC?.contact_phone
     ? PC.contact_phone.replace(/(\d{3})(\d{3})(\d{4})/, "$1-$2-$3") : "";
-  E("case").innerHTML        = c.case_number_full || c.case_number || "Not Filed";
-  E("type").innerHTML        = fmtCaseType(c) || "N/A";
+  E("case").textContent      = c.case_number_full || c.case_number || "Not Filed";
+  E("type").textContent      = fmtCaseType(c) || "N/A";
 
   // Overview form fields
   syncCaseTypeSelects(c);
@@ -1984,7 +1986,7 @@ async function caseTypeChanged(type) {
     window.entityData.case.case_type = type;
     window.entityData.case.case_subtype = '';
     syncSubtypeSelect(type, '');
-    E("type").innerHTML = fmtCaseType(window.entityData.case) || "N/A";
+    E("type").textContent = fmtCaseType(window.entityData.case) || "N/A";
     applyCaseType(window.entityData.case);   // re-toggle button group + iframes for the new type
     Toast.fire({ icon: 'success', title: 'Case type updated' });
   } catch (e) {
@@ -1995,7 +1997,7 @@ async function caseSubtypeChanged(sub) {
   try {
     await P.apiSend('/api/cases/' + caseID, 'PATCH', { case_subtype: sub });
     window.entityData.case.case_subtype = sub;
-    E("type").innerHTML = fmtCaseType(window.entityData.case) || "N/A";
+    E("type").textContent = fmtCaseType(window.entityData.case) || "N/A";
     Toast.fire({ icon: 'success', title: 'Subtype updated' });
   } catch (e) {
     Toast.fire({ icon: 'error', title: 'Error', text: e.message });
@@ -3395,7 +3397,7 @@ function applyFieldsToOverview(fields) {
 
   // Header case number — same fallback ladder updateHeader uses.
   if (has('case_number') || has('case_number_full')) {
-    E('case').innerHTML = c.case_number_full || c.case_number || 'Not Filed';
+    E('case').textContent = c.case_number_full || c.case_number || 'Not Filed';
   }
 
   // Caption line is hidden entirely when empty (updateHeader's rule).
@@ -3409,7 +3411,7 @@ function applyFieldsToOverview(fields) {
 
   if (has('case_type') || has('case_subtype')) {
     syncCaseTypeSelects(c);
-    E('type').innerHTML = fmtCaseType(c) || 'N/A';
+    E('type').textContent = fmtCaseType(c) || 'N/A';
   }
 
   if (has('brand_id')) renderCaseBrand(c);
@@ -3559,7 +3561,7 @@ YC.on('setting:fe-case_types', '*', (fields) => {
   const c = window.entityData.case;
   if (c) {
     syncCaseTypeSelects(c);
-    E('type').innerHTML = fmtCaseType(c) || 'N/A';
+    E('type').textContent = fmtCaseType(c) || 'N/A';
   }
 });
 

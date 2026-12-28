@@ -858,6 +858,11 @@ async function resolveBookingContact(db, body) {
     if (!emailNorm.includes('@') || emailNorm.length < 3 || emailNorm.length > 50) {
       return { error: { status: 400, code: 'invalid_email' } };
     }
+    // An address is shown on staff pages: markup characters, a double quote,
+    // white space and control characters have no place in one.
+    if (/[<>"\s\u0000-\u001f\u007f]/.test(emailNorm)) {
+      return { error: { status: 400, code: 'invalid_email' } };
+    }
   }
 
   // Find: phone match beats email match; within a kind, the resolver's

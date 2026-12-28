@@ -167,7 +167,9 @@ describe('case.html Add Person → Create new runs the existing-contact check', 
     await toMatchBox(window, swal);
     window.document.querySelector('#NCMatch button[data-nc="use"]').click();
     await submit(window, swal);
-    const titles = swal.toasts.map(t => t.title);
+    // The failure toast names the contact, so it is handed over as titleText
+    // (text), never title (HTML): tests/headerEscape.test.js.
+    const titles = swal.toasts.map(t => t.titleText || t.title);
     expect(titles).toContain("Couldn't add John Doe to case");
     expect(titles.some(t => /^Created/.test(t))).toBe(false);
   });

@@ -2246,6 +2246,7 @@ tests/guardedFetch.transport.test.js
 tests/guestCode.test.js
 tests/guestCodeAlertSink.test.js
 tests/guestCodeLanes.test.js
+tests/headerEscape.test.js
 tests/healthProbe.test.js
 tests/healthz.chain.test.js
 tests/helpers/bcPolyfill.js

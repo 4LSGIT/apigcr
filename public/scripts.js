@@ -3437,10 +3437,10 @@ function newApptDialog(opts = {}) {
       list.forEach(c => {
         const rel = c.relate_type || c.case_relate_type || '';
         const label = rel
-          ? `${c.contact_id} - ${escAttr(c.contact_name || '')} (${escAttr(rel)})`
-          : `${c.contact_id} - ${escAttr(c.contact_name || '')}`;
+          ? `${escText(c.contact_id)} - ${escText(c.contact_name || '')} (${escText(rel)})`
+          : `${escText(c.contact_id)} - ${escText(c.contact_name || '')}`;
         const isDefault = primary && c.contact_id === primary.contact_id;
-        sel += `<option value="${c.contact_id}"${isDefault ? ' selected' : ''}>${label}</option>`;
+        sel += `<option value="${escAttr(c.contact_id)}"${isDefault ? ' selected' : ''}>${label}</option>`;
       });
       sel += `</select>`;
       host.innerHTML = `<label>Client${contactSide.required ? '' : ' (optional)'}</label>${sel}${lockNote}`;
@@ -3498,8 +3498,8 @@ function newApptDialog(opts = {}) {
       if (caseSide.allowEmpty) sel += `<option value="" selected>— none —</option>`;
       list.forEach(c => {
         const typeLabel = fmtCaseType(c);
-        const label = caseLabelOf(c) + (typeLabel ? `  ·  ${escAttr(typeLabel)}` : '');
-        sel += `<option value="${c.case_id}">${label}</option>`;
+        const label = escText(caseLabelOf(c)) + (typeLabel ? `  ·  ${escText(typeLabel)}` : '');
+        sel += `<option value="${escAttr(c.case_id)}">${label}</option>`;
       });
       sel += `</select>`;
       host.innerHTML = `<label>Case${caseSide.allowEmpty ? ' (optional)' : ''}</label>${sel}${lockNote}`;
