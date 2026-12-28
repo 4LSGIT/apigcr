@@ -4572,11 +4572,13 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   with the raw "Lock wait timeout exceeded" text. It should be a plain "try again".
 - **M5b and M5c.** M5b,
   create a new mailbox at the provider: it gets a generated password nobody sees,
-  unless the superuser chooses to type one while creating it. Its server side is built
-  (M5b-1, `POST /api/mail-provider/mailboxes`, with its sender in the same step); the
-  page is next (M5b-2), and its manual section with it. Before the press the page
-  says what Add's dialog says about a first mailbox on a domain and a contact's address:
-  the server refuses on neither. Left open in the server side: a sender the address had already
+  unless the superuser chooses to type one while creating it. Built: the server side
+  (M5b-1, `POST /api/mail-provider/mailboxes`, with its sender in the same step) and the
+  page (M5b-2, "Create a mailbox" in Admin → Channels). **Still owed: a live trial on a
+  throwaway address**; no real create has been made. Before the press the page cannot
+  know whether the address is a contact's email (the domain view answers that only for a
+  mailbox the provider lists), so it says what follows if it is; a read that answers it
+  for any address would let it say so outright. Left open in the server side: a sender the address had already
   is linked without testing that it signs in, so an old one may not work; and a provider that
   echoed an altered form of the password in its error text would not be redacted. M5c, retire one: it is
   switched off in YisraCase, and the provider's mailbox and its mail are left
@@ -4585,6 +4587,10 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).
+- **"Create a mailbox", two small gaps on the page** (M5b-2 review). After an unknown outcome the dialog
+  says to look in the list of mailboxes, but a filter typed there is cleared only on success, so the
+  new row can be hidden (pressing again is refused safely). And the refusal "is already a mailbox at
+  Migadu" points at **Add to YisraCase** without opening that domain's panel: the person presses Show.
 - **Usage is neither shown nor watched** (Admin → Channels; `services/mailProviderWatchService.js`).
   Measured 2026-12-25: one domain reports outgoing 1 / incoming 2 / storage 18
   while its ten mailboxes sum to outgoing 0 / incoming 2 / storage 0; the figures

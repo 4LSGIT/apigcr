@@ -823,6 +823,47 @@ async function walk(page, W, record) {
         await sleep(300);
         await record('panel:mailboxesDiv:provider-add-failed', await measure(page, fr), await shot('panel_mailboxes_provider_add_failed'));
         await fr.evaluate(() => closeAdd());
+        // "Create a mailbox", pressed on the section's button: every line it can say on a domain nobody looked at, a
+        // long name on the longest domain, the password closed; then on a domain with an ordinary sender for the
+        // address (fixtures/api/email-credentials.json #1), the password field shown; then the longest outcome, drawn by
+        // the page's own function. Never sent. A field, a line or the button not showing is a failure.
+        const creating = await fr.evaluate(() => {
+          const tall = (id) => document.getElementById(id).getBoundingClientRect().height > 0;
+          const type = (id, v) => { const n = document.getElementById(id); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); };
+          if (!tall('mp-create')) return 'no button';
+          document.getElementById('mp-create').click();
+          const names = [...document.getElementById('mpc-domain').options].map((o) => o.value);
+          type('mpc-domain', names.sort((a, b) => b.length - a.length)[0]);
+          type('mpc-local', 'a-very-long-mailbox-name-that-is-about-to-be-created');
+          type('mpc-name', 'A long display name for the wrapping check');
+          return tall('mpc-backdrop') && tall('mpc-pass-none') && !tall('mpc-pass-fld') && document.querySelectorAll('#mpc-will li').length === 7 ? '' : document.getElementById('mpc-backdrop').innerText;
+        });
+        if (creating) throw new Error(`mailboxesDiv: "Create a mailbox" did not open with its fields and its seven lines (${creating})`);
+        await sleep(300);
+        await record('panel:mailboxesDiv:provider-create', await measure(page, fr), await shot('panel_mailboxes_provider_create'));
+        const typing = await fr.evaluate(() => {
+          const type = (id, v) => { const n = document.getElementById(id); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); };
+          type('mpc-domain', 'example-firm.test');
+          type('mpc-local', 'accounts.receivable.and.billing');
+          document.getElementById('mpc-pass-own').click();
+          document.getElementById('mpc-pass').scrollIntoView({ block: 'center' });
+          return document.getElementById('mpc-pass').getBoundingClientRect().height > 0 && /\(#1\)/.test(document.getElementById('mpc-will').textContent);
+        });
+        if (!typing) throw new Error('mailboxesDiv: "Create a mailbox" does not show its password field, or the sender the address has already');
+        await sleep(300);
+        await record('panel:mailboxesDiv:provider-create-password', await measure(page, fr), await shot('panel_mailboxes_provider_create_password'));
+        await fr.evaluate(() => {
+          const { address } = createTarget();
+          drawCreate({
+            title: `${address} was not created`, form: true,
+            error: `Migadu refused to create ${address} (Migadu answered 400). It does not say why. The likely causes: the address is taken, the name is not allowed, or the password was refused.`,
+            body: doneLists({ done: [], notDone: [`${address} was not created at Migadu by this press, and not added to YisraCase.`] }),
+          });
+          document.getElementById('mpc-title').scrollIntoView({ block: 'start' });
+        });
+        await sleep(300);
+        await record('panel:mailboxesDiv:provider-create-failed', await measure(page, fr), await shot('panel_mailboxes_provider_create_failed'));
+        await fr.evaluate(() => closeCreate());
         // The Phone lines tab: the list (fixtures/api/phone-lines/readable.json — an overlong name, an inactive
         // line), a line's Access (1/grants), the editor (admin, ../credentials) and Do-not-transcribe
         // (comms-archive/no-transcribe — a long note, an unbroken one). Each is pressed on the rendered

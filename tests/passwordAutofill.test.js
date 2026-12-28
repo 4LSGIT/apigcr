@@ -79,6 +79,12 @@ describe('password fields are contained (autofill cannot reach the rest of the p
     expect(loose.map((f) => `${f.id}: ${f.tag}`)).toEqual([]);
   });
 
+  test('Channels, "Create a mailbox": its field is in a form with a username of its own, AND new-password', () => {
+    const src = fs.readFileSync(path.join(DIR, 'mailboxAdmin.html'), 'utf8');
+    expect(passwordFields(src).filter((f) => f.id === 'mpc-pass').map((f) => [f.inForm, f.autocomplete])).toEqual([[true, 'new-password']]);
+    expect(/<form id="mpc-form"[\s\S]*?<\/form>/.exec(src)[0]).toMatch(/<input type="text" id="mpc-user" autocomplete="username" hidden>/);
+  });
+
   // A dialog built by a shared script is on no page's source: sweep public/js too.
   const JS = path.join(DIR, 'js');
   const SHARED = fs.readdirSync(JS).filter((n) => n.endsWith('.js') && passwordFields(fs.readFileSync(path.join(JS, n), 'utf8')).length);

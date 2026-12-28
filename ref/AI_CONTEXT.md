@@ -1070,7 +1070,7 @@ body. Governing migrations in `ref/migrations/`.*
     Add, a limiter of its own, `NEVER_PROPOSABLE`; audit action
     `mailbox_provider_create`: `at_provider` on a failure (`created`, `not_created`,
     `not_seen` = no clear answer and not listed, `unknown`), `create_confirmed` false, `password` = `typed` or
-    `generated`, never the value). No page uses it yet. Under Add's per-address lock:
+    `generated`, never the value). The page is "Create a mailbox" beside Add. Under Add's per-address lock:
     no row here; domain active, address in neither the mailboxes, their extra logins nor the aliases, an
     entry that names no address = unread, not absent; ONE create; then Add's own steps
     (`bringIn`), with the sender made or linked in the row's transaction
@@ -1081,7 +1081,12 @@ body. Governing migrations in `ref/migrations/`.*
     A sender the address has already is linked only when a mailbox can send through it
     (`mailboxSendService.senderWhyNot`, the hub's own rule).
     The driver's body is three fields built from named arguments. Names starting
-    `yc-` are refused (YisraCase's own logins).
+    `yc-` are refused (YisraCase's own logins). The dialog reads an outcome from the two
+    lists: `done` empty with `not_done` filled = nothing is at the provider; `not_done` empty = unknown, whatever `done` holds. Before the
+    press it says what becomes of a sender from its own list of senders, the first mailbox
+    on a domain from its list of mailboxes, `firm_domain` only once the domain was shown, and
+    never whether the address is a contact's (no read answers that for an address the
+    provider does not list): it says what follows if it is.
   - **One INSERT of a sender** (`insertSender`, `services/emailCredentialRules.js`),
     for the sender editor and for this.
   - **What exists at the provider** (`services/mailProviderViewService.js` behind

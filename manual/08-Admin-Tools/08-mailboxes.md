@@ -203,8 +203,8 @@ yourself.
 Under the list, a superuser sees what exists at **Migadu** without opening its
 own site. The section is there only when a **Mail provider credential** is
 chosen (the one-time setup above), and not while viewing as someone else.
-Looking changes nothing, here or at Migadu. One button in it does something:
-[Add to YisraCase](#add-to-yisracase).
+Looking changes nothing, here or at Migadu. Two buttons in it do something:
+[Add to YisraCase](#add-to-yisracase) and [Create a mailbox](#create-a-mailbox).
 
 Each domain has a line: active or not, whether it cannot send or receive, and
 where mail to an address that does not exist goes. **Show** asks Migadu again
@@ -288,6 +288,74 @@ viewing as someone else), ten times in five minutes at most. Every try that gets
 that far is in the admin audit log, refused ones too. One turned away before that
 (not a superuser, viewing as someone else, an address that is not one, too many
 tries) is not; a missing password step is logged as it is everywhere.
+
+### Create a mailbox
+
+For an address that does not exist yet. **Create a mailbox**, at the top of the
+section or in a domain's own part of it, makes the mailbox at Migadu and brings it
+into YisraCase in one press. It is there when Migadu lists at least one active
+domain.
+
+**It cannot be undone from YisraCase.** A mailbox created here stays at Migadu;
+YisraCase never deletes one.
+
+1. Choose the **domain** and type the **name before the @**. The whole address is
+   shown as you type. **Mailbox name** is what people see; left empty, the part
+   before the @ is used.
+2. Leave the **password** alone, or type one:
+   - **Left alone**, the mailbox gets a password nobody knows, you included.
+     YisraCase does not need it. If someone is to read the mailbox on a phone or in
+     a mail program, set one afterwards with
+     [Change password…](#changing-a-mailboxs-password), under **Edit** on its row.
+   - **Type a password instead** shows one field: 8 to 128 characters (12 or more is
+     safer), no space at the start or the end. YisraCase does not keep it and cannot
+     show it again, so write it down where you keep passwords. After a press that
+     failed, type it again: a field left empty means a password nobody knows.
+3. Read **What will happen**, press **Create mailbox** and give your password when
+   asked. It takes up to a minute or two. Closing the page does not stop it.
+
+**What you get:** the mailbox at Migadu; a separate login there for YisraCase,
+tested; the mailbox in the list, active, with **Ingest enabled** off; and a sender
+for the address, linked, so the mailbox can send from Comms. Nobody is given access:
+until you use **Access** on its row, only superusers and staff with the `attorney`
+role see it.
+
+**If a sender has the address already**, none is made:
+
+| The sender there | What happens |
+|---|---|
+| An ordinary one (SMTP or Google) | It is linked to the mailbox and left as it is |
+| A Pabbly one | It is not linked, and the mailbox cannot send from Comms until the sender is changed on the Senders tab and linked on the mailbox's row |
+| A marketing one | It is not linked and nothing changes for it. The mailbox cannot send from Comms |
+
+With the first two, everyone who sends as that address now needs **Send** on the new
+mailbox. Until then every staff member could, or, when the sender was linked to another
+mailbox, those with **Send** on that one. Give it to them with **Access** right away.
+
+The [two lasting effects](#add-to-yisracase) of adding a mailbox hold here too. The
+dialog names the first mailbox at a domain; it cannot tell whether the address is a
+contact's email, so it always says what follows if it is. Look the address up in
+Contacts if you are not sure.
+
+**What the answer means**
+
+| It says | What it means | What to do |
+|---|---|---|
+| **was created and is in YisraCase** | All of it is done. The lines under it say what, a sender that was there already included | **Access** on its row; **Edit** → **Ingest enabled** to read its mail |
+| **was not created** | Nothing was made. The reason is at the top: the address is a mailbox, an extra login or an alias at Migadu, the domain is not active there, or Migadu refused it without saying why. It also says this when the address is already in YisraCase, or is being added right now | Correct it and press again; an address that is a mailbox there already is brought in with **Add to YisraCase**; one already in YisraCase needs nothing, and one being added right now needs a minute and a reload |
+| **was not created, as far as YisraCase can see** | Migadu did not confirm it and does not list it, or something failed before anything was made (Migadu refusing YisraCase's own credential is one such failure) | Press again, unless the reason at the top says what to put right first, such as the credential in Connections |
+| **was created, but not added to YisraCase** | It exists at Migadu; a later step failed. **Done** and **Not done** say which | Press **Add to YisraCase** beside it: its domain has been opened for you. Then make its sender on the Senders tab and link it |
+| **was created, and may or may not be in YisraCase** | It exists at Migadu; the last step got no answer | Look for it in the list. If it is not there, **Add to YisraCase** |
+| **may or may not have been created** | The answer was lost on the way | Look for it in the list, then under its domain. If it is in neither, press again |
+
+"Migadu did not confirm the create, but lists it now" in the answer means YisraCase
+took it as the one it asked for. If somebody else made the same address at Migadu in
+that moment, the password may be theirs.
+
+Pressing again is always safe: the mailbox is never created twice. A name that starts
+with `yc-` is refused, because YisraCase names its own logins that way. Who can do
+it, the ten times in five minutes and the audit log are as for **Add to YisraCase**;
+the two are counted apart, and the log never has the password.
 
 ### When something goes wrong there
 

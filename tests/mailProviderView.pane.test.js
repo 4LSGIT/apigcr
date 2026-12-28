@@ -298,7 +298,7 @@ test('showing the panel writes nothing; no inline style on it', async () => {
   await p.tick();
   expect(p.calls.every((c) => c.startsWith('GET '))).toBe(true);
   expect(p.E('mp-section').outerHTML).not.toMatch(/style=/);
-  expect([...p.E('mp-section').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Hide', 'Add to YisraCase', 'Show', 'Show']);
+  expect([...p.E('mp-section').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Create a mailbox', 'Hide', 'Add to YisraCase', 'Create a mailbox', 'Show', 'Show']);
 });
 
 test('the answers used here (the survey\'s fixtures) have the shape the real service gives', async () => {

@@ -194,7 +194,10 @@ section of that page with one domain shown (`panel:mailboxesDiv:provider`, from
 table or "not at the provider" row that is not showing is a failure) and the "Add to
 YisraCase" question opened from its row there in its longest form (the fixture says `first_on_domain`
 though it has mailboxes there, on purpose) (`:provider-add`, and `:provider-add-failed` with a
-refusal's done / not done, drawn by the page, nothing sent); that page's Phone lines
+refusal's done / not done, drawn by the page, nothing sent) and "Create a mailbox" from the section's
+button (`:provider-create`, a long name on the longest domain; `:provider-create-password`, its password field
+shown and an address a sender has already; `:provider-create-failed`, a refusal over the form; a field or
+line that is not showing is a failure, nothing sent); that page's Phone lines
 tab (`panel:mailboxesDiv:phone-lines`, from `phone-lines/readable` — an overlong name, an
 inactive line, a line open to Everyone; `:phone-access`, from `phone-lines/1/grants` and `users`;
 `:phone-editor`, from `phone-lines/admin` and `credentials`; `:phone-no-transcribe`, from
