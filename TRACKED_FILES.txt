@@ -173,6 +173,7 @@ lib/noteLimits.js
 lib/operatorNotice.js
 lib/ownPassword.js
 lib/pageBrand.js
+lib/pageVisit.js
 lib/parseName.js
 lib/platformDb.js
 lib/portalBrand.js
@@ -886,6 +887,7 @@ ref/migrations/2026-12-28_leads_l1b_columns.sql
 ref/migrations/2026-12-28_leads_l1c_cases_brand_id_comment.sql
 ref/migrations/2026-12-28_leads_l2a_columns.sql
 ref/migrations/2026-12-28_leads_l2b_sms_consent.sql
+ref/migrations/2026-12-28_leads_l3a_page_visits.sql
 ref/migrations/2026-12-28_migadu_fk1_mailbox_send_credential.sql
 ref/migrations/2026-12-28_yc_master_doc_bucket.sql
 ref/migrations/S1_notes_migration.sql
@@ -1213,6 +1215,7 @@ scripts/leadsL1bMigrate.js
 scripts/leadsL1cCaseBrandComment.js
 scripts/leadsL2aMigrate.js
 scripts/leadsL2bMigrate.js
+scripts/leadsL3aMigrate.js
 scripts/loginLinkPasswordScrub.js
 scripts/mailboxIngestStateComment.js
 scripts/mailboxRepairShellRows.js
@@ -1592,6 +1595,7 @@ services/oauthService.js
 services/optoutService.js
 services/pabblyService.js
 services/pageService.js
+services/pageVisitService.js
 services/pdfRenderService.js
 services/pdfService.js
 services/petitionIntakeService.js
@@ -2464,6 +2468,10 @@ tests/leadsL2c.mysql.test.js
 tests/leadsL2c.pages.test.js
 tests/leadsL2c.questions.test.js
 tests/leadsL2c.views.test.js
+tests/leadsL3a.migrate.test.js
+tests/leadsL3a.mysql.test.js
+tests/leadsL3a.pages.test.js
+tests/leadsL3a.visit.test.js
 tests/leadsService.mysql.test.js
 tests/leadsService.test.js
 tests/leadsUi.test.js

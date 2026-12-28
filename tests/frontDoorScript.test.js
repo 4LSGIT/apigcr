@@ -7592,6 +7592,7 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
     ['API_BOOK_GET_RE.test(p)', 'GET', '/api/book/consult/config', ''],
     ['API_BOOK_GET_RE.test(p)', 'GET', '/api/book/consult/calendar.ics', '?start=2026-12-09%2010%3A00'],
     ['API_BOOK_POST_RE.test(p)', 'POST', '/api/book/consult', ''],
+    ['API_BOOK_VISIT_RE.test(p)', 'POST', '/api/book/consult/visit', ''],
     ['M_ROUTE_RE.test(p)', 'GET', '/m', ''],
     ['M_ROUTE_RE.test(p)', 'GET', '/m/', ''],
     ['M_ROUTE_RE.test(p)', 'GET', '/m/' + TOK, ''],
@@ -7645,6 +7646,7 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
     BOOK_ROUTE_RE: String.raw`/^\/(?:book|b)\/[^/]+$/`,
     API_BOOK_GET_RE: String.raw`/^\/api\/book\/[^/]+\/(?:config|contact|slots|calendar\.ics)$/`,
     API_BOOK_POST_RE: String.raw`/^\/api\/book\/[^/]+$/`,
+    API_BOOK_VISIT_RE: String.raw`/^\/api\/book\/[^/]+\/visit$/`,
     M_ROUTE_RE: String.raw`/^\/m(?:\/[^/]*)?$/`,
     API_M_POST_RE: String.raw`/^\/api\/m\/[^/]+\/(?:cancel|reschedule)$/`,
     API_M_GET_RE: String.raw`/^\/api\/m\/[^/]+(?:\/(?:slots|calendar\.ics))?$/`,
@@ -7693,8 +7695,8 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
   test('the allowlist\'s lines, pinned: a line added to or changed in routes/pageLanding.js landingAllowed fails here, and the message says what to do', () => {
     // the conditions as they stand — a text snapshot, so a NEW line (a new kind of public link) cannot land without its route
     expect(conditionsOf(LANDING_SRC)).toEqual([...new Set(ROWS.map((r) => r[0]))]);
-    expect(conditionsOf(LANDING_SRC)).toHaveLength(36);
-    expect(returnLinesOf(LANDING_SRC)).toHaveLength(37);
+    expect(conditionsOf(LANDING_SRC)).toHaveLength(37);
+    expect(returnLinesOf(LANDING_SRC)).toHaveLength(38);
     expect(drift(LANDING_SRC)).toEqual([]);
     // the guard bites — a line added to a copy of the source, with and without a route that would carry it
     const FAV = "  if (p === '/favicon.ico')            return isRead;";
@@ -7713,7 +7715,7 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
 
   test('the named regexes behind the lines, pinned: one WIDENED in routes/pageLanding.js fails here with the same "add the route or the exemption" message', () => {
     expect(namesOf(LANDING_SRC)).toEqual(Object.keys(NAMED));
-    expect(Object.keys(NAMED)).toHaveLength(24);
+    expect(Object.keys(NAMED)).toHaveLength(25);
     for (const n of Object.keys(NAMED)) expect([n, declOf(LANDING_SRC, n)]).toEqual([n, NAMED[n]]);
     // the pinned text is the regex the app runs, not a comment beside it
     const live = require('../routes/pageLanding');

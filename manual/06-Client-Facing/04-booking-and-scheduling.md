@@ -370,11 +370,47 @@ Every appointment booked through a view records which view it came from
 column to count by. `appts.appt_source` holds the view's **source tag** (empty
 when the view has none), with `:<tag>` appended when the embed or link carried
 a `?src=<tag>` — the one way to tell which website the visitor was on. Page
-visits are not counted. A client's own reschedule or rebook through the manage
+visits are counted separately (next section). A client's own reschedule or rebook through the manage
 link creates a new appointment that carries both the view (`appt_view_id`) and
 `appt_source`, so the count follows the booking (successors created before
 2026-11-25 have no `appt_source`; `rescheduled_from_appt_id` links them back to
 the original row).
+
+### Counting visits to a booking page
+
+Every time a booking page is opened and shows its calendar, the page reports
+one visit. The firm can then see how many people reached a page and how many
+of them booked, and where they came from.
+
+**What is recorded for a visit:** which booking page, the host name it was
+opened on, the time, and — only when the page's own address carries them —
+the `?src=` tag, `utm_source`, `utm_medium` and `utm_campaign`, whether the
+visitor arrived from a Google or a Facebook ad (the address carried a `gclid`
+or an `fbclid`), and the host name of the site the visitor came from (for a
+page built into another website: that website).
+
+**What is never recorded:** the visitor's IP address, their browser, the full
+address of the page or of the site they came from, the ad's click id, and
+anything that says who the visitor is — a personal booking link (`?c=`) is
+counted like any other visit, with nothing of the link kept. To count how many
+different visitors came in a day, a visit carries a short code worked out from
+the address and the browser with a random key that is replaced every day (UTC)
+and deleted after its second day: the same visitor reads the same within one
+day, and nothing connects one day to the next.
+
+**What is not counted:**
+
+- A link preview in a messages app, and most robots: they fetch the page and
+  run none of it, so they report nothing.
+- A page that shows "This booking link is no longer available".
+- A visitor whose browser blocks the report. The page books all the same.
+
+Reloading the page is a new visit. The page never waits for the report, shows
+nothing about it, and stores nothing in the visitor's browser.
+
+The count is collected from the day this was installed. A screen that shows it
+to staff is not built yet (`ref/plans.md`, "From the leads arc — L3"); until
+then the visits are in the table `page_visits`, one row each.
 
 ### Two ways a visitor is identified
 
@@ -433,7 +469,7 @@ only then writes. If the slot went while the visitor was typing they get a clear
 ### Files
 
 ```
-routes/booking.js                    Public: GET /book/:slug, /b/:slug, config, slots, POST, calendar.ics
+routes/booking.js                    Public: GET /book/:slug, /b/:slug, config, slots, POST, calendar.ics, visit
 lib/shellMeta.js                     The link preview and title written into book.html / manage.html
 lib/apptIcs.js                       The calendar file (.ics) and the Google Calendar link
 routes/api.bookingViews.js           Staff CRUD for booking_views
@@ -445,6 +481,8 @@ lib/bookingQuestions.js              The questions' rules, and the snapshot kept
 lib/bookingConsent.js                The text-consent rules: modes, wording, the evidence block
 services/bookingConsentService.js    After a booking: the consent ledger write, the texts-off answer
 services/bookingFieldService.js      An answer also saved to a custom field: the save check, the fill
+lib/pageVisit.js                     What a page may report about a visit: six values, their shapes
+services/pageVisitService.js         The visit row and the per-day visitor code
 public/book.html                     The widget
 public/bookingviewsmanager.html      Booking Manager
 public/availabilitymanager.html      Availability Manager
@@ -505,6 +543,7 @@ firm's page is refused on another's. The POST requires a valid pair with
 | Honeypot `website` non-empty | Silent fake success |
 | POST rate limit exceeded | Silent fake success |
 | Read rate limit exceeded | Real `429` |
+| Visit report rate limit exceeded (30 / min) | The visit route's one answer, nothing stored |
 
 Client IP is the **last** `X-Forwarded-For` element (the GFE-appended peer), not
 `cf-connecting-ip` — a request that reaches Cloud Run directly can set that header
@@ -967,6 +1006,73 @@ as a condition path on `appt.created`; sequence template 20's step
 to Clio Grow as the lead's `from_source`, so a tagged booking's lead reads
 `bk-consult:ditchurdebt` there; workflow 33 writes `calendly`.
 
+### Visits: `POST /api/book/:slug/visit`
+
+`book.html` calls `reportVisit()` once per page load, after `/config`
+answered and the shell rendered: a `fetch` with `keepalive`, whose promise
+nothing waits on and whose every failure is swallowed. `visitValues()` builds
+the body from a fixed list of names — `src` (the tag the page already
+resolved: `?src=`, else `<meta name="yc-book-src">`), `utm_source`,
+`utm_medium`, `utm_campaign`, `ad` (`google` when the query has `gclid`, else
+`facebook` when it has `fbclid`) and `ref` (`new URL(document.referrer)
+.hostname`). It reads no other parameter, so `c`, the click ids and the
+address itself cannot be sent. The answer's `v` is kept in the variable
+`visitToken` and used by nothing yet (a later slice sends it with the booking
+to tie the two together). No cookie, no `localStorage`, no `sessionStorage`.
+
+The route (`routes/booking.js`) has **one answer**: `200 { "v": "<22
+characters>" }`, `Cache-Control: no-store`. A counted visit, an unknown,
+inactive or misconfigured view, a slug of another shape, a body announced as
+larger than 2 KB, a caller over the limit (30 a minute per client address, a
+bucket of its own) and a failed write all answer it; only the first stores a
+row, and its `v` is that row's token — every other `v` is a fresh token that
+names nothing. The view is found by `loadView`, the same reader `/config`
+uses, so "exists" means the same on both.
+
+`lib/pageVisit.js` `cleanVisit` judges the body: each of the six keys must be
+`typeof 'string'` and at most 300 characters before it is trimmed or matched,
+then
+
+| Key | Kept when | Stored as |
+|---|---|---|
+| `src` | `lib/bookingSrc.js` `normalizeSrcTag` accepts it | `src` |
+| `utm_source`, `utm_medium`, `utm_campaign` | trimmed and lower-cased it matches `^[a-z0-9][a-z0-9 _.+-]{0,63}$` | the same names |
+| `ref` | it is a bare host name with a dot (no scheme, path, query, port or bracket) | `ref_host` |
+| `ad` | it is exactly `google` or `facebook` | `ad` |
+
+A value that fails is dropped (NULL) and the visit is still stored; nothing is
+a `400`. The kind (`booking`), the view (`target_id` = `booking_views.id`), the
+host (`lib/frontDoor.js` `hostOf`, kept only when it reads as a host name) and
+the time (`UTC_TIMESTAMP()`) are the server's; a body key of those names is
+not read.
+
+`services/pageVisitService.js` `visitorDayHash` is the whole rule of
+`visitor_day_hash`: the first 16 hex characters of `HMAC-SHA256(key, "<client
+address>\n<user agent, first 512 characters>")`, the key being today's row of
+`page_visit_salts` (32 random bytes per **UTC** day — `UTC_DATE()`, so the
+key's lifetime does not follow the firm's zone or the session's). The day's
+first visit makes the key with `INSERT IGNORE` and then reads it, so two first
+visits at once both use the row that won; making a key also deletes every key
+before yesterday. No copy of the key is held in the process. A request with no
+client address stores NULL and reads no key. The address and the user agent
+are parameters of no statement.
+
+A write that fails (the tables are absent because the code deployed before
+`scripts/leadsL3aMigrate.js` ran, or the database is down) answers the one
+answer and raises `page_visit_write_failed` — a warning, `dedup_key`
+`page_visit_write_failed:<UTC day>`, so one row a day however many visits fail.
+
+`page_visits` is readable by a session key like any ordinary table; it holds
+nothing of a person. `page_visit_salts` is in the sensitive tier
+(`lib/sqlGuard.js`): with a day's key, a known address and browser could be
+tested against that day's visits. `page_visits.appt_id` exists and is written
+by nothing yet.
+
+On a public host the path is allowed by `routes/pageLanding.js`
+`API_BOOK_VISIT_RE` (POST only), and on a brand's host on someone else's site
+it is carried by the existing `/api/book/*` route — which is why it sits under
+that prefix and needed no new route there.
+
 ### Auto-resize
 
 Framed (`window.parent !== window`), `book.html` posts
@@ -998,6 +1104,7 @@ implementation of the same contract.
 | `/api/book/:slug/contact` | GET | Prefill lookup by contact token |
 | `/api/book/:slug` | POST | Book it (`answers` when the view asks questions, `sms_consent: true` when it requires the tick) |
 | `/api/book/:slug/calendar.ics` | GET | The calendar file for `?start=` on this view |
+| `/api/book/:slug/visit` | POST | The page's report of one visit; always `200 { v }` |
 
 **Staff** (`jwtOrApiKey`, not admin-gated):
 

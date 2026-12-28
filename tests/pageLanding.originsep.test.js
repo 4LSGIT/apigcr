@@ -183,6 +183,9 @@ beforeAll((done) => {
   app.get('/api/book/:slug/contact', (req, res) => res.json({ probe: 'BOOKCONTACT' }));
   app.get('/api/book/:slug/slots',   (req, res) => res.json({ probe: 'BOOKSLOTS' }));
   app.post('/api/book/:slug',        (req, res) => res.json({ probe: 'BOOKPOST' }));
+  app.post('/api/book/:slug/visit',  (req, res) => res.json({ probe: 'BOOKVISIT' }));
+  app.get('/api/book/:slug/visit',   (req, res) => res.json({ probe: 'BOOKVISITGET' }));
+  app.post('/api/book/:slug/:other', (req, res) => res.json({ probe: 'BOOKOTHERPOST' }));
   app.post('/api/contacts/:id/booking-link', (req, res) => res.json({ probe: 'BOOKINGLINK' }));
   app.get(['/m', '/m/:token'],       (req, res) => res.json({ probe: 'MANAGESHELL' }));
   app.get('/api/manage-config',      (req, res) => res.json({ probe: 'MANAGECONFIG' }));
@@ -570,6 +573,29 @@ describe('landing host — booking surface', () => {
     const res = await landing('/api/book/consult');
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe(FIRM);
+  });
+
+  // Leads L3a — the page's visit report.
+  test('POST /api/book/:slug/visit serves, and carries noindex like the rest of the set', async () => {
+    const res = await landing('/api/book/consult/visit', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ src: 'site-a' }),
+    });
+    expect(res.status).toBe(200);
+    expect((await res.json()).probe).toBe('BOOKVISIT');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+  });
+
+  test('the visit path is POST only, and exactly that path: a GET of it and a POST one segment off are dead ends', async () => {
+    const get = await landing('/api/book/consult/visit');
+    expect(get.status).toBe(302);
+    expect(get.headers.get('location')).toBe(FIRM);
+    for (const p of ['/api/book/consult/visits', '/api/book/consult/visit/x', '/api/book/consult/other', '/api/book/a/b/visit']) {
+      const res = await landing(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      expect([p, res.status, res.headers.get('location')]).toEqual([p, 303, FIRM]);
+      expect(await res.text()).not.toMatch(/BOOKVISIT|BOOKOTHERPOST/);
+    }
   });
 });
 

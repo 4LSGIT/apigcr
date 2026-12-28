@@ -95,6 +95,26 @@
  * /slots, every refusal and the fake success are made without reading consent
  * state and never carry either key. A PUBLIC FORM NEVER UNDOES AN OPT-OUT.
  *
+ * ── Visits (leads L3a) ───────────────────────────────────────
+ * POST /api/book/:slug/visit — the page reports ONE visit per load, after its
+ * config loaded, and never waits for the answer. Stored by
+ * services/pageVisitService.js in page_visits: the view, the host name, the
+ * time, and where the visitor came from as the page's own address said it
+ * (lib/pageVisit.js: src, utm_source / utm_medium / utm_campaign, the HOST
+ * name of the referrer, an ad flag). Never the client address, the user
+ * agent, the address of the page, a click id or the contact token — the page
+ * sends none of them and the row has no column for one. A page that runs no
+ * script (a link preview, most robots) is not counted, and the shell GET
+ * counts nothing. The path sits under /api/book/ because that prefix is
+ * already routed to the app on a brand's host on someone else's site
+ * (scripts/front-door/lib.js PUBLIC_ROUTE_PATHS); a path of its own would
+ * need a new route on every such host. ONE ANSWER, WHATEVER HAPPENED: 200
+ * { v: <22 characters> } for a counted visit, an unknown or inactive view, a
+ * slug of another shape, an oversize body, a caller over the limit (30 a
+ * minute per address, its own bucket) and a failed write alike — nothing is
+ * stored in every case but the first, and the caller cannot tell which it
+ * was. A failed write raises one warning alert a day (page_visit_write_failed).
+ *
  * ── Anti-abuse (all per-instance / in-memory, Cloud Run best-effort) ──
  *   - Rate limits: POSTs 5 / 10 min / IP; config+slots reads 30 / min / IP.
  *     Read overflow → 429. POST overflow → silent fake success (see below).
@@ -191,6 +211,7 @@ const bookingQuestions = require('../lib/bookingQuestions');
 const bookingConsent   = require('../lib/bookingConsent');
 const bookingConsentService = require('../services/bookingConsentService');
 const bookingFields = require('../services/bookingFieldService');
+const pageVisitService = require('../services/pageVisitService');
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -275,6 +296,7 @@ function sigValid(ts, sig, tenant) {
 // byte-identical). Windows/maxes unchanged.
 const readLimited = makeLimiter(60 * 1000, 30);       // config + slots
 const postLimited = makeLimiter(10 * 60 * 1000, 5);   // bookings
+const visitLimited = makeLimiter(60 * 1000, 30);      // visit reports (leads L3a) — their own bucket
 
 // ─────────────────────────────────────────────────────────────
 // Helpers — view loading
@@ -1357,6 +1379,63 @@ function fireSideEffects(db, view, { apptId, contactId, providerId, start, texts
   // hook now fires centrally off appts.appt_view_id with an `event` field,
   // covering staff reschedules/cancels and manage-page rebooks too.)
 }
+
+// ─────────────────────────────────────────────────────────────
+// POST /api/book/:slug/visit — one visit to the page (leads L3a)
+// ─────────────────────────────────────────────────────────────
+
+// The page's report is a handful of short values; a body that announces more
+// than this is not one. (The app-wide JSON parser has already read the body
+// by now — this bounds what is USED, and lib/pageVisit.js caps every value;
+// a body sent without a length is judged by those caps alone.)
+const VISIT_BODY_MAX = 2048;
+
+/** The one answer of the visit route. `token` — the stored visit's; absent, a fresh one that names nothing. */
+function visitAnswer(res, token) {
+  return res.status(200).set('Cache-Control', 'no-store').json({ v: token || generateToken() });
+}
+
+router.post('/api/book/:slug/visit', async (req, res) => {
+  try {
+    if (visitLimited(getClientIp(req))) return visitAnswer(res);
+    const announced = Number(req.headers['content-length']);
+    if (announced > VISIT_BODY_MAX) return visitAnswer(res);
+    const view = await loadView(req.db, req.params.slug);
+    if (!view) return visitAnswer(res);
+    const targetId = Number(view.id);
+    if (!Number.isInteger(targetId) || targetId <= 0) return visitAnswer(res);
+    let token = null;
+    try {
+      token = await pageVisitService.recordVisit(req.db, {
+        kind: 'booking',
+        targetId,
+        host: servedHost(req),
+        body: req.body,
+        ip: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+    } catch (err) {
+      // One row a day, however many visits fail (dedup_key): the page works
+      // without the count, so this is a warning, never a page.
+      const day = new Date().toISOString().slice(0, 10);
+      Promise.resolve(alert(req.db, {
+        source: 'app', kind: 'page_visit_write_failed', severity: 'warning',
+        group_key: 'page_visit_write_failed',
+        dedup_key: `page_visit_write_failed:${day}`,
+        title: 'Booking page visits are not being counted',
+        message:
+          `A visit to the booking page "${view.slug}" could not be stored (${err.code || ''} ${String(err.message).slice(0, 200)}). ` +
+          'The page books as before; visits go uncounted until this is fixed. ' +
+          'If the tables page_visits / page_visit_salts do not exist: node scripts/leadsL3aMigrate.js. ' +
+          'One alert a day, however many visits fail.',
+      })).catch(() => {});
+    }
+    return visitAnswer(res, token);
+  } catch (err) {
+    console.error('[POST /api/book/:slug/visit]', err.message);
+    return visitAnswer(res);
+  }
+});
 
 router.post('/api/book/:slug', async (req, res) => {
   try {

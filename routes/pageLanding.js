@@ -649,6 +649,7 @@ const F_ROUTE_RE   = /^\/f\/[^/]+$/;
 const BOOK_ROUTE_RE     = /^\/(?:book|b)\/[^/]+$/;                     // shell (+ /b alias)
 const API_BOOK_GET_RE   = /^\/api\/book\/[^/]+\/(?:config|contact|slots|calendar\.ics)$/;
 const API_BOOK_POST_RE  = /^\/api\/book\/[^/]+$/;                     // the booking pipeline
+const API_BOOK_VISIT_RE = /^\/api\/book\/[^/]+\/visit$/;              // the page's visit report (leads L3a)
 const FRONT_DOOR_DIAG   = '/api/readonly/front-door';
 const M_ROUTE_RE        = /^\/m(?:\/[^/]*)?$/;                        // /m, /m/, /m/:token
 const API_M_GET_RE      = /^\/api\/m\/[^/]+(?:\/(?:slots|calendar\.ics))?$/;
@@ -750,6 +751,7 @@ function isCredentialedPath(p) {
     BOOK_ROUTE_RE.test(p) ||
     API_BOOK_GET_RE.test(p) ||
     API_BOOK_POST_RE.test(p) ||
+    API_BOOK_VISIT_RE.test(p) ||
     M_ROUTE_RE.test(p) ||
     API_M_GET_RE.test(p) ||
     API_M_POST_RE.test(p) ||
@@ -813,6 +815,10 @@ function landingAllowed(req) {
   if (BOOK_ROUTE_RE.test(p))           return isRead;
   if (API_BOOK_GET_RE.test(p))         return isRead;
   if (API_BOOK_POST_RE.test(p))        return m === 'POST';
+  // The booking page's visit report (leads L3a, routes/booking.js): the page's
+  // own POST, built relative like the rest. Under /api/book/ on purpose — a
+  // brand's host on someone else's site already routes that prefix to the app.
+  if (API_BOOK_VISIT_RE.test(p))       return m === 'POST';
   if (M_ROUTE_RE.test(p))              return isRead;
   if (p === '/api/manage-config')      return isRead;
   if (API_M_POST_RE.test(p))           return m === 'POST';

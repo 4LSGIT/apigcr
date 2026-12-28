@@ -138,6 +138,31 @@ body. Governing migrations in `ref/migrations/`.*
   `booking_texts_off` warning per contact (`group_key`). Migration
   `scripts/leadsL2bMigrate.js` (two nullable varchar columns + the `appt_intake` comment,
   `ALGORITHM=INSTANT`) runs BEFORE the backend: any save of a view names both columns.
+- **Visits to a booking page are counted (12-28; leads L3a — manual 06 chapter 4 "Counting
+  visits to a booking page" / "Visits"):** `book.html` reports one visit per page load,
+  after `/config`, to `POST /api/book/:slug/visit` (`routes/booking.js` →
+  `services/pageVisitService.js` → table `page_visits`); `lib/pageVisit.js` is the ONE
+  judge of what a page may say. Invariants: (1) **the privacy contract is the schema** —
+  `page_visits` has no column for an IP, a user agent, a URL, a click id or a contact, the
+  page reads a FIXED list of names from its own address (`src`, three `utm_`, `gclid` /
+  `fbclid` as a flag, the referrer's HOST) and never `c`; a new stored value is a column, a
+  comment and a line in `cleanVisit`, in one slice; (2) **one answer** — `200 { v }` for a
+  counted visit, an unknown / inactive view, an oversize body, the limiter (30 / min / IP,
+  its own bucket) and a failed write; only the first stores, and no caller can tell;
+  (3) every body value is proven a string and capped before any use, a bad one is dropped,
+  never a 400; kind, view, host and time are the server's; (4) `visitor_day_hash` is
+  `visitorDayHash()` and nothing else — HMAC of address + user agent under a random key per
+  UTC day (`page_visit_salts`, made by `INSERT IGNORE` then read, kept two days, sensitive
+  tier), 16 hex; swap the rule there; (5) the page never waits for the report and a failed
+  one changes nothing; the token stays in a JS variable; (6) the path is under `/api/book/`
+  because a brand's host on someone else's site routes that prefix already
+  (`PUBLIC_ROUTE_PATHS`) — a visit route for another kind of page needs a prefix that is
+  routed there too; (7) a failed write is ONE `page_visit_write_failed` warning a day
+  (`dedup_key`). Not counted: link previews and robots that run no script, the dead-link
+  state; the shell GET counts nothing. Nothing reads the tables yet and `appt_id` is
+  unwritten. Migration `scripts/leadsL3aMigrate.js` (two CREATE TABLEs, `--database` per
+  tenant schema) runs BEFORE the backend; deployed first, the page books and visits go
+  uncounted. Left: `ref/plans.md` "From the leads arc — L3".
 - **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
   proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
   like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`
@@ -3334,7 +3359,8 @@ Follow-ups' `followup_items` / `followup_events`, and the CTA tables
 `cta_links` (plaintext `/c/` bearer tokens) / `cta_executions` (clicker IPs,
 inputs, plan outputs) since 2026-12-11 — copies of a sent token in
 `email_log` / `mail_messages` / workflow step output stay readable,
-ref/CTA_DESIGN.md R3) — a 403 naming `sql.ro.sensitive` unless the key
+ref/CTA_DESIGN.md R3), and `page_visit_salts` (the per-day key of
+`page_visits.visitor_day_hash`, leads L3a) — a 403 naming `sql.ro.sensitive` unless the key
 holds it. The report-SQL validator (reports preview, Casey's `sql.read`)
 refuses both tiers outright (its deny word-scan, lib/reportSchema/validator). The `ai_spend` VIEW (ai_calls minus `error` / `request_excerpt` /
 `response`; not in `ref/database.sql` — schemaDump dumps base tables only, its

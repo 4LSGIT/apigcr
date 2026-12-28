@@ -115,7 +115,7 @@ describe('public/book.html', () => {
     set('f-first', 'Pat'); set('f-last', 'Visitor'); set('f-phone', '313-555-0199');
     click(dom, doc.getElementById('book-btn'));
     await until(() => visible(doc, 'thankyou'), 'the thank-you');
-    return page.asked.find((r) => r.method === 'POST');
+    return page.asked.find((r) => r.method === 'POST' && !/\/visit$/.test(r.url));   // the booking; the visit report (leads L3a) is its own POST
   }
   const extras = (doc) => doc.querySelector('#thankyou .booked-extras');
   const calLinks = (doc) => [...doc.querySelectorAll('#thankyou .cal-actions a')].map((a) => ({ text: a.textContent, href: a.getAttribute('href'), download: a.getAttribute('download'), target: a.getAttribute('target'), rel: a.getAttribute('rel') }));

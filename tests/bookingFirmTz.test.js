@@ -245,7 +245,7 @@ describe('public/book.html', () => {
     const { dom, doc, asked } = await boot({ firm_tz: 'America/Detroit' });
     await shown(dom, 'main');
     expect(doc.querySelector('.tz-note').textContent).toBe('— Times shown in Eastern Time');
-    expect(asked).toEqual([CONFIG]);                 // the zone rode the answer the page already fetched: no new request
+    expect(asked).toEqual([CONFIG, '/api/book/mediate/visit']);   // the zone rode the answer the page already fetched: no request for it (the second is the page's visit report, leads L3a)
     expect(visible(doc, 'state-unavailable')).toBe(false);
   });
 

@@ -409,6 +409,47 @@
   // A pinned address may carry a default tag (yc-book-src); the URL's own wins.
   var srcTag = qs.get('src') || metaValue('yc-book-src') || '';
 
+  // ── The visit report (leads L3a) ────────────────────────────
+  // ONE report per page load, sent once the page's config has loaded, so the
+  // firm can count visits to its booking pages and where they came from. It
+  // sends a FIXED list of values and nothing else: the attribution tag, the
+  // three utm_ values of this page's own address, 'google' / 'facebook' when
+  // that address carries a gclid / fbclid (never the id), and the HOST NAME
+  // of the page the visitor came from. Never the contact token (?c=), never
+  // this page's address or its query string. Nothing waits for it and nothing
+  // is shown: a report that fails changes nothing on the page. The answer's
+  // token is kept in this variable only — no cookie, no browser storage.
+  var visitToken = '';
+  var VISIT_VALUE_MAX = 300;
+  function visitValues() {
+    var out = {};
+    function put(key, value) {
+      if (typeof value === 'string' && value && value.length <= VISIT_VALUE_MAX) out[key] = value;
+    }
+    put('src', srcTag);
+    put('utm_source', qs.get('utm_source'));
+    put('utm_medium', qs.get('utm_medium'));
+    put('utm_campaign', qs.get('utm_campaign'));
+    if (qs.has('gclid')) out.ad = 'google';
+    else if (qs.has('fbclid')) out.ad = 'facebook';
+    try {
+      if (document.referrer) put('ref', new URL(document.referrer).hostname);
+    } catch (e) { /* not an address: no referrer is sent */ }
+    return out;
+  }
+  function reportVisit() {
+    try {
+      fetch('/api/book/' + encodeURIComponent(slug) + '/visit', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(visitValues()),
+      }).then(function (r) { return r.json(); })
+        .then(function (j) { if (j && typeof j.v === 'string' && j.v.length <= 40) visitToken = j.v; })
+        .catch(function () {});
+    } catch (e) { /* the page books without it */ }
+  }
+
   var REDIRECT_BEAT_MS = 1500;      // full page: how long the thank-you shows before redirect_url
   // The firm's zone comes with the page's own answer (firm_tz) — the page
   // names none. zoneWords: the zone's generic name in words ("<Region> Time");
@@ -686,6 +727,7 @@
         FIRM_TZ = cfg.firm_tz;
         E('tz-note').textContent = '\u2014 Times shown in ' + words;
         renderShell();
+        reportVisit();
       })
       .catch(showUnavailable);
   }

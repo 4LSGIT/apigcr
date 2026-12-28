@@ -4759,6 +4759,51 @@ hook's `answers`, the staff block on the appointment form. The rest:
   answered and cannot change it.
 - **The view hook's `answers` on `rescheduled` / `rebooked`.** Sent on `created` only.
 
+## From the leads arc — L3 visits to a booking page (2026-12-28) — deferred
+
+L3a landed the count itself: `book.html` reports one visit per page load, stored in
+`page_visits` with its traffic source and nothing of the visitor (manual 06 chapter 4,
+"Counting visits to a booking page"). Nothing reads the table yet. The rest:
+
+- **L3b — the staff view.** Visits per booking page, per day (the firm's day:
+  `CONVERT_TZ(visited_at, '+00:00', ?)` with the firm's zone bound, which needs the
+  server's named zones), by `src` / `utm_source` / `ref_host` / `ad`, visitors per day
+  (`COUNT(DISTINCT visitor_day_hash)` is per UTC day — a firm-day total of it counts a
+  visitor twice across UTC midnight; say so on the screen or count by UTC day), and bookings
+  beside them (`appts.appt_view_id`). Index `(kind, target_id, visited_at)` is there for it.
+- **L3c — which visit booked.** The page already holds the visit's token
+  (`visitToken`); it sends it with the booking POST, the server looks the row up by
+  `token` (a string of the token's shape, `utf8mb4_bin`, the same view, not older than the
+  form's own two hours, `appt_id` still NULL) and writes `page_visits.appt_id` — the column
+  exists, so no ALTER. Decide what the appointment itself keeps (the utm values on
+  `appts`, or the join). A token that matches nothing never fails a booking.
+- **L3d — landing pages and the embedding site.** `kind = 'page'` (`lib/pageVisit.js`
+  `KINDS`, `target_id` = `pages.id`) with its own report from the `/p/` page, on a path a
+  brand's host on someone else's site already routes (`/p/*`), and the embed's own context
+  (which page of the firm's site holds the booking box — today only its host, as
+  `ref_host`).
+- **L3e — retention and reports.** `page_visits` grows by one row per page load and nothing
+  deletes: a purge by age (decide the age with Fred), run from a scheduled job.
+  Then the two tables' place in `lib/reportSchema/manifest.js` (`page_visits` yes,
+  `page_visit_salts` never) with the `yc_report` regrant that goes with a manifest change.
+- **After the migration has run:** `['page_visits', 'token']` joins `BIN_COLUMNS` in
+  `tests/schemaCollationBin.test.js` — it cannot be listed before `ref/database.sql` holds
+  the table (the test requires the column to be in the dump).
+- **Fred's ruling on the visitor code is open.** L3a ships the reviewed default (an HMAC of
+  address + browser under a random key per UTC day, kept two days). The whole rule is
+  `services/pageVisitService.js` `visitorDayHash`; "store no visitor code at all" is that
+  function returning null, and the column stays.
+- **A personal booking link is counted like any visit.** The page sends nothing of `?c=`,
+  so a client rebooking from a texted link and a stranger from an ad read alike except for
+  `src` / `utm_`. If the staff view needs to tell them apart, the report gains a yes/no
+  "came with a personal link" — never the token.
+- **Robots that run scripts are counted.** No filter by user agent (it is not stored).
+  If the numbers show it, drop known robots at the route, before the row.
+- **The body cap is on what is used, not on what is parsed.** The app-wide JSON parser
+  (10 MB) has read the body before the route runs, as for every public POST; the route
+  refuses a body announced over 2 KB and caps every value. A parser of its own for this
+  path would bound the parse too, and has to sit above the app-wide one in `server.js`.
+
 ## From the leads arc — L1c a booking's case by type and brand (2026-12-28) — deferred
 
 - **The website-form path is still cross-type.** `intake_case` (reuse `intake`) calls

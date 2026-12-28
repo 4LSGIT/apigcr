@@ -100,7 +100,7 @@ describe('public/book.html — the view\'s questions', () => {
       dom, doc, asked, visible, click, set,
       identity: () => { set('f-first', 'Pat'); set('f-last', 'Visitor'); set('f-phone', '313-555-0199'); },
       book: () => click(doc.getElementById('book-btn')),
-      posts: () => asked.filter((r) => r.method === 'POST'),
+      posts: () => asked.filter((r) => r.method === 'POST' && !/\/visit$/.test(r.url)),   // the bookings; the page's visit report (leads L3a) is its own POST
       err: () => (doc.getElementById('err-msg').classList.contains('show') ? doc.getElementById('err-msg').textContent : null),
       fields: () => [...doc.querySelectorAll('#questions .q-field')],
     };
