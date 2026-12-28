@@ -5775,7 +5775,8 @@ COMMENTs are the schema's documentation).
 **Creating a tenant (T8e)** — `services/platform/provisionTenant.js` (the
 steps; its header is the contract), `services/platform/schemaTemplate.js`
 (the schema a new tenant gets), `scripts/tenants.js` (the command line: `list`,
-`status`, `provision`, `store-credentials`, `activate`, `suspend`), the ledger
+`status`, `provision`, `store-credentials`, `activate`, `suspend`,
+`operator-login`), the ledger
 `yc_master.tenant_provisioning_steps` (`scripts/ycMasterProvisioningLedger.js`;
 DDL in `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`). Who
 runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
@@ -5855,7 +5856,10 @@ runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
   schema**: `app_url`, a fresh `internal_api_key` (+ empty `_prev`),
   `storage_provider`, `firm_timezone`, the alert settings, `operator_access`
   = `1` (registered; nothing reads it yet), users 0 (Automations) and 1 (the
-  operator superuser: `disabled`, no password — nothing built gives it one).
+  operator superuser: `disabled`, no password until `scripts/tenants.js
+  operator-login <slug> --stdin --apply` sets one and enables it — bcrypt at
+  the staff cost through `setPasswordHash`, on an active or suspended tenant,
+  never tenant 1; ledger step `operator_login`).
   Each seeded user gets its `user_secrets` row — no hash, no reset link —
   from `lib/userSecrets.js` `createCredentials`, in the seed's transaction
   and only where the user has no row (the writer would put a password

@@ -59,7 +59,9 @@
  * tenant's database, then encrypts their passwords into `tenant_credentials`
  * (lib/masterCredentials.js) and records step `credentials` — CHECK by
  * default, like every verb; activate() turns the tenant and its hosts live
- * and records `activate`; suspend() and reactivation through activate().
+ * and records `activate`; suspend() and reactivation through activate();
+ * operatorLogin() gives the seeded operator user of a live tenant a password
+ * and enables it (ledger step `operator_login`).
  *
  * Never: ALTER or DROP, a statement without a time limit, a secret in the
  * ledger or in a log line (the ledger's `detail` is built from counts, ids
@@ -70,7 +72,7 @@
 const fs = require('fs');
 const path = require('path');
 const { rules } = require('../../lib/tenant');
-const { createCredentials } = require('../../lib/userSecrets');
+const { createCredentials, setPasswordHash, personWithHash } = require('../../lib/userSecrets');
 const { buildTemplate, TIMEZONE_KEY, SYSTEM_USER, LEFT_OUT_TABLE } = require('./schemaTemplate');
 // platform | custom for a host name: the registry script's own rule (it loads nothing but `path`)
 const { kindOf, grantNaming, grantDb, cannotSee } = require('../../scripts/ycMasterCreate');
@@ -85,6 +87,13 @@ const DUMP_PATH = path.join(__dirname, '..', '..', 'ref', 'database.sql');
 const SYSTEM_SCHEMAS = Object.freeze(['mysql', 'sys', 'information_schema', 'performance_schema']);
 const OPERATOR_USER = 1;
 const OPERATOR_USERNAME = 'operator';
+// The operator's password (operatorLogin). The app's own rule is 4 characters at least (routes/auth.password.js,
+// routes/admin.users.js MIN_PASSWORD_LEN); a superuser's, set from a command line, is held to more. bcrypt reads the
+// first 72 BYTES of a password and nothing after them: a longer one is refused, never cut.
+const OPERATOR_PASSWORD_MIN = 16;
+const OPERATOR_PASSWORD_MAX_BYTES = 72;
+const BCRYPT_ROUNDS = 12;                // the cost of every staff password: routes/auth.password.js, routes/admin.users.js
+const OPERATOR_STEP = 'operator_login';
 const ACCOUNT_RE = /^[A-Za-z0-9_]{1,32}$/;
 const ACCOUNT_HOST_RE = /^[A-Za-z0-9_.%~-]{1,255}$/;
 const EMAIL_RE = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
@@ -297,9 +306,11 @@ function seedSettings(ctx) {
 // users 0 = the Automations user (task_from 0 joins to it; the contacts trigger logs as it):
 // 'authorized' as in tenant 1, and unable to log in — no password, no email to reset one through.
 // users 1 = the OPERATOR superuser: seeded DISABLED and without a password — it cannot log
-// in until someone outside this code enables it (ref/TENANCY_RUNBOOK.md, P7).
+// in until operatorLogin() below gives it one and enables it (ref/TENANCY_RUNBOOK.md, P7).
 // Each has its user_secrets row (no hash, no link): a users row without one is what the
 // coming drop of the users copies refuses on.
+const ENABLED = 'authorized';            // users.user_auth of someone who may sign in — the Automations user's below
+const DISABLED = 'disabled';
 const SEED_USERS = Object.freeze([
   Object.freeze({ user: SYSTEM_USER, username: 'automations', user_type: 1, user_real_name: 'Automations', user_name: 'Automations', user_fname: 'Automations', user_lname: '', user_initials: 'AU', user_auth: 'authorized', ringcentral: 0, roles: 'automation' }),
   Object.freeze({ user: OPERATOR_USER, username: OPERATOR_USERNAME, user_type: 1, user_real_name: 'Platform Operator', user_name: 'Operator', user_fname: 'Platform', user_lname: 'Operator', user_initials: 'OP', user_auth: 'disabled', ringcentral: 0, roles: 'su' }),
@@ -957,6 +968,145 @@ async function suspend(conn, { slug, apply = false, masterDb = DEFAULT_MASTER, l
   return held.locked ? { ok: false, changed: false, problem: LOCKED, tenantId: t.id } : held.value;
 }
 
+/** What is wrong with a password for the operator, or null. It is never cut, trimmed or changed. */
+function operatorPasswordFault(password) {
+  if (typeof password !== 'string' || password === '') return 'no password arrived';
+  // a line break inside it is two lines, not one; a control character is not typed at a sign-in page
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(password)) return 'the password holds a line break or a control character — one line, no more';
+  // typed at a sign-in page these are lost or never seen: a pasted space at an end, a character that shows nothing
+  if (/^\s|\s$/.test(password)) return 'the password begins or ends with white space';
+  if (/[\u200b-\u200d\u2060\ufeff]/.test(password)) return 'the password holds a character that shows nothing (zero-width, or a byte-order mark)';
+  if ([...password].length < OPERATOR_PASSWORD_MIN) return `the password is shorter than ${OPERATOR_PASSWORD_MIN} characters`;
+  if (Buffer.byteLength(password, 'utf8') > OPERATOR_PASSWORD_MAX_BYTES) return `the password is longer than ${OPERATOR_PASSWORD_MAX_BYTES} bytes — bcrypt reads no further, and it is never cut`;
+  return null;
+}
+
+/**
+ * The seeded operator of a tenant's database as it is NOW, by SELECTs that
+ * name the schema. → { problems: [text], enabled, hasHash, version }
+ */
+async function operatorState(ctx, db) {
+  const problems = [];
+  const out = { problems, enabled: false, hasHash: false, version: 0 };
+  const [person] = await ctx.send(`SELECT username, roles, user_auth, password_version, email, recovery_email FROM ${q(db)}.\`users\` WHERE \`user\` = ?`, [OPERATOR_USER]);
+  if (!person) { problems.push(`users row ${OPERATOR_USER} is missing from ${db}`); return out; }
+  if (person.username !== OPERATOR_USERNAME) problems.push(`users row ${OPERATOR_USER} is not the seeded ${OPERATOR_USERNAME} user`);
+  if (String(person.roles || '') !== 'su') problems.push(`users row ${OPERATOR_USER} does not hold the role su and no other`);
+  // a forgotten-password link is mailed to recovery_email, else email (lib/resetAddress.js): the seeded operator has
+  // neither, and one that has been given an address could be taken over through it
+  for (const column of ['email', 'recovery_email']) {
+    if (String(person[column] == null ? '' : person[column]).trim() !== '') problems.push(`users row ${OPERATOR_USER} has an address in its ${column} column — a reset link for the operator would be mailed there; the seeded operator has none`);
+  }
+  const auth = String(person.user_auth || '');
+  out.enabled = auth.startsWith(ENABLED);       // what the sign-in route asks (routes/auth.login.js)
+  if (!out.enabled && auth !== DISABLED) problems.push(`users row ${OPERATOR_USER} is neither ${DISABLED} nor ${ENABLED}`);
+  out.version = Number(person.password_version) || 0;
+  // a flag, never the value
+  const [row] = await ctx.send(`SELECT (password_hash IS NOT NULL) AS has_hash FROM ${q(db)}.\`user_secrets\` WHERE \`user\` = ?`, [OPERATOR_USER]);
+  if (!row) problems.push(`users row ${OPERATOR_USER} has no credentials row — the seed step writes it: run the tenant's provision command again with --apply`);
+  else out.hasHash = !!Number(row.has_hash);
+  // A new password ends the AI-app connections made under the old one (services/mcpOauthTokens.js replacePassword).
+  // That code is the app's, on the app's pool; here a live connection is a reason to stop, never one to leave standing.
+  const [live] = await ctx.send(`SELECT COUNT(*) AS n FROM ${q(db)}.\`mcp_grants\` WHERE user_id = ? AND revoked_at IS NULL`, [OPERATOR_USER]);
+  if (Number(live.n) > 0) problems.push(`the operator holds ${Number(live.n)} live AI-app connection(s) made under its present password — end them in the app (or change the password there, which ends them) first`);
+  return out;
+}
+
+/**
+ * Let the platform operator sign in to a tenant: the seeded operator user
+ * (users row OPERATOR_USER) gets the password given — bcrypt, the cost of
+ * every staff password — and, when it is disabled, is enabled. CHECK by
+ * default (SELECTs only). Never tenant 1; only a tenant that is active or
+ * suspended (before that no host answers for it). Refuses a users row
+ * OPERATOR_USER that is not the seeded operator with the role su alone, one
+ * that has been given an email or recovery address, one without its
+ * credentials row, and an operator that holds a live AI-app connection.
+ * An apply holds the registry's lock and writes in ONE transaction, the hash
+ * through lib/userSecrets.js setPasswordHash (the hash, no reset link,
+ * password_version + 1 — and only if password_version is still what the
+ * check read), then reads back as the sign-in route reads
+ * (personWithHash) and compares the password given with the stored hash.
+ * The password is never logged and never in the ledger.
+ * → { ok, changed, problem, tenantId, pending } — and `unknown: true` when
+ * the COMMIT itself failed: the rows may or may not be there.
+ */
+async function operatorLogin(conn, { slug, password, apply = false, masterDb = DEFAULT_MASTER, log = console.log } = {}) {
+  const ctx = context(conn, { masterDb, log });
+  const t = await tenantBySlug(ctx, String(slug || ''));
+  if (!t) return { ok: false, changed: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
+  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: 'tenant 1 has no seeded operator: its people sign in, and change a password, in the app', tenantId: t.id };
+  if (t.status !== 'active' && t.status !== 'suspended') return { ok: false, changed: false, problem: `tenant ${t.id} is ${t.status}, not active or suspended — no host answers for it yet: activate it first`, tenantId: t.id };
+  const fault = operatorPasswordFault(password);
+  if (fault) return { ok: false, changed: false, problem: fault, tenantId: t.id };
+  ctx.tenantId = t.id;
+  const db = t.db_name;
+  const state = await operatorState(ctx, db);
+  if (state.problems.length) {
+    for (const p of state.problems) log(`  ✗ ${p}`);
+    return { ok: false, changed: false, problem: `${state.problems.length} thing(s) in the way`, tenantId: t.id };
+  }
+  const will = apply ? 'will' : 'would';
+  log(`  ${will}: set the operator's password (users row ${OPERATOR_USER}, "${OPERATOR_USERNAME}", in ${db})${state.hasHash ? ' — the password it has now is REPLACED' : ''}`);
+  if (!state.enabled) log(`  ${will}: enable the operator (user_auth ${DISABLED} → ${ENABLED})`);
+  const changes = state.enabled ? 1 : 2;
+  if (!apply) return { ok: true, changed: false, problem: null, tenantId: t.id, pending: changes };
+  const bcrypt = require('bcrypt');                                       // lazy: a native module, needed by this verb alone
+  const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  const codeOf = (err) => (err && err.code ? String(err.code).slice(0, 64) : 'ERROR');
+  const held = await withLock(ctx, async () => {
+    await ctx.send(`SET SESSION lock_wait_timeout = ${LOCK_WAIT_S}`);
+    await mark(ctx, OPERATOR_STEP, 'running');
+    // lib/userSecrets.js names its tables without a schema: this connection's default is the tenant's from here on
+    await ctx.send(`USE ${q(db)}`);
+    let written;
+    let body = false;                      // the transaction's own statements all ran: only its COMMIT is left
+    try {
+      written = await withTransaction(ctx, async (conn) => {
+        // the users row is locked first, by the writer; false = password_version moved since the check: nothing written
+        if (!await setPasswordHash(conn, OPERATOR_USER, hash, { version: state.version })) return false;
+        // asked again under that lock: the row is still the operator's, and nothing connected meanwhile
+        const again = await operatorState(ctx, db);
+        if (again.problems.length || again.enabled !== state.enabled) throw coded('OPERATOR_CHANGED', 'the operator row changed while this ran');
+        if (!state.enabled) await ctx.send(`UPDATE ${q(db)}.\`users\` SET user_auth = ? WHERE \`user\` = ? AND username = ? AND user_auth = ?`, [ENABLED, OPERATOR_USER, OPERATOR_USERNAME, DISABLED]);
+        body = true;
+        return true;
+      });
+    } catch (err) {
+      if (body) {
+        // the COMMIT was sent and did not answer: the server may have done it
+        await mark(ctx, OPERATOR_STEP, 'failed', { code: 'COMMIT_UNKNOWN' }).catch(() => {});
+        return { ok: false, changed: false, unknown: true, problem: `the COMMIT failed (${codeOf(err)}): it is NOT known whether the rows were written — run the CHECK to read them`, tenantId: t.id };
+      }
+      await mark(ctx, OPERATOR_STEP, 'failed', { code: codeOf(err) }).catch(() => {});
+      return { ok: false, changed: false, problem: `not written (${codeOf(err)})`, tenantId: t.id };
+    }
+    if (!written) {
+      await mark(ctx, OPERATOR_STEP, 'failed', { code: 'OPERATOR_CHANGED' }).catch(() => {});
+      return { ok: false, changed: false, problem: 'not written (OPERATOR_CHANGED): the operator\'s password changed while this ran', tenantId: t.id };
+    }
+    // the end state, read as the sign-in route reads it, and judged as it judges
+    // (the rows are committed by now: a failure from here on says so, and never "nothing was changed")
+    let good;
+    try {
+      const now = await personWithHash({ query: async (sql, values) => [await ctx.send(sql, values)] }, { username: OPERATOR_USERNAME }, ['user', 'user_auth', 'roles', 'password_version']);
+      good = !!now && Number(now.user) === OPERATOR_USER && String(now.roles || '') === 'su' && String(now.user_auth || '').startsWith(ENABLED)
+        && Number(now.password_version) === state.version + 1
+        && typeof now.password_hash === 'string' && await bcrypt.compare(password, now.password_hash);
+    } catch (err) {
+      await mark(ctx, OPERATOR_STEP, 'failed', { code: 'READ_BACK' }).catch(() => {});
+      return { ok: false, changed: true, problem: `the rows WERE written and the read-back failed (${codeOf(err)}): the end state is not proven — run the CHECK to read them`, tenantId: t.id };
+    }
+    if (!good) {
+      await mark(ctx, OPERATOR_STEP, 'failed', { code: 'READ_BACK' }).catch(() => {});
+      return { ok: false, changed: true, problem: 'the end state is not an operator that can sign in with the password given', tenantId: t.id };
+    }
+    await mark(ctx, OPERATOR_STEP, 'done', { user: OPERATOR_USER, enabled: !state.enabled, replaced: state.hasHash, code: null });
+    log(`  ✓ the operator's password is set${state.hasHash ? ' (replaced)' : ''}${state.enabled ? '' : ' and the operator is enabled'}`);
+    return { ok: true, changed: true, problem: null, tenantId: t.id, pending: 0 };
+  });
+  return held.locked ? { ok: false, changed: false, problem: LOCKED, tenantId: t.id } : held.value;
+}
+
 /** Every tenant row with its host count. Read-only. */
 async function list(conn, { masterDb = DEFAULT_MASTER } = {}) {
   const ctx = context(conn, { masterDb });
@@ -976,10 +1126,12 @@ async function status(conn, { slug, masterDb = DEFAULT_MASTER } = {}) {
   const hosts = await ctx.send(`SELECT hostname, role, kind, status FROM ${ctx.m}.\`tenant_hosts\` WHERE tenant_id = ? ORDER BY hostname`, [t.id]);
   const led = await ledgerRows(ctx);
   const steps = [...STEP_NAMES, 'credentials', 'activate'].map((name) => ({ name, status: led.has(name) ? led.get(name).status : 'not started' }));
-  return { tenant: t, hosts, steps, credentialRoles: await credentialRoles(ctx, t.id) };
+  // ledger rows that are a record and no step of the build: shown when there, waited on by nothing
+  const records = [OPERATOR_STEP].filter((name) => led.has(name)).map((name) => ({ name, status: led.get(name).status }));
+  return { tenant: t, hosts, steps, records, credentialRoles: await credentialRoles(ctx, t.id) };
 }
 
 module.exports = Object.freeze({
-  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, list, status, registryUnseen,
-  STEPS, STEP_NAMES, CREDENTIAL_ROLES, LEDGER, DEFAULT_MASTER, SECOND_ROW_WARNING, SEED_USERS, OPERATOR_USER, OPERATOR_USERNAME, kindOf,
+  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, operatorLogin, list, status, registryUnseen,
+  STEPS, STEP_NAMES, CREDENTIAL_ROLES, LEDGER, DEFAULT_MASTER, SECOND_ROW_WARNING, SEED_USERS, OPERATOR_USER, OPERATOR_USERNAME, OPERATOR_STEP, kindOf,
 });

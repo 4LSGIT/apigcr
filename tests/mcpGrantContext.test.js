@@ -297,6 +297,8 @@ describe('every read a grant can reach, on the real routes', () => {
       'routes/admin.users.js', 'routes/api.impersonation.js', 'routes/api.mcpOauthConnections.js', 'routes/api.mcpOauthConsent.js',
       'routes/auth.login.js', 'routes/auth.profile.js', 'routes/auth.recovery.js',
       'services/ctaService.js', 'services/followupDigestService.js', 'services/mailboxService.js', 'services/mcpOauthTokens.js',
+      // the operator-login verb of scripts/tenants.js: a person with root at a terminal, never a request, so never under a grant
+      'services/platform/provisionTenant.js',
     ]);
   });
 });

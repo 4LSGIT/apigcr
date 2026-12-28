@@ -2808,6 +2808,7 @@ tests/tenantFor.test.js
 tests/tenantIsolation.mysql.test.js
 tests/tenantKeys.chain.test.js
 tests/tenantNotices.test.js
+tests/tenantOperatorLogin.mysql.test.js
 tests/tenantOwnerOfHost.test.js
 tests/tenantPools.mysql.test.js
 tests/tenantProvisioning.mysql.test.js

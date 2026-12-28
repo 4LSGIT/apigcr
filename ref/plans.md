@@ -681,9 +681,8 @@ time-limited), never a bypass account.
   the reverse direction of the host overlap — the Hosts page refusing a
   name another tenant's `tenant_hosts` row holds (HOSTS_MAN's slice
   hosts-s8; provisioning already refuses a name tenant 1 holds in its
-  `hosts` table or as its `app_url` host, at every write). Not built: a
-  password for the seeded operator user (it is `disabled`; nothing gives it
-  one); the first admin's invitation (needs a platform sender); an
+  `hosts` table or as its `app_url` host, at every write). Not built: the
+  first admin's invitation (needs a platform sender); an
   `abandon` verb (hand SQL in the runbook). Undecided:
   `MAX_USER_CONNECTIONS` on the three printed accounts (the number per
   role). Known and left: the `registry` step inserts the `tenants` row

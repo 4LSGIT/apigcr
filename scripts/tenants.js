@@ -40,6 +40,14 @@
  *                                        complete and all three credentials are
  *                                        stored
  *   suspend <slug> [--apply]             active → suspended
+ *   operator-login <slug> --stdin [--apply]
+ *                                        lets the platform operator sign in to
+ *                                        an active (or suspended) tenant: the
+ *                                        seeded operator user gets the password
+ *                                        read from stdin and, when disabled, is
+ *                                        enabled. CHECK by default: says what
+ *                                        would change (a password it has now is
+ *                                        REPLACED). Never tenant 1.
  *   every verb: [--master <schema>]      the registry schema (default yc_master)
  *
  * ── INPUT THAT IS NOT AN ARGUMENT ────────────────────────────────────────────
@@ -54,6 +62,11 @@
  *                          `<prefix><id>_<role>`; TENANT_ACCOUNT_PREFIX (default
  *                          `yc_t`) and TENANT_ACCOUNT_HOST (default `%`) shape
  *                          the printed statements.
+ *   stdin, ONE line        (operator-login) the operator's new password: 16
+ *                          characters at least, 72 bytes at most, no control
+ *                          or zero-width character, no white space at either
+ *                          end. NEVER an argument, never the environment,
+ *                          never printed.
  *   MASTER_CREDENTIALS_KEY the key lib/masterCredentials.js encrypts with — the
  *                          same value the service holds.
  *   admin_host, admin_port, admin_user, admin_password
@@ -73,7 +86,7 @@
 
 const path = require('path');
 
-const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend'];
+const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login'];
 const FLAGS = { '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--apply': 0, '--i-know-second-row': 0, '--stdin': 0 };
 const SHOWN = /^[A-Za-z0-9_.:,@/+-]*$/;       // an argument is echoed in a "Next:" line only when it is plain
 
@@ -217,6 +230,7 @@ async function main(argv, io) {
     log(`  ${who}: database ${st.tenant.db_name}, status ${st.tenant.status}`);
     for (const h of st.hosts) log(`  host ${h.hostname}  ${h.role}  ${h.kind}  ${h.status}`);
     for (const s of st.steps) log(`  step ${s.name}: ${s.status}`);
+    for (const s of st.records || []) log(`  step ${s.name}: ${s.status}`);
     log(`  credentials stored for: ${st.credentialRoles.length ? st.credentialRoles.join(', ') : 'none'}`);
     return go(`${who} is ${st.tenant.status}. Next: ${nextFor(st, provisioning, base, tail, false)}`);
   }
@@ -242,6 +256,20 @@ async function main(argv, io) {
     if (!r.ok) return noGo(`${r.problem}. Set TENANT_APP_PASSWORD, TENANT_RO_PASSWORD and TENANT_REPORT_PASSWORD (or --stdin: three lines), then: ${base} store-credentials ${st.tenant.slug}${how}${tail}`);
     if (r.pending) return go(`the three accounts log in; nothing was written. Next: ${base} store-credentials ${st.tenant.slug}${how} --apply${tail}`);
     return go(`the three credentials of ${who} are stored, encrypted, and read back. Next: ${st.tenant.status === 'provisioning' ? `${base} activate ${st.tenant.slug}${tail}` : `${base} status ${st.tenant.slug}${tail}`}`);
+  }
+
+  if (verb === 'operator-login') {
+    const again = `${base} operator-login ${st.tenant.slug} --stdin`;
+    if (!flags['--stdin']) return noGo(`operator-login reads the new password from stdin, one line (never an argument, never the environment). Nothing was changed. Next: ${again}${tail}`);
+    // ONE line: its own line end is taken off, anything else in it is judged as it arrived
+    const password = String(await io.readStdin()).replace(/\r?\n$/, '');
+    log(`operator-login — ${apply ? 'APPLY' : 'CHECK (read-only)'}; ${who}; registry schema ${masterDb}`);
+    const r = await provisioning.operatorLogin(conn, { slug, password, apply, masterDb, log });
+    if (!r.ok && r.unknown) return noGo(`${r.problem}. Next: ${again}${tail}`);
+    if (!r.ok) return noGo(`${r.problem}; ${r.changed ? 'the rows WERE written — read them' : 'nothing was changed'}. Next: ${again}${tail}`);
+    if (r.pending) return go(`${r.pending} change(s) to make, nothing changed yet. Next: ${again} --apply${tail}`);
+    const host = st.hosts.find((h) => h.role === 'app' && h.status === 'active');
+    return go(`the operator of ${who} signs in as "${provisioning.OPERATOR_USERNAME}" with the password given (written, read back, the hash compared). Next: ${host ? `sign in at https://${host.hostname}` : `${base} status ${st.tenant.slug}${tail}`}`);
   }
 
   const act = verb === 'activate' ? provisioning.activate : provisioning.suspend;

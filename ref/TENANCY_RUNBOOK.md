@@ -168,9 +168,9 @@ is who does it now.
   answered 503). Every
   value is typed in the code, taken from the request or generated; none is
   read from another tenant's database.
-- **The operator's password:** not built. The operator row cannot log in
-  until a person with root sets its password hash and `user_auth` by hand.
-  What replaces that is the console's "enter as operator".
+- **The operator's password:** none is seeded. The operator row cannot log
+  in until `operator-login` (P11) gives it one and enables it. What replaces
+  that is the console's "enter as operator".
 - **Automates it:** already code.
 
 ### P5 — the three MySQL accounts
@@ -390,8 +390,27 @@ is who does it now.
   step built; a later one (from `suspended`, or for a host added to an
   active tenant) does not — a tenant that has been in use has had
   migrations. Sets the tenant `active` and its `pending` hosts `active`;
-  every instance picks it up within a minute. The invitation of the first
-  admin is not built.
+  every instance picks it up within a minute.
+- **The operator signs in:** a person with root, once the tenant is active
+  (or suspended). The new password is ONE line on stdin — 16 characters at
+  least, 72 bytes at most (bcrypt reads no further), no white space at
+  either end, never an argument:
+  ```
+  node scripts/tenants.js operator-login <slug> --stdin           # CHECK
+  node scripts/tenants.js operator-login <slug> --stdin --apply
+  ```
+  Sets the seeded operator's password (users row 1, `operator`, role `su`;
+  a password it has is replaced) and, when it is `disabled`, enables it, in
+  one transaction; then reads back as the sign-in route does and compares
+  the hash. Ledger step `operator_login`. Refuses tenant 1, a tenant still
+  `provisioning`, a users row 1 that is not the seeded operator or has an
+  address in `email` or `recovery_email`, and an operator holding a live
+  AI-app connection (end it in the app first). The operator then signs in
+  on the tenant's app host. The verb cannot tell an operator never enabled
+  from one a tenant's admin disabled — the two states are the same row; the
+  CHECK line shows the enable. It writes the registry's ledger only, not
+  the tenant's `admin_audit_log`; `status <slug>` shows the ledger row.
+- **The first admin:** inviting a tenant's own first admin is not built.
 - **Automates it:** the console; the invitation needs a platform sender
   (open).
 

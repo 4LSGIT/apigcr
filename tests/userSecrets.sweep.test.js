@@ -152,6 +152,7 @@ describe('the three columns are read and written in lib/userSecrets.js only', ()
       'lib/reportSchema/manifest.js': 3,            // a report cannot
       'lib/roGrants.js': 1,                         // KNOWN_COLUMNS: cta_links' own, named as an exception
       'services/ctaService.js': 2,                  // cta_links.password_hash: a link's own password
+      [PROVISION]: 1,                               // operatorLogin: whether the seeded operator has a password — a flag, never the value
     });
   });
 
@@ -176,14 +177,16 @@ describe('the three columns are read and written in lib/userSecrets.js only', ()
   test('only the helper names the table', () => {
     expect(FILES.filter((f) => /\buser_secrets\b/.test(texts(AST[f]).join('\n'))).sort()).toEqual(['lib/sqlGuard.js', HOME, PROVISION]);
     // provisioning a tenant READS which seeded users have a row (its check sends SELECTs only, in a schema it names):
-    // these two statements and no other, and no statement of its own that changes the table or a row of it
+    // and whether the seeded operator has a password (operatorLogin's check, a flag):
+    // these three statements and no other, and no statement of its own that changes the table or a row of it
     const there = texts(AST[PROVISION]).filter((t) => /\buser_secrets\b/.test(t));
     expect(there.filter((t) => /^\s*(?:SELECT|SHOW)\b/i.test(t))).toEqual([
       "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_name IN ('app_settings', 'users', 'user_secrets', 'hosts')",
       'SELECT `user` AS u FROM ${…}.`user_secrets` WHERE `user` IN (?)',
+      'SELECT (password_hash IS NOT NULL) AS has_hash FROM ${…}.`user_secrets` WHERE `user` = ?',
     ]);
     expect(there.filter((t) => /\b(?:INSERT|REPLACE|UPDATE|DELETE|ALTER|DROP|RENAME|TRUNCATE|CREATE|GRANT)\b/i.test(t))).toEqual([]);
-    expect(there).toHaveLength(4);      // the two reads, and two messages that say a row is missing or has no person
+    expect(there).toHaveLength(5);      // the three reads, and two messages that say a row is missing or has no person
   });
 
   test('whole users rows are read in three places, and each file strips them', () => {
@@ -200,6 +203,7 @@ describe('the three columns are read and written in lib/userSecrets.js only', ()
       'routes/admin.elevate.js', 'routes/auth.login.js', 'routes/auth.password.js',    // personWithHash
       'services/commsArchiveAdmin.js',                                                 // personWithHash
       'services/ctaService.js',                                                        // cta_links
+      PROVISION,                                                                       // personWithHash: operatorLogin compares the password it was given with what it stored
       'lib/accountMailScrub.js',                                                       // LIVE_SQL
       'lib/ownPassword.js',                                                            // handed the row by its callers
     ]);
@@ -224,6 +228,7 @@ describe('every write goes through the helper, inside a transaction', () => {
       'routes/auth.recovery.js clearResetLink',        // writeAddress: the recovery address removed, confirmed
       'services/mcpOauthTokens.js setPasswordHash',    // replacePassword: every new password on an existing user
       `${PROVISION} createCredentials`,                // a new tenant's seeded users: a row with no password
+      `${PROVISION} setPasswordHash`,                  // operatorLogin: the seeded operator of a tenant, from the platform's command line
     ]);
   });
 
@@ -260,11 +265,13 @@ describe('the ways around it', () => {
     expect(generic).toContain('lib/internal_functions/db.js');
     expect(generic.filter((f) => /(["'`])users\1/.test(SRC[f])).sort()).toEqual(['lib/internal_functions/db.js', PROVISION]);
     // provisioning is handed a SCHEMA, never a table: each of its writes names its table itself (or the ledger's
-    // constant), users once — as an INSERT — and user_secrets never
+    // constant), users twice — the seed's INSERT, and operatorLogin's UPDATE of user_auth on the seeded operator's
+    // row, nothing else of it — and user_secrets never
     const handed = SRC[PROVISION].match(/\b(?:UPDATE|INTO|DELETE FROM)\s+(?:\\?`)?(?:\$\{|\?\?)/gi);
     const targets = [...SRC[PROVISION].matchAll(/\b(UPDATE|INTO|DELETE FROM)\s+\$\{(?:ctx\.m|q\(db\))\}\.(\\`\w+\\`|\$\{q\(LEDGER\)\})/g)].map((m) => `${m[1]} ${m[2].replace(/\\/g, '')}`);
     expect(targets).toHaveLength(handed.length);
-    expect(targets.filter((t) => /users/.test(t))).toEqual(['INTO `users`']);
+    expect(targets.filter((t) => /users/.test(t))).toEqual(['INTO `users`', 'UPDATE `users`']);
+    expect(texts(AST[PROVISION]).filter((t) => /^\s*UPDATE\b[\s\S]*`users`/.test(t))).toEqual(['UPDATE ${…}.`users` SET user_auth = ? WHERE `user` = ? AND username = ? AND user_auth = ?']);
     expect(targets.filter((t) => /user_secrets/.test(t))).toEqual([]);
     const policy = require('../lib/internal_functions/db').__WRITE_POLICY;
     expect(Object.keys(policy).length).toBeGreaterThan(0);
