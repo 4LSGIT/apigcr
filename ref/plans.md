@@ -4537,10 +4537,8 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   lines a person reads; the gap is older than Everyone.
   Everyone means every authorised staff login, whatever its roles, so a login made for an outside form developer would get it too.
   When two managers edit the same Everyone entry from stale pages, an untick of the last box deletes the whole entry (fails closed).
-- **A foreign key on `mailboxes.send_credential_id`** (to `email_credentials.id`, `ON DELETE
-  RESTRICT`): the database would then refuse a dangling link from any writer, the SU
-  console included, and the index it brings would let a sender's delete lock only the
-  mailboxes that use it. Needs a migration, after a check that no stored link dangles.
+- **The comment on the column `mailboxes.send_credential_id`** still says "FK by convention".
+  It is a foreign key; the words change with the next migration that touches the table.
 - **A deleted sender can still be named by its address**: `campaigns.sender`,
   `brands.email_from` and `brands.marketing_sender`, `users.default_email`, the settings that
   hold a From, and the From of workflow, sequence, job and trigger steps. None is checked

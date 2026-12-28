@@ -851,10 +851,13 @@ body. Governing migrations in `ref/migrations/`.*
     (`linkedTo` / `sameAddress` / `SENDER_BOXES` in `mailboxService`): the gate, the
     `sender` on mailbox rows, the owners on `GET /api/email-credentials` and the
     delete refusal are all built from it. Addresses are compared in SQL, by the
-    columns' collation, never in JS. `mailboxes.send_credential_id` has no foreign
-    key: `deleteSender` refuses (409) while a mailbox links the sender, and a write of
-    the link re-reads the sender `FOR SHARE` before it commits. Lock order: the MAILBOX
-    row, then the SENDER row. Design §4.2 "Senders and their mailboxes".
+    columns' collation, never in JS. `mailboxes.send_credential_id` is a foreign key
+    (`fk_mailboxes_send_credential`, RESTRICT), so no writer can delete a linked sender or
+    link a missing one; `deleteSender` refuses first (409, naming the mailboxes), and a
+    write of the link re-reads the sender `FOR SHARE` before it commits. Lock order: the
+    MAILBOX row, then the SENDER row; the key itself takes the sender before the index
+    entry, so the two can deadlock, and each is run again once. Design §4.2 "Senders and
+    their mailboxes".
   - **`logService.createLogEntry` takes an optional `date`** (UTC instant →
     the firm's zone, like NOW()); omitted = NOW(), unchanged for every other caller.
     The case-link route uses it for store-only mail logged after the fact.

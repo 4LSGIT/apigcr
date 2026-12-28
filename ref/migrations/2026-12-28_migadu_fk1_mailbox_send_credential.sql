@@ -1,0 +1,24 @@
+-- Migadu-native FK1 — mailboxes.send_credential_id gets a foreign key to
+-- email_credentials.id, ON DELETE RESTRICT: a sender that a mailbox sends
+-- through cannot be deleted under it, whatever code path (or console) tries.
+-- mailboxService.deleteSender refuses it already, naming the mailbox; the
+-- constraint is what holds under that.
+--
+-- DEPLOY ORDER — EITHER WAY ROUND.
+--   node scripts/migaduFk1SendCredential.js           (CHECK)
+--   node scripts/migaduFk1SendCredential.js --apply
+-- The slice's code only answers errors that cannot occur without the key (1451
+-- on a delete, 1452 on a link, a deadlock between the two), so it runs unchanged
+-- before it. With the key and the older code, a delete and a link of the same
+-- sender at the same moment can answer 500 instead of a plain refusal; nothing
+-- wrong is stored.
+--
+-- Run it through the script, not the SU console: the script sets
+-- lock_wait_timeout, reads the live state first, refuses a link to a sender that
+-- does not exist (it lists them and changes none), refuses a key of that name in
+-- another shape, verifies the result and may be run again. The statement below is
+-- the script's own, byte for byte (tests/migaduFk1.migrate.test.js compares them).
+--
+-- The index is named, so the schema dump calls it by house style; left out, MySQL
+-- would make one under the constraint's name. No data is written.
+ALTER TABLE mailboxes ADD KEY idx_mailboxes_send_credential (send_credential_id), ADD CONSTRAINT fk_mailboxes_send_credential FOREIGN KEY (send_credential_id) REFERENCES email_credentials (id) ON DELETE RESTRICT;

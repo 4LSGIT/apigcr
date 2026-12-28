@@ -121,7 +121,10 @@
  * transaction that locks the MAILBOX row first and the SENDER row second, the
  * order services/mailboxLoginService.js takes them in too. So whichever comes
  * second sees the other: a link to a sender just deleted is refused, and so is
- * the delete of a sender just linked.
+ * the delete of a sender just linked. The database holds the same rule under
+ * them (fk_mailboxes_send_credential, ON DELETE RESTRICT): its two refusals are
+ * answered in the same words, and a deadlock between the two (the key takes the
+ * sender before the index entry) is run again once.
  */
 
 'use strict';
@@ -130,7 +133,7 @@ const { encrypt } = require('../lib/credentialCrypto');
 const grantContext = require('../lib/mcpGrantContext');
 const mailboxColor = require('../public/js/mailboxColor');
 const { rowIsSuperuser } = require('../lib/auth.superuser');
-const { withTransaction } = require('../lib/withTransaction');
+const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 const { loginState } = require('./mailProvider');
 
 // users.roles values whose holders READ every mailbox without a grant (S2;
@@ -692,22 +695,31 @@ async function senderOwners(db) {
  * Delete a sender, unless a mailbox links to it: 409 naming the mailboxes, and
  * nothing deleted (header, THE SENDER LINK). A mailbox that only has its address
  * does not hold it back. → false when the row was gone already.
- * No key covers send_credential_id, so the read locks every mailbox row until
- * the commit: a link in progress is waited for, a later one waits.
+ * The read holds the mailboxes linked to it, and the place in the index where
+ * one would be, until the commit: a link in progress is waited for, a later one
+ * waits. The foreign key refuses what gets past that; same answer.
  */
 async function deleteSender(db, { id, email }) {
-  return withTransaction(db, async (conn) => {
+  const refuseLinked = async (conn) => {
     const [boxes] = await conn.query('SELECT id, address FROM mailboxes WHERE send_credential_id = ? ORDER BY id FOR UPDATE', [id]);
-    if (boxes.length) {
-      const one = boxes.length === 1;
-      const names = boxes.map(b => b.address);
-      const last = names.pop();
-      throw httpError(409, `${email} is the sender of ${one ? `the mailbox ${last}` : `the mailboxes ${names.join(', ')} and ${last}`}, so it was not deleted. ` +
-        `Choose another sender for ${one ? 'that mailbox' : 'those mailboxes'}, or switch ${one ? 'its' : 'their'} sending off, first.`);
+    if (!boxes.length) return;
+    const one = boxes.length === 1;
+    const names = boxes.map(b => b.address);
+    const last = names.pop();
+    throw httpError(409, `${email} is the sender of ${one ? `the mailbox ${last}` : `the mailboxes ${names.join(', ')} and ${last}`}, so it was not deleted. ` +
+      `Choose another sender for ${one ? 'that mailbox' : 'those mailboxes'}, or switch ${one ? 'its' : 'their'} sending off, first.`);
+  };
+  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+    await refuseLinked(conn);
+    try {
+      const [result] = await conn.query('DELETE FROM email_credentials WHERE id = ?', [id]);
+      return result.affectedRows > 0;
+    } catch (err) {
+      if (!err || err.code !== 'ER_ROW_IS_REFERENCED_2') throw err;
+      await refuseLinked(conn);
+      throw httpError(409, `${email} is still in use, so it was not deleted.`);
     }
-    const [result] = await conn.query('DELETE FROM email_credentials WHERE id = ?', [id]);
-    return result.affectedRows > 0;
-  });
+  }));
 }
 
 
@@ -1180,8 +1192,10 @@ async function assertEmitOverride(db, mailboxId, clean) {
   }
 }
 
+const noSuchSender = (credId) => httpError(400, `send_credential_id ${credId} is not an email_credentials row`);
+
 /**
- * send_credential_id must name an email_credentials row (FK by convention) —
+ * send_credential_id must name an email_credentials row (a foreign key too) —
  * and never a bulk_ok one: a marketing transport is not a mailbox identity,
  * and the hub's daily budget must never count newsletters (YisraMail T1,
  * ref/YISRAMAIL_DESIGN.md §5.2 / §5.6).
@@ -1189,7 +1203,7 @@ async function assertEmitOverride(db, mailboxId, clean) {
 async function assertSendCredential(db, credId, { lock = false } = {}) {
   if (credId == null) return;
   const [[row]] = await db.query(`SELECT id, bulk_ok FROM email_credentials WHERE id = ? LIMIT 1${lock ? ' FOR SHARE' : ''}`, [credId]);
-  if (!row) throw httpError(400, `send_credential_id ${credId} is not an email_credentials row`);
+  if (!row) throw noSuchSender(credId);
   if (row.bulk_ok != null && Number(row.bulk_ok) !== 0) {
     throw httpError(400, `send_credential_id ${credId} is a marketing (bulk) transport — a mailbox cannot send through it`);
   }
@@ -1199,15 +1213,21 @@ async function assertSendCredential(db, credId, { lock = false } = {}) {
  * Run a mailbox write, `write(conn)`. One that links a sender runs in a
  * transaction of its own and looks at the sender AGAIN after the write, locking
  * it (header, THE SENDER LINK): gone or marketing meanwhile = nothing written.
+ * Gone before the write, the foreign key says so first (the table's only one).
  * With a link, `db` must be the pool: it cannot nest in a caller's transaction.
  */
 async function writeMailbox(db, credId, write) {
   if (credId == null) return write(db);
-  return withTransaction(db, async (conn) => {
-    const out = await write(conn);
+  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+    let out;
+    try {
+      out = await write(conn);
+    } catch (err) {
+      throw err && err.code === 'ER_NO_REFERENCED_ROW_2' ? noSuchSender(credId) : err;
+    }
     await assertSendCredential(conn, credId, { lock: true });
     return out;
-  });
+  }));
 }
 
 /** Column → DB value for an INSERT/UPDATE built from a validated `clean`. */

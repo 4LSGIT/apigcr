@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-28T17:10:05.918Z
+-- Generated: 2026-12-28T17:59:24.383Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:bbd3f97852889350decdc41fdaf05b29
+-- Fingerprint: sha256:27ad2facc287f6a5d765beb7eb7afa9c
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -5935,7 +5935,8 @@ ALTER TABLE `mail_sends`
 --
 ALTER TABLE `mailboxes`
   ADD PRIMARY KEY (`id`),
-  ADD UNIQUE KEY `uq_mailboxes_address` (`address`);
+  ADD UNIQUE KEY `uq_mailboxes_address` (`address`),
+  ADD KEY `idx_mailboxes_send_credential` (`send_credential_id`);
 
 --
 -- Indexes for table `mcp_auth_requests`
@@ -7717,6 +7718,12 @@ ALTER TABLE `hook_targets`
 --
 ALTER TABLE `key_renewal_requests`
   ADD CONSTRAINT `fk_krr_key` FOREIGN KEY (`key_id`) REFERENCES `readonly_api_keys` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+--
+-- Constraints for table `mailboxes`
+--
+ALTER TABLE `mailboxes`
+  ADD CONSTRAINT `fk_mailboxes_send_credential` FOREIGN KEY (`send_credential_id`) REFERENCES `email_credentials` (`id`) ON DELETE RESTRICT;
 
 --
 -- Constraints for table `mcp_auth_requests`
