@@ -26,7 +26,10 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 
 const ci = require('../lib/credentialInjection');
-const { executeWebhook } = require('../lib/webhookExecutor');
+const { executeWebhook: sendWebhook } = require('../lib/webhookExecutor');
+// Every url in this file is literal, and a literal url is its own template
+// (lib/credentialUrlTemplate.js; tests/credentialUrlTemplate.test.js).
+const executeWebhook = (db, opts) => sendWebhook(db, { url_template: opts.url, ...opts });
 const actionDispatchers = require('../lib/actionDispatchers');
 const { mintElevationToken } = require('../lib/auth.superuser');
 

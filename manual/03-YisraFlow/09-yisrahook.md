@@ -243,7 +243,7 @@ The original behavior. Fetch a URL.
 `body_mode: "transform_output"` sends the transform output as JSON.
 `body_mode: "template"` sends the resolved `body_template` string (the template can use `{{body.x}}` style placeholders against the transform output).
 
-**Credential injection** — set `credential_id` to a row in `credentials`. The credential's auth headers are merged in at delivery time. URL scoping via `credentials.allowed_urls` blocks delivery if the target URL doesn't match the scope.
+**Credential injection** — set `credential_id` to a row in `credentials`. The credential's auth headers are merged in at delivery time. URL scoping via `credentials.allowed_urls` blocks delivery if the target URL doesn't match the scope. A `{{setting.…}}` reference in the URL of a target with a credential fills in one piece of the address: in the path, the value cannot be empty and cannot contain `/`, `?` or `#`; in a query value, it cannot contain `&` or `#`, nor `?` when the address has a placeholder in its path. Otherwise the delivery fails and nothing is sent.
 
 #### `target_type: 'workflow'`
 

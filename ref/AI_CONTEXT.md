@@ -3693,6 +3693,43 @@ gmail, dropbox, RC, Quo, AI) do not use `fetchWithCredential` yet —
 `ref/plans.md`. The SU API Tester does, when follow_redirects is on and a
 credential is in the request.
 
+**A templated address keeps its shape** (`lib/credentialUrlTemplate.js`): a
+credentialed request whose URL came from a template is sent only when the
+resolved URL has the template's structure — a placeholder fills in one piece
+of data. Compared on the raw text and again on the parsed result: scheme and
+authority are the template's own characters; the path has the same number of
+segments, a literal segment is identical, and a segment holding a placeholder
+has a non-empty filled-in part with no `/ \ ? # ;`, whitespace, control
+character or dot-segment (as given, at every level of percent-decoding, and
+NFKC-normalised); the query has the same parameters in the same order,
+literal names and values identical, no `&` and no `]=` from a value, and a
+parameter whose name holds a placeholder has as many `=` as were written
+(with a written name, `=` stays data in the value); a fragment only where one
+was written. The URL is cut at its first `?`
+and `#`, so those are counted: as many `#` as the template has, and — when
+the path holds a placeholder — as many `?` (a `?` stays data in a query
+value only when the path is written in full). Enforced where the
+request is sent, with the template the resolver started from:
+`executeWebhook` takes `url_template` (workflow steps —
+`workflow_engine.executeStep` sets it from `step.config.url`, the test-step
+route from the step it was sent; scheduled
+webhook jobs — `settingRefs.resolveJobData` sets it from the stored url;
+sequence steps — `executeWebhookAction` passes the stored `action_config.url`)
+and `actionDispatchers.deliverHttp` compares an http target's stored url with
+the one its `{{setting.…}}` references produced. FAIL CLOSED: with a
+credential, a missing or non-text template is a refusal and nothing is sent —
+a caller whose URL is literal passes it as its own template, and the template
+is always set by the engine or the route from the url as written, never read
+from a `url_template` key in the stored config or the request (the workflow
+test-step route sets it from the request's step config, after the spread;
+`tests/credentialUrlTemplate.route.test.js`). A template
+whose scheme or host is itself a placeholder (`{{file_url}}`) has no shape to
+compare and is left to the allowed URLs, except that it is refused for the
+`internal` credential and for any address on the app's own origin. Without a
+credential nothing is compared. A new caller of `executeWebhook`, or a new
+site that sends a templated URL with injected headers, passes the template in
+the same slice and joins `tests/credentialUrlTemplate.engines.test.js`.
+
 **System-only credentials** (`credentials.system_only`, 2026-12-25): a
 credential reserved for the one built-in integration made for it. The refusal
 is the DEFAULT of the loader — `loadCredential(db, id)` returns null for
@@ -3787,8 +3824,10 @@ config's prototype, unseen by any gate that reads own keys. A new engine or reso
 `PATCH /scheduled-jobs/:id` takes `data` as a plain object only (a JSON
 string skipped every gate there and was parsed back by the runner); an
 engine's job keeps its data whoever asks (§1, Scheduled jobs).
-Not covered: a templated URL resolved from run-time variables, and a rule
-action of type `hook` reusing a hook's credentialed targets (`ref/plans.md`).
+Not covered: a rule action of type `hook` reusing a hook's credentialed
+targets (`ref/plans.md`). A templated URL is held to its written shape at run
+time (above, "A templated address keeps its shape"); one whose host is a
+placeholder is bounded by the credential's allowed URLs only.
 
 **OAuth2** (`services/oauthService.js`): auth-code + PKCE(S256), state
 lookup, refresh-token rotation handled. Refresh is hybrid: lazy

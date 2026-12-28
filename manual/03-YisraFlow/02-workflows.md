@@ -154,6 +154,8 @@ HTTP request to any URL. Response body becomes `{{this}}` for `set_vars`.
 }
 ```
 
+When the step uses a stored credential (`credential_id`), a `{{placeholder}}` in `url` fills in one piece of the address. In the path, the value cannot be empty and cannot contain `/`, `?` or `#`; in a query value, it cannot contain `&` or `#`, nor `?` when the address has a placeholder in its path. Otherwise the step fails and nothing is sent. A step without a credential is not checked.
+
 #### `internal_function`
 Runs a built-in function. See [05-internal-functions.md](05-internal-functions.md) for the full list.
 

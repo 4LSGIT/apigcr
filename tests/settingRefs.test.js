@@ -442,7 +442,8 @@ describe('scheduled jobs (resolveJobData)', () => {
     const fnJob = { type: 'internal_function', function_name: 'send_email', params: { to: '{{setting.office_alerts_to.email}}' } };
     expect(await settingRefs.resolveJobData(db, fnJob)).toEqual({ ...fnJob, params: { to: 'sb@x.test, it@x.test' } });
     const hook = { type: 'webhook', url: 'https://x.test/{{setting.default_task_assignee.id}}', headers: { a: '{{setting.email_it}}' }, body: { b: 'x {{setting.myvar}}' } };
-    expect(await settingRefs.resolveJobData(db, hook)).toEqual({ type: 'webhook', url: 'https://x.test/5', headers: { a: 'it@x.test' }, body: { b: 'x say "hi"' } });
+    expect(await settingRefs.resolveJobData(db, hook)).toEqual({ type: 'webhook', url: 'https://x.test/5', headers: { a: 'it@x.test' }, body: { b: 'x say "hi"' },
+      url_template: 'https://x.test/{{setting.default_task_assignee.id}}' });
     const code = { type: 'custom_code', code: 'return "{{setting.email_it}}"', input: { to: '{{setting.email_it}}' } };
     expect(await settingRefs.resolveJobData(db, code)).toEqual({ ...code, input: { to: 'it@x.test' } });
   });
@@ -454,6 +455,18 @@ describe('scheduled jobs (resolveJobData)', () => {
     expect(await settingRefs.resolveJobData(db, a)).toBe(a);
     expect(await settingRefs.resolveJobData(db, b)).toBe(b);
     expect(db.counts.settings).toBe(0);
+  });
+
+  // lib/credentialUrlTemplate.js: the executor compares a credentialed
+  // request's url with the one stored, and refuses a job that carries none.
+  test('a webhook job always carries its url as stored (url_template), whatever the stored data says', async () => {
+    const db = fakeDb();
+    const plain = { type: 'webhook', url: 'https://x.test/a', credential_id: 3 };
+    expect(await settingRefs.resolveJobData(db, plain)).toEqual({ ...plain, url_template: 'https://x.test/a' });
+    expect(db.counts.settings).toBe(0);
+    const forged = { type: 'webhook', url: 'https://x.test/{{setting.myvar}}', url_template: 'https://x.test/anything' };
+    expect((await settingRefs.resolveJobData(db, forged)).url_template).toBe('https://x.test/{{setting.myvar}}');
+    expect((await settingRefs.resolveJobData(db, { ...plain, url_template: 'https://other.test/' })).url_template).toBe('https://x.test/a');
   });
 
   test('a bad reference throws', async () => {

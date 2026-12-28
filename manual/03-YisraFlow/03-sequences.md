@@ -325,6 +325,8 @@ For sending an HTTP request out from within a sequence, prefer the dedicated `we
 
 Placeholders in `url`, `headers`, and `body` go through the universal resolver before dispatch. `credential_id` references the shared `credentials` table; the same rows YisraHook HTTP targets use.
 
+With a `credential_id`, a placeholder in `url` fills in one piece of the address. In the path, the value cannot be empty and cannot contain `/`, `?` or `#`; in a query value, it cannot contain `&` or `#`, nor `?` when the address has a placeholder in its path. Otherwise the step fails and nothing is sent.
+
 **Save-time validation:**
 - `url` required, parse-checked if literal (no `{{}}`)
 - `method` optional, one of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. Default `POST`.

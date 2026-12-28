@@ -72,6 +72,7 @@ lib/courtDocName.js
 lib/courtResolve.js
 lib/credentialCrypto.js
 lib/credentialInjection.js
+lib/credentialUrlTemplate.js
 lib/credentialUseGate.js
 lib/ctaLinks.js
 lib/customCodeHarden.js
@@ -1943,6 +1944,10 @@ tests/createTaskDedupe.test.js
 tests/credentialListVisibility.test.js
 tests/credentialPickerKeepsUnlisted.test.js
 tests/credentialUrlScope.test.js
+tests/credentialUrlTemplate.engines.test.js
+tests/credentialUrlTemplate.route.test.js
+tests/credentialUrlTemplate.sweep.test.js
+tests/credentialUrlTemplate.test.js
 tests/credentialUseGate.codeRun.test.js
 tests/credentialUseGate.routes.test.js
 tests/credentialsSystemOnly.mysql.test.js

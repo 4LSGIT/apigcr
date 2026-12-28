@@ -3351,6 +3351,11 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   }
 
   const jobData = { ...resolvedConfig, type: step.type };
+  // The address AS WRITTEN in the request, beside the resolved one: under a
+  // credential the executor refuses a url that lost the template's shape, and
+  // a job with no template (lib/credentialUrlTemplate.js). After the spread —
+  // a url_template key in the step's config never stands in for it.
+  if (step.type === "webhook") jobData.url_template = config.url;
 
   // Inject _variables for evaluate_condition
   if (step.type === "internal_function" && resolvedConfig.params) {

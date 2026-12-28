@@ -4353,14 +4353,21 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   Quo and Assembly AI put their key in `Authorization`).
   `commsTranscribeVendor` already sets `redirect: 'error'`. Their URLs are
   fixed provider addresses, not user input; move them when one is next touched.
-- **A templated URL on a credentialed step is aimed at run time.** The
-  credential-use gate (`lib/credentialUseGate.js`) compares the URL as
-  written, so `{{rc_fetch_url}}` (workflow steps on credential 9) is fixed
-  text to it; whoever starts the workflow with that variable picks the path,
-  inside the credential's allowed URLs. Same for a trigger / ingest action of
-  type `hook`: any rule editor can deliver to an existing hook's credentialed
-  targets. Closing either means judging who may START a credentialed
-  automation, not who may edit it.
+- **A whole-address placeholder on a credentialed step is aimed at run time.**
+  The credential-use gate (`lib/credentialUseGate.js`) compares the URL as
+  written, so a placeholder that stands for the whole address is fixed text
+  to it; whoever starts the workflow with that variable picks the path,
+  inside the credential's allowed URLs. A template with a written scheme and
+  host is held to its shape at run time (`lib/credentialUrlTemplate.js`); one
+  whose host is a placeholder has no shape, and is refused only for the
+  internal credential and for the app's own origin. Same for a trigger /
+  ingest action of type `hook`: any rule editor can deliver to an existing
+  hook's credentialed targets. Closing either means judging who may START a
+  credentialed automation, not who may edit it.
+- **A request with a stored login follows a redirect on GET.** It follows
+  only within the login's allowed addresses (`fetchWithCredential`).
+  Restricting that further needs a check of which integrations rely on
+  redirects.
 - **`hookService.executeRetry` loads its target by id alone.** It does not
   check that the target belongs to the execution's hook. No request can rewrite
   a `hook_retry` job's data any more (`PATCH /scheduled-jobs/:id` refuses it for
