@@ -397,7 +397,7 @@ describe('the press', () => {
     p.E('mpc-close').click();
     expect([p.open(), p.E('mpc-go').disabled, p.E('mpc-go').hidden, p.E('mpc-close').disabled, p.E('mpc-form').hidden]).toEqual([true, true, false, true, true]);
     expect(p.E('mpc-title').textContent).toBe(`Creating ${NEW}`);
-    expect(p.E('mpc-body').textContent).toBe("Creating it at Migadu, then making YisraCase's login and testing it. This can take a minute or two. Closing the page does not stop it.");
+    expect(p.E('mpc-body').textContent).toBe("Creating it at Migadu, then making YisraCase's login and testing it. A new mailbox may not be let in to send at once: YisraCase tries again for up to a minute, so this can take two or three minutes. Closing the page does not stop it.");
     expect(p.doc.activeElement).toBe(p.E('mpc-body'));
     expect([p.E('mpc-pass').value, p.E('mpc-pass').type]).toEqual(['', 'password']);
     expect(p.window.eval('JSON.stringify(state)')).not.toContain(PASS);
@@ -445,7 +445,7 @@ describe('the answer', () => {
     await p.go();
     expect(face(p)).toEqual({
       title: `${NEW} was created and is in YisraCase`, msg: '', heads: ['What was done', 'What to do next'], form: false, go: false, close: 'Close',
-      said: [...OK().did, 'To read its mail: find #12 Front desk in the list of mailboxes, press Edit and tick "Ingest enabled".', 'To give people access: press Access on the same row.'],
+      said: OK().did,                                   // what to do next is done from there: tests/mailboxNextSteps.pane.test.js
     });
     expect(p.E('mpc-body').querySelector('b')).toBeNull();
     expect(p.doc.activeElement).toBe(p.E('mpc-body'));

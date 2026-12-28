@@ -224,6 +224,7 @@
   .mp-say h4 { margin: 10px 0 4px; font-size: var(--fs-sm); font-weight: 700; }
   .mp-say ul { margin: 0 0 8px; padding-left: 18px; }
   .mp-say li { margin-bottom: 4px; }
+  .mp-next { margin: 0 0 12px; }
 
   /* ── Phone (≤768px, the shell's one breakpoint) ────────────── */
   @media (max-width: 768px) {
@@ -449,6 +450,7 @@
     <div class="modal-actions">
       <button class="btn" type="button" id="mpc-close">Cancel</button>
       <button class="btn primary" type="submit" form="mpc-form" id="mpc-go">Create mailbox</button>
+      <button class="btn primary" type="button" id="mpc-finish" hidden>Finish adding it</button>
     </div>
   </div>
 </div>
@@ -824,6 +826,7 @@ const state = {
   users: [],        // GET /api/users (user > 0)
   usersError: null, // … or why it could not be read
   listLoad: 0,      // counts loadList() calls: only the last one draws
+  listRun: null,    // that last one's promise
   providerDue: false, // the next good read of the list is followed by the provider's
   creds: [],        // the senders a mailbox may send through (readSenders)
   allSenders: null, // every sender, as the last read left them; null = not known
@@ -941,13 +944,15 @@ async function refreshRefs() {
 }
 
 // ── List ────────────────────────────────────────────────────
-async function loadList({ silent = false } = {}) {
+/** Settles when the rows are the newest load's: its answer, or none when it failed. One overtaken waits for the newer. */
+function loadList(how) { return (state.listRun = readList(how)); }
+async function readList({ silent = false } = {}) {
   const mine = ++state.listLoad;
   if (!silent) { E('status').textContent = 'Loading…'; state.providerDue = true; }
   E('list-error').innerHTML = '';
   try {
     const data = await api('/api/mailboxes', 'GET');
-    if (mine !== state.listLoad) return;
+    if (mine !== state.listLoad) return state.listRun;
     state.su = !!(data && data.viewer && data.viewer.su);
     state.rows = Array.isArray(data && data.mailboxes) ? data.mailboxes : [];
     state.listFailed = false;
@@ -963,7 +968,7 @@ async function loadList({ silent = false } = {}) {
     if (state.providerDue) { state.providerDue = false; loadProvider(); }
     await refs;
   } catch (err) {
-    if (mine !== state.listLoad) return;
+    if (mine !== state.listLoad) return state.listRun;
     state.rows = [];
     state.listFailed = true;
     state.providerDue = false;
@@ -1324,7 +1329,7 @@ function providerAbsent(m, domain, panel, v) {
     firstOnDomain: v.first_on_domain === true && v.firm_domain !== true,
     contactEmail: m.is_contact_email === true && v.firm_domain !== true,
     reload: panel.reload, focus: () => (btn.isConnected ? btn.focus() : panel.focus()),
-    url: `/api/mail-provider/domains/${encodeURIComponent(domain)}/mailboxes/${encodeURIComponent(m.local)}/add`,
+    url: addUrl(domain, m.local),
   }));
   btn.classList.add('mp-add');
   btn.setAttribute('aria-label', `Add ${m.address} to YisraCase`);
@@ -1374,19 +1379,91 @@ function providerView(v, domain, panel) {
 // One dialog, three faces: what will happen, "in progress", what was done and
 // what was not. The server words the outcome; every string goes in as text.
 const bullets = (list) => mk('ul', '', ...list.map((t) => mk('li', '', t)));
+const addUrl = (domain, local) => `/api/mail-provider/domains/${encodeURIComponent(domain)}/mailboxes/${encodeURIComponent(local)}/add`;
+/** May a late answer take the focus? Not from under a dialog that was opened over its own meanwhile. */
+const onTop = () => document.querySelectorAll('.modal-backdrop.open').length === 1;
 
 // What both dialogs say of a mailbox that comes into YisraCase.
 const SAYS = {
   login: () => `YisraCase makes a separate login for itself on this mailbox at ${providerName()}, and tests it.`,
   reading: 'No mail is read until you switch reading on.',
+  noSender: 'It cannot send from YisraCase yet: no sender is set up for it.', // the server's own words after an Add too: nextSteps
   access: 'You give people access on the mailbox\'s own row in the list. Staff with the attorney role need no access given: they see the mailbox as soon as it is added, and its mail once reading is on.',
   first: (domain, start = `This is the first mailbox at ${domain} in YisraCase. From`) => `${start} then on every address at ${domain} counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.`,
   contact: (start = "This address is also a contact's email. Once") => `${start} it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this.`,
 };
-const nextSteps = ({ id, label }) => [
-  `To read its mail: find ${id == null ? label : `#${id} ${label}`} in the list of mailboxes, press Edit and tick "Ingest enabled".`,
-  'To give people access: press Access on the same row.',
-];
+/**
+ * What is left to do for a mailbox that was just brought in, each thing done from
+ * here. out = the server's answer. dialog = the one this is drawn in: hold(on) keeps
+ * it open while a request is on its way, leave() closes it, reload() reads its domain
+ * again. With no id (saved, but it could not be read) there is nothing to act on: words.
+ */
+function nextSteps(out, dialog) {
+  const { id, label, address } = out.mailbox;
+  if (id == null) {
+    return [bullets([
+      `To read its mail: find ${label} in the list of mailboxes, press Edit and tick "Ingest enabled".`,
+      'To give people access: press Access on the same row.',
+    ])];
+  }
+  const listed = () => state.rows.find((r) => String(r.id) === String(id));
+  /** Both of these open on the mailbox's own tab, never over this dialog. */
+  const elsewhere = (open) => () => {
+    dialog.leave();
+    showSection('mailboxes');
+    open(listed() || { id, address });
+  };
+
+  const reading = mk('input');
+  reading.type = 'checkbox';
+  const said = mk('div');
+  const access = providerButton('Give people access', elsewhere((row) => {
+    openAccess(row);
+    E('access-host').querySelector('[data-acc="close"]').focus();
+  }));
+  const steps = [
+    mk('div', 'mp-next', mk('label', 'check', reading, 'Read its mail'),
+      mk('span', 'yc-hint', 'YisraCase then looks for mail every few minutes, and first stores what its Inbox holds already. New mail in the Inbox also goes through the email rules: to change that first, press Edit on its row.'), said),
+    mk('div', 'mp-next', access, mk('span', 'yc-hint', 'Closes this and opens Access on its row: who may read, send and manage.')),
+  ];
+  const controls = [reading, access];
+  // A marketing sender may have the address: the server then says the same, and no second one can be made.
+  if (out.did.includes(SAYS.noSender) && !(state.allSenders || []).some((x) => String(x.email || '').trim().toLowerCase() === address)) {
+    const sender = providerButton('Set up its sender', elsewhere((row) => openSender(null, row, address)));
+    controls.push(sender);
+    steps.push(mk('div', 'mp-next', sender, mk('span', 'yc-hint', 'Closes this and opens a new sender on the Senders tab, with the address filled in. Once it is saved, press Link it on the mailbox\'s row.')));
+  }
+
+  reading.addEventListener('change', async () => {
+    const on = reading.checked;
+    const word = on ? 'on' : 'off';
+    const hold = (busy) => { dialog.hold(busy); controls.forEach((c) => { c.disabled = busy; }); };
+    const say = (text, bad) => { said.textContent = text; said.className = bad ? 't-bad' : ''; };
+    hold(true);
+    say(`Switching reading ${word}…`);
+    let failed = null;
+    let known = true;                // is what is stored now known?
+    try {
+      const { mailbox } = await api(`/api/mailboxes/${encodeURIComponent(id)}`, 'PATCH', { ingest_enabled: on });
+      reading.checked = !!mailbox.ingest_enabled;
+      loadList({ silent: true });
+      dialog.reload();               // its panel says whether the mailbox is read
+    } catch (err) {
+      failed = err;
+      if (!declined(err)) await loadList({ silent: true });   // the answer may be lost and the change made
+      const row = !declined(err) && listed();
+      reading.checked = row ? !!row.ingest_enabled : !on;
+      known = !!row || (err.status >= 400 && err.status < 500);
+    }
+    if (failed && declined(failed)) say('');
+    else if (!known) say(`YisraCase did not say whether reading was switched ${word}. Look at the mailbox's row in the list.`, true);
+    else if (reading.checked !== on) say(`Reading was not switched ${word}${failed ? `: ${failed.message}` : '.'}`, true);
+    else say(on ? 'Reading is on.' : 'Reading is off: no mail is read.');
+    hold(false);
+    if (onTop()) reading.focus();
+  });
+  return steps;
+}
 /** The two lists of a failed press. */
 const doneLists = (o) => [
   ...(o.done.length || !o.unknown ? [mk('h4', '', 'Done'), bullets(o.done.length ? o.done : ['Nothing.'])] : []),
@@ -1413,7 +1490,7 @@ function openAdd(target) {
       SAYS.login(),
       "The person's own password is not changed, and you do not need to know it.",
       SAYS.reading,
-      target.senderId == null ? 'It cannot send from YisraCase yet: no sender is set up for it.'
+      target.senderId == null ? SAYS.noSender
         : `The mailbox is not linked to a sender, so it cannot send from Comms; Admin → Channels → Senders already has a sender for this address (#${target.senderId}), which is left as it is; from now on staff need Send on this mailbox to send from it.`,
       SAYS.access,
       ...(target.firstOnDomain ? [SAYS.first(target.domain)] : []),
@@ -1440,36 +1517,44 @@ function addOutcome(err, address) {
   return { done: [], notDone: [], unknown: true, message: `YisraCase did not say whether ${address} was added. Look for it in the list of mailboxes: if it is there, it was added; if not, press the button again.` };
 }
 
+const addingFace = (address) => ({
+  title: `Adding ${address}`,
+  body: [mk('p', '', `Making the login at ${providerName()} and testing it. This can take a minute or two…`)],
+});
+
+/** One press of Add, for either dialog. → the face of its outcome; go = it may be pressed again, with `button`. Never throws. */
+async function pressAdd(url, address, button, dialog) {
+  try {
+    const out = await api(url, 'POST', {});
+    return {
+      title: `${address} was added to YisraCase`, label: out.mailbox.label,
+      body: [
+        mk('h4', '', 'What was done'), bullets(out.did),
+        mk('h4', '', 'What to do next'), ...nextSteps(out, dialog),
+      ],
+    };
+  } catch (err) {
+    const o = addOutcome(err, address);
+    return {
+      title: o.unknown ? `${address} may or may not have been added` : `${address} was not added`,
+      error: o.message, go: true, unknown: o.unknown, declined: declined(err),
+      body: [
+        ...doneLists(o),
+        mk('p', '', `Pressing ${button} again is safe: it starts over and never adds the mailbox twice.`),
+      ],
+    };
+  }
+}
+
 async function sendAdd() {
   const a = state.adding;
   if (!a || a.busy) return;
   a.busy = true;
-  drawAdd({
-    title: `Adding ${a.address}`, go: true, close: 'Close',
-    body: [mk('p', '', `Making the login at ${providerName()} and testing it. This can take a minute or two…`)],
-  });
+  drawAdd({ ...addingFace(a.address), go: true, close: 'Close' });
   E('mpa-body').focus();             // both buttons are disabled now: keep focus in here
-  let face;
-  try {
-    const out = await api(a.url, 'POST', {});
-    face = {
-      title: `${a.address} was added to YisraCase`,
-      body: [
-        mk('h4', '', 'What was done'), bullets(out.did),
-        mk('h4', '', 'What to do next'), bullets(nextSteps(out.mailbox)),
-      ],
-    };
-  } catch (err) {
-    const o = addOutcome(err, a.address);
-    face = {
-      title: o.unknown ? `${a.address} may or may not have been added` : `${a.address} was not added`,
-      error: o.message, go: true,
-      body: [
-        ...doneLists(o),
-        mk('p', '', 'Pressing Add to YisraCase again is safe: it starts over and never adds the mailbox twice.'),
-      ],
-    };
-  }
+  const face = await pressAdd(a.url, a.address, 'Add to YisraCase', {
+    hold: (on) => { a.busy = E('mpa-close').disabled = on; }, leave: closeAdd, reload: a.reload,
+  });
   a.busy = false;
   drawAdd(face);
   E('mpa-close').focus();
@@ -1479,11 +1564,12 @@ async function sendAdd() {
 
 // ── "Create a mailbox" (POST /api/mail-provider/mailboxes) ──
 // The question is a form; "in progress" and an outcome after which there is
-// nothing to try again hide it. The server judges what is typed and words what
+// nothing to try again hide it. When the mailbox was made and not brought in,
+// "Finish adding it" presses Add from here; the create is never sent again. The server judges what is typed and words what
 // it did; everything goes in as text. A typed password is only ever in its field
 // and in the one request.
 
-/** Draws one face of the dialog: {title, error, body, form: may it be sent (again), busy}. */
+/** Draws one face of the dialog: {title, error, body, form: may it be sent (again), finish: is it Add's turn, busy}. */
 function drawCreate(face) {
   state.creating.face = face;
   E('mpc-title').textContent = face.title;
@@ -1491,9 +1577,10 @@ function drawCreate(face) {
   E('mpc-msg').classList.toggle('show', !!face.error);
   E('mpc-body').replaceChildren(...(face.body || []));
   E('mpc-form').hidden = !face.form;
-  E('mpc-go').hidden = !face.form && !face.busy;
+  E('mpc-go').hidden = !!face.finish || (!face.form && !face.busy);
+  E('mpc-finish').hidden = !face.finish;
   E('mpc-close').textContent = face.form ? 'Cancel' : 'Close';
-  E('mpc-go').disabled = E('mpc-close').disabled = !!face.busy;
+  E('mpc-go').disabled = E('mpc-finish').disabled = E('mpc-close').disabled = !!face.busy;
 }
 
 /** The field for a password of one's own, shown or taken away; empty either way. */
@@ -1600,9 +1687,21 @@ function leaveCreate() {
 }
 
 /**
+ * The server's message without its way on (press Add under the provider, then the
+ * Senders tab), which "Finish adding it" takes from here: everything up to and with
+ * the sentence that the mailbox exists there. Without that sentence, all of it.
+ */
+function untilExists(message, address) {
+  const fact = `${address} exists at ${providerName()} now, but was not brought into YisraCase.`;
+  const i = message.indexOf(fact);
+  return i < 0 ? message : message.slice(0, i + fact.length);
+}
+
+/**
  * What a failed press came to. there = the mailbox is at the provider: the server's
  * `done` says so first, and is empty when it is not. An empty `not_done` is its word
- * for "unknown"; so is no answer. again = the form is offered once more.
+ * for "unknown"; so is no answer. again = the form is offered once more; there and
+ * not unknown = Add is offered instead.
  */
 function createOutcome(err, address) {
   const said = err.body && Array.isArray(err.body.done) && Array.isArray(err.body.not_done) ? err.body : null;
@@ -1610,7 +1709,7 @@ function createOutcome(err, address) {
     const there = said.done.length > 0;
     const unknown = !said.not_done.length;
     return {
-      there, unknown, again: !there, message: err.message, done: said.done, notDone: said.not_done,
+      there, unknown, again: !there, message: there && !unknown ? untilExists(err.message, address) : err.message, done: said.done, notDone: said.not_done,
       title: there ? (unknown ? `${address} was created, and may or may not be in YisraCase` : `${address} was created, but not added to YisraCase`)
         : unknown ? `${address} may or may not have been created`
           : `${address} was not created${err.status >= 500 ? ', as far as YisraCase can see' : ''}`,
@@ -1623,6 +1722,19 @@ function createOutcome(err, address) {
     unknown: true, again: true, done: [], notDone: [], title: `${address} may or may not have been created`,
     message: `YisraCase did not say whether ${address} was created. Look for it in the list of mailboxes: if it is there, it was created and added. If not, look under "At the mail provider": if it is listed there, press "Add to YisraCase" beside it; if not, press the button again.`,
   };
+}
+
+/** The dialog as nextSteps() needs it. */
+const createDialog = (c, domain) => ({
+  hold: (on) => { c.face.busy = E('mpc-close').disabled = on; },
+  leave: closeCreate,
+  reload: () => { const panel = state.providerPanels.get(domain); if (panel) panel.reload(); },
+});
+
+/** The mailbox's row is to be seen: a filter that would hide it goes. */
+function unfilter(address, label = '') {
+  const q = E('f-q').value.trim().toLowerCase();
+  if (!address.includes(q) && !String(label).toLowerCase().includes(q)) E('f-q').value = '';
 }
 
 async function sendCreate() {
@@ -1643,7 +1755,7 @@ async function sendCreate() {
   emptyCreatePassword();
   drawCreate({
     title: `Creating ${address}`, busy: true,
-    body: [mk('p', '', `Creating it at ${providerName()}, then making YisraCase's login and testing it. This can take a minute or two. Closing the page does not stop it.`)],
+    body: [mk('p', '', `Creating it at ${providerName()}, then making YisraCase's login and testing it. A new mailbox may not be let in to send at once: YisraCase tries again for up to a minute, so this can take two or three minutes. Closing the page does not stop it.`)],
   });
   E('mpc-body').focus();             // both buttons are disabled now: keep focus in here
   let face;
@@ -1654,12 +1766,10 @@ async function sendCreate() {
       title: `${address} was created and is in YisraCase`,
       body: [
         mk('h4', '', 'What was done'), bullets(out.did),
-        mk('h4', '', 'What to do next'), bullets(nextSteps(out.mailbox)),
+        mk('h4', '', 'What to do next'), ...nextSteps(out, createDialog(c, domain)),
       ],
     };
-    // The new row is to be seen: a filter that would hide it goes.
-    const q = E('f-q').value.trim().toLowerCase();
-    if (!address.includes(q) && !String(out.mailbox.label).toLowerCase().includes(q)) E('f-q').value = '';
+    unfilter(address, out.mailbox.label);
   } catch (err) {
     if (declined(err)) {             // nothing was done: the dialog is as it was
       E('mpc-pass').value = typed;
@@ -1668,18 +1778,43 @@ async function sendCreate() {
     }
     o = createOutcome(err, address);
     face = {
-      title: o.title, error: o.message, form: o.again,
-      body: [...doneLists(o), ...(o.again ? [mk('p', '', 'Pressing Create mailbox again is safe: it never creates the mailbox twice.')] : [])],
+      title: o.title, error: o.message, form: o.again, finish: !!o.there && !o.unknown,
+      body: [
+        ...doneLists(o),
+        ...(o.again ? [mk('p', '', 'Pressing Create mailbox again is safe: it never creates the mailbox twice.')] : []),
+        ...(o.there && !o.unknown ? [mk('p', '', 'Press Finish adding it to do that part again. It does not create the mailbox a second time.')] : []),
+      ],
     };
+    if (o.unknown) unfilter(address);  // it says to look in the list
     if (typed) E('mpc-pass-state').textContent = 'What you typed is not kept. Type it again, or leave it empty: YisraCase then gives the mailbox a password nobody knows.';
   }
   drawCreate(face);
-  // Not from under a dialog that was opened over this one meanwhile.
-  if (document.querySelectorAll('.modal-backdrop.open').length === 1) E(o ? 'mpc-msg' : 'mpc-body').focus();
+  if (onTop()) E(o ? 'mpc-msg' : 'mpc-body').focus();
   if (o && o.atDoor) return;         // nothing ran: nothing to read again
   sendersChanged();
   const panel = state.providerPanels.get(domain);
   if (panel) (o && (o.there || o.unknown) ? panel.open : panel.reload)(); // "Add to YisraCase" is in it
+}
+
+/** "Finish adding it": Add, for the mailbox this dialog made. The form is hidden, so it still says which. */
+async function finishCreate() {
+  const c = state.creating;
+  if (!c || !c.face.finish || c.face.busy) return;
+  const { domain, local, address } = createTarget();
+  const before = c.face;
+  const dialog = createDialog(c, domain);
+  drawCreate({ ...addingFace(address), finish: true, busy: true });
+  E('mpc-body').focus();             // both buttons are disabled now: keep focus in here
+  const face = await pressAdd(addUrl(domain, local), address, 'Finish adding it', dialog);
+  if (face.declined) {               // nothing was done: the dialog is as it was
+    drawCreate(before);
+    return E('mpc-finish').focus();
+  }
+  drawCreate({ ...face, finish: face.go });
+  if (onTop()) E(face.error ? 'mpc-msg' : 'mpc-body').focus();
+  if (!face.error || face.unknown) unfilter(address, face.label);
+  sendersChanged();                  // the row, and whose a sender is
+  dialog.reload();
 }
 
 // ── Create / edit ───────────────────────────────────────────
@@ -2590,8 +2725,9 @@ function senderFormError(msg) {
 /**
  * id null = a new sender. The password is asked for here, by the first of these reads.
  * `box` = the mailbox whose row it was pressed on: that tab stays until there is an editor to show.
+ * `address` = what a new sender starts with.
  */
-async function openSender(id, box = null) {
+async function openSender(id, box = null, address = '') {
   const s = state.senders;
   if (s.opening || s.edit) return;
   s.opening = true;
@@ -2620,7 +2756,7 @@ async function openSender(id, box = null) {
       showSection('senders');
     }
     s.edit = edit;
-    drawSender(owners);
+    drawSender(owners, address);
     senderFormError(edit.credsError || (row && row.signature_blocked
       ? 'The signature holds HTML that is not allowed, so it is not added to mail from this address. Change it and save: the answer says what has to go.' : ''));
     E('sd-backdrop').classList.add('open');
@@ -2645,9 +2781,9 @@ async function readSenderCreds(edit) {
   }
 }
 
-function drawSender(owners) {
+function drawSender(owners, address) {
   const { row } = state.senders.edit;
-  const e = row || { smtp_port: 587, smtp_secure: 1, provider: 'smtp' };
+  const e = row || { email: address, smtp_port: 587, smtp_secure: 1, provider: 'smtp' };
   E('sd-title').textContent = row ? `Edit sender #${row.id}` : 'New sender';
   E('email-from-name').value = e.from_name || '';
   E('email-email').value = e.email || '';
@@ -3162,6 +3298,7 @@ function init() {
     E('mpc-pass').type = hidden ? 'text' : 'password';
     E('mpc-pass-show').textContent = hidden ? 'Hide' : 'Show';
   });
+  E('mpc-finish').addEventListener('click', finishCreate);
   E('mpc-close').addEventListener('click', closeCreate);
   E('mpc-backdrop').addEventListener('click', (e) => { if (e.target === E('mpc-backdrop')) leaveCreate(); });
 

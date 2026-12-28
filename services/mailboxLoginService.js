@@ -69,7 +69,8 @@
  * CREATING A MAILBOX. Under the same lock: it must be nowhere yet (no row here;
  * at the provider neither a mailbox nor an alias, in lists read whole), then ONE
  * create at the provider, then what ADDING does (bringIn), with a sender in the
- * same transaction as the row. The mailbox gets a generated password nobody sees,
+ * same transaction as the row. Its login's sign-in to send is waited for longer than
+ * elsewhere (SEND_WAITS_MS). The mailbox gets a generated password nobody sees,
  * or the one the superuser typed. A create whose answer was lost is looked for,
  * never sent again. Nothing takes the mailbox back when a later step fails: it
  * stays at the provider, the answer says so, and Add brings it in. No path here
@@ -104,6 +105,9 @@ const { httpError } = mailboxService;
 const PASSWORD_LEN = 40;
 const LOGIN_MAX = 255;             // mailboxes.imap_user / email_credentials.smtp_user
 const RETRY_PAUSE_MS = 3_000;      // a new login may take a moment to reach the mail servers
+// A mailbox made a moment ago: the sending servers can take a new login later than the reading ones
+// (2026-12-28: refused after 3 s, taken some minutes later). Tries at 0, 3, 8, 15, 25, 40 and 60 s.
+const SEND_WAITS_MS = Object.freeze([3_000, 5_000, 7_000, 10_000, 15_000, 20_000]);
 const VERIFY_TIMEOUT_MS = 30_000;
 const RETIRE_DELAY_MS = 15_000;    // between saving the new login and removing the old
 const NAME_TRIES = 6;              // yc-<mailbox>, then five with a random tail
@@ -256,6 +260,29 @@ async function twice(check, { pauseMs, timeoutMs }) {
   }
 }
 
+/** The mail server answered, and refused the login itself. */
+const loginRefused = (err) => !!err && (err.code === 'EAUTH' || err.responseCode === 535);
+
+/**
+ * Run a sign-in check until it passes, pausing `waits[n]` after try n: once more
+ * after each refused login, and once in all after any other failure, as twice().
+ * → how many tries it took.
+ */
+async function patiently(check, { waits, timeoutMs }) {
+  let failedOtherwise = false;
+  for (let n = 0; ; n++) {
+    try {
+      await withTimeout(check(), timeoutMs);
+      return n + 1;
+    } catch (err) {
+      const refused = loginRefused(err);
+      if (n >= waits.length || (!refused && failedOtherwise)) throw err;
+      if (!refused) failedOtherwise = true;
+      await sleep(waits[n]);
+    }
+  }
+}
+
 async function smtpSignIn(driver, login, password, timeoutMs) {
   const transporter = nodemailer.createTransport({
     ...driver.smtp,
@@ -272,11 +299,14 @@ async function smtpSignIn(driver, login, password, timeoutMs) {
   }
 }
 
-/** The new login reads the box, and signs in to send when `smtp`. Else 502. */
-async function verifyLogin({ box, driver, login, password, smtp, kept, pauseMs, timeoutMs }) {
-  const step = async (what, check) => {
+/**
+ * The new login reads the box, and signs in to send when `smtp`. Else 502.
+ * `sendWaits` = wait for the second one (patiently); → the tries it took then.
+ */
+async function verifyLogin({ box, driver, login, password, smtp, kept, sendWaits, pauseMs, timeoutMs }) {
+  const step = async (what, check, waits) => {
     try {
-      await twice(check, { pauseMs, timeoutMs });
+      return await (waits ? patiently(check, { waits, timeoutMs }) : twice(check, { pauseMs, timeoutMs }));
     } catch (err) {
       const why = imapTransport.scrub(err && err.message, password, login).slice(0, 200);
       console.warn(`[mailboxLogin] mailbox ${box.id ?? box.address}: new login failed the ${what} check: ${codeOf(err)} ${why}`);
@@ -288,7 +318,7 @@ async function verifyLogin({ box, driver, login, password, smtp, kept, pauseMs, 
     imap_user: login, imap_secret: encrypt(password),
   };
   await step('read mail', () => imapTransport.listFolders(row));
-  if (smtp) await step('sign in to send', () => smtpSignIn(driver, login, password, timeoutMs));
+  return smtp ? step('sign in to send', () => smtpSignIn(driver, login, password, timeoutMs), sendWaits) : undefined;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -459,15 +489,15 @@ const nameRefused = (err) => !!err && !err.created
  * nothing is written here, and saveLogin() goes on from what it returns.
  *   box    the mailbox: its row, or for one that has none yet the same fields, id null
  *   held   {logins} it has at the provider now
- *   smtp   prove that it signs in to send too
+ *   smtp   prove that it signs in to send too; sendWaits: how long that is waited for (patiently)
  *   words  {kept: what a failure says was left alone,
  *           before: the same for the alert about a login left there, unsaved: for the one
  *           about a login that was not saved, tell: say in the message what is left at the provider}
- * → {login, password, remove, takeBack, say, leftover, ending, …}
+ * → {login, password, remove, takeBack, say, leftover, ending, sendTries (with sendWaits), …}
  * An error it throws, or that ending() makes, carries `left_login` when the
  * login may still be there.
  */
-async function makeLogin(db, { box, driver, local, domain, held, smtp, words, pauseMs, timeoutMs }) {
+async function makeLogin(db, { box, driver, local, domain, held, smtp, sendWaits, words, pauseMs, timeoutMs }) {
   const { kept } = words;
   const refusal = (err) => providerRefusal(err, driver, box.address, kept);
   const naming = { driver, local, domain, held, address: box.address, kept };
@@ -523,12 +553,13 @@ async function makeLogin(db, { box, driver, local, domain, held, smtp, words, pa
     }
   }
 
+  let sendTries;
   try {
-    await verifyLogin({ box, driver, login, password, smtp, kept, pauseMs, timeoutMs });
+    sendTries = await verifyLogin({ box, driver, login, password, smtp, kept, sendWaits, pauseMs, timeoutMs });
   } catch (err) {
     throw await giveUp(err, true);
   }
-  return { box, driver, login, password, kept, unsaved: words.unsaved, pauseMs, remove, takeBack, say, leftover, ending };
+  return { box, driver, login, password, kept, unsaved: words.unsaved, pauseMs, remove, takeBack, say, leftover, ending, sendTries };
 }
 
 /**
@@ -802,15 +833,16 @@ const auditAdd = (db, actor, status, address, details, errorMessage, action = 'm
  *   name       its display name, or null
  *   senderFor  (conn, made) → its sender's {id}, in the row's transaction; none = no sender
  *   absentNow  what to do when an unknown outcome turns out to be "not added"
- *   audited    ({mailbox_id, imap_user}) → the audit row of the success
+ *   sendWaits  how long its login's sign-in to send is waited for; none = two tries
+ *   audited    ({mailbox_id, imap_user}, made) → the audit row of the success
  * → {id (null = saved, but it could not be read), login, label, left: [address]}
  */
-async function bringIn(db, driver, { address, local, domain }, { there, name, senderFor, absentNow, audited, pauseMs, timeoutMs }) {
+async function bringIn(db, driver, { address, local, domain }, { there, name, senderFor, sendWaits, absentNow, audited, pauseMs, timeoutMs }) {
   const box = {
     id: null, address, display_name: name, imap_host: driver.imapHosts[0], imap_port: driver.imapPort,
   };
   const made = await makeLogin(db, {
-    box, driver, local, domain, held: there, smtp: true, pauseMs, timeoutMs,
+    box, driver, local, domain, held: there, smtp: true, sendWaits, pauseMs, timeoutMs,
     words: { kept: '', before: 'The mailbox was not added to YisraCase.', unsaved: 'The mailbox was not added to YisraCase.', tell: false },
   });
   const { login } = made;
@@ -835,7 +867,7 @@ async function bringIn(db, driver, { address, local, domain }, { there, name, se
   // Saved. From here on nothing may turn it into a failure; the audit row first.
   const row = saved || await find().catch(() => null);
   const id = row ? Number(row.id) : null;
-  await audited({ mailbox_id: id, imap_user: login });
+  await audited({ mailbox_id: id, imap_user: login }, made);
 
   // What failed presses left. No row signed in with them, so nothing is under way on one: no pause.
   const ours = there.logins.filter((l) => l.address !== address && isGeneratedLogin(driver, local, l.local));
@@ -1059,7 +1091,7 @@ const doubts = (at) => ({ ...(at.created && at.unclear ? { create_confirmed: fal
 /** A message without its "try again": once the mailbox exists there, creating it again is refused and Add is the way on. */
 const withoutAgain = (message) => message.replace(/,? then try again\./g, '.').replace(/ Try again\./g, '');
 
-async function create(db, where, actor, at, { pauseMs, timeoutMs }) {
+async function create(db, where, actor, at, { pauseMs, timeoutMs, sendWaits }) {
   const { address, name, typed } = where;
   const driver = DRIVERS[0];
   await assertNotHere(db, address);
@@ -1069,10 +1101,10 @@ async function create(db, where, actor, at, { pauseMs, timeoutMs }) {
   const there = await twice(() => addable(db, driver, where, `${driver.label} does not list ${address} yet.`), { pauseMs, timeoutMs });
   let sender = null;
   const got = await bringIn(db, driver, where, {
-    there, name, absentNow: 'bring it in with "Add to YisraCase", beside it under "At the mail provider"', pauseMs, timeoutMs,
+    there, name, absentNow: 'bring it in with "Add to YisraCase", beside it under "At the mail provider"', sendWaits, pauseMs, timeoutMs,
     senderFor: async (conn, made) => { sender = await newMailboxSender(conn, made); return sender; },
-    audited: (row) => auditAdd(db, actor, 'success', address, {
-      ...row, sender_id: sender.id, password: typed ? 'typed' : 'generated', ...doubts(at),
+    audited: (row, { sendTries }) => auditAdd(db, actor, 'success', address, {
+      ...row, sender_id: sender.id, send_tries: sendTries, password: typed ? 'typed' : 'generated', ...doubts(at),
     }, undefined, CREATE_ACTION),
   });
   return {
@@ -1089,14 +1121,16 @@ async function create(db, where, actor, at, { pauseMs, timeoutMs }) {
  * `not_done` = the outcome is unknown. Pressing again is always safe. The
  * password is in no answer, error, log line or audit row.
  */
-async function createProviderMailbox(db, body, actor, { pauseMs = RETRY_PAUSE_MS, timeoutMs = VERIFY_TIMEOUT_MS } = {}) {
+async function createProviderMailbox(db, body, actor, {
+  pauseMs = RETRY_PAUSE_MS, timeoutMs = VERIFY_TIMEOUT_MS, sendWaits = SEND_WAITS_MS,
+} = {}) {
   const where = newMailbox(body);
   const { address, typed } = where;
   const at = { created: false, unclear: false, unconfirmed: false };
   try {
     return await locked(db, `mailbox-add:${address}`, `mailbox ${address}`, {
       busy: `${address} is being added right now. Wait a minute, then reload the page.`, kept: '',
-    }, () => create(db, where, actor, at, { pauseMs, timeoutMs }));
+    }, () => create(db, where, actor, at, { pauseMs, timeoutMs, sendWaits }));
   } catch (err) {
     const e = Number.isInteger(err && err.status) ? err : httpError(500, 'Something went wrong.');
     const { label } = DRIVERS[0];

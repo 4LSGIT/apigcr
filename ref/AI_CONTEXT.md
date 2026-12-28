@@ -1124,7 +1124,12 @@ body. Governing migrations in `ref/migrations/`.*
     (`bringIn`), with the sender made or linked in the row's transaction
     (`newMailboxSender`; deadlock re-run once). **A create is never sent twice, and
     nothing takes a mailbox back:** a failure after it says the mailbox is at the
-    provider and Add brings it in. No clear answer = the list is looked at twice; found
+    provider and Add brings it in. **The sending servers can refuse a new mailbox's login
+    at first** (observed once, 2026-12-28: 535 twice, 3 s apart, let in some minutes later), so here, and only here, a
+    refused send sign-in is tried again for about a minute (`SEND_WAITS_MS`,
+    `patiently`); any other failure, the read sign-in, Add and the renewal keep two tries.
+    `send_tries` in the success audit row counts them. The per-address lock's one pooled
+    connection is held meanwhile, with no transaction open. No clear answer = the list is looked at twice; found
     there, it is taken as ours, and the answer says that nobody confirmed it.
     A sender the address has already is linked only when a mailbox can send through it
     (`mailboxSendService.senderWhyNot`, the hub's own rule).
@@ -1135,6 +1140,12 @@ body. Governing migrations in `ref/migrations/`.*
     on a domain from its list of mailboxes, `firm_domain` only once the domain was shown, and
     never whether the address is a contact's (no read answers that for an address the
     provider does not list): it says what follows if it is.
+    After a success of either dialog `nextSteps()` puts what is left in it: reading on or off
+    (`PATCH /api/mailboxes/:id {ingest_enabled}`), Access and, when Add made no sender, the
+    new-sender form; the last two close the dialog first. "Finish adding it", after
+    created-but-not-added, sends Add and never the create; the page then cuts the server's message after
+    "… exists at <provider> now, but was not brought into YisraCase." (`untilExists`), so the
+    way to Add by hand is not shown beside the button.
   - **One INSERT of a sender** (`insertSender`, `services/emailCredentialRules.js`),
     for the sender editor and for this.
   - **What exists at the provider** (`services/mailProviderViewService.js` behind

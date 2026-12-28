@@ -4523,12 +4523,14 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   saved. If the host moves, answer at the commit and retire the old login in the
   background. `POST /api/mail-provider/domains/:domain/mailboxes/:local/add` holds its request through
   the same checks, without the pause (the page says the outcome is unknown when no
-  answer comes); `POST /api/mail-provider/mailboxes` through those and the lists and the create before them. `POST /api/mailboxes/:id/provider-password` holds its request too:
+  answer comes); `POST /api/mail-provider/mailboxes` through those and the lists and the create before them, and
+  for a minute more while the new login's sending sign-in is refused. `POST /api/mailboxes/:id/provider-password` holds its request too:
   about 95 s at worst (two provider calls of 15 s, two sign-ins of 30 s, a 3 s
   pause). There is no early commit to answer at; it would need a background check.
 - **A mailbox added from the panel has no sender.** "Add to YisraCase" proves that
   its login can send and stores no `email_credentials` row; making one is a separate
-  step, not built. A sender made for it is safe to make: a staff login needs Send on
+  step, not built (the answer opens a new sender's form with the address filled in; the superuser
+  needs a login that can send as it, since YisraCase's own is shown to nobody). A sender made for it is safe to make: a staff login needs Send on
   the mailbox to use it (`mailboxService.staffEmailSendGate`).
 - **Any staff login can author a one-time send job with any From** (a scheduled job, a
   workflow or a sequence that calls `send_email`): the check on staff email is made where
@@ -4586,8 +4588,9 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   create a new mailbox at the provider: it gets a generated password nobody sees,
   unless the superuser chooses to type one while creating it. Built: the server side
   (M5b-1, `POST /api/mail-provider/mailboxes`, with its sender in the same step) and the
-  page (M5b-2, "Create a mailbox" in Admin → Channels). **Still owed: a live trial on a
-  throwaway address**; no real create has been made. Before the press the page cannot
+  page (M5b-2, "Create a mailbox" in Admin → Channels). The first real create (2026-12-28) made the mailbox and
+  was refused at the sending sign-in, which is why that is now tried for a minute. **Still owed: a real
+  create that ends whole**; `send_tries` in its audit row says whether a minute is enough. Before the press the page cannot
   know whether the address is a contact's email (the domain view answers that only for a
   mailbox the provider lists), so it says what follows if it is; a read that answers it
   for any address would let it say so outright. Left open in the server side: a sender the address had already
@@ -4599,9 +4602,15 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).
-- **"Create a mailbox", two small gaps on the page** (M5b-2 review). After an unknown outcome the dialog
-  says to look in the list of mailboxes, but a filter typed there is cleared only on success, so the
-  new row can be hidden (pressing again is refused safely). And the refusal "is already a mailbox at
+- **"Create a mailbox" holds a pooled connection for the whole wait** (M5b-3 review). Each press keeps one of
+  the main pool's 10 connections (its per-address lock lives on it) and needs a second for its queries, now for up
+  to a few minutes. Ten creates for different addresses at one moment on one instance could hold the pool and
+  wait on each other. The dialog sends one at a time and the limiter allows 10 per person per 5 minutes, so it
+  takes deliberate effort; the fix is a cap of one or two creates in flight per instance.
+- **"Add to YisraCase" makes no sender** (M5b-3). Create makes the mailbox's sender; Add and "Finish adding it"
+  do not, and "Set up its sender" opens a form that needs a login and password nobody was shown. The fix is a
+  server step that makes the sender during Add, from YisraCase's own login, as Create does.
+- **"Create a mailbox", a small gap on the page** (M5b-2 review). The refusal "is already a mailbox at
   Migadu" points at **Add to YisraCase** without opening that domain's panel: the person presses Show.
 - **Usage is neither shown nor watched** (Admin → Channels; `services/mailProviderWatchService.js`).
   Measured 2026-12-25: one domain reports outgoing 1 / incoming 2 / storage 18

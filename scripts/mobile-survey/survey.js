@@ -822,6 +822,20 @@ async function walk(page, W, record) {
         });
         await sleep(300);
         await record('panel:mailboxesDiv:provider-add-failed', await measure(page, fr), await shot('panel_mailboxes_provider_add_failed'));
+        // The answer after a success, with its three controls (reading, Access, a sender), by the page's own nextSteps().
+        const steps = await fr.evaluate(() => {
+          const a = state.adding;
+          const did = ['YisraCase made its own login on it at Migadu and tested it: it can read, and sign in to send.', SAYS.noSender];
+          const out = { mailbox: { id: 99, address: a.address, label: 'A long display name for the wrapping check' }, did };
+          drawAdd({
+            title: `${a.address} was added to YisraCase`,
+            body: [mk('h4', '', 'What was done'), bullets(did), mk('h4', '', 'What to do next'), ...nextSteps(out, { hold() {}, leave: closeAdd, reload() {} })],
+          });
+          return [...document.querySelectorAll('#mpa-body .mp-next')].filter((n) => n.getBoundingClientRect().height > 0 && n.querySelector('input, button')).length;
+        });
+        if (steps !== 3) throw new Error(`mailboxesDiv: the answer after "Add to YisraCase" does not show its controls (${steps})`);
+        await sleep(300);
+        await record('panel:mailboxesDiv:provider-added', await measure(page, fr), await shot('panel_mailboxes_provider_added'));
         await fr.evaluate(() => closeAdd());
         // "Create a mailbox", pressed on the section's button: every line it can say on a domain nobody looked at, a
         // long name on the longest domain, the password closed; then on a domain with an ordinary sender for the
@@ -863,6 +877,21 @@ async function walk(page, W, record) {
         });
         await sleep(300);
         await record('panel:mailboxesDiv:provider-create-failed', await measure(page, fr), await shot('panel_mailboxes_provider_create_failed'));
+        // Created, and not brought in: the longest title, both lists and "Finish adding it".
+        const finishing = await fr.evaluate(() => {
+          const { address } = createTarget();
+          drawCreate({
+            title: `${address} was created, but not added to YisraCase`, finish: true,
+            error: `The new login could not sign in to send at Migadu. ${address} exists at Migadu now, but was not brought into YisraCase.`,
+            body: [...doneLists({ done: [`${address} was created at Migadu.`], notDone: [`${address} was not added to YisraCase.`, 'No sender was made for it.'] }),
+              mk('p', '', 'Press Finish adding it to do that part again. It does not create the mailbox a second time.')],
+          });
+          document.getElementById('mpc-title').scrollIntoView({ block: 'start' });
+          return document.getElementById('mpc-finish').getBoundingClientRect().height > 0;
+        });
+        if (!finishing) throw new Error('mailboxesDiv: "Finish adding it" is not showing');
+        await sleep(300);
+        await record('panel:mailboxesDiv:provider-create-partial', await measure(page, fr), await shot('panel_mailboxes_provider_create_partial'));
         await fr.evaluate(() => closeCreate());
         // The Phone lines tab: the list (fixtures/api/phone-lines/readable.json — an overlong name, an inactive
         // line), a line's Access (1/grants), the editor (admin, ../credentials) and Do-not-transcribe

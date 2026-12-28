@@ -2538,6 +2538,7 @@ tests/mailboxIngestStateComment.test.js
 tests/mailboxLogin.mysql.test.js
 tests/mailboxLogin.pane.test.js
 tests/mailboxLogin.test.js
+tests/mailboxNextSteps.pane.test.js
 tests/mailboxPassword.mysql.test.js
 tests/mailboxPassword.pane.test.js
 tests/mailboxPassword.test.js

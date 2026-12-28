@@ -27,7 +27,7 @@ const mockDriver = {
   smtp: { host: 'smtp.host.test', port: 465, secure: true },
   loginLocalFor: (l, tail) => `yc-${l}${tail ? `-${tail}` : ''}`,
   canHold: jest.requireActual('../services/mailProvider/migaduDriver').canHold,
-  listDomains: jest.fn(), listMailboxes: jest.fn(), listAliases: jest.fn(), createMailbox: jest.fn(), setMailboxPassword: jest.fn(),
+  listDomains: jest.fn(), listMailboxes: jest.fn(), listAliases: jest.fn(), getMailbox: jest.fn(), createMailbox: jest.fn(), setMailboxPassword: jest.fn(),
   ensureLogin: jest.fn(), removeLogin: jest.fn(),
 };
 jest.mock('../services/mailProvider', () => ({
@@ -47,7 +47,7 @@ const { mintElevationToken } = require('../lib/auth.superuser');
 const { RULE } = require('../public/js/mailboxPassword');
 const imap = require('../services/mailbox/imapTransport');
 const router = require('../routes/api.mailProvider');
-const { createProviderMailbox, addProviderMailbox } = require('../services/mailboxLoginService');
+const { createProviderMailbox, addProviderMailbox, adoptProviderLogin } = require('../services/mailboxLoginService');
 const { makeWorld } = require('./helpers/mailboxLoginWorld');
 
 const ADDRESS = 'shoshana@example-firm.test';
@@ -157,7 +157,7 @@ describe('created', () => {
         NO_ACCESS,
       ],
     });
-    expect(audit()).toEqual([['success', row({ outcome: 'success', mailbox_id: 1, imap_user: LOGIN, sender_id: 1, password: 'generated' })]]);
+    expect(audit()).toEqual([['success', row({ outcome: 'success', mailbox_id: 1, imap_user: LOGIN, sender_id: 1, send_tries: 1, password: 'generated' })]]);
     expect(alert).not.toHaveBeenCalled();
   });
   test('a typed password is the one asked for, and said to be typed; an empty one is a generated one', async () => {
@@ -325,7 +325,7 @@ describe('the create itself', () => {
     test('found, generated: no password is set, and it goes on; it may be someone else\'s, and that is said', async () => {
       mockDriver.createMailbox.mockImplementation(lost(true));
       expect((await create()).did[0]).toBe(THEIRS);
-      expect(audit()).toEqual([['success', row({ outcome: 'success', mailbox_id: 1, imap_user: LOGIN, sender_id: 1, password: 'generated', create_confirmed: false })]]);
+      expect(audit()).toEqual([['success', row({ outcome: 'success', mailbox_id: 1, imap_user: LOGIN, sender_id: 1, send_tries: 1, password: 'generated', create_confirmed: false })]]);
       expect(mockDriver.setMailboxPassword).not.toHaveBeenCalled();
       expect(W.T.mailboxes).toHaveLength(1);
     });
@@ -497,6 +497,118 @@ describe('created there, and not brought in', () => {
     }, ['unknown', row({ outcome: 'unknown', mailbox_id: null, at_provider: 'created', password: 'generated', left_login: LOGIN })]);
     expect(mockDriver.removeLogin).not.toHaveBeenCalled();
     expect(alert.mock.calls.map(([, o]) => o.severity)).toEqual(['error']);
+  });
+});
+
+// The real run of 2026-12-28: the reading servers took the new login at once, the sending ones minutes later.
+describe('the new login is refused by the sending servers at first', () => {
+  const refused = () => Object.assign(new Error('Invalid login: 535 5.7.8 Authentication credentials invalid'), { code: 'EAUTH', responseCode: 535 });
+  const late = () => Object.assign(new Error('late'), { code: 'ETIMEDOUT' });
+  const SCHEDULE = [3000, 5000, 7000, 10000, 15000, 20000];
+  const BOUND = 30000;                          // each try's own time limit
+  const CANNOT_SEND = { status: 502, message: `The new login could not sign in to send at MailHost. ${POINTER}`, done: [HIDDEN], not_done: NOT_IN };
+  /** The service's own pauses, in order, none of them waited for. */
+  const pauses = () => {
+    const seen = []; const real = global.setTimeout;
+    jest.spyOn(global, 'setTimeout').mockImplementation((fn, ms, ...a) => {
+      if (ms === BOUND) return real(fn, ms, ...a);
+      seen.push(ms);
+      return real(fn, 0, ...a);
+    });
+    return seen;
+  };
+  /** The n-th sign-in to send ends as script[n] says (null = it is let in); past the end, as the last one. */
+  const answer = (...script) => { let n = 0; smtp.verify.mockImplementation(async () => { const e = script[Math.min(n++, script.length - 1)]; if (e) throw e(); return true; }); };
+  const tries = () => smtp.verify.mock.calls.length;
+  const plain = (body = NEW) => createProviderMailbox(W.db, body, ACTOR);       // the service's own waits
+
+  test.each([1, 2, 3, 4, 5, 6, 7])('let in on try %i: created, after the pauses before it and no more; the number is in the audit row alone', async (n) => {
+    const seen = pauses();
+    answer(...Array(n - 1).fill(refused), null);
+    const out = await plain();
+    expect([tries(), seen]).toEqual([n, SCHEDULE.slice(0, n - 1)]);
+    expect(audit()).toEqual([['success', row({ outcome: 'success', mailbox_id: 1, imap_user: LOGIN, sender_id: 1, send_tries: n, password: 'generated' })]]);
+    expect([mine().length, mockDriver.ensureLogin.mock.calls.length, imap.listFolders.mock.calls.length]).toEqual([1, 1, 1]);
+    expect(out.did[1]).toBe(`A separate login for YisraCase, ${LOGIN}, was made at MailHost. It was tested: it can read the mailbox and sign in to send.`);
+    expect(JSON.stringify(out)).not.toMatch(/tries/);
+  });
+  test('refused to the end, 60 s: the login taken back, nothing added, no sender kept, the same words as ever', async () => {
+    const seen = pauses();
+    answer(refused);
+    await expect(plain()).rejects.toMatchObject(CANNOT_SEND);
+    expect([tries(), seen, seen.reduce((a, b) => a + b)]).toEqual([7, SCHEDULE, 60000]);
+    expect([W.T.mailboxes, W.T.email_credentials, host.logins.size, host.mailboxes.has('shoshana')]).toEqual([[], [], 0, true]);
+    expect(audit()).toEqual([['failed', row({ outcome: 'failed', mailbox_id: null, at_provider: 'created', password: 'generated' })]]);
+    expect(alert).not.toHaveBeenCalled();
+  });
+  test.each([['its 535 alone', { responseCode: 535 }], ['its code alone', { code: 'EAUTH' }]])('a refusal known by %s is one too', async (_, how) => {
+    pauses();
+    answer(() => Object.assign(new Error('no'), how));
+    await expect(plain()).rejects.toMatchObject(CANNOT_SEND);
+    expect(tries()).toBe(7);
+  });
+  test.each([['a timeout', late], ['no code at all', () => new Error('no')], ['another answer of the server', () => Object.assign(new Error('busy'), { code: 'ECONNECTION', responseCode: 421 })]])('any other failure keeps two tries: %s', async (_, how) => {
+    const seen = pauses();
+    answer(how);
+    await expect(plain()).rejects.toMatchObject(CANNOT_SEND);
+    expect([tries(), seen]).toEqual([2, [3000]]);
+  });
+  test('a try that never answers is cut off, and counts as such a failure', async () => {
+    smtp.verify.mockImplementation(() => new Promise(() => {}));
+    await expect(createProviderMailbox(W.db, NEW, ACTOR, { pauseMs: 1, timeoutMs: 20, sendWaits: [1, 1, 1] })).rejects.toMatchObject(CANNOT_SEND);
+    expect(tries()).toBe(2);
+  });
+  test('both kinds: another failure is forgiven once in all, whatever refusals come between', async () => {
+    pauses();
+    answer(refused, late, refused, null);
+    await plain();
+    expect([tries(), audit()[0][1].send_tries]).toEqual([4, 4]);
+    W.T.mailboxes = []; W.T.email_credentials = []; host.mailboxes.delete('shoshana'); host.logins.clear(); smtp.verify.mockClear();
+    answer(late, refused, late, null);
+    await expect(plain()).rejects.toMatchObject(CANNOT_SEND);
+    expect(tries()).toBe(3);
+  });
+  test('the sign-in to read is not waited for: two tries, whatever it answers', async () => {
+    const seen = pauses();
+    imap.listFolders.mockRejectedValue(refused());
+    await expect(plain()).rejects.toMatchObject({ message: `The new login could not read mail at MailHost. ${POINTER}` });
+    expect([imap.listFolders.mock.calls.length, tries(), seen]).toEqual([2, 0, [3000]]);
+  });
+  test('the address is held through the wait: a Create and an Add meanwhile are refused, and change nothing', async () => {
+    const real = global.setTimeout; let go = null;
+    jest.spyOn(global, 'setTimeout').mockImplementation((fn, ms, ...a) => { if (ms === 3000) { go = fn; return 0; } return real(fn, ms, ...a); });
+    answer(refused, null);
+    const first = plain();
+    for (let i = 0; i < 200 && !go; i++) await new Promise((r) => real(r, 1));
+    expect([typeof go, tries(), W.locks.size]).toEqual(['function', 1, 1]);
+    const opts = { pauseMs: 1, timeoutMs: 200 };
+    const busy = { status: 409, message: `${ADDRESS} is being added right now. Wait a minute, then reload the page.` };
+    const [again, add] = await Promise.allSettled([createProviderMailbox(W.db, NEW, ACTOR, opts), addProviderMailbox(W.db, AT, ACTOR, opts)]);
+    expect([again.status, add.status]).toEqual(['rejected', 'rejected']);
+    expect(again.reason).toMatchObject({ ...busy, done: [], not_done: NOT_CREATED });
+    expect(add.reason).toMatchObject(busy);
+    expect([W.T.mailboxes.length, tries(), W.locks.size]).toEqual([0, 1, 1]);
+    go();
+    expect((await first).mailbox.id).toBe(1);
+    expect([mine().length, mockDriver.ensureLogin.mock.calls.length, host.logins.size, W.T.mailboxes.length, W.T.email_credentials.length, W.locks.size]).toEqual([1, 1, 1, 1, 1, 0]);
+  });
+  test('Add and "Renew the login" are as they were: two tries, 3 s apart, and no number in the audit row', async () => {
+    const seen = pauses();
+    host.mailboxes.set('shoshana', 'x');
+    answer(refused);
+    await expect(addProviderMailbox(W.db, AT, ACTOR)).rejects.toMatchObject({ message: 'The new login could not sign in to send at MailHost.' });
+    expect([tries(), seen]).toEqual([2, [3000]]);
+    answer(null);
+    await addProviderMailbox(W.db, AT, ACTOR);
+    expect(audit()[1]).toEqual(['success', { action: 'mailbox_provider_add', address: ADDRESS, outcome: 'success', mailbox_id: 1, imap_user: LOGIN }]);
+
+    Object.assign(W.T.mailboxes[0], { send_credential_id: 8 });
+    W.T.email_credentials = [{ id: 8, email: ADDRESS, provider: 'smtp', smtp_host: 'smtp.host.test', smtp_port: 465, smtp_user: 'x', smtp_pass: 'k', bulk_ok: 0 }];
+    mockDriver.getMailbox.mockResolvedValue({ address: ADDRESS, logins: [] });
+    smtp.verify.mockClear(); seen.length = 0;
+    answer(refused);
+    await expect(adoptProviderLogin(W.db, 1, ACTOR)).rejects.toMatchObject({ message: 'The new login could not sign in to send at MailHost. The mailbox settings were not changed.' });
+    expect([tries(), seen]).toEqual([2, [3000]]);
   });
 });
 

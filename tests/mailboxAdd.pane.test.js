@@ -170,11 +170,7 @@ describe('the press', () => {
     await p.press();
     expect(p.E('mpa-title').textContent).toBe(`${ADDRESS} was added to YisraCase`);
     expect(p.heads()).toEqual(['What was done', 'What to do next']);
-    expect(p.items()).toEqual([
-      ...OK.did,
-      'To read its mail: find #12 Front desk in the list of mailboxes, press Edit and tick "Ingest enabled".',
-      'To give people access: press Access on the same row.',
-    ]);
+    expect(p.items()).toEqual(OK.did);                      // what to do next is done from there: tests/mailboxNextSteps.pane.test.js
     expect(p.E('mpa-body').querySelector('b')).toBeNull();
     expect(p.E('mpa-msg').classList.contains('show')).toBe(false);
     expect([p.asked('/api/mailboxes'), p.asked(DOMAIN_URL), p.asked('/api/mail-provider')]).toEqual([lists + 1, views + 1, 1]);

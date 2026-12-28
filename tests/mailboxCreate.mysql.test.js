@@ -139,7 +139,7 @@ maybe('creating a mailbox on real MySQL', () => {
     expect([decrypt(box.imap_secret), decrypt(s.smtp_pass)]).toEqual([host.logins.get('yc-shoshana'), host.logins.get('yc-shoshana')]);
     expect(await q('SELECT id FROM channel_grants')).toEqual([]);
     const [a] = await q('SELECT status, details FROM admin_audit_log');
-    expect(a).toEqual({ status: 'success', details: { action: 'mailbox_provider_create', address: ADDRESS, outcome: 'success', mailbox_id: box.id, imap_user: LOGIN, sender_id: s.id, password: 'typed' } });
+    expect(a).toEqual({ status: 'success', details: { action: 'mailbox_provider_create', address: ADDRESS, outcome: 'success', mailbox_id: box.id, imap_user: LOGIN, sender_id: s.id, send_tries: 1, password: 'typed' } });
     await expect(q('DELETE FROM email_credentials WHERE id = ?', [s.id])).rejects.toMatchObject({ code: 'ER_ROW_IS_REFERENCED_2' });
     const seen = await mailboxService.getMailbox(pool, box.id, { su: true });
     expect(seen.sender).toMatchObject({ state: 'linked', id: s.id, email: ADDRESS, candidate_id: null });
