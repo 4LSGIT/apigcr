@@ -177,6 +177,30 @@
   }
   .window-row .win-remove:hover { border-color: var(--danger); color: var(--danger); }
 
+  /* ── Questions editor (leads L2a) ──────────────────────────── */
+  .question-row {
+    border: 1px solid var(--border); border-radius: 4px;
+    padding: 8px; margin-bottom: 6px;
+  }
+  .question-row [hidden] { display: none; }
+  .question-row .q-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .question-row .q-line input.q-label { flex: 1 1 220px; width: auto; min-width: 0; }
+  .question-row .q-line select.q-type { flex: 0 1 190px; width: auto; min-width: 0; }
+  .question-row label.q-req {
+    display: flex; align-items: center; gap: 5px; font-size: 12.5px;
+    color: var(--text); text-transform: none; letter-spacing: 0;
+    margin: 0; cursor: pointer;
+  }
+  .question-row .q-btn {
+    background: var(--surface-2); color: var(--text-muted);
+    border: 1px solid var(--border); border-radius: 4px;
+    width: 24px; height: 24px; line-height: 1; cursor: pointer; font-size: 13px;
+  }
+  .question-row .q-btn:hover { border-color: var(--accent); color: var(--text); }
+  .question-row .q-btn.q-remove:hover { border-color: var(--danger); color: var(--danger); }
+  .question-row .q-btn:disabled { opacity: 0.35; cursor: default; }
+  .question-row .q-options-wrap { margin-top: 6px; }
+
   .provider-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 4px 0; }
   .provider-checks label {
     display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text);
@@ -393,6 +417,14 @@
       <label for="f-case-type">Create a case when someone books</label>
       <select id="f-case-type"></select>
       <div class="hint" id="f-case-type-hint"></div>
+    </div>
+
+    <h4>Questions (optional)</h4>
+    <div class="field">
+      <div class="hint">Up to 5 questions the booking page asks after the contact details. What was asked and what was answered is kept on the appointment (shown on its form as "Intake answers") and in its log entry, and is sent to the view's hook.</div>
+      <div id="f-questions"></div>
+      <button type="button" class="btn small" id="f-questions-add">+ Add question</button>
+      <div class="hint" id="f-questions-hint"></div>
     </div>
 
     <h4>Confirmation &amp; hook</h4>
@@ -1040,6 +1072,127 @@ function collectWindows() {
   });
 }
 
+// ── Questions editor (leads L2a) ────────────────────────────
+// booking_views.questions: null | [{ id, label, type, required, options? }],
+// at most 5 (lib/bookingQuestions.js is the rule; this mirrors it so a
+// mistake is caught before the save). An id is made once, here, and never
+// changes: an answer is stored under it. Rows are built as elements — a
+// question's wording is set as a value, never written into markup.
+const QUESTION_MAX = 5;
+const QUESTION_TYPES = [
+  ['short_text', 'Short text'],
+  ['long_text', 'Long text'],
+  ['yes_no', 'Yes / No'],
+  ['choice', 'One choice from a list'],
+];
+const questionRows = () => [...E('f-questions').querySelectorAll('.question-row')];
+
+function newQuestionId() {
+  const taken = new Set(questionRows().map(r => r.dataset.qid));
+  for (;;) {
+    const id = 'q_' + Math.random().toString(36).slice(2, 8).replace(/[^a-z0-9]/g, '0').padEnd(6, '0');
+    if (!taken.has(id)) return id;
+  }
+}
+
+function questionRow(q) {
+  const row = document.createElement('div');
+  row.className = 'question-row';
+  row.dataset.qid = q.id;
+
+  const line = document.createElement('div');
+  line.className = 'q-line';
+  const label = document.createElement('input');
+  label.type = 'text'; label.className = 'q-label'; label.maxLength = 200;
+  label.placeholder = 'The question, as the visitor reads it';
+  label.setAttribute('aria-label', 'Question');
+  label.value = typeof q.label === 'string' ? q.label : '';
+  const type = document.createElement('select');
+  type.className = 'q-type';
+  type.setAttribute('aria-label', 'Answer type');
+  QUESTION_TYPES.forEach(([value, text]) => {
+    const o = document.createElement('option');
+    o.value = value; o.textContent = text;
+    type.appendChild(o);
+  });
+  type.value = QUESTION_TYPES.some(t => t[0] === q.type) ? q.type : 'short_text';
+  const req = document.createElement('label');
+  req.className = 'q-req';
+  const reqBox = document.createElement('input');
+  reqBox.type = 'checkbox'; reqBox.className = 'q-required';
+  reqBox.checked = q.required === true || q.required === 1;
+  req.append(reqBox, ' Required');
+  const btn = (cls, text, title) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'q-btn ' + cls; b.textContent = text; b.title = title;
+    return b;
+  };
+  line.append(label, type, req,
+    btn('q-up', '\u2191', 'Move up'), btn('q-down', '\u2193', 'Move down'), btn('q-remove', '\u00d7', 'Remove question'));
+
+  const wrap = document.createElement('div');
+  wrap.className = 'q-options-wrap';
+  const options = document.createElement('textarea');
+  options.className = 'q-options'; options.rows = 3;
+  options.placeholder = 'One option per line (2 to 12)';
+  options.setAttribute('aria-label', 'Options, one per line');
+  options.value = Array.isArray(q.options) ? q.options.filter(o => typeof o === 'string').join('\n') : '';
+  wrap.appendChild(options);
+  wrap.hidden = type.value !== 'choice';
+
+  row.append(line, wrap);
+  return row;
+}
+
+function syncQuestionRows() {
+  const rows = questionRows();
+  rows.forEach((row, i) => {
+    row.querySelector('.q-up').disabled = i === 0;
+    row.querySelector('.q-down').disabled = i === rows.length - 1;
+  });
+  E('f-questions-add').disabled = rows.length >= QUESTION_MAX;
+  E('f-questions-hint').textContent = rows.length >= QUESTION_MAX ? `A booking view asks at most ${QUESTION_MAX} questions.` : '';
+}
+
+function renderQuestions(questions) {
+  // rowOut delivers questions parsed; tolerate a string defensively.
+  let list = questions;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch { list = null; }
+  }
+  if (!Array.isArray(list)) list = [];
+  const box = E('f-questions');
+  box.replaceChildren();
+  list.filter(q => q && typeof q === 'object' && typeof q.id === 'string').slice(0, QUESTION_MAX)
+    .forEach(q => box.appendChild(questionRow(q)));
+  syncQuestionRows();
+}
+
+function addQuestionRow() {
+  if (questionRows().length >= QUESTION_MAX) return;
+  const row = questionRow({ id: newQuestionId(), label: '', type: 'short_text', required: false });
+  E('f-questions').appendChild(row);
+  syncQuestionRows();
+  row.querySelector('.q-label').focus();
+}
+
+function collectQuestions() {
+  const rows = questionRows();
+  if (!rows.length) return null; // no rows = the page asks nothing
+  return rows.map(row => {
+    const q = {
+      id:       row.dataset.qid,
+      label:    row.querySelector('.q-label').value.trim(),
+      type:     row.querySelector('.q-type').value,
+      required: row.querySelector('.q-required').checked,
+    };
+    if (q.type === 'choice') {
+      q.options = row.querySelector('.q-options').value.split('\n').map(o => o.trim()).filter(Boolean);
+    }
+    return q;
+  });
+}
+
 function openEditor(id) {
   state.editingId = id;
   const v = id ? state.views.find(x => x.id === id) : null;
@@ -1082,6 +1235,7 @@ function openEditor(id) {
   E('f-identity').value         = v ? v.identity_mode : 'public';
   E('f-collect-note').checked   = v ? !!v.collect_note : false;
   renderCaseTypeSelect(v ? v.create_case_type : null);
+  renderQuestions(v ? v.questions : null);
   E('f-confirm-template').value = v ? (v.confirm_template || '') : DEFAULT_CONFIRM_TEMPLATE;
   E('f-confirm-sms').checked    = v ? !!v.confirm_sms : true;
   E('f-confirm-email').checked  = v ? !!v.confirm_email : false;
@@ -1142,6 +1296,7 @@ function collectPayload() {
     identity_mode:    E('f-identity').value,
     collect_note:     E('f-collect-note').checked ? 1 : 0,
     create_case_type: E('f-case-type').value || null,
+    questions:        collectQuestions(),
     confirm_template: E('f-confirm-template').value.trim() || null,
     confirm_sms:      E('f-confirm-sms').checked ? 1 : 0,
     confirm_email:    E('f-confirm-email').checked ? 1 : 0,
@@ -1191,6 +1346,17 @@ function clientValidate(p) {
       if (w.valid_from && w.valid_to && !(w.valid_from <= w.valid_to)) {
         return `Window ${i + 1}: valid-from must not be after valid-to.`;
       }
+    }
+  }
+  if (Array.isArray(p.questions)) {
+    if (p.questions.length > QUESTION_MAX) return `Questions: no more than ${QUESTION_MAX}.`; // mirrors server cap
+    for (let i = 0; i < p.questions.length; i++) {
+      const q = p.questions[i];
+      if (!q.label) return `Question ${i + 1}: write the question.`;
+      if (q.type !== 'choice') continue;
+      if (q.options.length < 2 || q.options.length > 12) return `Question ${i + 1}: a choice needs 2 to 12 options, one per line.`;
+      if (q.options.some(o => o.length > 80)) return `Question ${i + 1}: an option is longer than 80 characters.`;
+      if (new Set(q.options).size !== q.options.length) return `Question ${i + 1}: an option is listed twice.`;
     }
   }
   if (!p.provider_ids.length) return 'Check at least one provider.';
@@ -1337,6 +1503,20 @@ function init() {
       row.querySelector('.win-start').value = '';
       row.querySelector('.win-end').value = '';
     }
+  });
+  E('f-questions-add').addEventListener('click', addQuestionRow);
+  E('f-questions').addEventListener('click', e => {
+    const btn = e.target.closest('.q-btn');
+    if (!btn) return;
+    const row = btn.closest('.question-row');
+    if (btn.classList.contains('q-remove')) row.remove();
+    else if (btn.classList.contains('q-up') && row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling);
+    else if (btn.classList.contains('q-down') && row.nextElementSibling) row.parentNode.insertBefore(row.nextElementSibling, row);
+    syncQuestionRows();
+  });
+  E('f-questions').addEventListener('change', e => {
+    if (!e.target.classList.contains('q-type')) return;
+    e.target.closest('.question-row').querySelector('.q-options-wrap').hidden = e.target.value !== 'choice';
   });
   E('modal-backdrop').addEventListener('click', e => {
     if (e.target === E('modal-backdrop')) closeEditor();

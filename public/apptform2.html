@@ -119,6 +119,13 @@
       text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px;
     }
 
+    /* ── Intake answers (appts.appt_intake, read-only) ──
+       What the booking page asked and the visitor answered. Both are text a
+       stranger or staff typed: long, unbroken or multi-line, so they wrap. */
+    .intake-item { margin-bottom: 10px; }
+    .intake-q { font-size: 0.78rem; font-weight: 600; color: var(--text-muted); margin-bottom: 2px; overflow-wrap: anywhere; }
+    .intake-a { font-size: 0.88rem; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+
     /* ── Cancel panel ── */
     .cancel-panel {
       background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--danger);
@@ -459,6 +466,16 @@
     </div>
   </div>
 
+  <!-- ═══ INTAKE ANSWERS ═══ -->
+  <!-- Read-only: what the booking page asked and the visitor answered when
+       this appointment was booked (appts.appt_intake, leads L2a). Hidden for
+       an appointment with nothing to show. Filled by renderIntake() with
+       textContent only — every value here was typed by a visitor. -->
+  <div class="appt-section" id="intakeSection" style="display:none;">
+    <div class="appt-section-title">Intake answers</div>
+    <div id="intakeList"></div>
+  </div>
+
   <!-- ═══ NOTES & LISTS ═══ -->
   <!-- checklistView.html in entity mode. The pinned Note card IS appts.appt_note
        (NATIVE_NOTES in that file) — the same column the old #noteField textarea
@@ -633,8 +650,51 @@ function render() {
   // Case
   renderCase();
 
+  // Intake answers
+  renderIntake();
+
   // Actions
   renderActions();
+}
+
+/* The booking's intake snapshot (appts.appt_intake): { questions: [{ label,
+   type, answer }], typed_phone? }. mysql2 hands the JSON column over parsed; a
+   string is tolerated. Every label and answer is set with textContent — they
+   are a visitor's own words and never become markup. Shown only when there is
+   something to show. */
+function renderIntake() {
+  const section = document.getElementById('intakeSection');
+  const list = document.getElementById('intakeList');
+  list.replaceChildren();
+  let snap = apptData.appt_intake;
+  if (typeof snap === 'string') {
+    try { snap = JSON.parse(snap); } catch { snap = null; }
+  }
+  const item = (question, answer) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'intake-item';
+    const q = document.createElement('div');
+    q.className = 'intake-q';
+    q.textContent = question;
+    const a = document.createElement('div');
+    a.className = 'intake-a';
+    a.textContent = answer;
+    wrap.append(q, a);
+    list.appendChild(wrap);
+  };
+  if (snap && typeof snap === 'object' && !Array.isArray(snap)) {
+    (Array.isArray(snap.questions) ? snap.questions : []).forEach((q) => {
+      if (!q || typeof q !== 'object') return;
+      let answer = typeof q.answer === 'string' && q.answer !== '' ? q.answer : '(no answer)';
+      if (q.type === 'yes_no' && (q.answer === 'yes' || q.answer === 'no')) answer = q.answer === 'yes' ? 'Yes' : 'No';
+      item(typeof q.label === 'string' ? q.label : '', answer);
+    });
+    if (typeof snap.typed_phone === 'string' && snap.typed_phone) {
+      item('Phone typed on the booking page',
+        formatPhone(snap.typed_phone) + ' \u2014 differs from the number on file; the contact\u2019s number was not changed');
+    }
+  }
+  section.style.display = list.childNodes.length ? 'block' : 'none';
 }
 
 function renderCase() {

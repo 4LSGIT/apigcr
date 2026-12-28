@@ -26,6 +26,7 @@ const { DateTime } = require('luxon');
 const { alert } = require('../lib/alerting');
 const { generateToken } = require('../lib/token');
 const domainEvents = require('../lib/domainEvents');
+const bookingQuestions = require('../lib/bookingQuestions');
 const { workingName } = require('../lib/staffName');
 // U2 — the item-type registry (calendar_item_types). Resolves appt_type free
 // text to type_key at WRITE time; fail-soft (registry read failure → NULL
@@ -471,6 +472,10 @@ async function fetchApptWithContact(db, apptId) {
 //                       page); rescheduled_from = the canceled appt_id.
 //                       Distinct from `rescheduled` because the consumer
 //                       already received that appt's `canceled` event.
+//                       A booking whose view asks questions carries them as
+//                       `answers`: [{ id, label, type, answer }] (leads L2a;
+//                       lib/bookingQuestions.js hookAnswers). Only this event
+//                       has the key, and only when something was asked.
 //   canceled          — cancelAppt on a view-originated appt
 //   rescheduled_later — rescheduleLater teardown (slot freed, no successor)
 //
@@ -609,7 +614,10 @@ function fireViewHook(db, { appt_view_id, event, appt_id, contact_id,
                             // "<view-tag>:<tag>" (2026-11-25). NULL (a reschedule
                             // successor carries none) → the view's own source_tag,
                             // the payload's value before tags existed.
-                            appt_source = null }) {
+                            appt_source = null,
+                            // Leads L2a: what a booking's view asked and was
+                            // answered. NULL → the payload has no `answers` key.
+                            answers = null }) {
   const viewId = Number(appt_view_id);
   if (!Number.isInteger(viewId) || viewId <= 0) return;
   (async () => {
@@ -636,6 +644,7 @@ function fireViewHook(db, { appt_view_id, event, appt_id, contact_id,
       source:     (appt_source ?? view.source_tag) || null,
     };
     if (rescheduled_from) payload.rescheduled_from = rescheduled_from;
+    if (Array.isArray(answers) && answers.length) payload.answers = answers;
     await getHookService().executeHook(db, hook.slug, payload);
   })().catch(err => alert(db, {
     source: 'app', kind: 'appt_view_hook_failed', severity: 'error',
@@ -1333,7 +1342,15 @@ async function createAppt(db, {
   // case_id; unresolved → the appt is written docket-anchored
   // (appt_link_type='case_number') and client-less-capable, resolving
   // query-side forever, same rule as events. No caller passes this until U7.
-  docket          = null
+  docket          = null,
+  // Leads L2a — the snapshot of what a booking view asked and was answered
+  // (lib/bookingQuestions.js snapshot; routes/booking.js is the one caller
+  // that passes it). An object → stored in appts.appt_intake inside the
+  // transaction below, its lines added to the creation log entry as text, its
+  // answers handed to the view hook. NULL (a booking with nothing to record,
+  // and every other caller, a reschedule successor included) → none of the
+  // three, and no statement names the column.
+  intake          = null
 }) {
   // ── Validation (U6b: contact_id is optional when a case/docket anchor
   //    exists — v0.5 A3a). No anchor at all keeps the historical error. ──
@@ -1418,6 +1435,9 @@ async function createAppt(db, {
   // `singleton` bit (U6b), never on the label string.
   // ────────────────────────────────────────────────────────────
   const typeKeyVal = (await calendarTypeService.resolveForCreate(db, type_key, appt_type)).type_key;
+
+  // Leads L2a — only a plain object is a snapshot; anything else stores none.
+  const intakeSnap = (intake !== null && typeof intake === 'object' && !Array.isArray(intake)) ? intake : null;
 
   // ────────────────────────────────────────────────────────────
   // U6b — ANCHOR (A3a). Evaluated ONCE, on the pool, before the transaction.
@@ -1525,9 +1545,22 @@ async function createAppt(db, {
     );
     apptId = result.insertId;
 
+    // 1b) Leads L2a — the booking's intake snapshot, in its OWN statement so
+    //     the INSERT above (whose binds tests read by position) is untouched
+    //     and a caller without a snapshot never names the column. Same
+    //     transaction: an appointment never exists without the answers it was
+    //     booked with. mysql2 binds JSON as text.
+    if (intakeSnap) {
+      await conn.query('UPDATE appts SET appt_intake = ? WHERE appt_id = ?', [JSON.stringify(intakeSnap), apptId]);
+    }
+
     // 2) Log entry
     const logExtras = { Status: 'Created' };
     if (note) logExtras.Note = note;
+    // The snapshot's lines ("Intake 1: <question>" → the answer), plain text:
+    // the log table writes every key and value escaped (public/scripts.js
+    // buildLogDataCell).
+    if (intakeSnap) Object.assign(logExtras, bookingQuestions.logFields(intakeSnap));
     // Client-less (U6b): mark it on the creation entry — confirmations and
     // reminder sequences will be skipped post-commit, and the log should say
     // why an appointment made no noise.
@@ -1725,6 +1758,7 @@ async function createAppt(db, {
     start:            wallClockStr(appt_date),
     rescheduled_from: hook_rescheduled_from,
     appt_source,
+    answers:          intakeSnap ? bookingQuestions.hookAnswers(intakeSnap) : null,
   });
 
   // 7c) Office staff ops alert — client-initiated only (no-op otherwise).

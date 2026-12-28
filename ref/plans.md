@@ -4652,6 +4652,41 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   is end of life, and its paste writes to a node in the page before it reads it. Upgrade both
   to the 2.x the campaign page uses, and re-check the image blot and the video insert with it.
 
+## From the leads arc — L2 questions on a booking page (2026-12-28) — deferred
+
+L2 was cut in three. L2a landed the questions themselves: the editor, the page, the checks
+on the POST, the snapshot on the appointment (`appts.appt_intake`), the log lines, the
+hook's `answers`, the staff block on the appointment form. The rest:
+
+- **L2b — SMS consent on the booking page.** A consent line under the phone field with the
+  view's mode (off / a notice / a box the visitor ticks), the wording shown stored with the
+  booking, a row in the consent ledger (`comm_consent_events`) for the number, and the
+  opt-out line on the confirmation text. Needs Fred's choice of ledger channel and topic and
+  of what a booking without the box may still be sent. The snapshot has room for it
+  (`appt_intake.v` is 1; a `consent` key would be an addition).
+- **L2c — an answer fills a custom field.** A question carries a `field_key`; the answer is
+  written to that field of the contact or the booking's case, an answer that differs from a
+  value already there raises an alert instead of overwriting it. `forPage` names the keys
+  the public config sends, so `field_key` stays server-side when it is added. Decide first:
+  which field types a question may fill, and whether a returning contact's older value wins.
+- **Reports and Casey cannot read the two columns.** `booking_views.questions` and
+  `appts.appt_intake` are not in `lib/reportSchema/manifest.js` (`booking_views` is not
+  listed at all). Adding `appt_intake` means a re-provision of the report account's column
+  grants (`scripts/reportGrantUserProvision.js --apply --rotate`, before the backend) — and
+  a decision: it is free text typed by the public, which Casey would then read.
+- **A reschedule or rebook successor has no answers.** `createAppt` stores a snapshot only
+  for the public booking; the answers stay on the predecessor row and in its log entry. The
+  appointment form could show the predecessor's block (follow `rescheduled_from_appt_id`),
+  or the successor could be given a copy.
+- **The typed phone number is only shown.** When a visitor is matched by email and typed a
+  number the firm does not have, the form says so. A button to add it to the contact (as a
+  second number, with its own consent state) is the natural next step.
+- **No staff review step.** Answers are shown; nothing asks staff to confirm them, and
+  nothing is copied to the case. L2c decides that.
+- **Answers on the manage page.** A client who opens `/m/<token>` does not see what they
+  answered and cannot change it.
+- **The view hook's `answers` on `rescheduled` / `rebooked`.** Sent on `created` only.
+
 ## From the leads arc — L1c a booking's case by type and brand (2026-12-28) — deferred
 
 - **The website-form path is still cross-type.** `intake_case` (reuse `intake`) calls

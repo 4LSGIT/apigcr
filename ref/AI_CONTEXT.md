@@ -56,6 +56,39 @@ body. Governing migrations in `ref/migrations/`.*
   an SVG — an SVG logo alone means NO `og:image`. Migration `scripts/leadsL1bMigrate.js`
   (three nullable columns) runs BEFORE the backend: `brandService` and the views API write
   the columns by name, so a save 500s without them; reads tolerate their absence.
+- **Questions on a booking view (12-28; leads L2a — manual 06 chapter 4 "Questions on a
+  booking page" / "Questions and answers"):** `booking_views.questions` (json, NULL = none)
+  holds up to five questions; `lib/bookingQuestions.js` is the ONE judge of their shape
+  (views API on save, `routes/booking.js` `loadView` on read → `view._questions`, the POST).
+  Invariants: (1) a visitor's value is proven `typeof 'string'` before any length, trim or
+  compare, the `answers` object's key count is capped before it is read, an unknown id is
+  refused, text past its limit is refused and never cut; (2) answers are judged AFTER the
+  fake-success drops and BEFORE `resolveBookingContact` — a refused answer creates no
+  contact; the refusal is `400 invalid_answers` / `missing_answer`, a code only, nothing
+  typed is echoed; (3) `/config` sends the keys `forPage` NAMES (`id, label, type,
+  required, options`), never the stored object — a key added to a stored question later
+  (L2c's `field_key`) does not reach the public page by itself; (4) `createAppt`'s `intake`
+  argument is the snapshot `{v, view_id, view_slug, questions:[{…, answer}], typed_phone?}`:
+  stored in `appts.appt_intake` by its OWN `UPDATE` on the transaction connection right
+  after the `INSERT` (the INSERT's binds are read by position in tests and do not move),
+  its lines added to the creation log entry (`Intake N: <label>`), its answers handed to
+  the view hook as `answers` (`created` only, only when something was asked); never
+  appended to `appt_note`; `appt.created`'s `data` is the re-read row, so it carries
+  `appt_intake`; (5) `snapshot` is NULL when there is nothing to record (the view asks
+  nothing and no typed number is kept), so an ordinary booking never names `appt_intake`;
+  a view that asks questions stores one even when every answer is blank; every other
+  caller of `createAppt` — staff, a reschedule or rebook successor — stores NULL; (6) it is a visitor's TEXT: `book.html`, `apptform2.html`'s
+  "Intake answers" block and the log table write it with `textContent` / `escText` — a
+  new reader does the same; (7) a stored list that fails the rules is ignored (the page
+  books without asking) with a `booking_view_questions_invalid` alert, never a dead page;
+  (8) `resolveBookingContact` returns `matchedBy` (`token | phone | email | created`); on
+  `email` the typed number goes into the snapshot as `typed_phone` and the contact's phone
+  is NOT changed. Migration `scripts/leadsL2aMigrate.js` (two nullable json columns,
+  `ALGORITHM=INSTANT`) runs BEFORE the backend: a booking on a view that asks questions
+  (or with a typed number to keep) writes `appt_intake` and would 500 without it, as would
+  any save of a view. Neither column is in `lib/reportSchema/manifest.js`. SMS
+  consent on the page (L2b) and filling custom fields from an answer (L2c) are not built:
+  `ref/plans.md` "From the leads arc — L2".
 - **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
   proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
   like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`

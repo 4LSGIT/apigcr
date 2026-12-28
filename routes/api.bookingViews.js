@@ -41,10 +41,14 @@
  *     (routes/booking.js bookingCase).
  *   - share_image_url (leads L1b) null or an https address that is not an
  *     SVG (lib/shareImageUrl)
+ *   - questions (leads L2a) null, or up to five intake questions the public
+ *     page asks (lib/bookingQuestions.js normalizeQuestions: ids unique,
+ *     wording ≤ 200, four types, a choice with 2–12 options of ≤ 80). Refused
+ *     with the reason, never cut. Keys the module does not know are dropped.
  *
- * mysql2 JSON gotcha: provider_ids is a json column — must JSON.stringify
- * before binding to a `?` placeholder on write; arrives parsed (array) on
- * read. Both directions handled here.
+ * mysql2 JSON gotcha: provider_ids, page_windows and questions are json
+ * columns — must JSON.stringify before binding to a `?` placeholder on write;
+ * they arrive parsed on read. Both directions handled here (dbValue, rowOut).
  *
  * Auto-mounts via the routes/ scan in server.js.
  */
@@ -57,6 +61,7 @@ const calendarTypeService = require('../services/calendarTypeService');
 const brandService = require('../services/brandService');
 const caseTypeVocab = require('../lib/caseTypeVocab');
 const shareImageUrl = require('../lib/shareImageUrl');
+const bookingQuestions = require('../lib/bookingQuestions');
 const { workingName } = require('../lib/staffName');
 
 const SLUG_RE = /^[a-zA-Z0-9_-]{1,100}$/;
@@ -75,6 +80,7 @@ const FIELDS = [
   'title', 'subtitle', 'accent_color', 'logo_url', 'logo_link_url', 'thankyou_html',
   'footer_html', 'redirect_url', 'brand_id',
   'create_case_type', 'share_image_url',
+  'questions',
 ];
 
 // ─────────────────────────────────────────────────────────────
@@ -387,6 +393,11 @@ async function validateView(db, v, { isCreate = false, stored = null } = {}) {
     }
   }
 
+  // questions (leads L2a) — what the public page asks before it books.
+  const asked = bookingQuestions.normalizeQuestions(v.questions);
+  if (!asked.ok) return { error: asked.reason };
+  out.questions = asked.value;
+
   // brand_id (Brands BR1) — null = the firm, or an existing brands.id. The
   // booking widget stamps it onto every appt it creates (ref/BRANDS_DESIGN.md).
   // A retired brand may stay on a view that already has it; picking one anew
@@ -413,7 +424,18 @@ function rowOut(row) {
   if (typeof r.page_windows === 'string') {
     try { r.page_windows = JSON.parse(r.page_windows); } catch { r.page_windows = null; }
   }
+  if (typeof r.questions === 'string') {
+    try { r.questions = JSON.parse(r.questions); } catch { r.questions = null; }
+  }
   return r;
+}
+
+/** One validated value as it is bound: the json columns as JSON text (NULL stays NULL). */
+function dbValue(v, c) {
+  if (c === 'provider_ids') return JSON.stringify(v.provider_ids); // NOT NULL
+  if (c === 'page_windows') return v.page_windows == null ? null : JSON.stringify(v.page_windows);
+  if (c === 'questions') return v.questions == null ? null : JSON.stringify(v.questions);
+  return v[c];
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -480,11 +502,7 @@ router.post('/api/booking-views', jwtOrApiKey, async (req, res) => {
     }
     const v = result.values;
     const cols = FIELDS;
-    const vals = cols.map(c => {
-      if (c === 'provider_ids') return JSON.stringify(v.provider_ids); // NOT NULL
-      if (c === 'page_windows') return v.page_windows == null ? null : JSON.stringify(v.page_windows);
-      return v[c];
-    });
+    const vals = cols.map(c => dbValue(v, c));
     const [ins] = await req.db.query(
       `INSERT INTO booking_views (${cols.join(', ')})
        VALUES (${cols.map(() => '?').join(', ')})`,
@@ -530,11 +548,7 @@ router.patch('/api/booking-views/:id', jwtOrApiKey, async (req, res) => {
     }
     const v = result.values;
     const sets = FIELDS.map(c => `${c} = ?`).join(', ');
-    const vals = FIELDS.map(c => {
-      if (c === 'provider_ids') return JSON.stringify(v.provider_ids); // NOT NULL
-      if (c === 'page_windows') return v.page_windows == null ? null : JSON.stringify(v.page_windows);
-      return v[c];
-    });
+    const vals = FIELDS.map(c => dbValue(v, c));
     await req.db.query(
       `UPDATE booking_views SET ${sets} WHERE id = ?`,
       [...vals, id]

@@ -1,0 +1,30 @@
+-- Leads L2a — two nullable JSON columns: a booking view may ask its visitor up
+-- to five intake questions (booking_views.questions), and what was asked and
+-- answered is kept on the appointment (appts.appt_intake).
+--
+-- DEPLOY ORDER — THE HOUSE ORDER: THIS FIRST, THEN THE CODE.
+--   1. node scripts/leadsL2aMigrate.js           (CHECK)
+--   2. node scripts/leadsL2aMigrate.js --apply
+--   3. land + deploy leads L2a
+-- Deployed first, the code names the columns: a booking that has something to
+-- record (its view asks questions, or the visitor was matched by email and typed
+-- a number) and every save of a booking view answers 500 until this has run
+-- (nothing is half-made: the appointment's transaction rolls back). A booking on
+-- a view that asks nothing, staff-made appointments, reschedules and every read
+-- go on.
+--
+-- Run it through the script, not the SU console: the script sets
+-- lock_wait_timeout, reads the live state first, adds only what is absent,
+-- refuses a column of another shape, verifies the result and may be run again.
+-- The statements below are the script's own, byte for byte
+-- (tests/leadsL2a.migrate.test.js compares the two).
+--
+-- ALGORITHM=INSTANT is written out: on MySQL 8.0.12+ (production is 8.4) a
+-- nullable column added at the end of an InnoDB table is a metadata-only
+-- change — no copy, no rebuild, no row touched. A server that cannot do it
+-- that way refuses the statement and adds nothing. appts has no trigger.
+--
+-- Every column is NULL on every existing row, and NULL is "as before". No
+-- index, no foreign key, no data written.
+ALTER TABLE booking_views ADD COLUMN questions json DEFAULT NULL COMMENT 'Leads L2a: the intake questions this view''s public page asks, at most 5: [{id, label, type, required, options?}], type short_text | long_text | yes_no | choice. NULL = none. An id is made once by the editor and never changes: an answer is keyed by it. App-validated (lib/bookingQuestions.js), not DB-enforced; a value that no longer passes is ignored at booking and alerted. The public config sends only the keys forPage names', ALGORITHM=INSTANT;
+ALTER TABLE appts ADD COLUMN appt_intake json DEFAULT NULL COMMENT 'Leads L2a: what the booking page asked and the visitor answered, AS SHOWN when this appointment was booked: {v, view_id, view_slug, questions: [{id, label, type, required, options?, answer}], typed_phone?}. A snapshot: never re-read from booking_views, never edited. typed_phone = the number typed by a visitor matched to the contact by email (not the contact''s). NULL = nothing to record: not booked on a public page, a page that asked nothing (and no such number), or before L2a; a reschedule successor has none. Visitor-typed TEXT: show as text only', ALGORITHM=INSTANT;

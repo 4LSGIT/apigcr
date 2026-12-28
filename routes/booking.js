@@ -22,7 +22,8 @@
  *   GET  /api/book/:slug/slots    — open slot starts for one civil day
  *   GET  /api/book/:slug/calendar.ics?start= — "Add to calendar" for the
  *                                   thank-you step (see bookedEvent)
- *   POST /api/book/:slug          — book a slot (identity → provider →
+ *   POST /api/book/:slug          — book a slot (the view's questions,
+ *                                   answered → identity → provider →
  *                                   lock → re-verify → the view's case,
  *                                   when it asks for one (bookingCase) →
  *                                   createAppt →
@@ -42,6 +43,22 @@
  * client-influenced knob and only in client_choice mode. The config endpoint
  * never exposes buffer, min_notice, source_tag, hook_id, confirm_template,
  * or (outside client_choice) provider_ids.
+ *
+ * ── Intake questions (leads L2a) ─────────────────────────────
+ * A view may ask up to five questions (booking_views.questions; shape and
+ * every rule in lib/bookingQuestions.js). /config sends each question's id,
+ * label, type, required and options — the keys forPage names, nothing else of
+ * the stored question. The POST carries `answers: { <id>: text }`; they are
+ * judged BEFORE the contact is looked up or created (a refused answer creates
+ * nothing): 400 invalid_answers / missing_answer, a code and no more — nothing
+ * a visitor typed is echoed in any response. The rate-limit, honeypot and
+ * too-fast drops come first and still answer the fake success. What was asked
+ * and answered is stored on the appointment (appts.appt_intake, a snapshot of
+ * the questions AS SHOWN), written into the appointment's log entry as text
+ * and handed to the view's hook as `answers` — all three by
+ * apptService.createAppt, in the appointment's own transaction. Never appended
+ * to appt_note. A stored question list that no longer passes the rules asks
+ * nothing and alerts; it never takes the page down.
  *
  * ── Anti-abuse (all per-instance / in-memory, Cloud Run best-effort) ──
  *   - Rate limits: POSTs 5 / 10 min / IP; config+slots reads 30 / min / IP.
@@ -135,6 +152,7 @@ const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
 const { generateToken, PUBLIC_TOKEN_RE } = require('../lib/token');
 const apptIcs          = require('../lib/apptIcs');
 const shellMeta        = require('../lib/shellMeta');
+const bookingQuestions = require('../lib/bookingQuestions');
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -386,6 +404,25 @@ async function loadView(db, slug) {
     });
   }
 
+  // questions — the view's intake questions (leads L2a). FAIL-OPEN like
+  // page_windows: a stored list that no longer passes asks nothing, the page
+  // goes on booking and staff are told.
+  const asked = bookingQuestions.normalizeQuestions(view.questions);
+  if (asked.ok) {
+    view._questions = asked.value;
+  } else {
+    view._questions = null;
+    alert(db, {
+      source: 'app', kind: 'booking_view_questions_invalid', severity: 'error',
+      group_key: `booking_view_questions:${view.slug}`,
+      title: `Booking view "${view.slug}" has invalid questions`,
+      message:
+        `booking_views.id=${view.id} questions failed validation (${asked.reason}). ` +
+        `The questions are being IGNORED — the page books without asking them ` +
+        `until the view is opened and saved in the Booking Manager.`,
+    });
+  }
+
   return view;
 }
 
@@ -536,6 +573,9 @@ router.get('/api/book/:slug/config', async (req, res) => {
       appt_length:     view.appt_length,
       identity_mode:   view.identity_mode,
       collect_note:    !!view.collect_note,
+      // The view's intake questions: id, label, type, required, options — the
+      // keys lib/bookingQuestions.js forPage names, never the stored object.
+      questions:       bookingQuestions.forPage(view._questions),
       horizon_days:    view.horizon_days,
       bookable_dates,
       page_expired,
@@ -814,9 +854,16 @@ function successBody(view, calendar) {
 
 /**
  * Resolve the contact for this booking. Returns
- *   { contactId }                    — resolved
+ *   { contactId, matchedBy }         — resolved; matchedBy is 'token', 'phone',
+ *                                      'email' or 'created'. On the public path
+ *                                      phoneTyped is the ten digits typed.
  *   { error: { status, code } }      — hard failure
  * The token path NEVER echoes contact PII; errors carry codes only.
+ *
+ * matchedBy 'email' (leads L2a): no contact has the typed number and one has
+ * the typed address. The contact is reused and its phone is NOT changed; the
+ * typed number is kept on the appointment (the route puts it in the snapshot
+ * and the log entry) — before, it was stored nowhere.
  */
 async function resolveBookingContact(db, body) {
   const hasPublicFields =
@@ -831,7 +878,7 @@ async function resolveBookingContact(db, body) {
         'SELECT contact_id FROM contacts WHERE contact_token = ? LIMIT 1',
         [token]
       );
-      if (row) return { contactId: row.contact_id };
+      if (row) return { contactId: row.contact_id, matchedBy: 'token' };
     }
     if (!hasPublicFields) return { error: { status: 400, code: 'invalid_token' } };
     // fall through to public path
@@ -881,8 +928,9 @@ async function resolveBookingContact(db, body) {
         (SOURCE_RANK[a[k].source] - SOURCE_RANK[b[k].source]) ||
         (a.contact_id - b.contact_id))[0] || null;
   };
-  const match = best('phone') || best('email');
-  if (match) return { contactId: match.contact_id };
+  const byPhone = best('phone');
+  const match = byPhone || best('email');
+  if (match) return { contactId: match.contact_id, matchedBy: byPhone ? 'phone' : 'email', phoneTyped: phoneNorm };
 
   // Create. contact_lname is NOT NULL + required by createContact;
   // last is validated above, so no placeholder needed.
@@ -894,7 +942,7 @@ async function resolveBookingContact(db, body) {
     type:  'person',                 // dominant contact_type in live data
     notes: '',
   }, { userId: 0 });
-  return { contactId: created.contact_id, created: true };
+  return { contactId: created.contact_id, created: true, matchedBy: 'created', phoneTyped: phoneNorm };
 }
 
 /**
@@ -1036,8 +1084,12 @@ function alertBookingCase(db, view, contactId, kind, title, detail) {
  * acquire and "release" on different sessions and leak the lock.
  * Returns { apptId } on success, null when the slot is no longer available,
  * and throws on infrastructure errors.
+ * `intake` (leads L2a) is the snapshot of the view's questions and their
+ * answers (lib/bookingQuestions.js snapshot), handed to createAppt as it is;
+ * null (every caller but the booking POST — and the POST itself when the view
+ * asks nothing and no number is to be kept) stores none.
  */
-async function bookUnderLock(db, view, providerId, dateStr, start, contactId, note, apptSource) {
+async function bookUnderLock(db, view, providerId, dateStr, start, contactId, note, apptSource, intake = null) {
   // Per database (lib/dbLock, Tenancy T5): 'book:<provider>:<DATABASE()>'
   // (a lost fence double-books).
   const lockKey = `book:${providerId}`;
@@ -1103,6 +1155,7 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
       appt_date:     `${start}:00`,
       appt_with:     providerId,
       note:          note,
+      intake,                         // leads L2a: appts.appt_intake + the log lines + the hook's `answers`
       appt_source:   apptSource,      // composeApptSource: the view's tag, ":<src>" appended when the embed sent one
       appt_view_id:  view.id,         // slice 9b: branding + lifecycle hooks
       brand_id:      view.brand_id ?? null,   // Brands BR1: stamped at booking, never derived later
@@ -1262,6 +1315,13 @@ router.post('/api/book/:slug', async (req, res) => {
       return res.status(409).json({ status: 'error', code: 'slot_taken' });
     }
 
+    // ── 3b. The view's questions (leads L2a) — judged before any contact is
+    //    looked up or made: a refused answer creates nothing. A code only.
+    const answered = bookingQuestions.readAnswers(view._questions, body.answers);
+    if (!answered.ok) {
+      return res.status(400).json({ status: 'error', code: answered.code });
+    }
+
     // ── 4. Identity ──
     const ident = await resolveBookingContact(req.db, body);
     if (ident.error) {
@@ -1276,6 +1336,13 @@ router.post('/api/book/:slug', async (req, res) => {
     // Attribution tag (?src= on the embed, forwarded by the widget). Invalid
     // or absent → the view's own source_tag, exactly as before.
     const apptSource = composeApptSource(view, normalizeSrcTag(body.src));
+    // What was asked and answered, as shown — and the number typed by a
+    // visitor matched to an existing contact by email, which is not that
+    // contact's and is stored nowhere else. Null when there is neither: an
+    // ordinary booking on a view that asks nothing records nothing.
+    const intake = bookingQuestions.snapshot(view, view._questions, answered.answers, {
+      typedPhone: ident.matchedBy === 'email' ? ident.phoneTyped : null,
+    });
 
     // ── 5 + 6. Provider resolution + lock + re-verify + create ──
     let candidates;
@@ -1310,7 +1377,7 @@ router.post('/api/book/:slug', async (req, res) => {
     let booked = null;
     let providerId = null;
     for (const pid of candidates) {
-      booked = await bookUnderLock(req.db, view, pid, dateStr, start, contactId, note, apptSource);
+      booked = await bookUnderLock(req.db, view, pid, dateStr, start, contactId, note, apptSource, intake);
       if (booked) { providerId = pid; break; }
     }
     if (!booked) {
@@ -1372,4 +1439,4 @@ router.post('/api/contacts/:id/booking-link', jwtOrApiKey, async (req, res) => {
 module.exports = router;
 // Test-only surface (tests/optout.mysql.test.js): the post-create side effects
 // (the confirmation's opted-out skip). Rides along on the router export.
-module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs, bookUnderLock, bookingCase, wantsCase, bookedEvent, bookedCalendar };
+module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs, bookUnderLock, bookingCase, wantsCase, bookedEvent, bookedCalendar, resolveBookingContact, loadView };

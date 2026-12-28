@@ -76,6 +76,9 @@ them removes the slot.
    section. Pick it for any view whose reminders, intake link or other
    automation need a case.
 
+9. Optionally add **Questions** — up to five things the page asks after the
+   contact details. See "Questions on a booking page" below.
+
 The Booking Manager's **Link**, **Embed** and **Mint** buttons always copy the
 public short form, `4lsg.com/b/<slug>`, even though you are working in
 `app.4lsg.com`.
@@ -116,6 +119,50 @@ point the view at it, or make a separate booking view for each site.
   11:30 AM your time (Pacific Time)" — on the details step and again under the
   thank-you. A visitor on the firm's clock sees nothing extra. The appointment
   booked is the same either way: the second time is shown, never sent.
+
+### Questions on a booking page
+
+A view can ask the visitor up to five questions of its own, after the contact
+details and before the Book button — "Are your wages being garnished?", "How
+did you hear about us?". Set them up in the Booking Manager, under
+**Questions (optional)** in the view's editor:
+
+- **+ Add question** adds a row: the question as the visitor reads it, the kind
+  of answer, and whether it is **Required**.
+- Four kinds of answer: **Short text** (one line, up to 200 characters),
+  **Long text** (up to 1,000), **Yes / No**, and **One choice from a list** —
+  for that one, type the options one per line (2 to 12 of them).
+- The arrows change the order; **×** removes a question. Five is the most.
+- A view with no questions asks nothing, as before.
+
+The visitor must answer a required question to book; the page says which one
+is missing. Every other question may be left blank.
+
+**Where the answers are.** They stay with the appointment:
+
+- on the **appointment's form**, in a block called **Intake answers** — every
+  question as it was worded when the visitor saw it, with the answer (a blank
+  one reads "(no answer)");
+- in the appointment's **log entry** ("Created"), one line per question —
+  *Intake 1: Are your wages being garnished?* with the answer *Yes*;
+- in the view's **YisraHook**, when it has one, as `answers`.
+
+They are not put in the appointment's note, on the contact or in any custom
+field, and they are a record of that booking: changing or removing a question
+later does not change what an appointment already holds. An appointment that
+is rescheduled gets a new row, and the answers stay on the original one (and
+in its log entry).
+
+Changing a question's wording keeps it the same question; removing it and
+adding a new one makes a new question. Either way, earlier appointments keep
+what they were asked.
+
+**A different phone number.** When a visitor types an email address the firm
+already has and a phone number it does not, the booking goes to the contact
+with that address and the contact's phone number is left alone. The number
+they typed is shown with the answers — "Phone typed on the booking page … the
+contact's number was not changed" — and in the log entry, so staff can decide
+whether to add it to the contact.
 
 ### A booking that creates a case
 
@@ -332,7 +379,10 @@ client-influenced knob, and only in `client_choice` mode.
 
 The config endpoint deliberately never exposes `buffer_min`, `min_notice_min`,
 `source_tag`, `hook_id`, `confirm_template`, or (outside `client_choice`)
-`provider_ids`.
+`provider_ids`. Of a view's questions it sends `id`, `label`, `type`,
+`required` and `options` — the keys `lib/bookingQuestions.js` `forPage` names —
+so a key added to a stored question later does not reach the public page by
+itself.
 
 ### Anti-abuse mechanics
 
@@ -377,6 +427,75 @@ also sent. The token lives in `contacts.contact_token` — renamed from
 identifies contacts on video landing pages. The route path
 (`POST /api/contacts/:id/booking-link`) is unchanged.
 
+### Questions and answers
+
+`lib/bookingQuestions.js` is the one place the shape is judged: the views API
+uses it on save (a list it refuses is a 400 with the reason, never cut), the
+booking route on read and on the POST.
+
+A stored question is `{ id, label, type, required, options? }`: `id` matches
+`[a-z0-9_]{1,24}`, is unique in the view, is made once by the editor and never
+changes — an answer is keyed by it; `label` is 1–200 characters; `type` is
+`short_text`, `long_text`, `yes_no` or `choice`; `options` (a choice only) is
+2–12 different strings of 1–80 characters. Any other key is dropped on save.
+
+The POST carries `answers: { "<id>": "<text>" }`. Order of the checks:
+
+1. The drops that answer a fake success (rate limit, honeypot, too fast) come
+   first, as before — a dropped request's answers are never read.
+2. The answers are judged **before the contact is looked up or created**, so a
+   refused answer creates nothing. Every value is proven to be a string before
+   anything else is asked of it (a JSON body can hold an array or a number);
+   the object may have at most five keys and only ids the view asks; text past
+   its limit is refused, not cut; a Yes / No is `yes` or `no`; a choice is one
+   of the view's options. `400 invalid_answers` for any of those,
+   `400 missing_answer` for a required question left blank. The response is the
+   code and nothing else: nothing a visitor typed is echoed.
+3. Identity, the slot, the case, then `createAppt` with the snapshot.
+
+`createAppt` (the `intake` argument; the booking route is its one caller)
+does three things with the snapshot, the first two inside the appointment's
+own transaction:
+
+- stores it in `appts.appt_intake` with one `UPDATE` after the `INSERT` (the
+  `INSERT`'s bound values are read by position elsewhere and are unchanged):
+  `{ v: 1, view_id, view_slug, questions: [{ id, label, type, required,
+  options?, answer }], typed_phone? }`. The questions are the ones shown at
+  that moment. `answer` is text or `null`. A view that asks questions stores
+  a snapshot even when every answer is blank; a booking with nothing to record
+  (the view asks nothing, no typed number to keep) stores none, and the column
+  stays NULL;
+- adds its lines to the creation log entry (`Intake N: <label>` → the answer,
+  `Phone typed`), numbered so two questions with one wording stay two lines;
+- hands the view hook `answers: [{ id, label, type, answer }]` on `created`,
+  only when something was asked.
+
+`appt.created` publishes the re-read row as `data`, so `data.appt_intake`
+carries the snapshot to trigger rules.
+
+All of it is a visitor's text. Every page that shows it writes it as text: the
+booking page builds each question with `textContent`, the appointment form's
+**Intake answers** block does the same, and the log table escapes each key and
+value. Anything new that shows `appt_intake` does likewise — never `innerHTML`.
+
+A stored list that no longer passes the rules (edited by hand in the database)
+is ignored — the page books without asking — and raises a
+`booking_view_questions_invalid` alert; the view stays up.
+
+`typed_phone` is set only when the visitor was matched to a contact by email
+(no contact had the typed number): the ten digits typed, which are stored
+nowhere else. The contact's own number is not changed.
+
+Not done: a reschedule or rebook successor carries no `appt_intake` (the
+answers stay on the predecessor row); the two columns are not in the report
+manifest (`lib/reportSchema/manifest.js`), so reports and Casey's `sql.read`
+do not see them yet — see `ref/plans.md`, "From the leads arc — L2".
+
+Migration: `scripts/leadsL2aMigrate.js` adds the two nullable `json` columns
+(`ALGORITHM=INSTANT`, metadata only). It runs **before** the backend deploys:
+a booking on a view that asks questions writes `appt_intake`, and the views
+API writes `questions` by name.
+
 ### `booking_views`
 
 | Column | Purpose |
@@ -394,6 +513,7 @@ identifies contacts on video landing pages. The route path
 | `share_image_url` | The link preview's picture (below). An `https://` address, not an SVG (`lib/shareImageUrl.js`, checked on save); NULL = the brand's, else the logo |
 | `create_case_type` | NULL = no case. A case type name = every booking belongs to a case (below). Checked on save against the `fe-case_types` setting (`lib/caseTypeVocab.js`) and stored in the firm's spelling; a value already on the row is kept when the firm has since removed the type |
 | `brand_id` | The [brand](../05-Subsystems/18-brands.md) this page books for; NULL = the firm. Stamped onto `appts.brand_id` at booking and carried to a reschedule successor, so editing the view later does not re-brand a booking |
+| `questions` | NULL, or up to five questions the page asks (above). `json`; app-validated, not DB-enforced |
 | `redirect_url` | Optional `https://` page after the thank-you: the booking page's own target, and an embed's when its `THANK_YOU` is empty (NULL = stay) |
 
 Appointments booked through a view carry `appt_view_id`, which is how you tell
@@ -617,7 +737,7 @@ implementation of the same contract.
 | `/api/book/:slug/config` | GET | Public config + the `{ts, sig}` pair |
 | `/api/book/:slug/slots` | GET | Open slots |
 | `/api/book/:slug/contact` | GET | Prefill lookup by contact token |
-| `/api/book/:slug` | POST | Book it |
+| `/api/book/:slug` | POST | Book it (`answers` when the view asks questions) |
 | `/api/book/:slug/calendar.ics` | GET | The calendar file for `?start=` on this view |
 
 **Staff** (`jwtOrApiKey`, not admin-gated):

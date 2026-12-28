@@ -174,3 +174,5 @@ That restores the old appointment as live. It does **not** restore what the supe
 ## The Appointment Form
 
 New appointments are created using the appointment form, which can be launched from a contact's record or a case's record. When opened from an existing record, the contact and case fields are pre-filled automatically.
+
+An appointment a visitor booked on a booking page that asks questions shows an **Intake answers** block when it is opened: each question as the visitor saw it, with the answer. It is read-only, and it appears only when there is something to show. See [Booking & Scheduling](../06-Client-Facing/04-booking-and-scheduling.md), "Questions on a booking page".

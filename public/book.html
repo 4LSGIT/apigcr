@@ -160,6 +160,16 @@
     display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px;
   }
   .field label .req { color: var(--danger); }
+  /* The view's own questions (cfg.questions): one column, the wording above
+     its control. Wording and options are the firm's text and may be long —
+     they wrap, and nothing here can be wider than .wrap. */
+  .q-field label, .q-field .q-opt { overflow-wrap: anywhere; }
+  .q-field .q-yn { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  .field label.q-opt {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-weight: 400; font-size: 15px; margin-bottom: 0; cursor: pointer;
+  }
+  .q-field select { max-width: 100%; }
   .saved-note {
     background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
     padding: 10px 12px; font-size: 14px; color: var(--muted); margin-bottom: 12px;
@@ -329,6 +339,10 @@
           <input type="email" id="f-email" autocomplete="email" maxlength="50">
         </div>
       </div>
+
+      <!-- The view's questions (cfg.questions), built by renderQuestions() as
+           elements: wording and options are set as text, never as markup. -->
+      <div id="questions"></div>
 
       <div class="field hidden" id="note-field">
         <label for="f-note">Anything we should know?</label>
@@ -802,6 +816,7 @@
       fetchSavedDetails();
     }
     if (cfg.collect_note) show('note-field');
+    renderQuestions();
 
     // Per-view footer — trusted admin content (booking_views.footer_html),
     // injected raw exactly like thankyou_html is on success.
@@ -817,6 +832,104 @@
     E('book-btn').addEventListener('click', submit);
     show('main');
     goStep(1);
+  }
+
+  // ── The view's questions ────────────────────────────────────
+  // cfg.questions: [{ id, label, type, required, options? }] (absent on an
+  // older backend → none). Types: short_text, long_text, yes_no, choice; a
+  // type this page does not know is not shown and not sent. Everything is
+  // built as elements and set with textContent / value — the wording is the
+  // firm's, but it is text here all the same.
+  var QUESTION_TYPES = ['short_text', 'long_text', 'yes_no', 'choice'];
+  function pageQuestions() {
+    var list = cfg && Array.isArray(cfg.questions) ? cfg.questions : [];
+    return list.filter(function (q) {
+      return q && typeof q.id === 'string' && /^[a-z0-9_]{1,24}$/.test(q.id) &&
+        typeof q.label === 'string' && QUESTION_TYPES.indexOf(q.type) >= 0 &&
+        (q.type !== 'choice' || Array.isArray(q.options));
+    }).slice(0, 5);
+  }
+
+  function renderQuestions() {
+    var box = E('questions');
+    box.textContent = '';
+    pageQuestions().forEach(function (q) {
+      var field = document.createElement('div');
+      field.className = 'field q-field';
+      field.setAttribute('data-qid', q.id);
+      var cid = 'q-' + q.id;
+      var label = document.createElement('label');
+      label.textContent = q.label;
+      if (q.required) {
+        var star = document.createElement('span');
+        star.className = 'req';
+        star.textContent = '*';
+        label.appendChild(document.createTextNode(' '));
+        label.appendChild(star);
+      }
+      field.appendChild(label);
+
+      if (q.type === 'short_text') {
+        var input = document.createElement('input');
+        input.type = 'text'; input.id = cid; input.maxLength = 200; input.autocomplete = 'off';
+        label.htmlFor = cid;
+        field.appendChild(input);
+      } else if (q.type === 'long_text') {
+        var area = document.createElement('textarea');
+        area.id = cid; area.rows = 3; area.maxLength = 1000;
+        label.htmlFor = cid;
+        field.appendChild(area);
+      } else if (q.type === 'yes_no') {
+        var row = document.createElement('div');
+        row.className = 'q-yn';
+        row.setAttribute('role', 'radiogroup');
+        [['yes', 'Yes'], ['no', 'No']].forEach(function (pair) {
+          var opt = document.createElement('label');
+          opt.className = 'q-opt';
+          var radio = document.createElement('input');
+          radio.type = 'radio'; radio.name = cid; radio.value = pair[0]; radio.id = cid + '-' + pair[0];
+          opt.appendChild(radio);
+          opt.appendChild(document.createTextNode(pair[1]));
+          row.appendChild(opt);
+        });
+        field.appendChild(row);
+      } else {
+        var sel = document.createElement('select');
+        sel.id = cid;
+        label.htmlFor = cid;
+        var blank = document.createElement('option');
+        blank.value = ''; blank.textContent = 'Select\u2026';
+        sel.appendChild(blank);
+        q.options.forEach(function (o) {
+          if (typeof o !== 'string') return;
+          var op = document.createElement('option');
+          op.value = o; op.textContent = o;
+          sel.appendChild(op);
+        });
+        field.appendChild(sel);
+      }
+      box.appendChild(field);
+    });
+  }
+
+  // → { answers: { <id>: text }, missing: <label of the first required question left blank> | null }
+  function collectAnswers() {
+    var answers = {};
+    var missing = null;
+    pageQuestions().forEach(function (q) {
+      var cid = 'q-' + q.id;
+      var v = '';
+      if (q.type === 'yes_no') {
+        var on = document.querySelector('input[name="' + cid + '"]:checked');
+        v = on ? on.value : '';
+      } else {
+        var el = E(cid);
+        v = el ? String(el.value).trim() : '';
+      }
+      if (v) answers[q.id] = v;
+      else if (q.required && missing === null) missing = q.label;
+    });
+    return { answers: answers, missing: missing };
   }
 
   // Masked saved-details fetch — best-effort upgrade of the generic note.
@@ -1009,6 +1122,11 @@
                        : 'Please fill in your first name, last name, and phone number.');
       return;
     }
+    var asked = collectAnswers();
+    if (asked.missing !== null) {
+      setErr('Please answer: ' + asked.missing);   // setErr writes text
+      return;
+    }
     setErr(null); setInfo(null);
     submitting = true;
     var btn = E('book-btn');
@@ -1037,6 +1155,7 @@
       var note = E('f-note').value.trim();
       if (note) payload.note = note;
     }
+    if (pageQuestions().length) payload.answers = asked.answers;
 
     apiPost('/api/book/' + encodeURIComponent(slug), payload)
       .then(handleBookResponse)
@@ -1190,6 +1309,8 @@
       invalid_phone:    'Please enter a valid 10-digit phone number.',
       missing_name:     'Please enter your first and last name.',
       invalid_email:    'Please enter a valid email address (or leave it blank).',
+      missing_answer:   'Please answer every question marked with *.',
+      invalid_answers:  'This form has changed \u2014 please reload the page and try again.',
       invalid_provider: 'Please choose who you\u2019d like to meet with.',
       outside_horizon:  'That date is no longer available — please pick another.',
       invalid_start:    'That time is no longer valid — please pick another.',

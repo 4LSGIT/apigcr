@@ -312,6 +312,10 @@ describe('public/book.html — src from the page\'s own query string reaches the
       apiPost: (p, data) => { posted.push([p, data]); return { then: () => ({ catch: () => {} }) }; },
     };
     vm.createContext(ctx);
+    // submit() asks the view's questions for their answers (leads L2a); this
+    // cfg has none, so the payload is the one it was.
+    vm.runInContext(fnSrc(SRC, 'pageQuestions'), ctx);
+    vm.runInContext(fnSrc(SRC, 'collectAnswers'), ctx);
     vm.runInContext(fnSrc(SRC, 'submit'), ctx);
     ctx.submit();
     return posted;
