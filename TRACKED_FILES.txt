@@ -890,6 +890,7 @@ ref/migrations/2026-12-28_leads_l2b_sms_consent.sql
 ref/migrations/2026-12-28_leads_l3a_page_visits.sql
 ref/migrations/2026-12-28_migadu_fk1_mailbox_send_credential.sql
 ref/migrations/2026-12-28_yc_master_doc_bucket.sql
+ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1399,6 +1400,7 @@ scripts/verifyTrusteeReadthrough.js
 scripts/verify_strictstring_live.js
 scripts/ycMasterCreate.js
 scripts/ycMasterDocBucket.js
+scripts/ycMasterMigrationsLedger.js
 scripts/ycMasterProvisioningLedger.js
 scripts/yisramailC1Migrate.js
 scripts/yisramailC2Migrate.js
@@ -1611,6 +1613,7 @@ services/phoneIngestSuppressionService.js
 services/phoneService.js
 services/pipelineAdminService.js
 services/pipelineService.js
+services/platform/migrateTenants.js
 services/platform/provisionTenant.js
 services/platform/schemaTemplate.js
 services/portalAuthService.js
@@ -2188,6 +2191,13 @@ tests/fixtures/storageReplay.workflowSteps.json
 tests/fixtures/storageSeamD1f.before.json
 tests/fixtures/storageSeamD3c.templates.before.json
 tests/fixtures/storageSeamD3d.steps.before.json
+tests/fixtures/tenMigrate/runCli.js
+tests/fixtures/tenMigrate/scripts/addColumn.js
+tests/fixtures/tenMigrate/scripts/appModules.js
+tests/fixtures/tenMigrate/scripts/echoEnv.js
+tests/fixtures/tenMigrate/scripts/hang.js
+tests/fixtures/tenMigrate/scripts/ignoresSchema.js
+tests/fixtures/tenMigrate/scripts/noApply.js
 tests/fixtures/tenantEntry.base.json
 tests/fixtures/tenantSettingsLoad.base.json
 tests/fixtures/tokenTenantChainNoJest.fixture.js
@@ -2857,6 +2867,8 @@ tests/tenantEntry.unset.capture.test.js
 tests/tenantFor.test.js
 tests/tenantIsolation.mysql.test.js
 tests/tenantKeys.chain.test.js
+tests/tenantMigrate.mysql.test.js
+tests/tenantMigrate.rules.test.js
 tests/tenantNotices.test.js
 tests/tenantOperatorLogin.mysql.test.js
 tests/tenantOwnerOfHost.test.js

@@ -213,6 +213,17 @@ MySQL-native).
    schema = base migrations + the generated columns derivable from its own
    `field_defs` manifest — never tenant-vs-tenant (custom fields make physical
    schemas legitimately diverge).
+   **What exists (PC1, 2026-12-29):** a runner, `node scripts/tenants.js
+   migrate <script>`, that starts one existing migration script per tenant in
+   canary order (tenant 1, then by id) with that tenant's schema in its
+   environment, and a per-tenant applied ledger, `yc_master.tenant_migrations`,
+   keyed by the script's path and the sha256 of its file
+   (`services/platform/migrateTenants.js`; `ref/TENANCY_RUNBOOK.md`).
+   **Still owed:** versioned ids and checksums as the ONLY path — a script can
+   still be run directly, on tenant 1 alone, and leaves no row; nothing orders
+   migrations or refuses one whose predecessor is missing; the drift check;
+   the expand → deploy → migrate → contract discipline as something enforced
+   rather than followed; `tenants.schema_version` is still read by nothing.
 8. **Provisioning requirements** (audit §E5): relaxed sql_mode (no
    STRICT_TRANS_TABLES / ONLY_FULL_GROUP_BY / NO_BACKSLASH_ESCAPES — MySQL 8.4
    defaults are strict and break `listCases` + `cases` inserts on day one);
@@ -540,9 +551,10 @@ time-limited), never a bypass account.
   `startup/dbReport.js` exports the read-only pool itself when its account is
   unset); a read-only or report pool module that throws at require is an
   alerted boot step, not a failed boot (only the main pool fails fast).
-  The registry itself is built and DARK (T8a): `lib/tenantRegistry.js` reads
-  `yc_master` only when env `MASTER_DATABASE` is set, which production does
-  not; unset, the registry is the one implicit tenant as before. Two things it
+  The registry itself is built and LIVE (T8a; on in production since
+  2026-12-25, two tenants active since 2026-12-28): `lib/tenantRegistry.js`
+  reads `yc_master` when env `MASTER_DATABASE` is set, which production
+  does; unset, the registry is the one implicit tenant. Two things it
   fixes for the slices after it: the one-tenant answer of `lib/tenant.js`
   ends when the process has made a SECOND tenant object, in any status, and
   never returns — so the first second `tenants` row, `provisioning` included,

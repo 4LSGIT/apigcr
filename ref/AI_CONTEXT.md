@@ -5810,9 +5810,10 @@ allowed, inner wins.
 COMMENTs are the schema's documentation).
 - **Two sources, one switch.** Env `MASTER_DATABASE` (+ `MASTER_DB_USER` /
   `MASTER_DB_PASSWORD`, an account with SELECT on that schema only; same
-  server as the main pool). UNSET — production today — the registry is the
-  one implicit tenant: no pool, no query, no timer, no log line, `listen()`
-  on the same line as before. SET: `server.js` calls `tenantRegistry.boot()`
+  server as the main pool). UNSET, the registry is the one implicit tenant:
+  no pool, no query, no timer, no log line, `listen()` on the same line as
+  before. SET — production, with two tenants live — `server.js` calls
+  `tenantRegistry.boot()`
   and listens only when a load is installed (3 attempts, then
   `process.exit(1)`; the boot log carries a code and a tenant id, never a
   row's text or an env value); the loader then refreshes every 60 s (unref'd
@@ -5951,10 +5952,61 @@ COMMENTs are the schema's documentation).
 steps; its header is the contract), `services/platform/schemaTemplate.js`
 (the schema a new tenant gets), `scripts/tenants.js` (the command line: `list`,
 `status`, `provision`, `store-credentials`, `activate`, `suspend`,
-`operator-login`, `set-doc-bucket`), the ledger
+`operator-login`, `set-doc-bucket`, and `migrate` / `migrations`, below), the ledger
 `yc_master.tenant_provisioning_steps` (`scripts/ycMasterProvisioningLedger.js`;
 DDL in `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`). Who
 runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
+
+**A migration on every tenant (PC1)** — `services/platform/migrateTenants.js`
+(its header is the contract) behind `scripts/tenants.js migrate <script>
+[--only|--from <slug>] [--apply] [-- args]` and `migrations`; the applied
+ledger `yc_master.tenant_migrations` (`scripts/ycMasterMigrationsLedger.js`
+for a registry that is already there, `scripts/ycMasterCreate.js` for a new
+one; DDL in `ref/migrations/2026-12-29_yc_master_tenant_migrations.sql`).
+Operator's steps: `ref/TENANCY_RUNBOOK.md`, "A migration on every tenant".
+- **The standing rule.** A migration script in `scripts/` reads `.env`, which
+  names tenant 1's schema, so run directly it reaches tenant 1 only. Every
+  migration is run through `tenants.js migrate`, which starts the script once
+  per tenant as a child whose env `database` names that tenant's schema
+  (dotenv never replaces a variable already set). Tenant 1 first, then by id;
+  `active` and `suspended` tenants; a CHECK shows every tenant, an `--apply`
+  stops at the first that does not exit 0.
+- **A new migration script must take its schema from env `database`** (or a
+  `--database` option that falls back to it) and ask `information_schema`
+  about `DATABASE()` — the runner refuses a script whose source names
+  neither, one whose source never names `'--apply'` (no read-only mode: a
+  CHECK of it would write on every tenant), and, when the run is on a port
+  that is not the default, one that does not read env `port`. The runner
+  cannot see inside the child: a script that hard-codes a schema in its SQL
+  is not caught.
+- **The child's environment is tenant 1's, but for `database` and the
+  login.** A script that requires `../lib/` or `../services/` gets a WARNING
+  line before its child on every tenant but tenant 1 (not a refusal): what it
+  derives from the environment or from app modules — the app's address, the
+  firm's zone, an encryption key, the bucket — is tenant 1's value. Every
+  variable named like a test database's address (`DB_URL_ENV`: `…_DB_URL`,
+  `…_MYSQL_URL…`, `…_TEST_URL`) is REMOVED from the child's environment:
+  some thirty scripts connect there in place of `database` when one is set.
+  `tests/tenantMigrate.rules.test.js` sweeps `scripts/` for URL-named
+  variables, so a new one fails until the pattern covers it.
+- **A signal to the runner** (SIGINT / SIGTERM / SIGHUP) ends the live child
+  (SIGTERM, then SIGKILL), writes its row as `failed` with an "interrupted"
+  last line, releases the lock and answers NO-GO with the resume command.
+  A stopped child — by signal or by the time limit — does not take back a
+  statement already sent.
+- **The ledger is the record, never the authority.** One row per tenant per
+  `--apply` run (script path, sha256 of the file, outcome, exit code, last
+  stdout line); a CHECK writes nothing; without the table the run goes on and
+  says so. Nothing skips a tenant because a row says applied. A migration run
+  before the ledger existed, or directly, has no row — `migrations` calls a
+  tenant behind only on a script recorded applied on another tenant.
+- **Refused by name** (`DENIED_SCRIPTS`, whatever the letter case): the
+  registry's own scripts, `tenants.js`, the two account-provisioning scripts
+  and `frontDoor*` — each takes the registry or the tenant as its own
+  argument — and `dump-schema.js` / `updateRoutes.js`, which write files of
+  the checkout. A script is run only under the exact name `scripts/` lists
+  it by: on a file system that ignores case another spelling would open the
+  same file past the list and under another ledger key.
 - **Never the app.** A person runs it as an account that may create a
   database, on ONE connection; nothing under `routes/`, `server.js` or
   `startup/` requires it. A console or a purchase flow calls the same

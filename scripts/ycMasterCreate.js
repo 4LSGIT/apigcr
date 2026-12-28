@@ -12,7 +12,10 @@
  *      is below; ref/migrations/2026-12-22_yc_master_create.sql is the record
  *      of it as first applied, 2026-12-28_yc_master_doc_bucket.sql of the
  *      column added since;
- *      every table and column carries its COMMENT — the comments are the doc);
+ *      every table and column carries its COMMENT — the comments are the doc),
+ *      and for a NEW registry a fourth, `tenant_migrations` — the applied
+ *      ledger of scripts/tenants.js `migrate` (its record:
+ *      ref/migrations/2026-12-29_yc_master_tenant_migrations.sql);
  *   3. the day-one rows, READ from the live database this script is pointed
  *      at, never typed: tenant 1 = (TENANT_SLUG or `4lsg`, the env `database`
  *      name, `active`), and one `tenant_hosts` row per host THE APP SERVES
@@ -46,6 +49,11 @@
  * is not altered here: its `tenants` table is checked against the shape of
  * that day, and the output names the script that adds the column
  * (scripts/ycMasterDocBucket.js).
+ * `tenant_migrations` is created with a NEW registry only — one whose
+ * `tenants` table this run creates. A registry whose `tenants` table is
+ * already there and that has no `tenant_migrations` was made before the table
+ * (or by a run that stopped half-way): the table is not created here, and the
+ * output names the script that adds it (scripts/ycMasterMigrationsLedger.js).
  *
  * `tenant_hosts.kind` (platform | custom) cannot be read from a `hosts` row:
  * it says whether the name is on the platform's own app zone. The zone comes
@@ -116,10 +124,20 @@ const CREDENTIAL_ROLES = ['app', 'ro', 'report'];
 const DOC_BUCKET_CHECK = '^lsg-yc-docs-[a-z0-9-]{0,50}[a-z0-9]\\\\z';
 const DOC_BUCKET_COMMENT = 'The NAME of this tenant\'\'s document bucket (Google Cloud Storage), or NULL: it has none. The platform\'\'s bucket prefix, lower-case, 63 characters at most (CHECK); unique - no two tenants share a bucket. Written ONLY by scripts/tenants.js as root (provision --doc-bucket, set-doc-bucket), never by the app, and NOT a setting: a firm\'\'s superuser can write its own settings. Read by lib/tenantRegistry.js into the tenant\'\'s record (docBucket). For tenant 1 the column is NOT read: its bucket is the service\'\'s DOC_BUCKET';
 const oneOf = (list) => `^(${list.join('|')})$`;
+// The applied ledger of `scripts/tenants.js migrate` (services/platform/migrateTenants.js): its outcomes, and the
+// shape of a script path and of a file hash as the engine checks them. A path is `scripts/<file>.js`, one file
+// directly in scripts/ — the runner refuses any other (its SCRIPT_RE is this rule; tests/tenantMigrate.rules.test.js
+// pins the two).
+const MIGRATION_OUTCOMES = ['applied', 'failed', 'timeout'];
+const MIGRATION_SCRIPT_CHECK = '^scripts/[A-Za-z0-9._-]{1,180}[.]js\\\\z';
+const SHA256_CHECK = '^[0-9a-f]{64}\\\\z';
+// tenant_migrations' own form of oneOf: `\z` is the end of the value, where `$` also matches before a final line
+// break. The older tables keep `$` — their filed records are what was applied.
+const oneOfZ = (list) => `^(${list.join('|')})\\\\z`;
 const ACCOUNT_RE = /^[A-Za-z0-9_]{1,32}$/;
 const ACCOUNT_HOST_RE = /^[A-Za-z0-9_.%~-]{1,255}$/;
 
-/** The three tables, in creation order. `m` is the back-quoted schema name. */
+/** The tables, in creation order. `m` is the back-quoted schema name. */
 function ddl(m) {
   return [
     ['tenants', `CREATE TABLE ${m}.\`tenants\` (
@@ -170,6 +188,25 @@ function ddl(m) {
   CONSTRAINT \`fk_tenant_credentials_tenant\` FOREIGN KEY (\`tenant_id\`) REFERENCES ${m}.\`tenants\` (\`id\`),
   CONSTRAINT \`chk_tenant_credentials_role\` CHECK (regexp_like(\`role\`, '${oneOf(CREDENTIAL_ROLES)}', 'c'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Database credentials per tenant and role, encrypted. Tenant 1 has no row: it keeps the credentials in the service''s environment. Created empty; read by nothing until the pool factory slice.'`],
+    ['tenant_migrations', `CREATE TABLE ${m}.\`tenant_migrations\` (
+  \`id\` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT 'One row per tenant per run of scripts/tenants.js migrate --apply. Rows are only ever added',
+  \`tenant_id\` int unsigned NOT NULL COMMENT 'tenants.id of the tenant whose schema the script was run on',
+  \`script\` varchar(191) NOT NULL COMMENT 'The migration script, as a path from the repository root with forward slashes: scripts/<file>.js (CHECK). What a migration is keyed by, with script_sha256',
+  \`script_sha256\` char(64) NOT NULL COMMENT 'sha256 of the script file''s bytes when it was run, lower-case hex (CHECK). Two rows of one script with different values ran different versions of the file',
+  \`args\` varchar(500) DEFAULT NULL COMMENT 'The arguments handed on to the script after --, as the text of a JSON array. NULL = none. NEVER a secret: a password is never an argument',
+  \`outcome\` varchar(16) NOT NULL COMMENT 'applied | failed | timeout (CHECK). applied = the script exited 0 when run with --apply on this tenant''s schema (a second run that found nothing to do is applied too). failed = any other exit, or it could not be started. timeout = stopped by the runner at its time limit. A tenant is up to date on a script when its LATEST row for it says applied',
+  \`exit_code\` int DEFAULT NULL COMMENT 'The script''s exit code. NULL = it did not exit by itself (stopped by a signal - every timeout - or never started)',
+  \`last_line\` varchar(500) DEFAULT NULL COMMENT 'The last non-empty line the script wrote to stdout, cut to 500 characters: by convention its GO / NO-GO line. NULL = it wrote none',
+  \`started_at\` datetime NOT NULL COMMENT 'UTC. When the runner started the script for this tenant',
+  \`finished_at\` datetime NOT NULL COMMENT 'UTC. When the script ended. The row is written then, never before',
+  PRIMARY KEY (\`id\`),
+  KEY \`idx_tenant_migrations_tenant_script\` (\`tenant_id\`,\`script\`),
+  KEY \`idx_tenant_migrations_script\` (\`script\`),
+  CONSTRAINT \`fk_tenant_migrations_tenant\` FOREIGN KEY (\`tenant_id\`) REFERENCES ${m}.\`tenants\` (\`id\`),
+  CONSTRAINT \`chk_tenant_migrations_script\` CHECK (regexp_like(\`script\`, '${MIGRATION_SCRIPT_CHECK}', 'c')),
+  CONSTRAINT \`chk_tenant_migrations_sha256\` CHECK (regexp_like(\`script_sha256\`, '${SHA256_CHECK}', 'c')),
+  CONSTRAINT \`chk_tenant_migrations_outcome\` CHECK (regexp_like(\`outcome\`, '${oneOfZ(MIGRATION_OUTCOMES)}', 'c'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The applied ledger of migrations: which migration script was run on which tenant''s schema, when, and how it ended. Written by services/platform/migrateTenants.js through scripts/tenants.js migrate --apply, one row per tenant per run, after the script ended; a CHECK run writes nothing. The record, never the authority: a script is run again to find out what is left. A migration applied before this table existed, or by running its script directly, has no row. Control plane only - no business data, no secret.'`],
   ];
 }
 
@@ -178,6 +215,7 @@ const COLUMNS = {
   tenants: ['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'doc_bucket', 'created_at', 'updated_at'],
   tenant_hosts: ['hostname', 'tenant_id', 'role', 'kind', 'status', 'verified_at', 'created_at', 'updated_at'],
   tenant_credentials: ['tenant_id', 'role', 'username', 'password_enc', 'created_at', 'updated_at'],
+  tenant_migrations: ['id', 'tenant_id', 'script', 'script_sha256', 'args', 'outcome', 'exit_code', 'last_line', 'started_at', 'finished_at'],
 };
 
 /**
@@ -207,6 +245,11 @@ const SHAPE = {
     indexes: { PRIMARY: [true, ['tenant_id', 'role']] },
     fks: { fk_tenant_credentials_tenant: ['tenant_id', 'tenants', 'id'] },
   },
+  tenant_migrations: {
+    checks: { chk_tenant_migrations_script: ['script', MIGRATION_SCRIPT_CHECK], chk_tenant_migrations_sha256: ['script_sha256', SHA256_CHECK], chk_tenant_migrations_outcome: ['outcome', oneOfZ(MIGRATION_OUTCOMES)] },
+    indexes: { PRIMARY: [true, ['id']], idx_tenant_migrations_tenant_script: [false, ['tenant_id', 'script']], idx_tenant_migrations_script: [false, ['script']] },
+    fks: { fk_tenant_migrations_tenant: ['tenant_id', 'tenants', 'id'] },
+  },
 };
 
 /**
@@ -219,6 +262,14 @@ const BEFORE_DOC_BUCKET = Object.freeze({
   columns: Object.freeze(COLUMNS.tenants.filter((c) => c !== DOC_BUCKET.column)),
   shape: Object.freeze({ ...SHAPE.tenants, checks: withoutKey(SHAPE.tenants.checks, DOC_BUCKET.check), indexes: withoutKey(SHAPE.tenants.indexes, DOC_BUCKET.index) }),
 });
+
+/**
+ * The applied ledger of migrations: made with a NEW registry by this script, added to one that is already there by
+ * scripts/ycMasterMigrationsLedger.js (which reads the statement and the shape from here).
+ */
+const MIGRATIONS = Object.freeze({ table: 'tenant_migrations', script: 'scripts/ycMasterMigrationsLedger.js', outcomes: Object.freeze([...MIGRATION_OUTCOMES]), scriptCheck: MIGRATION_SCRIPT_CHECK });
+// What a registry that is whole as it was made still lacks, by the script that adds it (the GO line says each).
+const OWED_TEXT = Object.freeze({ [DOC_BUCKET.script]: `NO tenants.${DOC_BUCKET.column} column`, [MIGRATIONS.script]: `NO ${MIGRATIONS.table} table` });
 
 /** information_schema hands a CHECK clause back with its quotes escaped and charset introducers added: undo both. */
 // (information_schema escapes a quote AND a backslash of the clause: both are undone, in one pass)
@@ -443,6 +494,12 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
     for (const t of Object.keys(have)) if (!COLUMNS[t]) notes.push(`the schema holds a table this script does not know: ${t} (left alone)`);
   }
   for (const [table, sql] of ddl(m)) {
+    if (table === MIGRATIONS.table && !have[table] && have.tenants) {
+      // a registry that is already there, made before this table: another script's to add, never a silent "complete"
+      owed.push(MIGRATIONS.script);
+      notes.push(`${masterDb} was made before its ${MIGRATIONS.table} table (the applied ledger of scripts/tenants.js migrate) — not created here; add it with: node ${MIGRATIONS.script}${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`);
+      continue;
+    }
     if (!have[table]) { actions.push({ what: `create table ${table}`, sql }); continue; }
     if (table === 'tenants' && have[table].join(',') === BEFORE_DOC_BUCKET.columns.join(',')) {
       // made before the doc_bucket column: checked as it was made; the column is another script's to add
@@ -582,8 +639,9 @@ async function run(conn, { apply = false, masterDb = DEFAULT_MASTER, sourceDb, s
     return { ok: true, applied, pending: state.actions.length };
   }
   if ((state.owed || []).length) {
-    // whole as it was made, and one column short: never a silent "complete"
-    log(`\nGO — ${masterDb} is as this script made it (${applied ? `${applied} statement(s) ran, end state verified` : 'nothing to do'}) and has NO tenants.${DOC_BUCKET.column} column yet. Next: node ${state.owed[0]}${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`);
+    // whole as it was made, and short of what a later script adds: never a silent "complete"
+    const dbTail = masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`;
+    log(`\nGO — ${masterDb} is as this script made it (${applied ? `${applied} statement(s) ran, end state verified` : 'nothing to do'}) and has ${state.owed.map((o) => OWED_TEXT[o]).join(' and ')} yet. Next: ${state.owed.map((o) => `node ${o}${dbTail}`).join(', then: ')}`);
     return { ok: true, applied, pending: 0, owed: [...state.owed] };
   }
   log(`\nGO — ${masterDb} is complete (${applied ? `${applied} statement(s) ran, end state verified` : 'nothing to do'}). Next: create the registry account above, then set MASTER_DATABASE / MASTER_DB_USER / MASTER_DB_PASSWORD on the service.`);
@@ -640,4 +698,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER, DOC_BUCKET, DOC_BUCKET_CHECK, BEFORE_DOC_BUCKET };
+module.exports = { run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER, DOC_BUCKET, DOC_BUCKET_CHECK, BEFORE_DOC_BUCKET, MIGRATIONS };

@@ -132,11 +132,11 @@ describe('scripts/tenants.js reads its arguments', () => {
     expect(cli.parseArgs(['provision', '--slug', 'acme', '--host', 'a.example.test:public', '--host', 'b.example.test:portal', '--apply'])).toEqual({
       verb: 'provision', positional: [], flags: { '--slug': ['acme'], '--host': ['a.example.test:public', 'b.example.test:portal'], '--apply': [true] } });
     expect(cli.parseArgs(['status', 'acme'])).toEqual({ verb: 'status', positional: ['acme'], flags: {} });
-    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket']);
+    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'migrate', 'migrations']);
   });
 
   test.each([
-    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend, operator-login, set-doc-bucket\. Nothing was changed\.$/],
+    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend, operator-login, set-doc-bucket, migrate, migrations\. Nothing was changed\.$/],
     [[], /^\nNO-GO — the verb must be one of/],
     [['store-credentials', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],
     [['operator-login', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],

@@ -14,7 +14,9 @@
  *                                        document bucket, which credentials are
  *                                        stored (never a value); a `note:` line
  *                                        for a seeded users row whose user_type
- *                                        is not the seed's (said, never changed)
+ *                                        is not the seed's (said, never changed);
+ *                                        the tenant's last 10 migration ledger
+ *                                        rows
  *   provision --slug <s> --db <schema> --app-host <name> --timezone <zone>
  *             [--host <name>:<app|public|portal>]… [--id <n>]
  *             [--alert-email <a,b>] [--doc-bucket <name>]
@@ -71,6 +73,31 @@
  *                                        tenant's row, and never changes a row
  *                                        that exists; it prints the same `!`
  *                                        line under the same condition.
+ *   migrate <script> [--only <slug> | --from <slug>] [--timeout <s>] [--apply]
+ *           [-- <arguments handed on to the script>]
+ *                                        runs ONE migration script (a file
+ *                                        directly in scripts/) on every active
+ *                                        and suspended tenant's schema, tenant 1
+ *                                        first, then by id — each as a child
+ *                                        process whose env `database` names that
+ *                                        tenant's schema. Without --apply every
+ *                                        tenant is run in the script's CHECK
+ *                                        mode, also after one fails. --apply
+ *                                        stops at the first tenant whose script
+ *                                        does not exit 0 and names the command
+ *                                        that resumes there (--from). Each child
+ *                                        has a time limit (600 s; --timeout).
+ *                                        --apply writes one row per tenant to
+ *                                        the registry's tenant_migrations (made
+ *                                        by scripts/ycMasterMigrationsLedger.js;
+ *                                        without the table the run goes on and
+ *                                        says that nothing is recorded). The
+ *                                        rules: services/platform/migrateTenants.js.
+ *                                        Options come BEFORE the `--`.
+ *   migrations [--script <path>]         read-only: what the ledger records as
+ *                                        applied on each live tenant, and which
+ *                                        tenants are BEHIND on a script that is
+ *                                        applied on another (NO-GO when any is)
  *   every verb: [--master <schema>]      the registry schema (default yc_master)
  *
  * ── INPUT THAT IS NOT AN ARGUMENT ────────────────────────────────────────────
@@ -109,14 +136,19 @@
 
 const path = require('path');
 
-const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket'];
-const FLAGS = { '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--doc-bucket': 1, '--apply': 0, '--i-know-second-row': 0, '--stdin': 0, '--clear': 0 };
+const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'migrate', 'migrations'];
+const FLAGS = { '--only': 1, '--from': 1, '--timeout': 1, '--script': 1, '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--doc-bucket': 1, '--apply': 0, '--i-know-second-row': 0, '--stdin': 0, '--clear': 0 };
 const SHOWN = /^[A-Za-z0-9_.:,@/+-]*$/;       // an argument is echoed in a "Next:" line only when it is plain
 
-/** argv → { verb, positional: [..], flags: { name: [values] } } or { error }. */
+/**
+ * argv → { verb, positional: [..], flags: { name: [values] } } or { error }. With a bare `--` in argv (the migrate
+ * verb only) also `passthrough`: everything after it, handed on to the script unread.
+ */
 function parseArgs(argv) {
-  const [verb, ...rest] = argv;
+  const cutAt = argv.indexOf('--');
+  const [verb, ...rest] = cutAt < 0 ? argv : argv.slice(0, cutAt);
   if (!VERBS.includes(verb)) return { error: `the verb must be one of: ${VERBS.join(', ')}` };
+  if (cutAt >= 0 && verb !== 'migrate') return { error: `${verb} takes nothing after --` };
   const flags = {};
   const positional = [];
   for (let i = 0; i < rest.length; i += 1) {
@@ -128,7 +160,7 @@ function parseArgs(argv) {
     (flags[a] = flags[a] || []).push(rest[i + 1]);
     i += 1;
   }
-  return { verb, positional, flags };
+  return cutAt < 0 ? { verb, positional, flags } : { verb, positional, flags, passthrough: argv.slice(cutAt + 1) };
 }
 
 const one = (flags, name) => (flags[name] ? flags[name][flags[name].length - 1] : undefined);
@@ -177,7 +209,8 @@ function connectLogin({ host, port } = {}) {
 /**
  * Run one verb. io: { conn (ONE mysql2 promise connection), log, readStdin
  * (→ Promise<string>), cipher (lib/masterCredentials.js or null), login (the
- * proof that an account logs in: connectLogin below), env }.
+ * proof that an account logs in: connectLogin below), env, spawn
+ * (child_process.spawn — the migrate verb's children) }.
  * → { ok } — the last line logged is the GO / NO-GO line.
  */
 const NO_ENV_BUCKET_WARNING = '  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant 1\'s here — confirm tenant 1\'s bucket by hand: it must not be this name';
@@ -252,6 +285,37 @@ async function main(argv, io) {
     return go(`tenant ${r.tenantId} (${request.slug}) is provisioned, status ${now.tenant.status} (${r.ran.length ? `${r.ran.length} step(s) ran, end state verified` : 'nothing to do'}). Next: ${nextFor(now, provisioning, base, tail, true)}`);
   }
 
+  if (verb === 'migrate') {
+    if (positional.length !== 1) return noGo('migrate takes one script (scripts/<name>.js); options come before the --. Nothing was run.');
+    const migrating = require('../services/platform/migrateTenants');
+    const r = await migrating.migrate(conn, {
+      script: positional[0], only: one(flags, '--only'), from: one(flags, '--from'), timeout: one(flags, '--timeout'), apply, args: args.passthrough || [],
+    }, { spawn: io.spawn, log, env, masterDb, ...(io.root ? { root: io.root } : {}), ...(io.now ? { now: io.now } : {}), ...(io.graceMs ? { graceMs: io.graceMs } : {}), ...(io.signals ? { signals: io.signals } : {}) });
+    return r.ok ? go(r.verdict) : noGo(r.verdict);
+  }
+
+  if (verb === 'migrations') {
+    if (positional.length) return noGo('migrations takes no tenant (--script <path> narrows it to one script). Nothing was changed.');
+    const migrating = require('../services/platform/migrateTenants');
+    const r = await migrating.report(conn, { masterDb, script: one(flags, '--script') === undefined ? null : one(flags, '--script') });
+    const ledgerScript = `node ${migrating.LEDGER_SCRIPT}${masterDb === provisioning.DEFAULT_MASTER ? '' : ` --database ${show(masterDb)}`}`;
+    if (!r.table) return go(`nothing is recorded: the registry ${masterDb} has no migration ledger yet. Next: ${ledgerScript}`);
+    if (r.problem) return noGo(`${r.problem}. Nothing was changed.`);
+    log('  the ledger holds only runs made through `tenants.js migrate --apply`: a migration applied before the ledger existed, or by running its script directly, is not in it — a tenant is called behind only on a script recorded applied on another tenant');
+    for (const t of r.tenants) {
+      log(`  tenant ${t.target.id} (${t.target.slug}), ${t.target.status}: ${t.scripts.length ? `${t.scripts.length} script(s) recorded` : 'none recorded'}`);
+      for (const s of t.scripts) log(`    ${s.script}  ${s.outcome}  ${s.finished_at}  sha256 ${s.sha256.slice(0, 12)}…`);
+    }
+    for (const v of r.versions) log(`  note: ${v.script} is recorded applied as DIFFERENT versions of the file (sha256) on: ${v.slugs.join(', ')}`);
+    for (const b of r.behind) log(`  ! BEHIND on ${b.script} (applied on ${b.on.join(', ')}): ${b.missing.map((x) => `${x.slug} — ${x.why}`).join('; ')}`);
+    const scripts = new Set(r.tenants.flatMap((t) => t.scripts.filter((x) => x.outcome === 'applied').map((x) => x.script)));
+    if (r.behind.length) {
+      const first = r.behind[0];
+      return noGo(`${r.behind.length} script(s) are applied on one tenant and not on another (above). Nothing was changed. Next: ${base} migrate ${first.script} --only ${first.missing[0].slug}${tail}`);
+    }
+    return go(`${scripts.size} script(s) recorded applied${r.script ? ` (${r.script} only)` : ''} on ${r.tenants.length} live tenant(s); none is behind. Next: ${base} list${tail}`);
+  }
+
   const slug = positional[0];
   if (!slug || positional.length !== 1) return noGo(`${verb} takes one tenant slug. Nothing was changed.`);
   const st = await provisioning.status(conn, { slug, masterDb, seedNotes: verb === 'status' });
@@ -267,6 +331,11 @@ async function main(argv, io) {
     if (st.tenant.id === 1) log('  document bucket: the service\'s DOC_BUCKET (tenant 1\'s row is not read for it)');
     else log(`  document bucket: ${st.docBucketColumn ? (st.docBucket === null ? 'none' : st.docBucket) : 'none — this registry has no doc_bucket column yet (node scripts/ycMasterDocBucket.js)'}`);
     log(`  credentials stored for: ${st.credentialRoles.length ? st.credentialRoles.join(', ') : 'none'}`);
+    // the tenant's last migration ledger rows: a courtesy like the notes above — a read that fails gives no section
+    const led = await require('../services/platform/migrateTenants').recent(conn, { tenantId: st.tenant.id, masterDb });
+    if (led && !led.table) log('  migrations: no migration ledger yet (node scripts/ycMasterMigrationsLedger.js)');
+    else if (led && !led.rows.length) log('  migrations: none recorded');
+    else if (led) for (const r of led.rows) log(`  migration ${r.script}: ${r.outcome}  ${r.finished_at}`);
     return go(`${who} is ${st.tenant.status}. Next: ${nextFor(st, provisioning, base, tail, false)}`);
   }
 
@@ -374,7 +443,7 @@ if (require.main === module) {
         process.stdin.on('error', (e) => { clearTimeout(timer); reject(e); });
       });
       const login = connectLogin({ host: adminHost, port: adminPort });
-      const r = await main(process.argv.slice(2), { conn, log: console.log, readStdin, cipher, login, env: process.env });
+      const r = await main(process.argv.slice(2), { conn, log: console.log, readStdin, cipher, login, env: process.env, spawn: require('child_process').spawn });
       process.exitCode = r.ok ? 0 : 1;
     } catch (err) {
       console.log(`\n${err && err.code ? `${err.code}: ` : ''}${err.message}\n\nNO-GO — could not ${conn ? 'finish' : 'start'}. Nothing was changed unless a ✓ line says so. Run again to resume.`);

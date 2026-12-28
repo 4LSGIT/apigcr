@@ -30,6 +30,15 @@ deliberately in no committed file.
    `ref/migrations/2026-12-28_yc_master_doc_bucket.sql`. The service runs
    with or without the column (it asks before it reads it) and raises one
    warning, `tenant_registry_no_doc_bucket_column`, while it is absent.
+   **And the migration ledger exists** — only to RECORD what `migrate` runs
+   ("A migration on every tenant", below); `migrate` works without it and
+   says that nothing is recorded. A registry made before the table:
+   `node scripts/ycMasterMigrationsLedger.js` (CHECK), then `--apply` — one
+   `CREATE TABLE`, verified, nothing to do when run again. A registry made
+   today has it from `scripts/ycMasterCreate.js`, whose CHECK names this
+   script while the table is missing. DDL of record:
+   `ref/migrations/2026-12-29_yc_master_tenant_migrations.sql`. The service
+   reads nothing of this table.
 4. **The service can open a tenant's pool from stored credentials** (the pool
    factory and `lib/masterCredentials.js`). Without it `store-credentials`
    answers NO-GO and an activated tenant has no database handle.
@@ -154,9 +163,15 @@ is who does it now.
   the run is a NO-GO: drop the half-built schema by hand, delete its
   `database` and `schema` ledger rows, run again.
 - **The version recorded** is the template's hash (ledger, step `schema`,
-  `detail.hash`). There is no migration runner: a migration applied to
-  tenant 1 after a tenant was created is applied to that tenant by hand.
-- **Automates it:** a migration runner that walks every tenant.
+  `detail.hash`). A migration applied after a tenant was created reaches that
+  tenant through `node scripts/tenants.js migrate <script>`, which runs it on
+  every live tenant's schema ("A migration on every tenant", below). A tenant
+  that sat in `provisioning` while a migration ran was not walked, and
+  neither is one activated while a run is under way (the run reads the
+  registry once, at its start): after it is activated,
+  `node scripts/tenants.js migrations` names what it is behind on.
+- **Automates it:** a deploy step that runs `migrate` itself, and versioned
+  migrations as the only path (`ref/plans.md`, Tenancy plan, item 7).
 
 ### P7 — seed the rows a tenant starts with
 
@@ -512,6 +527,107 @@ is who does it now.
   A suspended tenant stays live and its scheduled jobs do not run;
   `activate <slug> --apply` turns it back. Tenant 1 cannot be suspended.
 - **Automates it:** a billing arc calling `suspend()`.
+
+## A migration on every tenant
+
+**The standing rule: every migration applied to tenant 1 is run through
+`tenants.js migrate`, so that it reaches every tenant.** A migration script in
+`scripts/` loads `.env`, and `.env` names tenant 1's schema: run directly, it
+changes tenant 1 and no other tenant, and leaves no record. This holds for the
+SQL step of every deploy (SQL → backend → frontend) from the second tenant on.
+
+```
+node scripts/tenants.js migrate scripts/<name>.js            # CHECK, every tenant
+node scripts/tenants.js migrate scripts/<name>.js --apply
+node scripts/tenants.js migrations                           # what is recorded; who is behind
+```
+
+- **What it does.** Reads the registry on the admin connection and walks the
+  tenants whose status is `active` or `suspended` — tenant 1 first (the
+  canary), then by id. A `provisioning` tenant is skipped, and said. For each
+  tenant it starts the script as a child process with that tenant's schema in
+  env `database` and the runner's own login under the names an ordinary
+  script reads (`host`, `port`, `user`, `password` from `admin_*` when those
+  are set). The child's own `.env` load cannot put tenant 1's schema back:
+  dotenv never replaces a variable that is already set. Before each child the
+  runner prints `tenant <id> (<slug>) → schema <name>`, and the child's lines
+  follow with the slug in front (`[demo] …`). The child's exit code is the
+  verdict for that tenant. Each child has a time limit (600 s;
+  `--timeout <seconds>`): past it the child is stopped, and that is a NO-GO.
+  Stopping the child does not take back a statement it had already sent: an
+  `ALTER` may still finish on the server. The row says `timeout`; run the
+  same command again to settle it (a script with nothing left to do says so).
+- **The child's environment is this shell's, which is tenant 1's.** Only
+  `database` and the login are the tenant's. A script that loads app modules
+  (`require('../lib/…')` or `'../services/…'`) may derive a value from them
+  or from the environment — the app's address, the firm's time zone, an
+  encryption key, the document bucket — and that value is tenant 1's on
+  every tenant. The runner prints a WARNING before each such child on every
+  tenant but tenant 1; it is not a refusal. Read the script first.
+- **Test database addresses are not handed on.** Some thirty scripts connect
+  to the address in a variable of their own (`BRANDS_TEST_DB_URL`,
+  `YV_TEST_DB_URL`, …) whenever it is set, and ignore `database`. Every
+  variable of the shell named like one (`…_DB_URL`, `…_MYSQL_URL…`,
+  `…_TEST_URL`) is left out of each child's environment; one line names
+  those that were (the names, never the values).
+- **Stopping a run** (Ctrl-C, or SIGTERM / SIGHUP to the runner): the running
+  script is sent SIGTERM, then SIGKILL after 10 s; its row is written as
+  `failed` with a last line that says interrupted; the lock is released; the
+  NO-GO line names the command that resumes at that tenant. As with a
+  timeout, a statement already sent may still finish on the server.
+- **CHECK and `--apply`.** Without `--apply` every tenant is run in the
+  script's own CHECK mode, also after one fails, so the whole picture is on
+  the screen; the last line is GO only when every tenant passed. With
+  `--apply` the run stops at the first tenant whose script does not exit 0;
+  the NO-GO line says which tenants ran, which did not, and the exact command
+  that resumes there (`--from <slug>`). `--only <slug>` runs one tenant.
+  Run the CHECK first, read it, then `--apply`.
+- **Arguments for the script** go after a bare `--`, and the runner's own
+  options before it: `migrate scripts/x.js --apply -- --batch 500`. `--apply`
+  and `--database` are the runner's: handed on after the `--` they are
+  refused. What is handed on is recorded in the ledger — never a secret.
+- **Which scripts.** One `.js` file directly in `scripts/`, named exactly as
+  the directory spells it (letter case counts, also where the file system
+  does not care). The runner refuses, before anything is started: a script
+  whose source names neither `process.env.database` nor a `--database`
+  option (it would run on tenant 1 whatever tenant it was started for); a
+  script whose source never names `'--apply'` (it has no read-only mode, so
+  a CHECK of it would write on every tenant); on a server whose port is not
+  the default, a script that does not read env `port` — by design that is
+  nearly every script (seven of some 150 read it), so on a scratch server
+  expect the refusal; and by name, whatever the letter case, the scripts
+  that take the registry or a tenant as their own argument (`ycMaster*.js`,
+  `tenants.js`, `roGrantsProvision.js`, `reportGrantUserProvision.js`,
+  `frontDoor*.js`) — run those directly, per tenant where they say so — and
+  the two that write files of the checkout (`dump-schema.js`,
+  `updateRoutes.js`). A
+  script that takes `--database` itself still works through the runner: it
+  falls back to env `database`, which is what the runner sets. What the
+  runner cannot catch is a script that reads the environment and then names
+  another schema in its SQL: a new migration asks `information_schema` about
+  `DATABASE()` and qualifies no table with a schema name.
+- **The record.** With `--apply`, one row per tenant per run goes to
+  `<registry>.tenant_migrations` when the script has ended: the script's
+  path, the sha256 of its file, what was handed on, `applied` / `failed` /
+  `timeout`, the exit code and the script's last line. A CHECK writes
+  nothing. Without the table the run goes on and one WARNING says that
+  nothing is recorded. If the script ran and the row could not be written,
+  the run stops with a NO-GO that says so; running the same command again
+  from that tenant records it (the script says it has nothing left to do).
+  The ledger is the record, not the authority: nothing skips a tenant
+  because a row says `applied`.
+- **`migrations`** lists, per live tenant, the latest recorded run of each
+  script, and every tenant that is BEHIND — a script recorded `applied` on
+  one tenant and not on another — with the command that catches it up; it
+  answers NO-GO while any tenant is behind. `--script <path>` narrows it to
+  one script. A migration applied before the ledger existed, or by running
+  its script directly, is in no row: tenant 1 is not called behind on those.
+  `status <slug>` shows the tenant's last ten rows.
+- **The lock.** An `--apply` holds the registry's named lock for the whole
+  run: a `provision` or another `migrate --apply` at the same moment is
+  refused, not queued. A CHECK takes no lock: it can run beside either, and
+  two CHECKs beside each other.
+- **Automates it:** the deploy pipeline running `migrate` as its SQL step.
 
 ## When a run stops
 

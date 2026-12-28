@@ -217,12 +217,23 @@ export command). Non-secret values inline.
   since `services/dropboxServiceLegacy.js` was deleted (2026-12-19; Dropbox auth is
   a Connections credential) — all five can come off the service.
 - **AI / misc:** `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `BADGE_DEVICE_TOKEN`
-- **Tenant registry (all unset in production — the registry is the one implicit
-  tenant):** `MASTER_DATABASE` is the switch: set, the service reads its tenants from
+- **Tenant registry (set in production: `MASTER_DATABASE`, `MASTER_DB_USER`,
+  `MASTER_DB_PASSWORD` and `MASTER_CREDENTIALS_KEY`; `DOC_BUCKET` is not):**
+  `MASTER_DATABASE` is the switch: set, the service reads its tenants from
   that schema before it listens (`lib/tenantRegistry.js`; three failed loads exit 1) and
   needs `MASTER_DB_USER` / `MASTER_DB_PASSWORD` (secret), an account with SELECT on that
   schema only, on the main pool's own target. Set the three together — the switch
-  without its account stops the boot. Rollback = unset the switch. `PLATFORM_APP_ZONE`
+  without its account stops the boot. Unsetting the switch is not a rollback
+  once a second tenant is active: without it the service knows tenant 1 alone
+  (`lib/tenantRegistry.js` `enabled()` is false, nothing is loaded, and
+  `lib/tenant.js` keeps its one implicit tenant), so every other tenant is
+  offline — no request is served from its schema and nothing runs for it. A
+  host name of such a tenant is then a name no tenant claims, and
+  `lib/frontDoor.js` judges it against tenant 1's host list alone: from the
+  front door (modes `accept` and `enforce`) that is the unknown-host 421; it
+  is never answered from the tenant's own data. The tenants' schemas and the
+  registry are untouched, and setting the three again brings them back.
+  `PLATFORM_APP_ZONE`
   is read by `scripts/ycMasterCreate.js` alone (the platform's app zone, to tell a
   platform host from a custom one); the service does not read it.
   `MASTER_CREDENTIALS_KEY` (secret; who uses it by hand when a tenant is made, and

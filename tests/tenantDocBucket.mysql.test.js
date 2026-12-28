@@ -221,15 +221,15 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
     test('scripts/ycMasterCreate.js builds the rest of it and does NOT call the missing column drift: GO, the table left alone, the next command is the migration', async () => {
       const before = await createTable();
       const o = await script(master, { apply: true, masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
-      expect(o.last).toMatch(new RegExp(`^GO — ${MASTER} is as this script made it \\(\\d+ statement\\(s\\) ran, end state verified\\) and has NO tenants\\.doc_bucket column yet\\. Next: node scripts/ycMasterDocBucket\\.js --database ${MASTER}$`));
-      expect(o.r).toMatchObject({ ok: true, pending: 0, owed: ['scripts/ycMasterDocBucket.js'] });
+      expect(o.last).toMatch(new RegExp(`^GO — ${MASTER} is as this script made it \\(\\d+ statement\\(s\\) ran, end state verified\\) and has NO tenants\\.doc_bucket column and NO tenant_migrations table yet\\. Next: node scripts/ycMasterDocBucket\\.js --database ${MASTER}, then: node scripts/ycMasterMigrationsLedger\\.js --database ${MASTER}$`));
+      expect(o.r).toMatchObject({ ok: true, pending: 0, owed: ['scripts/ycMasterDocBucket.js', 'scripts/ycMasterMigrationsLedger.js'] });
       expect(o.text).toContain(`note: table ${MASTER}.tenants was made before its doc_bucket column — not altered here; add it with: node scripts/ycMasterDocBucket.js --database ${MASTER}`);
       expect(o.sent.filter((s) => /^(ALTER|DROP)\b/i.test(s))).toEqual([]);
       expect(await createTable()).toBe(before);
       expect(await count(`SELECT COUNT(*) AS n FROM \`${MASTER}\`.tenants`)).toBe(1);
       // the CHECK of the same state: never "complete", by reads only
       const c = await script(master, { masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
-      expect(c.last).toBe(`GO — ${MASTER} is as this script made it (nothing to do) and has NO tenants.doc_bucket column yet. Next: node scripts/ycMasterDocBucket.js --database ${MASTER}`);
+      expect(c.last).toBe(`GO — ${MASTER} is as this script made it (nothing to do) and has NO tenants.doc_bucket column and NO tenant_migrations table yet. Next: node scripts/ycMasterDocBucket.js --database ${MASTER}, then: node scripts/ycMasterMigrationsLedger.js --database ${MASTER}`);
       expect(c.sent.filter((s) => !READ.test(s))).toEqual([]);
       if (!(await ledger.run(root, { apply: true, masterDb: MASTER, log: () => {} })).ok) throw new Error('the ledger was not created');
     });
@@ -403,14 +403,14 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       expect(await createTable()).toBe(before);
     });
 
-    test('the table it leaves IS the table a registry made today has: the two SHOW CREATE TABLE texts are the same; scripts/ycMasterCreate.js now calls the migrated registry complete', async () => {
+    test('the table it leaves IS the table a registry made today has: the two SHOW CREATE TABLE texts are the same; scripts/ycMasterCreate.js no longer says the column is owed (the migration ledger, a later table, still is)', async () => {
       const made = await script(master, { apply: true, masterDb: FRESH, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
       expect(made.last).toMatch(new RegExp(`^GO — ${FRESH} is complete \\(`));
       expect(await columns(FRESH)).toEqual(master.COLUMNS.tenants);
       expect(await createTable(MASTER)).toBe(await createTable(FRESH));
       const o = await script(master, { masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
-      expect(o.last).toMatch(new RegExp(`^GO — ${MASTER} is complete \\(nothing to do\\)\\.`));
-      expect(o.r.owed).toBeUndefined();
+      expect(o.last).toBe(`GO — ${MASTER} is as this script made it (nothing to do) and has NO tenant_migrations table yet. Next: node scripts/ycMasterMigrationsLedger.js --database ${MASTER}`);
+      expect(o.r.owed).toEqual(['scripts/ycMasterMigrationsLedger.js']);
       expect(o.text).not.toContain('doc_bucket');
     });
 

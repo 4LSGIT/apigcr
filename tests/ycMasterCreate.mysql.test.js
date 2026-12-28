@@ -132,7 +132,7 @@ gated('yc_master on a real engine', () => {
 
   test('CHECK: read-only — says what it would do, lists what it does not copy, creates nothing', async () => {
     const r = await run();
-    expect(r).toEqual({ ok: true, applied: 0, pending: 11 });
+    expect(r).toEqual({ ok: true, applied: 0, pending: 12 });
     const text = lines.join('\n');
     for (const id of [6, 7, 8]) expect(text).toMatch(new RegExp(`not copied: hosts row ${id} `));
     expect(text).toMatch(/would: create schema /);
@@ -141,22 +141,22 @@ gated('yc_master on a real engine', () => {
     // the app_url host is its own step, and the output says where the value came from
     expect(lines).toContain('  would: insert host staff.firm.example.test (app, custom) — the app_url host');
     expect(lines).toContain('  note: app_url host: staff.firm.example.test, from the app_settings row');
-    expect(last()).toEqual([expect.stringMatching(/^GO — 11 step\(s\) to run, nothing changed yet\. Next: node scripts\/ycMasterCreate\.js --database \S+ --apply$/)]);
+    expect(last()).toEqual([expect.stringMatching(/^GO — 12 step\(s\) to run, nothing changed yet\. Next: node scripts\/ycMasterCreate\.js --database \S+ --apply$/)]);
     expect(await schemaExists()).toBe(0);
   });
 
-  test('--apply: creates the schema, three commented tables and the day-one rows; verified', async () => {
+  test('--apply: creates the schema, four commented tables and the day-one rows; verified', async () => {
     const sent = [];
     const spy = jest.spyOn(root, 'query').mockImplementation(function recorded(sql, ...rest) { sent.push(String(sql)); return Object.getPrototypeOf(root).query.call(root, sql, ...rest); });
     let r;
     try { r = await run({ apply: true }); } finally { spy.mockRestore(); }
-    expect(r).toEqual({ ok: true, applied: 11, pending: 0 });
+    expect(r).toEqual({ ok: true, applied: 12, pending: 0 });
     // the session's lock wait is set low BEFORE the first statement that changes anything
     const firstWrite = sent.findIndex((q) => /^(CREATE|INSERT|ALTER|DROP|UPDATE|DELETE)\b/.test(q));
     expect(sent[firstWrite - 1]).toBe('SET SESSION lock_wait_timeout = 5');
-    expect(sent.filter((q) => /^(CREATE|INSERT)\b/.test(q))).toHaveLength(11);
+    expect(sent.filter((q) => /^(CREATE|INSERT)\b/.test(q))).toHaveLength(12);
     expect(sent.filter((q) => /^(ALTER|DROP|UPDATE|DELETE|GRANT|REVOKE)\b/.test(q) || /CREATE USER/.test(q))).toEqual([]);
-    expect(last()).toEqual([expect.stringMatching(/^GO — \S+ is complete \(11 statement\(s\) ran, end state verified\)/)]);
+    expect(last()).toEqual([expect.stringMatching(/^GO — \S+ is complete \(12 statement\(s\) ran, end state verified\)/)]);
     const [tenants] = await root.query(`SELECT id, slug, db_name, status, credential_ref, schema_version FROM \`${MASTER}\`.tenants`);
     expect(tenants).toEqual([{ id: 1, slug: '4lsg', db_name: SOURCE, status: 'active', credential_ref: null, schema_version: null }]);
     const [hosts] = await root.query(`SELECT hostname, tenant_id, role, kind, status, verified_at FROM \`${MASTER}\`.tenant_hosts ORDER BY hostname`);
@@ -164,13 +164,15 @@ gated('yc_master on a real engine', () => {
     expect(await count(`SELECT COUNT(*) AS n FROM \`${MASTER}\`.tenant_credentials`)).toBe(0);
     // every table and every column carries a COMMENT; the house collation
     const [tables] = await root.query('SELECT table_name AS t, table_comment AS c, table_collation AS coll FROM information_schema.tables WHERE table_schema = ? ORDER BY table_name', [MASTER]);
-    expect(tables.map((t) => t.t)).toEqual(['tenant_credentials', 'tenant_hosts', 'tenants']);
+    expect(tables.map((t) => t.t)).toEqual(['tenant_credentials', 'tenant_hosts', 'tenant_migrations', 'tenants']);
     for (const t of tables) { expect(t.c.length).toBeGreaterThan(20); expect(t.coll).toBe('utf8mb4_general_ci'); }
     const [cols] = await root.query('SELECT table_name AS t, column_name AS c, column_comment AS k FROM information_schema.columns WHERE table_schema = ?', [MASTER]);
-    expect(cols).toHaveLength(23);
+    expect(cols).toHaveLength(33);
     expect(cols.filter((c) => !c.k)).toEqual([]);
-    const [[auto]] = await root.query("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = ? AND extra LIKE '%auto_increment%'", [MASTER]);
-    expect(Number(auto.n)).toBe(0);
+    // no id is handed out by the engine but the migration ledger's own row number: a tenant's id is chosen
+    const [auto] = await root.query("SELECT CONCAT(table_name, '.', column_name) AS c FROM information_schema.columns WHERE table_schema = ? AND extra LIKE '%auto_increment%'", [MASTER]);
+    expect(auto.map((r) => r.c)).toEqual(['tenant_migrations.id']);
+    expect(await count(`SELECT COUNT(*) AS n FROM \`${MASTER}\`.tenant_migrations`)).toBe(0);
   });
 
   test('--apply again: no statement runs', async () => {
@@ -385,7 +387,7 @@ gated('yc_master on a real engine', () => {
 
   test('every foreign key names the registry schema itself, whatever database the session is in', async () => {
     const [fks] = await root.query('SELECT CONSTRAINT_NAME AS n, REFERENCED_TABLE_SCHEMA AS rs, REFERENCED_TABLE_NAME AS rt FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY CONSTRAINT_NAME', [MASTER]);
-    expect(fks).toEqual([{ n: 'fk_tenant_credentials_tenant', rs: MASTER, rt: 'tenants' }, { n: 'fk_tenant_hosts_tenant', rs: MASTER, rt: 'tenants' }]);
+    expect(fks).toEqual([{ n: 'fk_tenant_credentials_tenant', rs: MASTER, rt: 'tenants' }, { n: 'fk_tenant_hosts_tenant', rs: MASTER, rt: 'tenants' }, { n: 'fk_tenant_migrations_tenant', rs: MASTER, rt: 'tenants' }]);
     for (const [, create] of script.ddl('`m`')) expect(create.match(/REFERENCES (\S+)/g) || []).toEqual(create.includes('FOREIGN KEY') ? ['REFERENCES `m`.`tenants`'] : []);
   });
 
@@ -633,8 +635,8 @@ gated('yc_master on a real engine', () => {
       expect(await code(`USE \`${NEIGHBOUR}\``)).toBe('ER_DBACCESS_DENIED_ERROR');
     });
 
-    test('it reads the three tables', async () => {
-      for (const t of ['tenants', 'tenant_hosts', 'tenant_credentials']) expect(await code(`SELECT * FROM \`${MASTER}\`.\`${t}\` LIMIT 1`)).toBe('ok');
+    test('it reads the four tables', async () => {
+      for (const t of ['tenants', 'tenant_hosts', 'tenant_credentials', 'tenant_migrations']) expect(await code(`SELECT * FROM \`${MASTER}\`.\`${t}\` LIMIT 1`)).toBe('ok');
       const [rows] = await asAccount.query({ sql: 'SELECT id, slug, db_name, status, credential_ref FROM tenants', timeout: 5000 });
       expect(rows.map((r) => r.id)).toEqual([1, 2]);
     });
@@ -661,18 +663,20 @@ describe('the migration record is the record of what was applied that day', () =
   const crypto = require('crypto');
   // sha256 of ref/migrations/2026-12-22_yc_master_create.sql as it was filed: a dated record is not a template
   // (ref/README.md), so a later column is a later record (2026-12-28_yc_master_doc_bucket.sql, pinned to its
-  // script in tests/tenantDocBucket.rules.test.js) and this file does not change.
+  // script in tests/tenantDocBucket.rules.test.js), a later table is a later record
+  // (2026-12-29_yc_master_tenant_migrations.sql, pinned in tests/tenantMigrate.rules.test.js) and this file does not change.
   const FILED_SHA = '4422e19081eb035dce0b908c5a74e4fce93bb92a209b6e90aeeb953396de5d81';
 
-  test('ref/migrations/2026-12-22_yc_master_create.sql is the file that was filed, to the byte; the script\'s DDL is that record plus the one column added since, and no host name', () => {
+  test('ref/migrations/2026-12-22_yc_master_create.sql is the file that was filed, to the byte; the script\'s DDL is that record plus the one column and the one table added since, and no host name', () => {
     const { ddl, DOC_BUCKET } = require('../scripts/ycMasterCreate');
     const sql = fs.readFileSync(path.join(__dirname, '..', 'ref', 'migrations', '2026-12-22_yc_master_create.sql'), 'utf8');
     expect(crypto.createHash('sha256').update(sql).digest('hex')).toBe(FILED_SHA);
     expect(sql).not.toContain(DOC_BUCKET.column);
     const statements = ddl('`yc_master`');
-    expect(statements.map(([t]) => t)).toEqual(['tenants', 'tenant_hosts', 'tenant_credentials']);
-    // the two tables not changed since are still the record's, statement for statement
-    for (const [, create] of statements.slice(1)) expect(sql).toContain(create + ';');
+    expect(statements.map(([t]) => t)).toEqual(['tenants', 'tenant_hosts', 'tenant_credentials', 'tenant_migrations']);
+    // the two tables not changed since are still the record's, statement for statement; the fourth is not in it
+    for (const [, create] of statements.slice(1, 3)) expect(sql).toContain(create + ';');
+    expect(sql).not.toContain('tenant_migrations');
     // `tenants`: today's statement less the column, its key and its CHECK IS the statement the record holds
     const lines = statements[0][1].split('\n');
     const added = lines.filter((l) => l.includes('`' + DOC_BUCKET.column + '`'));
@@ -717,7 +721,7 @@ describe('the script\'s rules are lib/tenant.js\'s and lib/publicHosts.js\'s —
     expect(pattern('tenant_credentials', 'chk_tenant_credentials_role')).toBe('^(app|ro|report)$');
     // every CHECK the DDL carries is one SHAPE knows, with that pattern and the case-sensitive flag
     for (const [table, create] of script.ddl('`m`')) {
-      const inDdl = [...create.matchAll(/CONSTRAINT `(chk_[a-z_]+)` CHECK \(regexp_like\(`([a-z_]+)`, '([^']+)', 'c'\)\)/g)].map((m) => [m[1], [m[2], m[3]]]);
+      const inDdl = [...create.matchAll(/CONSTRAINT `(chk_[a-z0-9_]+)` CHECK \(regexp_like\(`([a-z0-9_]+)`, '([^']+)', 'c'\)\)/g)].map((m) => [m[1], [m[2], m[3]]]);
       expect(Object.fromEntries(inDdl)).toEqual(script.SHAPE[table].checks);
       // the one CHECK that is not a pattern: tenants.id >= 1, spelt in SHAPE as the engine hands it back
       const exprs = script.SHAPE[table].exprs || {};
