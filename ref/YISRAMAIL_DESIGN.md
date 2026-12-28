@@ -1539,8 +1539,11 @@ the routes until the Designer editor (C3b).
   - rule 10: a warning string over 95 KB of html; a hard ceiling at 512 KB
     (refused, rule 10) bounds the parse.
 - **Linear on hostile bodies:** parse5 is quadratic on deep nesting (scope
-  walks) and on many attributes in one tag (its duplicate check), so the
-  html is refused past 128 levels of nesting (a tree-adapter cap), 256
+  walks), on many attributes in one tag (its duplicate check) and on content
+  misplaced in a table (each such node is placed by reading its siblings one
+  by one), so the html is refused past 20 million siblings read in one parse
+  (`HTML_MAX_SEARCH`, a tree-adapter count; a well-formed design reads none),
+  128 levels of nesting (a tree-adapter cap), 256
   attributes on a tag (a pre-parse scan that mirrors the tokenizer — exact
   because `<script>` / `<svg>` / `<math>` / `<select>` / `<frameset>` are
   refused BEFORE the parse: script data's escape states, foreign content and
