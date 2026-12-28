@@ -23,6 +23,8 @@
 
 const Bottleneck = require('bottleneck');
 const { buildHeadersForCredential } = require('../../../lib/credentialInjection');
+const { guardedFetch } = require('../../../lib/guardedFetch');
+const { ATTACHMENT_FETCH_TIMEOUT_MS } = require('../../../lib/attachmentFetch');
 
 const SMS_URL = 'https://platform.ringcentral.com/restapi/v1.0/account/~/extension/~/sms';
 const MMS_URL = 'https://platform.ringcentral.com/restapi/v1.0/account/~/extension/~/mms';
@@ -98,7 +100,8 @@ function filenameFromUrl(url) {
 
 async function sendMms(db, { from, to, text, attachmentUrl, credential }) {
   // Fetch the attachment outside the limiter — limiter guards the RC POST.
-  const fetchRes = await fetch(attachmentUrl);
+  // The address came with the request: private and internal ones are refused.
+  const fetchRes = await guardedFetch(attachmentUrl, { signal: AbortSignal.timeout(ATTACHMENT_FETCH_TIMEOUT_MS) });
   if (!fetchRes.ok) {
     throw new Error(`Failed to fetch attachment: ${fetchRes.status} ${fetchRes.statusText}`);
   }

@@ -78,6 +78,7 @@ describe('who asks whether jest is running (lib/, routes/, services/, startup/, 
   const ASKERS = {
     'lib/appBuild.js': 'never lazy-open the platform pool under jest (refreshMinBuild)',
     'lib/firmConfig.js': 'never lazy-open a pool under jest (refresh)',
+    'lib/guardedFetch.js': 'under jest the send is handed to global.fetch and no resolver is asked; the judging is the same code. Its test seams exist only under jest',
     'lib/healthProbe.js': 'never lazy-open the platform pool under jest (the probe answers down)',
     'lib/processAlertMeta.js': 'NODE_ENV as the environment LABEL on an alert; no branch',
     'lib/publicHosts.js': 'never lazy-open a pool under jest (refresh)',

@@ -4343,6 +4343,27 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   metadata address and return the body. Superuser-only. Under a credential
   every hop is gated (S1b). Fix: follow by hand there too, gating each hop —
   minding the Apps Script POST → 302 → GET case the file header describes.
+- **Sends by address that `lib/guardedFetch.js` does not carry yet.** A
+  request with no credential refuses private and internal addresses at
+  `executeWebhook`, `deliverHttp`, the RingCentral picture-message attachment
+  and every email attachment by address on the Gmail and SMTP adapters
+  (`lib/attachmentFetch.js`). Still fetched unjudged, each an address that a
+  setting, a provider or an answer supplies rather than a step:
+  `formPdfService._logoDataUri` (the logo address from a setting or a brand:
+  image types only, size-capped); the Pabbly address from a setting
+  (`services/pabblyService.js`, `services/adapters/email/pabbly.js` — settings
+  administrators only), and the attachment addresses handed on to it; the
+  court free-look route (`routes/freelook.js`: the first address is
+  host-checked, the redirects node follows are not); media addresses supplied
+  by a phone or transcription provider and fetched by its adapter. Checked once and then
+  resolved again by `fetch`, so the address checked is not necessarily the one
+  connected: `routes/admin.apiTester.js`, `services/pdfService.js`,
+  `lib/mcpOauthClients.js` (all through `lib/ssrfGuard.assertSafeUrl` /
+  `assertSafeHostname`) and `services/esignInlineImageService.js` (its own
+  list, narrower than ssrfGuard's). Moving each to `guardedFetch` closes both;
+  the API Tester's uncredentialed redirects (above) with it. `guardedFetch`
+  follows at most 5 redirects where fetch followed 20, and advertises no
+  compression — raise the first if a real endpoint needs it.
 - **Services that fetch with injected headers do not use
   `fetchWithCredential`.** gcal, gcontacts, gmail, dropbox, RingCentral
   (adapter and `lib/internal_functions/connections.js` `rcRequest`), Quo,

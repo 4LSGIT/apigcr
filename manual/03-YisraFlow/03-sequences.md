@@ -327,6 +327,8 @@ Placeholders in `url`, `headers`, and `body` go through the universal resolver b
 
 With a `credential_id`, a placeholder in `url` fills in one piece of the address. In the path, the value cannot be empty and cannot contain `/`, `?` or `#`; in a query value, it cannot contain `&` or `#`, nor `?` when the address has a placeholder in its path. Otherwise the step fails and nothing is sent.
 
+Without a `credential_id`, the step cannot call a private or internal address: it fails with "This address is not allowed: private and internal addresses are refused." and nothing is sent, also when a public address redirects to one.
+
 **Save-time validation:**
 - `url` required, parse-checked if literal (no `{{}}`)
 - `method` optional, one of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. Default `POST`.

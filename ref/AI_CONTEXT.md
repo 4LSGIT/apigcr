@@ -3762,6 +3762,66 @@ credential nothing is compared. A new caller of `executeWebhook`, or a new
 site that sends a templated URL with injected headers, passes the template in
 the same slice and joins `tests/credentialUrlTemplate.engines.test.js`.
 
+**A request with no credential does not reach a private or internal address**
+(`lib/guardedFetch.js`). Nothing bounds such a request's address — it comes
+from a stored definition, a placeholder value or the request — so it is sent
+through `guardedFetch(url, init)`, which returns a standard `Response` and
+refuses loopback, private, link-local (the instance metadata address),
+carrier-NAT, multicast and reserved IPv4, their IPv6 counterparts, and the
+IPv6 forms that carry such an IPv4 address (mapped, compatible, translated,
+NAT64, 6to4) or stand for an address elsewhere (Teredo, NAT64 for local use)
+— the ranges of `lib/ssrfGuard.js`. Where: `executeWebhook` without a
+credential (workflow webhook steps, scheduled webhook jobs, sequence webhook
+steps, the workflow test-step route), `actionDispatchers.deliverHttp` without
+one (hook targets, trigger and ingest http actions), the RingCentral adapter's
+picture-message attachment, and every email attachment named by an address on
+the Gmail and SMTP adapters: `lib/attachmentFetch.js` fetches each one
+(`path` or `href`) into bytes before the message is built — 60 s each, within
+the adapter's size limit (SMTP: 25 MB in all) — and both adapters set
+nodemailer's `disableUrlAccess` beside `disableFileAccess`, so nodemailer
+fetches nothing and a part it would have fetched fails the send.
+FAIL CLOSED: the step or delivery fails with "This address is not allowed:
+private and internal addresses are refused." (`code` `ADDRESS_NOT_ALLOWED`)
+and nothing is sent; a name that does not resolve stays an ordinary
+`fetch failed`. The address judged is the address connected: the request is
+made on `node:http` / `node:https` with a `lookup` that resolves, judges every
+answer and hands the socket only what passed, on a socket of its own
+(`agent: false`); a host written as an address is judged directly, after the
+URL parser has normalised its spelling. Redirects are followed there, each hop
+through the same transport, at most 5. http and https only, any port; plain
+http to a public host is allowed. No setting switches it off. Time limits
+hold with or without a caller's signal: 10 s to connect (resolving, the
+socket, the TLS handshake), 300 s of silence after that. A caller's `host`,
+`content-length`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`,
+`expect`, `te` and `trailer` headers are dropped — the transport sets its own
+— and a 101 answer is a failure. It advertises no compression and decodes an
+answer that is compressed anyway as node's fetch does (the transport suite
+compares the two on the same server). UNDER JEST the
+transport is a stand-in — the host is judged by the same code against a
+default lookup that asks no resolver (`localhost` is loopback, any other name
+one public address), then `global.fetch` has the request — so a suite that
+stubs `fetch` still intercepts, and one that needs a private answer or a real
+socket uses `_setLookupForTests` / `_setTransportForTests` /
+`_setScreenForTests` / `_setTimeoutsForTests` (they throw unless NODE_ENV is
+`test` AND the process is a jest worker — the condition that picks the
+stand-in; a plain node child in `tests/guardedFetch.defaults.test.js` pins
+it). What a deployed process does
+is proven on the real transport, `tests/guardedFetch.transport.test.js`; the
+callers in `tests/guardedFetch.engines.test.js`. A request WITH a credential
+is not judged: its allowed URLs bound it, and the internal credential's own
+origin is often a loopback or private address. NOT COVERED (`ref/plans.md`):
+an attachment address handed on to a provider that fetches it itself (Pabbly,
+a picture message on a provider other than RingCentral); `formPdfService`'s
+logo fetch; the Pabbly address itself, read from a setting
+(`services/pabblyService.js`, `services/adapters/email/pabbly.js`); the court
+free-look route's followed redirects (`routes/freelook.js` checks the host of
+the first address only); media addresses a phone or transcription provider
+supplies, fetched by its adapter; the API Tester's followed redirects without
+a credential; `lib/ssrfGuard.assertSafeUrl`'s own callers (API Tester,
+`pdfService`, the OAuth client document), which check and then let `fetch`
+resolve again; and code steps, which keep outbound network. A new send whose address a definition or a request supplies, with no
+credential, calls `guardedFetch` in the same slice and joins the engines test.
+
 **System-only credentials** (`credentials.system_only`, 2026-12-25): a
 credential reserved for the one built-in integration made for it. The refusal
 is the DEFAULT of the loader — `loadCredential(db, id)` returns null for

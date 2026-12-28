@@ -5,8 +5,9 @@
  * nodemailer (smtp transport, and the MailComposer the gmail adapter compiles with) reads any
  * attachment `path` that is not a URL as a FILE: '/proc/self/environ' would have mailed the
  * server's secrets to whoever picked the recipient. The smtp adapter's transport and the gmail
- * adapter's MailComposer both set disableFileAccess (URL paths and inline content keep working;
- * disableUrlAccess is not set).
+ * adapter's MailComposer both set disableFileAccess (inline content keeps working). Both set
+ * disableUrlAccess too: an attachment named by an address is fetched by the adapter itself before
+ * the message is built (lib/attachmentFetch.js, tests/attachmentFetch.test.js), never by nodemailer.
  *
  * The smtp transport here is REAL nodemailer (streamTransport) built from the config the adapter
  * passes — so the adapter's own flag decides whether the file is read.
@@ -49,10 +50,10 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('smtp adapter', () => {
-  test('the transport is built with disableFileAccess (and NOT disableUrlAccess)', async () => {
+  test('the transport is built with disableFileAccess and disableUrlAccess', async () => {
     await emailService.sendEmailDirect(db(), PLAIN_ROW, MSG);
     expect(transportConfigs[0].disableFileAccess).toBe(true);
-    expect(transportConfigs[0].disableUrlAccess).toBeUndefined();
+    expect(transportConfigs[0].disableUrlAccess).toBe(true);
   });
 
   test('a local-path attachment — inline nodemailer form or as attachment_urls — fails the send (EFILEACCESS)', async () => {

@@ -517,10 +517,10 @@ the stored value is kept either way.
 [{"url": "https://...", "name": "Doc 1.pdf"}, "https://.../doc2.pdf"]
 ```
 
-Placeholders work inside URL strings: `["{{contacts.contact_doc_url}}"]` resolves at send time. Files are fetched at send time — they must be publicly reachable (Pabbly fetches the URL itself; SMTP uses nodemailer's remote-`path:` mode).
+Placeholders work inside URL strings: `["{{contacts.contact_doc_url}}"]` resolves at send time. Files are fetched at send time — they must be publicly reachable (Pabbly fetches the URL itself; for SMTP and Gmail the server fetches it).
 
 **Provider behavior at the `emailService` layer** — both routes are wired:
-- **SMTP**: `attachment_urls` are converted to nodemailer `{filename, path}` entries on send.
+- **SMTP** and **Gmail**: the server fetches each address itself before the message is built (60 seconds each; Gmail within its 25 MB message limit, SMTP 25 MB of attachments in all) and attaches the bytes. A private or internal address is refused and the send fails.
 - **Pabbly**: `attachment_urls` and `attachment_names` are flattened to comma-separated strings on the outbound payload.
 
 **`attachments`** (raw nodemailer format, SMTP-only) is supported by `emailService.sendEmail` directly, but `send_email` does not pass it through — the runtime destructure pulls only `attachment_urls` and `attachment_names`. If you genuinely need raw nodemailer `attachments` from a workflow/sequence step, edit the `send_email` body to add it to the destructure. In practice `attachment_urls` covers all use cases and survives provider swaps, so this hasn't been needed.
@@ -534,7 +534,7 @@ Send an MMS from an MMS-capable phone line. URL-attachment only (single attachme
 | `from` | string | yes | `phone_line_mms` | 10-digit number matching `phone_lines.phone_number` where `mms_capable=1`. |
 | `to` | string | yes (placeholderAllowed) | — | Recipient phone (any common format). |
 | `text` | string | optional (placeholderAllowed, multiline) | — | Optional message body (≤1000 chars per RingCentral limits). |
-| `attachment_url` | string | yes (placeholderAllowed) | — | Publicly fetchable URL. RingCentral fetches the file at send time and caps it at 1.5MB. **See media-type notes below.** |
+| `attachment_url` | string | yes (placeholderAllowed) | — | Publicly fetchable URL. The server fetches the file at send time and caps it at 1.5MB; a private or internal address is refused. **See media-type notes below.** |
 | `when_closed` | enum | optional | — | What to do while the firm is closed or keeps a quiet day: blank (below), `reopen`, `next_day`, `quiet`, `skip`, `send`. |
 
 Calls `phoneService.sendMms(db, from, to, text, attachment_url, { sentBy: 0 })` — same shape as `routes/internal/mms.js`. Performs a capability check against `phone_lines.mms_capable` (not `provider`) so future MMS-capable providers can opt in via a row update without code changes here.

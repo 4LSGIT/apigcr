@@ -30,6 +30,7 @@ lib/alerting.js
 lib/apiKeys.js
 lib/appBuild.js
 lib/apptIcs.js
+lib/attachmentFetch.js
 lib/auditShape.js
 lib/auth.formDev.js
 lib/auth.impersonation.js
@@ -94,6 +95,7 @@ lib/firmTime.js
 lib/freshFileLinks.js
 lib/frontDoor.js
 lib/functionLookupKey.js
+lib/guardedFetch.js
 lib/guestCode.js
 lib/healthProbe.js
 lib/hookCredentialHeaders.js
@@ -1670,6 +1672,8 @@ tests/apptTypeKey.patch.test.js
 tests/apptsSearch.picker.test.js
 tests/assignPickersActive.test.js
 tests/assistantSidebar.test.js
+tests/attachmentFetch.mime.test.js
+tests/attachmentFetch.test.js
 tests/auditHeaderRedaction.test.js
 tests/auditLogCredHeaderScrub.mysql.test.js
 tests/auditShape.mysql.test.js
@@ -2235,6 +2239,9 @@ tests/frontDoorScript.test.js
 tests/frontDoorWorker.test.js
 tests/gcsDocumentProvider.test.js
 tests/genTypeKeyBackfill.test.js
+tests/guardedFetch.defaults.test.js
+tests/guardedFetch.engines.test.js
+tests/guardedFetch.transport.test.js
 tests/guestCode.test.js
 tests/guestCodeAlertSink.test.js
 tests/guestCodeLanes.test.js

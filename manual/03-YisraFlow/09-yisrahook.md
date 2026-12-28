@@ -245,6 +245,8 @@ The original behavior. Fetch a URL.
 
 **Credential injection** — set `credential_id` to a row in `credentials`. The credential's auth headers are merged in at delivery time. URL scoping via `credentials.allowed_urls` blocks delivery if the target URL doesn't match the scope. A `{{setting.…}}` reference in the URL of a target with a credential fills in one piece of the address: in the path, the value cannot be empty and cannot contain `/`, `?` or `#`; in a query value, it cannot contain `&` or `#`, nor `?` when the address has a placeholder in its path. Otherwise the delivery fails and nothing is sent.
 
+A target without a credential cannot deliver to a private or internal address: the delivery is recorded as failed with "This address is not allowed: private and internal addresses are refused." and nothing is sent, also when a public address redirects to one. The same holds for the http actions of triggers and of email and phone ingest rules.
+
 #### `target_type: 'workflow'`
 
 Start a workflow execution.

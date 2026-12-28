@@ -31,6 +31,8 @@ const { executeWebhook: sendWebhook } = require('../lib/webhookExecutor');
 // (lib/credentialUrlTemplate.js; tests/credentialUrlTemplate.test.js).
 const executeWebhook = (db, opts) => sendWebhook(db, { url_template: opts.url, ...opts });
 const actionDispatchers = require('../lib/actionDispatchers');
+const guardedFetch = require('../lib/guardedFetch');
+const { isBlockedIp } = require('../lib/ssrfGuard');
 const { mintElevationToken } = require('../lib/auth.superuser');
 
 const KEY = 'fake-key-for-tests';
@@ -284,7 +286,14 @@ beforeAll(async () => {
   outside = await listen((req, res) => json(res, { where: 'outside' }));
   inside = await listen((req, res) => insideHandler(req, res));
 });
-afterAll(async () => { await close(inside); await close(outside); });
+afterAll(async () => { await close(inside); await close(outside); guardedFetch._resetForTests(); });
+// A send with no credential goes through lib/guardedFetch.js. These servers
+// are on 127.0.0.1, so this file runs the real transport and lets that one
+// address through; every other range is judged as in production.
+beforeAll(() => {
+  guardedFetch._setTransportForTests(guardedFetch.realTransport);
+  guardedFetch._setScreenForTests((address, family) => address !== '127.0.0.1' && isBlockedIp(address, family));
+});
 beforeEach(() => { inside.seen.length = 0; outside.seen.length = 0; insideHandler = (req, res) => json(res, { where: 'inside', path: req.url }); });
 
 const IN = () => `http://127.0.0.1:${inside.port}`;

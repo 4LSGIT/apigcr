@@ -49,6 +49,7 @@
 
 const MailComposer = require('nodemailer/lib/mail-composer');
 const { buildHeadersForCredential } = require('../../../lib/credentialInjection');
+const { attachmentUrlOf, materializeOne } = require('../../../lib/attachmentFetch');
 const { reportLogWriteFailure } = require('../../../lib/logWriteAlert');
 const { scrub } = require('../../../lib/accountMailScrub');
 
@@ -104,65 +105,6 @@ function buildAttachments(attachments, attachmentUrls) {
   return out;
 }
 
-// ─────────────────────────────────────────────────────────────
-// URL fetch with streaming size cap
-// ─────────────────────────────────────────────────────────────
-
-/**
- * Fetch a URL into a Buffer, aborting if the running total exceeds
- * `maxRawBytes`. Fast-fails via Content-Length header when the server
- * provides it; otherwise streams and counts.
- *
- * Defensive replacement for MailComposer's opaque path:-URL fetching,
- * which empirically dropped a 100MB attachment without erroring during
- * Slice 2 testing.
- */
-async function fetchAttachmentToBuffer(url, maxRawBytes) {
-  let res;
-  try {
-    res = await fetch(url);
-  } catch (err) {
-    throw new Error(`Attachment fetch network error for ${url}: ${err.message}`);
-  }
-  if (!res.ok) {
-    throw new Error(`Attachment fetch failed: HTTP ${res.status} for ${url}`);
-  }
-
-  const cl = res.headers.get('content-length');
-  if (cl) {
-    const n = Number(cl);
-    if (Number.isFinite(n) && n > maxRawBytes) {
-      // Cancel the body stream so we don't pull bytes we don't need.
-      try { res.body?.cancel?.(); } catch { /* ignore */ }
-      throw new Error(
-        `Attachment ${url} is ${(n / 1024 / 1024).toFixed(2)} MB raw, ` +
-        `exceeds remaining attachment budget of ${(maxRawBytes / 1024 / 1024).toFixed(2)} MB`
-      );
-    }
-  }
-
-  const chunks = [];
-  let total = 0;
-  try {
-    for await (const chunk of res.body) {
-      total += chunk.length;
-      if (total > maxRawBytes) {
-        try { res.body?.cancel?.(); } catch { /* ignore */ }
-        throw new Error(
-          `Attachment ${url} exceeds remaining attachment budget of ` +
-          `${(maxRawBytes / 1024 / 1024).toFixed(2)} MB (aborted after ${total} bytes)`
-        );
-      }
-      chunks.push(chunk);
-    }
-  } catch (err) {
-    if (err.message?.includes('exceeds remaining attachment budget')) throw err;
-    throw new Error(`Attachment stream error for ${url}: ${err.message}`);
-  }
-
-  return Buffer.concat(chunks);
-}
-
 /**
  * Walk the attachment list, fetch any URL-based entries into inline
  * buffers, and enforce the cumulative size budget. Mutates the array
@@ -175,18 +117,17 @@ async function materializeAttachments(mergedAttachments) {
   let base64Used = 0;
 
   for (const a of mergedAttachments) {
-    const isUrl = a.path && /^https?:\/\//i.test(a.path);
-    if (isUrl) {
+    // `path` and `href` alike: nodemailer would fetch either one itself.
+    const url = attachmentUrlOf(a);
+    if (url) {
       const remaining = ATTACHMENT_BASE64_BUDGET - base64Used;
       const remainingRaw = Math.floor(remaining * 3 / 4);
       if (remainingRaw <= 0) {
         throw new Error(
-          `Gmail adapter: attachment budget exhausted before fetching ${a.path}`
+          `Gmail adapter: attachment budget exhausted before fetching ${url}`
         );
       }
-      const buf = await fetchAttachmentToBuffer(a.path, remainingRaw);
-      a.content = buf;
-      delete a.path;
+      const buf = await materializeOne(a, remainingRaw);
       base64Used += base64Size(buf.length);
     } else if (a.content != null) {
       const rawSize = Buffer.isBuffer(a.content)
@@ -214,7 +155,10 @@ function compileMime(mailOptions, { keepBcc = false } = {}) {
   return new Promise((resolve, reject) => {
     // disableFileAccess: never read a local file for an attachment path
     // (C2 security fix — the smtp adapter's transport sets the same flag).
-    const composer = new MailComposer({ ...mailOptions, disableFileAccess: true });
+    // disableUrlAccess: never fetch an address either. materializeAttachments
+    // has fetched every attachment address already (lib/attachmentFetch.js);
+    // anything it did not turn into bytes fails the send.
+    const composer = new MailComposer({ ...mailOptions, disableFileAccess: true, disableUrlAccess: true });
     const node = composer.compile();
     // Only a hub send with a bcc sets this (see the header): the Gmail API
     // takes its recipients from the raw headers.

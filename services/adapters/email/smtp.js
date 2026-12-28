@@ -5,7 +5,13 @@
 // param will be null for SMTP rows in this slice).
 //
 // Attachment URLs are merged into nodemailer's `attachments` array using
-// the `path` field, which nodemailer fetches remotely at send time.
+// the `path` field. The adapter fetches each one itself before the send
+// (lib/attachmentFetch.js: a private or internal address is refused, 25 MB in
+// all, 60 s each) and hands nodemailer the bytes; the transport sets
+// disableUrlAccess, so nodemailer fetches nothing. So: `httpHeaders` on an
+// entry are not sent with the fetch, an entry with both `raw` and an address
+// is fetched, and a part given as an address that is not an attachment (text,
+// html, a calendar event, `raw`) fails the send.
 //
 // Behavior preserved from the pre-refactor monolith:
 //   - No transporter pooling/caching — new transporter per call.
@@ -58,6 +64,8 @@
 //
 // Local files: the transport sets disableFileAccess (see sendEmail) — an
 // attachment `path` must be a URL; a local path fails the send (EFILEACCESS).
+// With disableUrlAccess beside it, a text / html / calendar part given as an
+// address fails the send too (EURLACCESS); no caller passes one.
 //
 // Encryption-at-rest:
 //   - emailRow.smtp_pass is ENCv1: ciphertext (lib/credentialCrypto).
@@ -91,6 +99,10 @@ const LOG_BODY_OMITTED = '[marketing send: body not stored; campaigns.send_snaps
 const { decrypt, isEncrypted } = require('../../../lib/credentialCrypto');
 const { reportLogWriteFailure } = require('../../../lib/logWriteAlert');
 const { scrub } = require('../../../lib/accountMailScrub');
+const { materializeUrlAttachments } = require('../../../lib/attachmentFetch');
+
+/** Raw bytes of all attachments fetched by address for one message. */
+const ATTACHMENT_URL_MAX_BYTES = 25 * 1024 * 1024;
 
 function urlToNodemailerAttachment(item) {
   if (typeof item === 'string' && item) {
@@ -239,12 +251,17 @@ async function sendEmail(db, {
       // any attachment `path` that is not a URL from disk, so a caller-chosen
       // '/proc/self/environ' would mail the server's secrets. Set on the
       // TRANSPORT, which nodemailer forces onto every message (a message
-      // cannot switch it back off). URL paths and inline {content} still
-      // work; disableUrlAccess is deliberately NOT set. No caller passes a
-      // local path (swept 2026-11-04). tests/emailService.marketingOptions.test.js.
+      // cannot switch it back off). Inline {content} still works. No caller
+      // passes a local path (swept 2026-11-04).
+      // tests/emailService.marketingOptions.test.js.
       disableFileAccess: true,
+      // NEVER fetch an address either: the attachments named by address are
+      // fetched just below, by lib/attachmentFetch.js, and reach nodemailer
+      // as bytes.
+      disableUrlAccess: true,
     });
 
+    await materializeUrlAttachments(mergedAttachments, ATTACHMENT_URL_MAX_BYTES);
     info = await transporter.sendMail(mailOptions);
   } catch (err) {
     logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `SEND FAILED: ${err.message}`,
@@ -270,7 +287,7 @@ module.exports = {
   capabilities: {
     html: true,
     attachments_inline: true,  // nodemailer's {filename, content, ...}
-    attachments_url: true,     // nodemailer fetches `path` URLs at send
+    attachments_url: true,     // fetched here before the send (lib/attachmentFetch.js)
     // T1 (emailService MARKETING-ONLY OPTIONS):
     bulk: true,                // may send from a bulk_ok row (campaign bulk sends)
     headers: true,             // mailOptions.headers / replyTo + a driver's headers
