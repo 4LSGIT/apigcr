@@ -19,6 +19,8 @@
  *   - through the Worker: from_front_door, the visitor's host and address,
  *     secret_header_present false;
  *   - tenant: the request's own tenant object, id and slug; null for none or a look-alike;
+ *   - host_kind: the kind of the host among the hosts of THAT tenant (frontDoor.kindOfHostFor) — 'unknown'
+ *     for a request with no tenant, and for another tenant's name;
  *   - the body: streamed bytes + sha256, the cap (413), the idle bound (408),
  *     an aborted upload (also one that happened while auth was waiting), the
  *     content types a parser upstream consumed or buffered, and the proof
@@ -114,7 +116,7 @@ const savedEnv = {};
 async function setMode(mode, extra = {}) {
   firmConfig._test({ db: settingsDb, resetCache: true });
   SETTINGS = { app_url: 'https://app.4lsg.com', front_door_mode: mode, front_door_secret: SECRET, ...extra };
-  await firmConfig.prime();
+  await firmConfig.prime(tenantLib.implicit());   // by name: the last describe registers a second tenant, and beforeEach still runs there
   frontDoor._test({ reset: true });
 }
 
@@ -222,7 +224,11 @@ describe('the contract', () => {
       expect(r.status).toBe(200);
       expect(Object.keys(r.json)).toEqual(TOP_KEYS);
       expect(r.json.tenant).toBeNull();
+      // and no tenant's hosts are its own: a host tenant 1 holds is not called public for it
+      const held = await call({ headers: keyed({ host: '4lsg.com' }) });
+      expect([held.status, held.json.host, held.json.host_kind, held.json.tenant]).toEqual([200, '4lsg.com', 'unknown', null]);
     } finally { entered = was; }
+    expect((await call({ headers: keyed({ host: '4lsg.com' }) })).json.host_kind).toBe('public');   // the same request, entered
   });
 
   test('GET, a bare request: every key, in order, with its exact value', async () => {
@@ -1005,5 +1011,58 @@ describe('the tenant field with a second tenant in the registry', () => {
       expect(r.status).toBe(200);
       expect(r.json.tenant).toEqual({ id: 2, slug: 'second' });
     } finally { entered = was; }
+  });
+
+  test('host_kind is judged among the hosts of the tenant the request was entered as: its own app, public and portal hosts — never tenant 1\'s, and tenant 1 never its', async () => {
+    const second = tenantLib.all().find((t) => t.id === 2) || tenantLib._test({ add: { id: 2, slug: 'second' } });
+    const selfCall = (t, host) => call({ headers: keyed({ ...require('../lib/loopbackTenant').headersFor(t), host }) });
+    const kindAs = async (t, host) => {
+      const was = entered;
+      entered = () => t;
+      try {
+        const r = await selfCall(t, host);
+        expect([r.status, r.json.host, r.json.tenant]).toEqual([200, host, { id: t.id, slug: t.slug }]);
+        return r.json.host_kind;
+      } finally { entered = was; }
+    };
+    const SECOND_SETTINGS = { app_url: 'https://legacy.second.test' };
+    const publicHosts = require('../lib/publicHosts');
+    firmConfig._test({ tenant: second, db: { query: async (_sql, params) => [params[0].filter((k) => SECOND_SETTINGS[k] !== undefined).map((k) => ({ key: k, value: SECOND_SETTINGS[k] }))] } });
+    await firmConfig.prime(second);
+    publicHosts._test({ tenant: second, rows: [
+      { id: 1, hostname: 'www.second-firm.test', role: 'public', is_primary: 1, redirect_to_primary: 0 },
+      { id: 2, hostname: 'second.platform.test', role: 'app', is_primary: 1, redirect_to_primary: 0 },
+      { id: 3, hostname: 'portal.second-firm.test', role: 'portal', is_primary: 0, redirect_to_primary: 0 },
+    ] });
+    try {
+      // tenant 2 on its own names
+      expect(await kindAs(second, 'second.platform.test')).toBe('app');
+      expect(await kindAs(second, 'legacy.second.test')).toBe('app');          // the host of its own app_url setting
+      expect(await kindAs(second, 'www.second-firm.test')).toBe('public');
+      expect(await kindAs(second, 'portal.second-firm.test')).toBe('portal');
+      expect(await kindAs(second, 'other.example')).toBe('unknown');
+      // tenant 2 asked about tenant 1's names (a row, a portal row, the app_url host)
+      expect(await kindAs(second, '4lsg.com')).toBe('unknown');
+      expect(await kindAs(second, 'portal.vmc.example')).toBe('unknown');
+      expect(await kindAs(second, 'app.4lsg.com')).toBe('unknown');
+      // tenant 1: its own as before, tenant 2's unknown
+      const one = tenantLib.implicit();
+      expect(await kindAs(one, '4lsg.com')).toBe('public');
+      expect(await kindAs(one, 'portal.vmc.example')).toBe('portal');
+      expect(await kindAs(one, 'app.4lsg.com')).toBe('app');
+      expect(await kindAs(one, 'second.platform.test')).toBe('unknown');
+      expect(await kindAs(one, 'legacy.second.test')).toBe('unknown');
+      expect(await kindAs(one, 'www.second-firm.test')).toBe('unknown');
+      // tenant 2's list not loaded yet: unknown, on its own app host too
+      publicHosts._test({ tenant: second, resetCache: true });
+      publicHosts._test({ tenant: second, db: { query: () => new Promise(() => {}) } });
+      expect(await kindAs(second, 'second.platform.test')).toBe('unknown');
+      expect(await kindAs(second, 'legacy.second.test')).toBe('unknown');
+      expect(await kindAs(one, 'app.4lsg.com')).toBe('app');
+    } finally {
+      publicHosts._test({ tenant: second, db: null });
+      publicHosts._test({ tenant: second, resetCache: true });
+      firmConfig._test({ tenant: second, db: null });
+    }
   });
 });

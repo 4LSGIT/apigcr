@@ -87,7 +87,8 @@ function makeDb({ views = VIEWS, brands = { 3: BRAND }, appts = { [TOKEN]: 3, [F
   };
 }
 
-const reqFor = (host, urlPath = '/book/mediate', headers = {}) => ({ headers: { host, ...headers }, hostname: host, path: urlPath });
+// tenant: what server.js puts on every request (the entry) — the host's kind is judged for it
+const reqFor = (host, urlPath = '/book/mediate', headers = {}) => ({ headers: { host, ...headers }, hostname: host, path: urlPath, tenant: require('../lib/tenant').implicit() });
 const headOf = (html) => new JSDOM(html).window.document.head;
 const metaOf = (html) => Object.fromEntries([...headOf(html).querySelectorAll('meta[property], meta[name]')]
   .map((m) => [m.getAttribute('property') || m.getAttribute('name'), m.getAttribute('content')]));
@@ -101,7 +102,7 @@ let base;
 beforeAll(async () => {
   delete process.env.FRONT_DOOR_MODE;
   const app = express();
-  app.use((req, _res, next) => { req.db = db; next(); });
+  app.use((req, _res, next) => { req.db = db; req.tenant = require('../lib/tenant').implicit(); next(); });
   app.use(booking);
   app.use(manage);
   await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });

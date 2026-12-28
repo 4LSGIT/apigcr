@@ -618,8 +618,8 @@ would not pass `lib/shareImageUrl.js` is passed over, and a logo that is an
 SVG yields no `og:image` at all), `twitter:card` (`summary_large_image` with a
 share image, `summary` otherwise), and the brand's favicon in place of the file's three icon
 links. Every value is attribute-escaped. `og:url` and `canonical` are the
-address the page was asked for, and only when the host is one the app knows
-(`lib/frontDoor` `hostOf` + `kindOfHost` = `public` or `app`): with the front
+address the page was asked for, and only when the host is one of the firm's own
+(`lib/frontDoor` `hostOf` + `kindOfHostFor`, asked for the request's tenant, = `public` or `app`): with the front
 door off the host comes from a header a client can set, so an unknown one is
 never written back. No appointment or contact detail, and no token, goes into
 the head: the query string (`?c=`, `?src=`) is not part of `og:url`.

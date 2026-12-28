@@ -307,6 +307,49 @@ node scripts/frontDoor.js prove --host <host> --tenant <slug>
 `--tenant <slug>` that is a proof: another tenant, or none, is a ✗ and a
 NO-GO. Use it for every host of a tenant other than the first.
 
+The script reads the host's row and `app_url` from the database named in its
+environment, which is the first tenant's unless told otherwise. For a host of
+another tenant, give it that tenant's schema and an account that can read its
+`hosts` and `app_settings` tables, and a session key minted in that tenant
+(a variable already set wins over `.env`):
+
+```
+export YC_SESSION_KEY=…          # minted in THAT tenant, holding sql.ro
+read -s admin_password && export admin_password admin_user=root
+database=<the tenant's schema> \
+  node scripts/frontDoor.js prove --host <the tenant's app host> --tenant <slug>
+```
+
+The account is `admin_user` when that is set in the shell (as it is for
+`scripts/tenants.js`), else `user` — the connection is made as
+`admin_user || user` — and its password is exported from a prompt (`read -s`),
+never typed on the command line.
+
+Without the schema the stage stops at "not an active row of the hosts table"
+and sends nothing. The origin answers `host_kind` for the tenant it entered
+the request as, from that tenant's own `hosts` rows and `app_url`.
+
+**What this run proves, and what it does not.** With the tenant's schema in
+the environment the script's "app" is that tenant's own `app_url`, so the
+host being proved IS the app host it compares with. Two consequences:
+
+- the session key is sent with no keyless check of Cloudflare's lists first
+  (that gate is skipped for the database's own app host);
+- the "direct path" is the same Worker-fronted host, so every comparison
+  with it compares the Worker with itself and proves nothing: "the same
+  address as the direct path reports", "byte-for-byte the direct answer",
+  the redirect compared with the direct one, and the `direct` socket line
+  (the `!` line about `cf-ray` on the direct answer says so when it prints).
+
+What holds: the mode, that the origin recognises the Worker's secret, the
+host the origin derived, the tenant it entered (`--tenant`), `host_kind`,
+the secret header gone before any route, `cf-worker`, `x-original-host`,
+the Host the origin received, the client address being public, not
+Cloudflare's and equal to `x-yc-client-ip`, uploads through the Worker and
+the cache status. A direct path that is the platform's own (the service URL,
+or the first tenant's `app_url`), with the gate not skipped, is not built
+(`ref/plans.md`, the tenancy plan).
+
 Read-only; it needs the wrangler login, as `check` does, for every host but
 the app's own (`app_url`), where it reads no list. A `hosts` row says
 nothing about where the name's DNS points, nor that every path of the name

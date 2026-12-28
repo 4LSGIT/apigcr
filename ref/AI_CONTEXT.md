@@ -6575,7 +6575,13 @@ tenant 1's list, so while its first load is not over a registry-claimed name is
 bound and enters nobody (503) if it is still pending.
 `kindOfHost` still knows tenant 1's names only: a tenant's own name from the
 door passes the gate without it and that tenant's `pageLanding` judges
-public / portal / app. A test that needs a request to arrive as a second
+public / portal / app. Behind the entry, a reader that wants the kind of the
+request's host asks `kindOfHostFor(tenant, host)` with the entered tenant
+(the diagnostic route's `host_kind`, `lib/shellMeta.js` for `og:url` /
+`canonical`): `kindOfHost` for tenant 1; for another tenant that tenant's own
+`hosts` rows and its own `app_url`, and `unknown` for anyone else's name, for
+no tenant, and while its list is not loaded or holds no row. The gate, the
+entry and `routes/mcpOauth.js` (closed to other tenants) keep `kindOfHost`. A test that needs a request to arrive as a second
 tenant without a registry row mocks the entry with
 `tests/helpers/hostEntryStub.js`. `POST /api/readonly/no-ambient-probe`
 (`sql.ro`, once a minute per root key) is the positive control of the
@@ -6683,7 +6689,7 @@ open work: `ref/plans.md` "Front door, hosts and routes".
   `redirect_to_primary` (the seed sets it on every secondary); with the flag off it
   serves in place under the same allowlist; (4) two primaries or none never throw —
   the first row of the GROUP by that ORDER BY leads, and the reader logs it per group; (5) `role = 'app'`
-  rows are read for ONE caller — `appHosts()` (names only), for `lib/frontDoor.kindOfHost` — and are
+  rows are read by ONE file — `appHosts()` (names only), for `lib/frontDoor.js` (`kindOfHost`, `kindOfHostFor`, the entry) — and are
   never in `list()` / `rows()`; a public row is never in `appHosts()` (S4a); (6) `role = 'portal'`
   rows are in `portalHosts()` / `isPortal(host)` and nowhere else — never a landing host, never an
   app host, no link minted on one; `brandOfHost(host)` is the brand of a public OR a portal row
@@ -6805,7 +6811,7 @@ open work: `ref/plans.md` "Front door, hosts and routes".
   `readonly_query_log` row per AUTHENTICATED call (a 401 / 403 writes `admin_audit_log`, as on
   every key route), `Cache-Control: no-store, no-transform` on every answer
   (`compression()` honours `no-transform`, so the answer leaves as written). It echoes the caller's OWN request as the origin judged it: `mode`,
-  `from_front_door`, `host` / `host_kind`, `tenant` (`{id, slug}` of the tenant the request was entered as — the key's own; null when the request carries none), `client_ip`, `req_ip`, `socket.address` /
+  `from_front_door`, `host` / `host_kind` (the host's kind among the hosts of the tenant the request was entered as — `frontDoor.kindOfHostFor`; `unknown` when the request carries none), `tenant` (`{id, slug}` of the tenant the request was entered as — the key's own; null when the request carries none), `client_ip`, `req_ip`, `socket.address` /
   `socket.loopback`, the forwarding headers under `seen` (header values and the values derived from
   them cut at 300 characters, `seen.path` at 2000; never a credential;
   `secret_header_present` must read false), the build `commit`, and for a POST the body's

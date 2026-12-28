@@ -141,7 +141,8 @@ beforeAll(async () => {
   delete process.env.FRONT_DOOR_MODE;
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { req.db = req.path.startsWith('/api/m/') ? mdb : bdb; next(); });
+  // req.tenant: what server.js puts on every request (the entry) — the manage link's host is judged for it
+  app.use((req, _res, next) => { req.db = req.path.startsWith('/api/m/') ? mdb : bdb; req.tenant = require('../lib/tenant').implicit(); next(); });
   app.use(booking);
   app.use(manage);
   await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });

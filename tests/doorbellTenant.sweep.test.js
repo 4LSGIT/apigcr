@@ -184,7 +184,9 @@ describe('who names a task\'s tenant', () => {
 
   test('firmConfig.cfgFor is called by the two task modules and the bucket provider alone — each names its tenant first', () => {
     // storage-seam D5a: services/gcsDocumentProvider.js reads the bucket of the tenant tenantFor(db, …, { strict: true }) named
-    expect(filesWhere(/cfgFor\(/)).toEqual(['lib/firmConfig.js', 'lib/hookSpool.js', 'lib/taskQueue.js', 'services/gcsDocumentProvider.js']);
+    // lib/frontDoor.js kindOfHostFor(t, host): the app_url of the tenant its caller named, to tell that tenant's app host
+    expect(filesWhere(/cfgFor\(/)).toEqual(['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/taskQueue.js', 'services/gcsDocumentProvider.js']);
+    expect(codeOf('lib/frontDoor.js').match(/cfgFor\(t, 'app_url'\)/g)).toHaveLength(1);
     expect(codeOf('services/gcsDocumentProvider.js').match(/cfgFor\(t, BUCKET_KEY\)/g)).toHaveLength(1);
   });
 

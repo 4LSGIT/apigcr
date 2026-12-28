@@ -140,7 +140,12 @@ const PROP_READERS = {
     'db: req.db, roDb: () => tenantDb.getRoDb(req.tenant),',
     'const poolsOf = (req) => ({ db: tenantDb.getDb(req.tenant), roDb: () => tenantDb.getRoDb(req.tenant) });',
     'db: req.db, roDb: () => tenantDb.getRoDb(req.tenant),',
+    'host_kind: frontDoor.kindOfHostFor(req.tenant, host),',   // the kind of the host among the hosts of the tenant the request was entered as
     'tenant: tenant.isTenant(req.tenant) ? { id: req.tenant.id, slug: req.tenant.slug } : null,',
+  ],
+  // og:url / canonical name a host only when it is one of the request's OWN tenant's (lib/frontDoor.js kindOfHostFor)
+  'lib/shellMeta.js': [
+    'const kind = frontDoor.kindOfHostFor(req.tenant, host);',
   ],
   // T8d-3: one place raises a 5xx for both emitters (raise5xx) — whose request it was decides what the platform sink is told
   'lib/errorMiddleware.js': [
@@ -491,11 +496,22 @@ test('the front door reads PLATFORM config by name: platformCfg and forTenant(im
   // counted) and, T8d-3, whether the request's own name is a row of it (listHolds: the same three readers,
   // compared with the name the entry was entered by); the tenant comes from the verdict, never the ambient. Its
   // settings are asked for by name too: firmConfig.ensureLoaded(t), nothing read from them here.
-  expect(fd.match(/publicHosts\(\)\.forTenant\(.*?\);/g)).toEqual(["publicHosts().forTenant(require('./tenant').implicit());", 'publicHosts().forTenant(t);']);
+  // kindOfHostFor(t, host) is the second: the kind of a host among the hosts of a tenant its CALLER names (a
+  // request already entered) — that tenant's readers and its own app_url (cfgFor), never the platform's. It is
+  // not called from inside this file: the gate and the entry judge with kindOfHost and the entry's own reads.
+  expect(fd.match(/publicHosts\(\)\.forTenant\(.*?\);/g)).toEqual(["publicHosts().forTenant(require('./tenant').implicit());", 'publicHosts().forTenant(t);', 'publicHosts().forTenant(t);']);
+  expect(fd).toContain('const own = publicHosts().forTenant(t);   // THAT tenant\'s list, by name');
+  expect([...new Set(fd.match(/\bown\.\w+/g))].sort()).toEqual(['own.appHosts', 'own.isPortal', 'own.list']);
+  expect(between(fd, 'function kindOfHostFor(t, host) {', '\n}\n')).toContain("if (!listKnown(own)) return 'unknown';");
+  const forFn = between(fd, 'function kindOfHostFor(t, host) {', '\n}\n');
+  expect(forFn).not.toMatch(/\bhosts\(\)|\bappUrlHost\(|platformCfg/);          // nothing of the platform's past the implicit-tenant line
+  expect(forFn.match(/\bkindOfHost\(/g)).toEqual(['kindOfHost(']);
+  expect(forFn).toContain('if (t === reg.implicit()) return kindOfHost(host);');
+  expect(fd.match(/\bkindOfHostFor\b/g)).toHaveLength(2);                        // the definition and the export: no caller in here
   expect(fd).toContain('const list = publicHosts().forTenant(t);       // THAT tenant\'s list, by name');
   expect([...new Set(fd.match(/\blist\.\w+/g))].sort()).toEqual(['list.appHosts', 'list.isReady', 'list.list', 'list.portalHosts', 'list.ready']);
   expect(fd).toContain('return list.list().length > 0 || list.appHosts().length > 0 || list.portalHosts().length > 0;');
-  expect(fd.match(/firmConfig\(\)\.\w+\([^)]*\)/g).sort()).toEqual(["firmConfig().ensureLoaded(t)", "firmConfig().platformCfg('app_url')", "firmConfig().platformCfg('front_door_mode')"]);
+  expect(fd.match(/firmConfig\(\)\.\w+\([^)]*\)/g).sort()).toEqual(["firmConfig().cfgFor(t, 'app_url')", "firmConfig().ensureLoaded(t)", "firmConfig().platformCfg('app_url')", "firmConfig().platformCfg('front_door_mode')"]);
 });
 
 test('platformCfg has one caller, and the three front_door_* keys are named in code by three files only', () => {

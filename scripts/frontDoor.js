@@ -22,7 +22,24 @@
  *                                                         (the API token) and never edits or deletes one
  *   node scripts/frontDoor.js prove   --host H [--tenant S]
  *                                                         read-only: what the origin sees through H; --tenant: the
- *                                                         origin must enter the request as the tenant of that slug
+ *                                                         origin must enter the request as the tenant of that slug.
+ *                                                         H's row and app_url are read from the database in the
+ *                                                         environment — .env's, the first tenant's. For a host of
+ *                                                         ANOTHER tenant set that tenant's schema and an account
+ *                                                         that reads its hosts and app_settings tables before the
+ *                                                         command (database=<schema>: a variable already set
+ *                                                         wins over .env), with YC_SESSION_KEY a session key
+ *                                                         minted in that tenant. The account: admin_user when
+ *                                                         it is set (as for scripts/tenants.js), else user; its
+ *                                                         password exported from a prompt (read -s), never
+ *                                                         typed on the command line. RUN THIS WAY, H is that
+ *                                                         database's own app_url host: the key is sent with no
+ *                                                         keyless check of Cloudflare's lists first, and the
+ *                                                         "direct path" is H itself, through the Worker — every
+ *                                                         comparison with the direct path proves nothing. What
+ *                                                         holds: the mode, the secret, the host, the tenant
+ *                                                         entered, host_kind, the stripped secret header,
+ *                                                         x-original-host, uploads and cache status
  *   node scripts/frontDoor.js prove   --direct            read-only: what the origin sees with no Worker
  *   node scripts/frontDoor.js platform                    read-only: is the platform zone ready for client hostnames
  *   node scripts/frontDoor.js hostname add    --host H [--brand N] [--apex] [--dcv http|txt] [--apply]
@@ -702,7 +719,9 @@ function makeContext(args, deps = {}) {
       masker.add(process.env.password, { label: 'db password' });
       maskApiTokens(process.env);          // .env holds the API token too: masked from the moment it is in memory
       // admin_user / admin_password: another ACCOUNT on the same server and database — the one that can read and
-      // write the tenant registry, which the app's own account cannot. Host and database are always .env's.
+      // write the tenant registry, which the app's own account cannot. Host and database are the environment's:
+      // .env's, unless a variable was set before the run (dotenv does not replace one) — `database=<schema>` is how
+      // prove is pointed at another tenant's hosts table (the usage header).
       const admin = process.env.admin_user ? String(process.env.admin_user) : null;
       if (admin && process.env.admin_password === undefined) throw new Stop('admin_user is set without admin_password — set both, or neither');
       if (!admin && process.env.admin_password !== undefined) throw new Stop('admin_password is set without admin_user — set both, or neither');
@@ -711,7 +730,8 @@ function makeContext(args, deps = {}) {
         host: process.env.host, user: admin || process.env.user, password: admin ? process.env.admin_password : process.env.password,
         database: process.env.database, timezone: 'Z', connectTimeout: 15000,
       }).promise();
-      ctx.dbLabel = admin ? 'the database of .env (production), as the admin_user account' : 'the database of .env (production)';
+      // never the schema's name: these lines are pasted into shared places. Nor "of .env": the environment may have named another
+      ctx.dbLabel = admin ? 'the database the environment names (production; .env unless set before the run), as the admin_user account' : 'the database the environment names (production; .env unless set before the run)';
     }
     await ctx.conn.query('SET SESSION max_execution_time = 15000');   // SELECTs only
     await L.sessionSetup(ctx.conn);

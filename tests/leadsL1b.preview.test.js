@@ -51,7 +51,8 @@ function makeDb({ view, brand }) {
 const headOf = (html) => new JSDOM(html).window.document.head;
 const metaOf = (html) => Object.fromEntries([...headOf(html).querySelectorAll('meta[property], meta[name]')]
   .map((m) => [m.getAttribute('property') || m.getAttribute('name'), m.getAttribute('content')]));
-const reqFor = (host, urlPath = '/book/mediate') => ({ headers: { host }, hostname: host, path: urlPath });
+// tenant: what server.js puts on every request (the entry) — the host's kind is judged for it
+const reqFor = (host, urlPath = '/book/mediate') => ({ headers: { host }, hostname: host, path: urlPath, tenant: require('../lib/tenant').implicit() });
 const pictureOf = (m) => ['og:image' in m ? m['og:image'] : null, m['twitter:card']];
 
 beforeEach(async () => {

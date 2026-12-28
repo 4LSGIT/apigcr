@@ -710,6 +710,14 @@ time-limited), never a bypass account.
   port (`lib/dbTarget.js` — mysql2's default, 3306), so a non-default port
   cannot be named by env; the isolation suite replaces `dbTarget` in its child
   process for that reason (`tests/helpers/isolationServer.js`).
+- **`prove` for a tenant other than the first: a real direct path.**
+  `scripts/frontDoor.js prove --host <a tenant's app host>` is run with that
+  tenant's schema in the environment, so the script's "app" is the tenant's
+  own `app_url`: the keyless Cloudflare gate is skipped (`own`) and every
+  comparison with the direct path compares the Worker with itself
+  (`ref/FRONT_DOOR_RUNBOOK.md` step 8 lists what still holds). Not built:
+  for a non-implicit tenant the direct path is the platform's service URL or
+  tenant 1's `app_url`, and the gate is not skipped.
 
 ### Prerequisite arcs (finish before tenancy implementation starts)
 

@@ -2241,6 +2241,7 @@ tests/frontDoor.test.js
 tests/frontDoorAccountProvision.mysql.test.js
 tests/frontDoorAccountProvision.test.js
 tests/frontDoorEcho.test.js
+tests/frontDoorKindFor.test.js
 tests/frontDoorLimiterKeys.test.js
 tests/frontDoorScript.mysql.test.js
 tests/frontDoorScript.test.js

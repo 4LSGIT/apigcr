@@ -377,7 +377,7 @@ async function frontDoorEcho(req, res) {
     mode: frontDoor.modeOf(req),
     from_front_door: frontDoor.isFromFrontDoor(req),
     host: cutHeader(String(host)),
-    host_kind: frontDoor.kindOfHost(host),
+    host_kind: frontDoor.kindOfHostFor(req.tenant, host),
     // the tenant this request was entered as (server.js) — the key's own: null when the request carries none
     tenant: tenant.isTenant(req.tenant) ? { id: req.tenant.id, slug: req.tenant.slug } : null,
     client_ip: cutHeader(String(frontDoor.clientIpOf(req))),

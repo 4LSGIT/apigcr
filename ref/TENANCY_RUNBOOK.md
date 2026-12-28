@@ -374,6 +374,20 @@ is who does it now.
   answers, health per tenant, a tick visited it, a doorbell was delivered, a
   test alert landed in its own alerts — are done by a person after P11; no
   code does them.
+- **The host, from outside (after P11):** `node scripts/frontDoor.js prove
+  --host <the tenant's app host> --tenant <slug>`, run with the TENANT's
+  schema in the environment (`database=<schema>`; a variable already set
+  wins over `.env`) and `YC_SESSION_KEY` a session key minted in that
+  tenant. The account is `admin_user` when it is set in the shell (as for
+  `scripts/tenants.js`), else `user`; its password is exported from a
+  prompt (`read -s`), never typed on the command line. With `.env`'s own
+  database the stage stops at "not an active row of the hosts table". Run
+  this way it proves the mode, the secret, the host, the tenant entered,
+  `host_kind`, the stripped secret header, `x-original-host`, uploads and
+  the cache status; every comparison with the "direct path" is the Worker
+  compared with itself (the direct path is the tenant's own app host), and
+  the key is sent with no keyless Cloudflare check first. The command block
+  and the full list are in `ref/FRONT_DOOR_RUNBOOK.md` step 8.
 - **Automates it:** verify steps that call the running service.
 
 ### P11 — activate, invite the first admin

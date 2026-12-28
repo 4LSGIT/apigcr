@@ -8296,3 +8296,21 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
     expect(src).toContain('host: stageHost, routes: stageRoutes, prove: stageProve,');
   });
 });
+
+// The database a run reads is the ENVIRONMENT's: .env's unless a variable was set before the run (dotenv is called
+// without override, which is how prove is pointed at another tenant's schema). The label printed on the stage's
+// lines must not say otherwise, and must not carry the schema's name — those lines are pasted into shared places.
+// Pinned on source: the branch that sets it opens the real connection, which no test may.
+describe('the label of the database a run reads', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
+  test('it says the environment names the database, never ".env" alone and never the schema', () => {
+    const labels = src.split('\n').filter((l) => /^\s*ctx\.dbLabel = /.test(l));
+    expect(labels).toHaveLength(2);                                   // the rehearsal's, and the real one
+    const real = labels.find((l) => !l.includes('L.TEST_DB'));
+    expect(real.match(/the database the environment names \(production; \.env unless set before the run\)/g)).toHaveLength(2);   // with and without admin_user
+    expect(real).not.toMatch(/the database of \.env/);
+    expect(real).not.toMatch(/process\.env\.database|\$\{/);          // no schema name, nothing interpolated
+    expect(src).not.toContain("Host and database are always .env's");
+    expect(src.match(/require\('dotenv'\)\.config\(\{ path: path\.join\(ROOT, '\.env'\) \}\)/g)).toHaveLength(2);   // no override: a variable already set wins
+  });
+});

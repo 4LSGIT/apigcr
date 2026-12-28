@@ -493,6 +493,15 @@ gated('two tenants, two databases, one process — isolation on a real engine', 
     expect(await world.op('direct', { what: 'ownerOfHost', arg: HOST.demoPublic })).toEqual({ kind: 'tenant', tenantId: 2 });
     r = await world.call(HOST.demoPublic, 'GET', '/api/healthz');
     expect(r.status).not.toBe(421);
+    // what each name IS is judged among the hosts of the tenant the request was entered as (lib/frontDoor.js
+    // kindOfHostFor): the diagnostic route calls demo's app host an app host and its public host a public one
+    const diag = (host, key) => world.call(host, 'GET', '/api/readonly/front-door', { headers: { 'x-readonly-api-key': key } });
+    r = await diag(HOST.one, S.one.ro);
+    expect([r.status, r.json.from_front_door, r.json.host, r.json.host_kind, r.json.tenant.id]).toEqual([200, true, HOST.one, 'app', 1]);
+    r = await diag(HOST.demo, S.demo.ro);
+    expect([r.status, r.json.from_front_door, r.json.host, r.json.host_kind, r.json.tenant]).toEqual([200, true, HOST.demo, 'app', { id: 2, slug: 'demo' }]);
+    r = await diag(HOST.demoPublic, S.demo.ro);
+    expect([r.status, r.json.from_front_door, r.json.host, r.json.host_kind, r.json.tenant]).toEqual([200, true, HOST.demoPublic, 'public', { id: 2, slug: 'demo' }]);
 
     // refused: the write a refused request asked for is in neither database, and neither audit log grew
     const audit = () => both('SELECT (SELECT COUNT(*) FROM admin_audit_log) + (SELECT COUNT(*) FROM readonly_query_log) + (SELECT COUNT(*) FROM jwt_api_audit_log) AS n');
