@@ -118,6 +118,7 @@ const emailService = require('../emailService');
 const gmailAdapter = require('../adapters/email/gmail');
 const transport = require('./imapTransport');
 const { loadConnectionRow, folderConfig, htmlToText } = require('./mailboxIngestService');
+const { quillListsToHtml, quillListsForText } = require('../../lib/quillListHtml');
 const logService = require('../logService');
 const { inferDirection, firmDomains } = require('../emailIngestService');
 const read = require('./mailReadService');
@@ -967,8 +968,10 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn, opts = {}) {
     }
   }
   const bodies = composeBodies({
-    text: newText != null ? newText : htmlToText(newHtml),
-    html: newHtml != null ? newHtml : textToHtml(newText),
+    // En spaces: this htmlToText folds ordinary ones, and a sub-item would lose its indent.
+    text: newText != null ? newText : htmlToText(quillListsForText(newHtml, '\u2002\u2002')),
+    // Here as well as in emailService: the copy filed in Sent is built from these bodies.
+    html: newHtml != null ? quillListsToHtml(newHtml) : textToHtml(newText),
     signature,
     quote: parent && body.quote_original ? quoteOf(parent) : null,
   });

@@ -178,6 +178,7 @@ lib/portalCardEngine.js
 lib/processAlertMeta.js
 lib/promotionalSendGate.js
 lib/publicHosts.js
+lib/quillListHtml.js
 lib/rateLimiter.js
 lib/rawBodyFallback.js
 lib/reportSchema/customFieldsAppendix.js
@@ -2129,6 +2130,7 @@ tests/fixtures/noAmbientProbe.fixture.js
 tests/fixtures/noAmbientSites.fixture.js
 tests/fixtures/processGuards.base.json
 tests/fixtures/quick_notes_slice2_definition.json
+tests/fixtures/quillLists.json
 tests/fixtures/ses-events/bounce-multi.assumed.json
 tests/fixtures/ses-events/bounce-permanent.json
 tests/fixtures/ses-events/bounce-suppressed.json
@@ -2290,6 +2292,7 @@ tests/helpers/phoneConsentWorld.js
 tests/helpers/phoneSPHWorld.js
 tests/helpers/projectedRow.js
 tests/helpers/publicHostsSeed.js
+tests/helpers/quillListBrowser.js
 tests/helpers/recordingDropbox.js
 tests/helpers/renderSmoke.js
 tests/helpers/safeCodeMemoryProbe.js
@@ -2631,6 +2634,10 @@ tests/publicOriginLinks.test.js
 tests/publicZone.sweep.test.js
 tests/queryAiLoadOrder.test.js
 tests/queryDbBlockedColumns.test.js
+tests/quillListHtml.browser.test.js
+tests/quillListHtml.guard.test.js
+tests/quillListHtml.sends.test.js
+tests/quillListHtml.test.js
 tests/quoMessageTransform.test.js
 tests/rcConsentSync.test.js
 tests/rcRenewSubscriptions.test.js

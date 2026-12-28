@@ -53,6 +53,7 @@ const { resolve }    = require('./resolverService');
 const complianceFooter = require('../lib/complianceFooter');
 const phoneService = require('./phoneService');
 const emailService = require('./emailService');
+const { quillListsToHtml, quillListsForText } = require('../lib/quillListHtml');
 const sendGate = require('./sendGate');
 const { sentByOfAuth } = require('../lib/sentBy');   // F1b: the test send's sender
 const { localToUTC } = require('./timezoneService');
@@ -1225,7 +1226,8 @@ async function previewCampaign(db, { body, subject, contactId, type = 'email', c
   }
 
   return {
-    body:       resolvedBody.text,
+    // An email shows its lists as they are mailed (emailService.normalizeBodies converts them).
+    body:       type === 'sms' ? resolvedBody.text : quillListsToHtml(resolvedBody.text),
     subject:    resolvedSubject ? resolvedSubject.text : null,
     unresolved: [
       ...(resolvedBody.unresolved || []),
@@ -1545,15 +1547,16 @@ function trimLineEnds(s) {
  * The marketing text part of an html body. A link keeps its URL visible
  * ("label (url)", the bare url when the label IS the url); comments and
  * <head> / <style> / <script> / <title> content never leak in as text; line
- * breaks for <br>, </p>, </li>; tags stripped; named and numeric entities
- * decoded. EVERY step is linear (CLAUDE.md: a body any staff member authors
+ * breaks for <br>, </p>, </li>; a Rich Text list's items start with "- " or
+ * their number (lib/quillListHtml.js); tags stripped; named and numeric
+ * entities decoded. EVERY step is linear (CLAUDE.md: a body any staff member authors
  * runs here per recipient and inside the test-send request) — scans are
  * indexOf loops, the few regexes have no nested or overlapping quantifier.
  * tests/campaignC2.test.js pins the worst cases with a timing bound. The
  * footer's own text part is appended by the caller.
  */
 function textPartFor(html) {
-  let s = String(html == null ? '' : html);
+  let s = quillListsForText(String(html == null ? '' : html));
   s = stripComments(s);
   s = stripElements(s, ['head', 'style', 'script', 'title']);
   s = linkify(s);
@@ -1701,7 +1704,8 @@ async function renderMarketing(db, { body, subject, contactId, unsubscribeUrl, p
   } catch (err) {
     return { status: 'footer_missing', detail: String(err.message || err) };
   }
-  const html = addNoTrack(injectFooter(rb.text, footer.html), [unsubscribeUrl, preferencesUrl]);
+  // Lists first: footerHoles judges the html that is mailed.
+  const html = addNoTrack(injectFooter(quillListsToHtml(rb.text), footer.html), [unsubscribeUrl, preferencesUrl]);
   const text = `${textPartFor(rb.text)}\n\n${footer.text}`;
   const holes = footerHoles({ html, text, footer, unsubscribeUrl });
   if (holes) return { status: 'footer_missing', detail: `post-render check failed: ${holes.join('; ')}` };
@@ -1793,7 +1797,7 @@ async function ensureSendSnapshot(db, campaign) {
     list_id: listIdFor(campaign.topic_key, campaign.sender),
     sender: campaign.sender,
     subject: campaign.subject,
-    html: injectFooter(campaign.body, footer.html),
+    html: injectFooter(quillListsToHtml(campaign.body), footer.html),   // as mailed: the only record of what went out
     text: `${textPartFor(campaign.body)}\n\n${footer.text}`,
     token_placeholder: SNAPSHOT_TOKEN,
   };

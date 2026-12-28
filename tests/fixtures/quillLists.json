@@ -1,0 +1,365 @@
+{
+ "made_with": "Quill 2.0.2 snow, toolbar clicks and keys in headless Chromium, 2026-12-28",
+ "cases": {
+  "bullet": {
+   "html": "<p>Intro</p><ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>first</li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>second</li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>third</li></ol><p>After</p>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "first"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "second"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "third"
+    }
+   ]
+  },
+  "ordered": {
+   "html": "<ol><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>one</li><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>two</li><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>three</li></ol>",
+   "items": [
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "one"
+    },
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "two"
+    },
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "three"
+    }
+   ]
+  },
+  "check": {
+   "html": "<ol><li data-list=\"unchecked\"><span class=\"ql-ui\" contenteditable=\"false\"></span>open item</li><li data-list=\"checked\"><span class=\"ql-ui\" contenteditable=\"false\"></span>other item</li></ol>",
+   "items": [
+    {
+     "kind": "unchecked",
+     "level": 0,
+     "text": "open item"
+    },
+    {
+     "kind": "checked",
+     "level": 0,
+     "text": "other item"
+    }
+   ]
+  },
+  "indentButtons": {
+   "html": "<ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>a</li><li data-list=\"bullet\" class=\"ql-indent-1\"><span class=\"ql-ui\" contenteditable=\"false\"></span>a1</li><li data-list=\"bullet\" class=\"ql-indent-1\"><span class=\"ql-ui\" contenteditable=\"false\"></span>a2</li><li data-list=\"bullet\" class=\"ql-indent-2\"><span class=\"ql-ui\" contenteditable=\"false\"></span>a2x</li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>b</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "a"
+    },
+    {
+     "kind": "bullet",
+     "level": 1,
+     "text": "a1"
+    },
+    {
+     "kind": "bullet",
+     "level": 1,
+     "text": "a2"
+    },
+    {
+     "kind": "bullet",
+     "level": 2,
+     "text": "a2x"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "b"
+    }
+   ]
+  },
+  "indentTabOrdered": {
+   "html": "<ol><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>one</li><li data-list=\"ordered\" class=\"ql-indent-1\"><span class=\"ql-ui\" contenteditable=\"false\"></span>sub one</li><li data-list=\"ordered\" class=\"ql-indent-1\"><span class=\"ql-ui\" contenteditable=\"false\"></span>sub two</li><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>two</li></ol>",
+   "items": [
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "one"
+    },
+    {
+     "kind": "ordered",
+     "level": 1,
+     "text": "sub one"
+    },
+    {
+     "kind": "ordered",
+     "level": 1,
+     "text": "sub two"
+    },
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "two"
+    }
+   ]
+  },
+  "jumpAndBack": {
+   "html": "<ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>zero</li><li data-list=\"bullet\" class=\"ql-indent-3\"><span class=\"ql-ui\" contenteditable=\"false\"></span>three deep</li><li data-list=\"bullet\" class=\"ql-indent-2\"><span class=\"ql-ui\" contenteditable=\"false\"></span>two deep</li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>zero again</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "zero"
+    },
+    {
+     "kind": "bullet",
+     "level": 3,
+     "text": "three deep"
+    },
+    {
+     "kind": "bullet",
+     "level": 2,
+     "text": "two deep"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "zero again"
+    }
+   ]
+  },
+  "allLevels": {
+   "html": "<ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l0</li><li data-list=\"bullet\" class=\"ql-indent-1\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l1</li><li data-list=\"bullet\" class=\"ql-indent-2\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l2</li><li data-list=\"bullet\" class=\"ql-indent-3\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l3</li><li data-list=\"bullet\" class=\"ql-indent-4\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l4</li><li data-list=\"bullet\" class=\"ql-indent-5\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l5</li><li data-list=\"bullet\" class=\"ql-indent-6\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l6</li><li data-list=\"bullet\" class=\"ql-indent-7\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l7</li><li data-list=\"bullet\" class=\"ql-indent-8\"><span class=\"ql-ui\" contenteditable=\"false\"></span>l8</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "l0"
+    },
+    {
+     "kind": "bullet",
+     "level": 1,
+     "text": "l1"
+    },
+    {
+     "kind": "bullet",
+     "level": 2,
+     "text": "l2"
+    },
+    {
+     "kind": "bullet",
+     "level": 3,
+     "text": "l3"
+    },
+    {
+     "kind": "bullet",
+     "level": 4,
+     "text": "l4"
+    },
+    {
+     "kind": "bullet",
+     "level": 5,
+     "text": "l5"
+    },
+    {
+     "kind": "bullet",
+     "level": 6,
+     "text": "l6"
+    },
+    {
+     "kind": "bullet",
+     "level": 7,
+     "text": "l7"
+    },
+    {
+     "kind": "bullet",
+     "level": 8,
+     "text": "l8"
+    }
+   ]
+  },
+  "startsIndented": {
+   "html": "<ol><li data-list=\"bullet\" class=\"ql-indent-2\"><span class=\"ql-ui\" contenteditable=\"false\"></span>deep first</li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>then flat</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 2,
+     "text": "deep first"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "then flat"
+    }
+   ]
+  },
+  "mixed": {
+   "html": "<ol><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>one</li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>dot</li><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>two</li><li data-list=\"unchecked\"><span class=\"ql-ui\" contenteditable=\"false\"></span>todo</li><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>three</li></ol>",
+   "items": [
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "one"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "dot"
+    },
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "two"
+    },
+    {
+     "kind": "unchecked",
+     "level": 0,
+     "text": "todo"
+    },
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "three"
+    }
+   ]
+  },
+  "mixedNested": {
+   "html": "<ol><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>one</li><li data-list=\"bullet\" class=\"ql-indent-1\"><span class=\"ql-ui\" contenteditable=\"false\"></span>dot</li><li data-list=\"ordered\" class=\"ql-indent-1\"><span class=\"ql-ui\" contenteditable=\"false\"></span>sub one</li><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>two</li></ol>",
+   "items": [
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "one"
+    },
+    {
+     "kind": "bullet",
+     "level": 1,
+     "text": "dot"
+    },
+    {
+     "kind": "ordered",
+     "level": 1,
+     "text": "sub one"
+    },
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "two"
+    }
+   ]
+  },
+  "inlineFormats": {
+   "html": "<ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span><strong>bold</strong> plain <em>it</em></li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span><u>under</u><s> gone</s></li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span><a href=\"https://a.test/x?a=1&amp;b=2\" rel=\"noopener noreferrer\" target=\"_blank\">the site</a></li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>x &lt; y &amp; \"z\" {{contacts.contact_fname}}</li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span><span style=\"color: rgb(230, 0, 0);\">red words</span></li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "bold plain it"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "under gone"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "the site"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "x < y & \"z\" {{contacts.contact_fname}}"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "red words"
+    }
+   ]
+  },
+  "image": {
+   "html": "<ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>before <img src=\"https://a.test/i.png\"> after</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "before  after"
+    }
+   ]
+  },
+  "emptyItem": {
+   "html": "<ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>a</li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span><br></li><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>c</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "a"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": ""
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "c"
+    }
+   ]
+  },
+  "headingBefore": {
+   "html": "<h1>Heading</h1><ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>under a heading</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "under a heading"
+    }
+   ]
+  },
+  "aligned": {
+   "html": "<ol><li data-list=\"bullet\" class=\"ql-align-center\"><span class=\"ql-ui\" contenteditable=\"false\"></span>centered</li><li data-list=\"bullet\" class=\"ql-align-center\"><span class=\"ql-ui\" contenteditable=\"false\"></span>also</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "centered"
+    },
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "also"
+    }
+   ]
+  },
+  "twoLists": {
+   "html": "<ol><li data-list=\"bullet\"><span class=\"ql-ui\" contenteditable=\"false\"></span>a</li></ol><p>between</p><ol><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>one</li><li data-list=\"ordered\"><span class=\"ql-ui\" contenteditable=\"false\"></span>two</li></ol>",
+   "items": [
+    {
+     "kind": "bullet",
+     "level": 0,
+     "text": "a"
+    },
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "one"
+    },
+    {
+     "kind": "ordered",
+     "level": 0,
+     "text": "two"
+    }
+   ]
+  }
+ }
+}

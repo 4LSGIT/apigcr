@@ -2614,7 +2614,9 @@ ref/YISRAMAIL_DESIGN.md §6.4 / §6.5 "As built (C2)" says what shipped (dark).
   for every html-only send (operational campaigns, workflows) through
   `normalizeBodies`. C2's marketing text part no longer uses it.
   It also runs over a stored signature that has no plain-text half: 64,000
-  characters of `< ` cost about 1 s per send (2026-12-27). A linear
+  characters of `< ` cost about 1 s per send (2026-12-27). It is reached whenever
+  a text part is derived from html, one with Rich Text lists included
+  (`quillListsForText` in front of it is linear; LIST1). A linear
   strip (`<[^<>]*>`, or campaignService's `stripTags` loop) changes what a
   tag containing a stray `<` strips — decide with a fixture sweep.
 - **Inline nodemailer `attachments` on `/internal/email`** are forwarded raw
@@ -4583,15 +4585,43 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   of birth, and pin both tools in one test. The MCP connector's `api_get` runs
   the same redaction (`services/mcp/grantTools.js`), so one fix covers both.
 
-## Bullet lists made in Rich Text may arrive numbered (found 2026-12-27)
+## Other Quill classes a mail reader does not see (found 2026-12-28, LIST1)
 
-- The campaign editor (Quill 2) writes every bullet list as
-  `<ol><li data-list="bullet">`, and the body is stored and mailed that way: nothing in
-  `services/`, `lib/` or `routes/` converts it. A mail client has no Quill stylesheet, so
-  the reader likely sees 1. 2. 3. instead of bullets. Inferred from the markup, not yet
-  seen in a mail client: test one first. `quill.getSemanticHTML()` writes real `<ul>`
-  lists and is the likely fix; the body then differs from the editor's own markup, so
-  the HTML Code → Rich Text comparison and Dup (`setRichText`) must be looked at with it.
+- Quill 2 keeps some formats as a class that only its stylesheet gives a look. Mail has no
+  such stylesheet, so the reader gets the text without it. Lists are converted at send
+  (`lib/quillListHtml.js`); these are not. No editor of ours has a button for any of them:
+  they arrive by paste, or in a body written in HTML Code.
+
+  | Class | In the editor | In mail |
+  |---|---|---|
+  | `ql-align-center` / `-right` / `-justify` | aligned text | left-aligned |
+  | `ql-indent-1` … `8` on a paragraph or heading | 3em per level | not indented |
+  | `ql-direction-rtl` | right to left | left to right |
+  | `ql-font-serif` / `-monospace` | that font | the reader's default font |
+  | `ql-size-small` / `-large` / `-huge` | 0.75 / 1.5 / 2.5em | normal size |
+  | `ql-code-block-container` > `ql-code-block` | a monospace block | plain lines |
+  | `ql-video` (an `<iframe>`) | a video | nothing: mail drops iframes |
+
+  Colour and background are inline styles and arrive as made. The likely fix is the same
+  place and method: an inline style beside the class, at send.
+- An ordered sub-list shows a. b. c. (then i. ii.) in the editor and 1. 2. 3. in mail. The
+  numbers are right; adding `type="a"` / `type="i"` by depth in `lib/quillListHtml.js` would match.
+- A numbered list with a blockquote or a code block in the middle goes on in the editor (1, 2)
+  and starts again in mail (1, 1): Quill stores two lists, and only its stylesheet's counters
+  join them. It was so before the conversion.
+- The parse that judges a converted body sees the body alone; mail then adds a footer or a
+  wrapper, and on broken HTML the final tree can place an element elsewhere than the stored
+  body's would. The cases seen were harmless.
+- On a checklist whose own style value ends in an open `/*` or `url(`, the added
+  `list-style:none` is swallowed, so a bullet shows beside the ☑.
+- An empty `ql-ui` span in an item is dropped even when it carries other attributes.
+- The two bankruptcy sending forms load Quill 1.3.7. Its bullets are real `<ul>`, but a
+  sub-item there is also only `ql-indent-N` on a flat list, with no `data-list`, so it is
+  mailed flat.
+- Communicate builds the text half itself (`quill.getText()`), so a list in it has no marks:
+  the lines `first`, `second`. The html half is right.
+- A list with a tag left open inside an item (possible only in HTML Code) is mailed as
+  written, so numbered.
 
 ## Campaign editor and sending forms, left by SIG2 / SIG3 (2026-12-28)
 

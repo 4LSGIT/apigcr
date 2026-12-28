@@ -473,6 +473,7 @@ A custom Quill Image blot preserves `width`, `style`, and `alt` attributes that 
 - `emailService.sendEmail()` handles text↔HTML auto-conversion via `normalizeBodies()`
 - If only HTML is provided (campaign body), plain text is auto-generated — except marketing, which builds its own plain-text version with visible link URLs and the footer
 - Campaign body is stored as HTML regardless of which editor produced it
+- Lists made in Rich Text go out as real bullet and numbered lists, sub-lists included, and Preview shows them that way. In the plain-text version each item starts with `- ` or its number
 - Images use hosted URLs (GCS bucket), never base64 — avoids spam filter issues and message bloat
 
 ---

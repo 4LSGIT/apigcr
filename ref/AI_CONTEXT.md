@@ -2198,6 +2198,28 @@ trailing options object; `emailService.sendEmail(db,
 {from,to,subject,text?,html?,attachments?,sent_by?})` object (`sendEmailDirect`
 takes `sent_by` too). `/internal/mms/send` takes singular `attachment_url`.
 
+**Lists made in Rich Text (LIST1):** Quill 2 (`campaign.html`, `communicate.html`)
+stores every list as `<ol><li data-list="bullet|ordered|checked|unchecked"
+class="ql-indent-N">`, which only its own stylesheet turns into bullets.
+`lib/quillListHtml.js` rewrites those lists, and no other byte, into real nested
+`<ul>` / `<ol>` when mail LEAVES: in `emailService.normalizeBodies`, which every
+send passes (before the signature goes on), in `renderMarketing` (so
+`footerHoles` judges the mailed html), and in the hub's `sendFromMailbox` (so
+the copy filed in Sent matches). `previewCampaign` shows the result. What an
+editor reopens — `campaigns.body`, a held message, a design — stays Quill's;
+`send_snapshot.html`, which nothing reopens, is the converted body: the record of
+what a marketing campaign mailed. **A conversion is judged before it is used:** the
+stored and the converted body are both parsed (parse5, through
+`emailDesignRules.parseGuarded`) and must be the same tree but for the lists, or
+the body is mailed as stored. So is a body over the caps — 1 MB, 40,000 `<`, 20,000
+elements made, 20 million siblings read for content misplaced in a table (parse5 is
+quadratic there, and this runs once per recipient) — one the guard refuses (a `<script>`,
+`<svg>`, `<math>`, `<select>` or `<frameset>` anywhere, inside a comment included; more
+than 128 deep; more than 256 attributes on a tag), and a list the scan is not sure of,
+which is every list after a `<noscript>`. Never drop the parse because the scan looks right: a scan that
+misread where an attribute ended once made its text live markup. A text part DERIVED from html marks each item
+(`- `, `2. `, `☑ `) through `quillListsForText`; a new html → text converter for outgoing mail calls it first.
+
 **Who sent it (Follow-ups F1b, 2026-12):** `rc_messages_log.sent_by` /
 `email_log.sent_by` (signed tinyint, = `users.user`): a staff id when a
 signed-in person typed it (`lib/sentBy.sentByOf(req)` — the ACTOR under live

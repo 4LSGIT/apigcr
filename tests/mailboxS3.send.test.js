@@ -413,6 +413,19 @@ describe('SMTP send (an APPEND host)', () => {
     expect(JSON.stringify(audit.details)).not.toMatch(/outside\.test|Hi there/);
   });
 
+  test('a Quill list in body_html leaves as a real list, in the message and in the copy filed in Sent (LIST1)', async () => {
+    const r = await call('POST', '/api/mail/send', { t: tok(SENDER), body: {
+      mailbox_id: 1, to: ['client@outside.test'], subject: 'Docs', body_html: '<p>Bring</p><ol><li data-list="bullet"><span class="ql-ui" contenteditable="false"></span>an ID</li><li data-list="ordered" class="ql-indent-1">a copy</li></ol>',
+    } });
+    expect(r.status).toBe(200);
+    const opts = mockSendMail.mock.calls[0][0];
+    expect(opts.html).toContain('<p>Bring</p><ul><li>an ID<ol><li>a copy</li></ol></li></ul>');
+    expect(opts.text).toContain('- an ID\n\n\u2002\u20021. a copy');
+    const raw = transport.appendSent.mock.calls[0][1].toString('utf8').replace(/=\r\n/g, '');
+    expect(raw).toContain('<ul><li>an ID<ol><li>a copy</li></ol></li></ul>');
+    expect(raw).not.toContain('data-list');
+  });
+
   test('the APPENDed copy IS the message that was dispatched: From, To, Cc, Subject, both bodies, threading — field by field', async () => {
     const r = await call('POST', '/api/mail/send', { t: tok(SENDER), body: {
       mailbox_id: 1, to: ['"Client Name" <client@outside.test>'], cc: ['cc@outside.test'], body_text: 'Thanks', in_reply_to_message_fk: 102, signature: true,

@@ -156,12 +156,15 @@
  *   - Legacy comma-separated string of URLs (Pabbly only)
  *
  * Body normalization: at least one of text/html is required; missing
- * side is derived from the other before dispatch.
+ * side is derived from the other before dispatch. The html's Quill lists
+ * become real <ul> / <ol> lists there (lib/quillListHtml.js) — every send
+ * passes it, and nothing a caller stored is changed.
  */
 
 const { loadCredential } = require('../lib/credentialInjection');
 const { checkSentBy } = require('../lib/sentBy');
 const { signatureBlocked } = require('../lib/signatureHtml');
+const { quillListsToHtml, quillListsForText } = require('../lib/quillListHtml');
 const sendGate = require('./sendGate');
 
 // Whitelist of provider → adapter module. Avoids dynamic require() based
@@ -405,9 +408,11 @@ function normalizeBodies(text, html) {
   const t = _coerceBody(text);
   const h = _coerceBody(html);
   if (!t && !h) throw new Error('Email requires at least one of: text, html');
+  // A body with no Quill list passes both conversions as the same string. The
+  // text comes from the body as given: the real lists carry no "- " to read.
   return {
-    text: t || htmlToText(h),
-    html: h || textToHtml(t),
+    text: t || htmlToText(quillListsForText(h)),
+    html: quillListsToHtml(h) || textToHtml(t),
   };
 }
 
