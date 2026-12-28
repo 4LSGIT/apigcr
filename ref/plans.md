@@ -4711,11 +4711,30 @@ hook's `answers`, the staff block on the appointment form. The rest:
   - **Neither new column is in the report manifest**, like `questions`.
   - **No headless proof of the wording's wrap at 320px**: the six-width survey of the
     bundle this lands in is the check (600 characters, a long unbroken word).
-- **L2c — an answer fills a custom field.** A question carries a `field_key`; the answer is
-  written to that field of the contact or the booking's case, an answer that differs from a
-  value already there raises an alert instead of overwriting it. `forPage` names the keys
-  the public config sends, so `field_key` stays server-side when it is added. Decide first:
-  which field types a question may fill, and whether a returning contact's older value wins.
+- **L2c — an answer fills a custom field: landed.** A question may name one custom field of
+  the contact or of the booking's case; the answer fills it only when it holds nothing, and
+  an answer that differs from the value on file is left for staff: words on the appointment
+  and its log entry, one warning alert (manual 06 chapter 4, "An answer saved to a custom
+  field"). What it left:
+  - **A review step for a differing answer.** Today staff read the alert, open the
+    appointment and edit the record by hand. Wanted: an item staff accept or dismiss ("use
+    the visitor's answer" / "keep ours"), which then writes through the ordinary writer as
+    that staff member. The same item serves an email-matched booking's held-back answers.
+  - **The value on file is not shown beside the answer.** The snapshot keeps the outcome,
+    not the record's value (it would copy a contact's data into a public booking's row);
+    the appointment form could read the field live instead.
+  - **Number, date and multi-select fields, and long text.** The page has no input that
+    makes a visitor's text one of those, and a long answer (1,000 characters) does not fit
+    a field's 255. Each needs a question type of its own (a date picker, a number box).
+  - **A field with a default value cannot be a target**: every new record already holds the
+    default, so fill-empty would never write. Allowing "the default counts as empty" is a
+    rule about defaults, for the custom-fields owner.
+  - **The column comments of `booking_views.questions` and `appts.appt_intake`** do not
+    mention `field_entity` / `field_key` and `questions[].field`. A comment-only migration.
+  - **A case writes no log row for a filled field** — `updateCase` writes none for any
+    column ("Case field edits reach no log at all", above); the appointment's own log entry carries it.
+  - **If `createAppt` fails after the fill**, the field keeps the answer though no
+    appointment was made (like the contact and the case made a moment earlier).
 - **Reports and Casey cannot read the two columns.** `booking_views.questions` and
   `appts.appt_intake` are not in `lib/reportSchema/manifest.js` (`booking_views` is not
   listed at all). Adding `appt_intake` means a re-provision of the report account's column

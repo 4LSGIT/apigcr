@@ -2823,18 +2823,32 @@ async function createContact(db, {
  * @param {object} [opts]
  * @param {number} [opts.userId=0]
  * @param {boolean} [opts.force=false]   - silent transfer on cross-contact phone/email collision
+ * @param {boolean} [opts.customFillOnly=false] - leads L2c: a caller that may
+ *   only FILL custom fields holding nothing (the public booking page). The
+ *   payload is cf_ values only (400 otherwise); each is validated as ever and
+ *   written ONLY where the contact holds no value for the key. Race-safe
+ *   against a staff save: in this mode the transaction's pre-read takes the
+ *   row lock (FOR UPDATE), the keys the row already holds are set aside, and
+ *   the rest go in with JSON_INSERT (which never replaces a held key) — a
+ *   concurrent save either committed first and is kept, or waits on the row
+ *   and lands after. The return gains `filled` (keys written) and `kept`
+ *   ({ key: the value the contact holds, untouched }); updated_fields,
+ *   changes, the log row and contact.updated name the filled keys only, and
+ *   when nothing was filled no statement writes (contact_updated is not
+ *   bumped). Off by default: every other caller is exactly as before.
  * @returns {{ contact_id: number, updated_fields: string[], phones_changed?, emails_changed?, addresses_changed?, transferred_from? }}
  */
-async function updateContact(db, contactId, fields, { userId = 0, force = false, consentActor = null } = {}) {
+async function updateContact(db, contactId, fields, { userId = 0, force = false, consentActor = null, customFillOnly = false } = {}) {
   if (!fields || !Object.keys(fields).length) {
     throw new Error('updateContact requires at least one field');
   }
 
   // Custom fields (S2): cf_ keys leave here, validated; the rest of this
   // function sees only coreFields.
-  const { coreFields, customSets, customRemoves, customKeys } =
+  const { coreFields, customSets: customSetsGiven, customRemoves, customKeys: customKeysGiven } =
     await fieldDefs.splitCustomFields(db, 'contact', fields);
-  const customSql = fieldDefs.customAssignment(customSets, customRemoves);
+  if (customFillOnly) fieldDefs.assertFillOnlyPayload('updateContact', coreFields, customSetsGiven, customRemoves);
+  const customSqlGiven = fieldDefs.customAssignment(customSetsGiven, customRemoves);
 
   // Detect aggregate arrays. Use hasOwnProperty so `phones: []` (empty
   // array, "end all current") is distinguishable from `phones` absent.
@@ -2985,17 +2999,34 @@ async function updateContact(db, contactId, fields, { userId = 0, force = false,
   // comm_consent_state gap cycle). Everything external runs after it returns.
   const out = await retryOnDeadlock(() => db.withTransaction(async (conn) => {
 
+    // What this attempt writes of the cf_ keys: everything given — or, for
+    // customFillOnly, only the keys the LOCKED row does not hold (below).
+    let customSets = customSetsGiven;
+    let customKeys = customKeysGiven;
+    let customSql = customSqlGiven;
+    let keptCustom = null;
+
     // (Trigger T3) Pre-read the columns being written for the change diff.
     // `custom` joins it when cf_ keys are written (S2) — for the per-key
     // `changes` old values only; it never reaches the response.
+    // customFillOnly (leads L2c): the same read takes the row lock, so what it
+    // shows of `custom` is what the UPDATE below meets.
     let priorRow = null;
-    const priorCols = [...finalKeys.map(k => `\`${k}\``), ...(customSql ? ['`custom`'] : [])];
+    const priorCols = [...finalKeys.map(k => `\`${k}\``), ...(customSqlGiven ? ['`custom`'] : [])];
     if (priorCols.length > 0) {
       const [[p]] = await conn.query(
-        `SELECT ${priorCols.join(', ')} FROM contacts WHERE contact_id = ?`,
+        `SELECT ${priorCols.join(', ')} FROM contacts WHERE contact_id = ?${customFillOnly ? ' FOR UPDATE' : ''}`,
         [contactId]
       );
       priorRow = p || null;
+    }
+    if (customFillOnly) {
+      if (!priorRow) throw new Error(`Contact ${contactId} not found`);
+      const split = fieldDefs.splitFillOnly(priorRow.custom, customSetsGiven);
+      customSets = split.fill;
+      customKeys = Object.keys(split.fill);
+      customSql = fieldDefs.customAssignment(split.fill, [], { insertOnly: true, nullKeys: split.nulls });
+      keptCustom = split.kept;
     }
 
     // 1. Scalar UPDATE on contacts (if any scalar fields — or cf_ keys — remain).
@@ -3138,8 +3169,12 @@ async function updateContact(db, contactId, fields, { userId = 0, force = false,
     if (hasEmails)    resp.emails_changed    = emailResult.emails_changed;
     if (hasAddresses) resp.addresses_changed = addrResult.addresses_changed;
     if (transferredFrom.length) resp.transferred_from = transferredFrom;
+    if (customFillOnly) { resp.filled = customKeys; resp.kept = keptCustom; }
     return resp;
   }));
+
+  // customFillOnly that filled nothing wrote nothing: there is nothing to push.
+  if (customFillOnly && !out.filled.length) return out;
 
   // One-way Google Contacts sync (fire-and-forget; never blocks the response).
   // Post-commit (it already ran after commit); kept outside the transaction body

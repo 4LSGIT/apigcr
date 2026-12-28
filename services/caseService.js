@@ -41,6 +41,7 @@ const { blankDatesToNull } = require('../lib/blankDateToNull');
 const { assertNoteLengths } = require('../lib/noteLimits');
 const domainEvents = require('../lib/domainEvents'); // Trigger T3
 const fieldDefs = require('./fieldDefService'); // custom fields S2 — cf_ write chokepoint
+const { withTransaction } = require('../lib/withTransaction'); // leads L2c — updateCase customFillOnly
 // Merge consolidation recomputes the survivor's docs-checklist status. Shared
 // with routes/api.checklists.js — one copy of the rule, see the lib.
 const { computeAndSaveStatus } = require('../lib/checklistStatus');
@@ -729,6 +730,60 @@ async function createCase(db, fields = {}, { attempts = 10 } = {}) {
 // ─────────────────────────────────────────────────────────────
 
 /**
+ * updateCase's customFillOnly path (leads L2c): write each validated cf_ value
+ * ONLY where the case holds none.
+ *
+ * RACE-SAFE AGAINST A STAFF SAVE. One short pure-DB transaction: the row is
+ * read `FOR UPDATE`, the keys it already holds are set aside (`kept`), and the
+ * rest go in with JSON_INSERT — which itself never replaces a key the bag
+ * holds. A concurrent updateCase is one autocommit UPDATE: it either committed
+ * before the lock (its value is read here and kept) or waits on the row and
+ * lands after this commit (the staff value stands). In neither order does
+ * this path replace a value somebody put on the case.
+ *
+ * The event is updateCase's own (case.updated, same envelope: the pre-row
+ * overlaid with the cf_ columns READ BACK — see the overlay note below), fired
+ * after the commit and only when a key was really filled.
+ */
+async function _fillCaseCustom(db, caseId, customSets, { userId = null, source = null } = {}) {
+  const { priorRow, fill, kept } = await withTransaction(db, async (conn) => {
+    const [[row]] = await conn.query('SELECT * FROM cases WHERE case_id = ? FOR UPDATE', [caseId]);
+    if (!row) throw new Error(`Case ${caseId} not found`);
+    const split = fieldDefs.splitFillOnly(row.custom, customSets);
+    const customSql = fieldDefs.customAssignment(split.fill, [], { insertOnly: true, nullKeys: split.nulls });
+    if (customSql) {
+      await conn.query(`UPDATE cases SET ${customSql.sql} WHERE case_id = ?`, [...customSql.params, caseId]);
+    }
+    return { priorRow: row, fill: split.fill, kept: split.kept };
+  }, { retries: 1 });
+
+  const filled = Object.keys(fill);
+  const changes = fieldDefs.buildCustomChanges(priorRow.custom, fill, []);
+  if (Object.keys(changes).length) {
+    // Committed: nothing below may fail the write (the envelope is fire-and-forget).
+    let customPost = { ...fill };
+    try {
+      priorRow.case_dropbox = await _folderLink(db, caseId);
+      const [[post]] = await db.query(
+        `SELECT ${filled.map(k => `\`${k}\``).join(', ')} FROM cases WHERE case_id = ?`, [caseId]
+      );
+      if (post) customPost = { ...customPost, ...post };
+    } catch (err) {
+      console.warn(`[CASE SERVICE] cf_ post-read for the envelope failed: ${err.message}`);
+    }
+    domainEvents.emit(db, 'case.updated', {
+      case_id: String(caseId),
+      ...(userId != null ? { actor: { user_id: userId } } : {}),
+      ...(source != null ? { source } : {}),
+      data: { ...priorRow, ...customPost },
+      changes,
+      extra: { updated_fields: filled },
+    });
+  }
+  return { case_id: caseId, updated_fields: filled, changes, filled, kept };
+}
+
+/**
  * Update one or more fields on a case.
  *
  * The cases table has many BK-specific columns — every REAL column except the
@@ -751,9 +806,17 @@ async function createCase(db, fields = {}, { attempts = 10 } = {}) {
  *   exactly as before, with actor null rather than a fabricated user 0.
  * @param {string|null} [opts.source]  'automation' | 'court_review' | … —
  *   free-text provenance for the same event.
+ * @param {boolean} [opts.customFillOnly=false]  leads L2c — a caller that may
+ *   only FILL custom fields holding nothing (the public booking page). The
+ *   payload is cf_ values only (400 otherwise); each is validated as ever,
+ *   then written ONLY where the case holds no value for the key, decided
+ *   under the row's lock (_fillCaseCustom). The return gains `filled`
+ *   (keys written) and `kept` ({ key: the value the case holds, untouched });
+ *   updated_fields / changes / the case.updated event name the filled keys only.
+ *   Off by default: every other caller is exactly as before.
  * @returns {{ case_id: string, updated_fields: string[] }}
  */
-async function updateCase(db, caseId, fields, { userId = null, source = null } = {}) {
+async function updateCase(db, caseId, fields, { userId = null, source = null, customFillOnly = false } = {}) {
   if (!fields || !Object.keys(fields).length) {
     throw new Error('updateCase requires at least one field');
   }
@@ -761,6 +824,11 @@ async function updateCase(db, caseId, fields, { userId = null, source = null } =
   // Custom fields (S2): cf_ keys leave the column path here, validated.
   const { coreFields, customSets, customRemoves, customKeys } =
     await fieldDefs.splitCustomFields(db, 'case', fields);
+
+  if (customFillOnly) {
+    fieldDefs.assertFillOnlyPayload('updateCase', coreFields, customSets, customRemoves);
+    return _fillCaseCustom(db, caseId, customSets, { userId, source });
+  }
 
   // D3d-2: `case_dropbox` is the case folder's link — a VIRTUAL key written to
   // the entity_folders binding (setHumanLink), never a column in the UPDATE.

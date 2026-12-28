@@ -45,6 +45,12 @@
  *     page asks (lib/bookingQuestions.js normalizeQuestions: ids unique,
  *     wording ≤ 200, four types, a choice with 2–12 options of ≤ 80). Refused
  *     with the reason, never cut. Keys the module does not know are dropped.
+ *     A question may also name a custom field its answer fills (leads L2c:
+ *     field_entity + field_key). services/bookingFieldService.js checkMappings
+ *     refuses, with the reason, a field that does not exist, is retired, has
+ *     a default value or does not fit the question's type, and a case field
+ *     on a view that creates no case. A mapping the row already holds on an
+ *     unchanged question is kept (the brand_id rule).
  *   - sms_consent_mode / sms_consent_text (leads L2b) the text-message
  *     consent the public page shows: mode null (off), 'notice' or 'required';
  *     the wording is plain text, at most 600 characters, and required with a
@@ -68,6 +74,7 @@ const caseTypeVocab = require('../lib/caseTypeVocab');
 const shareImageUrl = require('../lib/shareImageUrl');
 const bookingQuestions = require('../lib/bookingQuestions');
 const bookingConsent = require('../lib/bookingConsent');
+const bookingFields = require('../services/bookingFieldService');
 const { workingName } = require('../lib/staffName');
 
 const SLUG_RE = /^[a-zA-Z0-9_-]{1,100}$/;
@@ -135,7 +142,7 @@ function trimOrNull(v, max) {
  * with-patch). Returns { values } (normalized, DB-ready except provider_ids
  * still an array) or { error: 'message' }.
  */
-async function validateView(db, v, { isCreate = false, stored = null } = {}) {
+async function validateView(db, v, { isCreate = false, stored = null, storedQuestions = null } = {}) {
   const out = {};
 
   // slug
@@ -404,6 +411,12 @@ async function validateView(db, v, { isCreate = false, stored = null } = {}) {
   const asked = bookingQuestions.normalizeQuestions(v.questions);
   if (!asked.ok) return { error: asked.reason };
   out.questions = asked.value;
+  // …and the custom field an answer also fills (leads L2c), judged against
+  // the registry and against create_case_type AS IT WILL BE STORED (above).
+  const mapped = await bookingFields.checkMappings(db, asked.value, {
+    createCaseType: out.create_case_type, stored: storedQuestions,
+  });
+  if (!mapped.ok) return { error: mapped.reason };
 
   // sms_consent_mode / sms_consent_text (leads L2b) — the text-message
   // consent the public page shows above its Book button.
@@ -556,7 +569,7 @@ router.patch('/api/booking-views/:id', jwtOrApiKey, async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'No updatable fields in request.' });
     }
 
-    const result = await validateView(req.db, merged, { stored: existing.create_case_type });
+    const result = await validateView(req.db, merged, { stored: existing.create_case_type, storedQuestions: existing.questions });
     if (result.error) {
       return res.status(400).json({ status: 'error', message: result.error });
     }

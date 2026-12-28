@@ -162,10 +162,10 @@ describe('GET /api/book/:slug/config — the questions the page is told', () => 
   });
 
   test('a key a stored question carries beyond those five never reaches the page', async () => {
-    VIEWS['bk-consult'] = { ...VIEW, questions: QUESTIONS.map((q) => ({ ...q, field_key: 'case_secret_field', staff_note: 'internal only' })) };
+    VIEWS['bk-consult'] = { ...VIEW, questions: QUESTIONS.map((q) => ({ ...q, staff_key: 'case_secret_field', staff_note: 'internal only' })) };   // field_key is a known key since L2c: tests/leadsL2c.booking.test.js
     const r = await config('bk-consult');
     expect(r.body.questions).toEqual(QUESTIONS);
-    expect(r.text).not.toMatch(/field_key|case_secret_field|staff_note|internal only/);
+    expect(r.text).not.toMatch(/staff_key|case_secret_field|staff_note|internal only/);
   });
 
   test('a stored list that no longer passes: the page is served with no questions, and staff get one alert', async () => {

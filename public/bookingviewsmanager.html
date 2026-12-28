@@ -200,6 +200,11 @@
   .question-row .q-btn.q-remove:hover { border-color: var(--danger); color: var(--danger); }
   .question-row .q-btn:disabled { opacity: 0.35; cursor: default; }
   .question-row .q-options-wrap { margin-top: 6px; }
+  /* "Also save the answer to" (leads L2c): its own line under the question. */
+  .question-row .q-field-wrap { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; margin-top: 6px; }
+  .question-row .q-field-label { flex: 0 0 auto; font-size: 12.5px; color: var(--text-muted); }
+  .question-row select.q-field { flex: 1 1 200px; width: auto; min-width: 0; max-width: 100%; }
+  .question-row .q-field-note { flex: 1 1 100%; margin: 0; }
 
   .provider-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 4px 0; }
   .provider-checks label {
@@ -421,7 +426,7 @@
 
     <h4>Questions (optional)</h4>
     <div class="field">
-      <div class="hint">Up to 5 questions the booking page asks after the contact details. What was asked and what was answered is kept on the appointment (shown on its form as "Intake answers") and in its log entry, and is sent to the view's hook.</div>
+      <div class="hint">Up to 5 questions the booking page asks after the contact details. What was asked and what was answered is kept on the appointment (shown on its form as "Intake answers") and in its log entry, and is sent to the view's hook. An answer can also be saved to a custom field of the contact or of the case: only when that field holds nothing — a value already there is never changed, and staff are told when the answer differs from it.</div>
       <div id="f-questions"></div>
       <button type="button" class="btn small" id="f-questions-add">+ Add question</button>
       <div class="hint" id="f-questions-hint"></div>
@@ -531,7 +536,8 @@ let api = null;
 
 // ── State ───────────────────────────────────────────────────
 const state = { views: [], providers: [], hooks: [], calendarTypes: [], editingId: null, prevTypeKey: '',
-  brands: [], brandsFailed: false, addresses: null };
+  brands: [], brandsFailed: false, addresses: null,
+  fieldDefs: null };   // leads L2c: { contact: [defs], case: [defs] }, or null when they could not be read
 
 // New-view defaults (existing views always show their own stored values).
 // Lifted from the test-consult view: confirmation SMS on with a templated
@@ -760,6 +766,21 @@ async function loadBrands() {
   } catch {
     state.brands = [];
     state.brandsFailed = true;
+  }
+}
+// Custom fields (leads L2c) — what a question's answer can also be saved to.
+// A failed load is remembered as null: every picker then keeps what the view
+// stores and offers nothing new.
+async function loadFieldDefs() {
+  try {
+    const [c, k] = await Promise.all([
+      api('/api/field-defs?entity=contact', 'GET'),
+      api('/api/field-defs?entity=case', 'GET'),
+    ]);
+    if (!Array.isArray(c.defs) || !Array.isArray(k.defs)) throw new Error('no defs in the answer');
+    state.fieldDefs = { contact: c.defs, case: k.defs };
+  } catch {
+    state.fieldDefs = null;
   }
 }
 // Addresses (host_routes) — the friendlier ways in to a view, managed in one
@@ -1103,6 +1124,102 @@ const QUESTION_TYPES = [
 ];
 const questionRows = () => [...E('f-questions').querySelectorAll('.question-row')];
 
+// ── "Also save the answer to" (leads L2c) ───────────────────
+// A question may name ONE custom field its answer fills, stored on the
+// question as field_entity + field_key. The server is the rule
+// (services/bookingFieldService.js FIT and checkMappings refuse a save with
+// the reason); this mirrors it so the picker offers what will be accepted:
+// which field types a question type fits, never a retired field or one with a
+// default value, a case field only while the view creates a case. A stored
+// field the list does not hold stays in the picker as its own option —
+// opening the editor and saving must never silently drop or re-point it.
+const FIELD_FIT = { yes_no: ['boolean'], choice: ['select', 'text'], short_text: ['text'], long_text: [] };
+const FIELD_NONE_LABEL = 'Nowhere else \u2014 kept on the appointment only';
+const FIELD_ENTITY_GROUPS = [['contact', 'Contact fields'], ['case', 'Case fields']];
+const FIELD_NOTES = {
+  unread:   'The firm\u2019s custom fields could not be read here \u2014 reload YisraCase to change where this answer is saved.',
+  long:     'A long text answer is kept on the appointment only: a custom field holds at most 255 characters.',
+  gone:     'This field is not available for this question (retired, another type, an option it does not have, or a case field on a view that creates no case). Nothing is saved to it. Pick another, or \u201cNowhere else\u201d.',
+  nocase:   'Case fields are offered once a case type is picked under \u201cCreate a case when someone books\u201d.',
+};
+
+/** The ACTIVE option of a select field that `text` stands for: its value, else its one label (letter case ignored). */
+function fieldOptionFor(def, text) {
+  const want = String(text == null ? '' : text).trim().toLowerCase();
+  if (!want) return null;
+  const active = (Array.isArray(def.options) ? def.options : []).filter(o => o && o.active !== false && typeof o.value === 'string');
+  const byValue = active.find(o => o.value.toLowerCase() === want);
+  if (byValue) return byValue;
+  const byLabel = active.filter(o => typeof o.label === 'string' && o.label.trim().toLowerCase() === want);
+  return byLabel.length === 1 ? byLabel[0] : null;
+}
+
+/** Does a question of `type` (with `options`, for a choice) fit the custom field `def`? */
+function fieldFits(type, options, def) {
+  if (!def || !def.active) return false;
+  if (!(FIELD_FIT[type] || []).includes(def.field_type)) return false;
+  if (def.default_value !== null && def.default_value !== undefined) return false;
+  if (type === 'choice' && def.field_type === 'select') return options.every(o => !!fieldOptionFor(def, o));
+  if (type === 'choice') return options.every(o => Array.from(o).length <= 255);
+  return true;
+}
+
+const rowOptions = row => row.querySelector('.q-options').value.split('\n').map(o => o.trim()).filter(Boolean);
+
+/** (Re)build one row's picker for its type, its options and the view's case setting; the choice made is kept. */
+function renderFieldPicker(row) {
+  const sel = row.querySelector('.q-field');
+  const note = row.querySelector('.q-field-note');
+  const type = row.querySelector('.q-type').value;
+  const current = sel.options.length ? sel.value : (row.dataset.field || '');
+  const defs = state.fieldDefs;
+  const hasCase = !!E('f-case-type').value;
+  const add = (parent, value, text) => {
+    const o = document.createElement('option');
+    o.value = value; o.textContent = text;
+    parent.appendChild(o);
+    return o;
+  };
+  sel.replaceChildren();
+  add(sel, '', FIELD_NONE_LABEL);
+  const listed = new Set(['']);
+  if (defs && type !== 'long_text') {
+    const options = type === 'choice' ? rowOptions(row) : [];
+    for (const [entity, title] of FIELD_ENTITY_GROUPS) {
+      if (entity === 'case' && !hasCase) continue;
+      const fits = defs[entity].filter(d => fieldFits(type, options, d));
+      if (!fits.length) continue;
+      const group = document.createElement('optgroup');
+      group.label = title;
+      for (const d of fits) {
+        const value = entity + ':' + d.field_key;
+        add(group, value, String(d.label || d.field_key));
+        listed.add(value);
+      }
+      sel.appendChild(group);
+    }
+  }
+  let gone = false;
+  if (current && !listed.has(current)) {
+    // The stored (or just-made-unavailable) choice, kept as its own option.
+    const at = current.indexOf(':');
+    const entity = current.slice(0, at), key = current.slice(at + 1);
+    const def = defs && Array.isArray(defs[entity]) ? defs[entity].find(d => d.field_key === key) : null;
+    const o = add(sel, current, (def && def.label ? String(def.label) : key) + ' (' + entity + ' field)' + (defs ? ' \u2014 not available' : ''));
+    o.dataset.gone = '1';
+    gone = !!defs;
+  }
+  sel.value = current;
+  sel.disabled = !defs || (type === 'long_text' && !current);
+  note.textContent = !defs ? FIELD_NOTES.unread
+    : gone ? FIELD_NOTES.gone
+      : type === 'long_text' ? FIELD_NOTES.long
+        : !hasCase ? FIELD_NOTES.nocase : '';
+  note.hidden = !note.textContent;
+}
+
+function renderFieldPickers() { questionRows().forEach(renderFieldPicker); }
+
 function newQuestionId() {
   const taken = new Set(questionRows().map(r => r.dataset.qid));
   for (;;) {
@@ -1156,7 +1273,24 @@ function questionRow(q) {
   wrap.appendChild(options);
   wrap.hidden = type.value !== 'choice';
 
-  row.append(line, wrap);
+  // "Also save the answer to" (leads L2c). The stored choice rides the row
+  // until the picker is first built (renderFieldPicker reads it once).
+  row.dataset.field = typeof q.field_entity === 'string' && typeof q.field_key === 'string' && q.field_entity && q.field_key
+    ? q.field_entity + ':' + q.field_key : '';
+  const fieldWrap = document.createElement('div');
+  fieldWrap.className = 'q-field-wrap';
+  const fieldLabel = document.createElement('span');
+  fieldLabel.className = 'q-field-label';
+  fieldLabel.textContent = 'Also save the answer to';
+  const field = document.createElement('select');
+  field.className = 'q-field';
+  field.setAttribute('aria-label', 'Also save the answer to');
+  const fieldNote = document.createElement('div');
+  fieldNote.className = 'hint q-field-note';
+  fieldWrap.append(fieldLabel, field, fieldNote);
+
+  row.append(line, wrap, fieldWrap);
+  renderFieldPicker(row);
   return row;
 }
 
@@ -1205,6 +1339,10 @@ function collectQuestions() {
     if (q.type === 'choice') {
       q.options = row.querySelector('.q-options').value.split('\n').map(o => o.trim()).filter(Boolean);
     }
+    // The custom field the answer also fills (leads L2c): "<entity>:<key>".
+    const field = row.querySelector('.q-field').value;
+    const at = field.indexOf(':');
+    if (at > 0) { q.field_entity = field.slice(0, at); q.field_key = field.slice(at + 1); }
     return q;
   });
 }
@@ -1560,9 +1698,16 @@ function init() {
     syncQuestionRows();
   });
   E('f-questions').addEventListener('change', e => {
-    if (!e.target.classList.contains('q-type')) return;
-    e.target.closest('.question-row').querySelector('.q-options-wrap').hidden = e.target.value !== 'choice';
+    const row = e.target.closest('.question-row');
+    if (!row) return;
+    if (e.target.classList.contains('q-type')) {
+      row.querySelector('.q-options-wrap').hidden = e.target.value !== 'choice';
+    }
+    // The fields a question fits follow its type and, for a choice, its options.
+    if (e.target.classList.contains('q-type') || e.target.classList.contains('q-options')) renderFieldPicker(row);
   });
+  // Case fields are offered only while the view creates a case.
+  E('f-case-type').addEventListener('change', renderFieldPickers);
   E('modal-backdrop').addEventListener('click', e => {
     if (e.target === E('modal-backdrop')) closeEditor();
   });
@@ -1581,7 +1726,7 @@ function init() {
   E('mint-btn').addEventListener('click', mintLink);
   E('mint-copy').addEventListener('click', () => copyText(E('mint-url').textContent, 'Booking link copied'));
 
-  Promise.all([loadProviders(), loadHooks(), loadCalendarTypes(), loadBrands(), loadAddresses()])
+  Promise.all([loadProviders(), loadHooks(), loadCalendarTypes(), loadBrands(), loadAddresses(), loadFieldDefs()])
     .catch(() => {}) // reference data failures shouldn't block the list
     .then(loadViews);
 }

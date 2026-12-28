@@ -43,7 +43,7 @@ describe('normalizeQuestions — what a view may store', () => {
 
   test('a valid list is kept in order, each question reduced to its own keys', () => {
     const r = BQ.normalizeQuestions([
-      Q({ label: '  Are your wages being garnished?  ', extra: 'dropped', field_key: 'dropped_too' }),
+      Q({ label: '  Are your wages being garnished?  ', extra: 'dropped', staff_note: 'dropped_too' }),   // field_key is a known key since L2c: tests/leadsL2c.questions.test.js
       CHOICE({ options: [' Search ', 'A friend', 'Radio'] }),
       { id: 'q_note', label: 'Anything else?', type: 'long_text' },
       { id: 'q_emp', label: 'Employer', type: 'short_text', required: 1, options: ['ignored', 'for text'] },

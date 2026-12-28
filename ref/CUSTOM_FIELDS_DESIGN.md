@@ -51,6 +51,7 @@ Why `JSON_VALUE`, not the `CAST(JSON_UNQUOTE(JSON_EXTRACT()))` first sketched (m
 
 - **Nothing anywhere compares on raw `custom->>'$.k'`** — only the named virtual column (or the write chokepoint).
 - Write per key with `JSON_SET(custom, '$.k', ?)` composed into the **same UPDATE** as core columns; never read-modify-write the whole bag (concurrent form save + executor write would lose one).
+- A caller that may only FILL a field holding nothing (the public booking page, leads L2c) passes `{ customFillOnly: true }` to the same two writers: the row is read `FOR UPDATE`, held keys are kept, the rest go in with `JSON_INSERT` — never a read followed by a `JSON_SET` (a staff save between the two would be overwritten).
 - Never store JSON null (`->>` returns the string `'null'`); clearing a field = `JSON_REMOVE`.
 - `changes` emitted per field key, never on the bag (`_diffNorm` does `String(v)` → `[object Object]`).
 - Raw `custom` is excluded from envelopes (domainEvents scrub list), resolver, and reports **always** — the bag never travels whole; only named `cf_` columns do. No per-field exclusions in v1 (§2 Policy wiring). Note `SELECT *` includes virtual columns, and every active def widens every `SELECT *` (envelope size, AI-consumer tokens); acceptable, monitored.

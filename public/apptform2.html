@@ -125,6 +125,7 @@
     .intake-item { margin-bottom: 10px; }
     .intake-q { font-size: 0.78rem; font-weight: 600; color: var(--text-muted); margin-bottom: 2px; overflow-wrap: anywhere; }
     .intake-a { font-size: 0.88rem; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .intake-note { font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; overflow-wrap: anywhere; }
 
     /* ── Cancel panel ── */
     .cancel-panel {
@@ -662,6 +663,26 @@ function render() {
    string is tolerated. Every label and answer is set with textContent — they
    are a visitor's own words and never become markup. Shown only when there is
    something to show. */
+/* What became of an answer that is also saved to a custom field (leads L2c):
+   question.field = { entity, key, label, outcome, reason? }, written at
+   booking. The sentences are lib/bookingQuestions.js fieldWords' own, plus one
+   for a value that was already on file; '' when there is nothing to say.
+   Every part is proven text and is written with textContent. */
+function intakeFieldWords(q) {
+  const f = q && typeof q === 'object' ? q.field : null;
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return '';
+  if ((f.entity !== 'contact' && f.entity !== 'case') || typeof f.key !== 'string' || typeof f.outcome !== 'string') return '';
+  const name = (typeof f.label === 'string' && f.label ? f.label : f.key) + ' (' + f.entity + ' field)';
+  if (f.outcome === 'filled') return 'Saved to ' + name;
+  if (f.outcome === 'same') return 'Already on file in ' + name;
+  if (f.outcome === 'differs') return 'Differs from the value on file in ' + name + '; the field was not changed';
+  if (f.outcome !== 'not_written') return '';
+  if (f.reason === 'matched_by_email') return 'Not saved to ' + name + ': the visitor was matched to this contact by email only, so the answer is kept here for review';
+  if (f.reason === 'invalid') return 'Not saved to ' + name + ': the answer does not pass the field\u2019s rules';
+  if (f.reason === 'stale') return 'Not saved to ' + name + ': the field is no longer available for this question';
+  return 'Not saved to ' + name + ': the write failed, and IT was told';
+}
+
 function renderIntake() {
   const section = document.getElementById('intakeSection');
   const list = document.getElementById('intakeList');
@@ -670,7 +691,7 @@ function renderIntake() {
   if (typeof snap === 'string') {
     try { snap = JSON.parse(snap); } catch { snap = null; }
   }
-  const item = (question, answer) => {
+  const item = (question, answer, note) => {
     const wrap = document.createElement('div');
     wrap.className = 'intake-item';
     const q = document.createElement('div');
@@ -680,6 +701,12 @@ function renderIntake() {
     a.className = 'intake-a';
     a.textContent = answer;
     wrap.append(q, a);
+    if (typeof note === 'string' && note) {
+      const n = document.createElement('div');
+      n.className = 'intake-note';
+      n.textContent = note;
+      wrap.appendChild(n);
+    }
     list.appendChild(wrap);
   };
   if (snap && typeof snap === 'object' && !Array.isArray(snap)) {
@@ -687,7 +714,7 @@ function renderIntake() {
       if (!q || typeof q !== 'object') return;
       let answer = typeof q.answer === 'string' && q.answer !== '' ? q.answer : '(no answer)';
       if (q.type === 'yes_no' && (q.answer === 'yes' || q.answer === 'no')) answer = q.answer === 'yes' ? 'Yes' : 'No';
-      item(typeof q.label === 'string' ? q.label : '', answer);
+      item(typeof q.label === 'string' ? q.label : '', answer, intakeFieldWords(q));
     });
     if (typeof snap.typed_phone === 'string' && snap.typed_phone) {
       item('Phone typed on the booking page',

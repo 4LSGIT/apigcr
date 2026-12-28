@@ -1427,6 +1427,7 @@ services/apptService.js
 services/assetService.js
 services/availabilityService.js
 services/bookingConsentService.js
+services/bookingFieldService.js
 services/brandService.js
 services/calendarService.js
 services/calendarTypeAdminService.js
@@ -2460,6 +2461,11 @@ tests/leadsL2b.migrate.test.js
 tests/leadsL2b.mysql.test.js
 tests/leadsL2b.pages.test.js
 tests/leadsL2b.views.test.js
+tests/leadsL2c.booking.test.js
+tests/leadsL2c.mysql.test.js
+tests/leadsL2c.pages.test.js
+tests/leadsL2c.questions.test.js
+tests/leadsL2c.views.test.js
 tests/leadsService.mysql.test.js
 tests/leadsService.test.js
 tests/leadsUi.test.js

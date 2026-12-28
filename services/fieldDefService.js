@@ -965,19 +965,34 @@ async function splitCustomFields(db, entity, fields) {
  * boolean stays a JSON boolean and an array a JSON array (a bare `?` would
  * bind true as 1 and an array as a SQL list).
  *
+ * `insertOnly` (leads L2c — the writers' customFillOnly): JSON_INSERT in place
+ * of JSON_SET, so a key the bag ALREADY holds is left exactly as it is and
+ * only an absent key gains its value — decided by the engine inside the one
+ * statement, whatever was read before it. Nothing may be removed in that mode.
+ * `nullKeys` (insertOnly only): keys of `customSets` the caller read, UNDER THE
+ * ROW LOCK, holding JSON null — "holds nothing", but a key JSON_INSERT would
+ * leave as it is. They are removed first, in the same statement, so the insert
+ * lands. null is never stored by this app (§3); a hand-written row can hold one.
+ *
  * @returns {{ sql: string, params: any[] } | null} null when nothing to write
  */
-function customAssignment(customSets, customRemoves) {
+function customAssignment(customSets, customRemoves, { insertOnly = false, nullKeys = [] } = {}) {
   const sets = Object.keys(customSets || {});
   const removes = customRemoves || [];
   if (!sets.length && !removes.length) return null;
   for (const k of [...sets, ...removes]) {
     if (!KEY_RE.test(k)) throw _err(500, `customAssignment: refusing malformed key "${k}"`);
   }
+  if (insertOnly && removes.length) throw _err(500, 'customAssignment: insertOnly never removes a key');
   let expr = '`custom`';
   const params = [];
+  const nulls = insertOnly ? sets.filter((k) => (nullKeys || []).includes(k)) : [];
+  if (nulls.length) {
+    expr = `JSON_REMOVE(${expr}, ${nulls.map(() => '?').join(', ')})`;
+    for (const k of nulls) params.push(`$.${k}`);
+  }
   if (sets.length) {
-    expr = `JSON_SET(${expr}, ${sets.map(() => '?, CAST(? AS JSON)').join(', ')})`;
+    expr = `${insertOnly ? 'JSON_INSERT' : 'JSON_SET'}(${expr}, ${sets.map(() => '?, CAST(? AS JSON)').join(', ')})`;
     for (const k of sets) params.push(`$.${k}`, JSON.stringify(customSets[k]));
   }
   if (removes.length) {
@@ -1008,6 +1023,39 @@ function buildCustomChanges(priorCustom, customSets, customRemoves) {
     if (has(k)) changes[k] = { from: prior[k], to: null };
   }
   return changes;
+}
+
+/**
+ * customFillOnly (leads L2c) — the front half both writers share when a caller
+ * may only FILL custom fields that hold nothing: the keys of `customSets`
+ * split by what the record's `custom` held when it was read UNDER ITS ROW
+ * LOCK (the caller's `SELECT … FOR UPDATE`).
+ *   fill  { key: value }   absent from the bag — to be written
+ *   kept  { key: value }   already held — the value on the record, untouched
+ *   nulls [key]            the keys of `fill` the bag holds as JSON null: absent
+ *                          in meaning (null is never stored; §3), present to
+ *                          JSON_INSERT — hand them to customAssignment's nullKeys
+ */
+function splitFillOnly(lockedCustom, customSets) {
+  const p = _parseJson(lockedCustom);
+  const held = _isPlainObject(p) ? p : {};
+  const fill = {};
+  const kept = {};
+  const nulls = [];
+  for (const [k, v] of Object.entries(customSets || {})) {
+    const has = Object.prototype.hasOwnProperty.call(held, k);
+    if (has && held[k] !== null) { kept[k] = held[k]; continue; }
+    fill[k] = v;
+    if (has) nulls.push(k);
+  }
+  return { fill, kept, nulls };
+}
+
+/** customFillOnly's argument check, shared by both writers: cf_ values only, nothing cleared. */
+function assertFillOnlyPayload(fn, coreFields, customSets, customRemoves) {
+  if (Object.keys(coreFields || {}).length || (customRemoves || []).length || !Object.keys(customSets || {}).length) {
+    throw _err(400, `${fn}: customFillOnly writes custom-field values only — no other column, and no blank value`);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1248,7 +1296,7 @@ module.exports = {
   usageCounts,
   // S2 — values + the write chokepoint
   validateValue,
-  splitCustomFields,
+  splitCustomFields, splitFillOnly, assertFillOnlyPayload,
   customAssignment,
   buildCustomChanges,
   writableColumns,

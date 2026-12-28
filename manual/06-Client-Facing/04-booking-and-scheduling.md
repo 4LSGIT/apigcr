@@ -149,8 +149,9 @@ is missing. Every other question may be left blank.
   *Intake 1: Are your wages being garnished?* with the answer *Yes*;
 - in the view's **YisraHook**, when it has one, as `answers`.
 
-They are not put in the appointment's note, on the contact or in any custom
-field, and they are a record of that booking: changing or removing a question
+They are not put in the appointment's note, and — unless you say so for a
+question (next heading) — not on the contact or the case. They are a record of
+that booking: changing or removing a question
 later does not change what an appointment already holds. An appointment that
 is rescheduled gets a new row, and the answers stay on the original one (and
 in its log entry).
@@ -165,6 +166,50 @@ with that address and the contact's phone number is left alone. The number
 they typed is shown with the answers — "Phone typed on the booking page … the
 contact's number was not changed" — and in the log entry, so staff can decide
 whether to add it to the contact.
+
+**Also saving an answer to a custom field.** Each question row has a picker,
+**Also save the answer to**. Left at *nowhere else*, the answer stays with the
+appointment only. Pick a custom field and the answer is also written to that
+field of the contact — or of the case the booking opens or joins:
+
+- **Contact fields** are always offered. **Case fields** are offered only while
+  the view has a case type under *Create a case when someone books*; a view
+  that creates no case cannot save to a case field, and the save says so.
+- Only fields the answer fits are offered: a **Yes / No** question saves to a
+  *yes/no* field; **One choice from a list** to a *select* field whose active
+  options include every option of the question (or to a *text* field);
+  **Short text** to a *text* field. **Long text** is saved nowhere else, and
+  number, date and multi-select fields take no answer.
+- A field with a **default value** is not offered: every new contact or case
+  already holds that value, so an answer could never be saved to it.
+- Two questions cannot save to the same field.
+- The fields are the ones under Config → Custom fields. A booking page never
+  creates a field.
+
+**An answer only ever fills an empty field.** It never replaces a value:
+
+- the field holds nothing → the answer is saved. On the appointment, the
+  answer reads *Saved to Court (case field)*;
+- the field already holds the same value → nothing happens (*Already on file
+  in …*);
+- the field holds **another** value → the field is **not changed**. The
+  appointment's Intake answers and its log entry say *Differs from the value on
+  file in …; the field was not changed*, and IT gets one warning alert for the
+  booking naming the fields (never the answers), so somebody compares the two;
+- a question left blank writes nothing.
+
+One more case is held back: a visitor matched to a contact **by email only**
+(they typed a phone number the firm does not have for that contact). That may
+be somebody else using a known address, so nothing is written to the contact
+or to a lead that already existed — a case that this booking opened is still
+filled. The appointment says *Not saved to …: the visitor was matched to the
+contact by email only*, with the same alert.
+
+If the field is retired, changes type, or loses an option the question offers,
+the page keeps booking and writes nothing to that field; IT gets an alert
+naming the view, and the question's picker shows the field as *no longer
+available* until you pick again. The visitor never sees any of this: the page
+looks and answers the same whether or not a question saves anywhere.
 
 ### Text message consent on a booking page
 
@@ -399,6 +444,7 @@ services/availabilityService.js      getSlots() — the definition of "free"
 lib/bookingQuestions.js              The questions' rules, and the snapshot kept on the appointment
 lib/bookingConsent.js                The text-consent rules: modes, wording, the evidence block
 services/bookingConsentService.js    After a booking: the consent ledger write, the texts-off answer
+services/bookingFieldService.js      An answer also saved to a custom field: the save check, the fill
 public/book.html                     The widget
 public/bookingviewsmanager.html      Booking Manager
 public/availabilitymanager.html      Availability Manager
@@ -556,6 +602,77 @@ Migration: `scripts/leadsL2aMigrate.js` adds the two nullable `json` columns
 (`ALGORITHM=INSTANT`, metadata only). It runs **before** the backend deploys:
 a booking on a view that asks questions writes `appt_intake`, and the views
 API writes `questions` by name.
+
+### An answer saved to a custom field
+
+A stored question may also carry `field_entity` (`contact` | `case`) and
+`field_key` (a `cf_` key) — both or neither, inside `booking_views.questions`;
+no migration. `lib/bookingQuestions.js` judges the shape (and refuses two
+questions naming one field, and a `long_text` naming any);
+`services/bookingFieldService.js` is everything that needs the registry or a
+writer.
+
+**The mapping is the view's configuration, not the page's.** `forPage` names
+the keys `GET /api/book/:slug/config` sends, and the two are not among them;
+the POST reads answers only. Nothing in a config, a refusal or a success body
+differs with a mapping, a fill, or a value on file (`tests/leadsL2c.booking.test.js`
+pins all three).
+
+**On save** (`checkMappings`, from `validateView`), read fresh from
+`field_defs`: the field exists and is active; a case field needs
+`create_case_type` as it will be stored; the type fits —
+
+| Question | Field type | Written |
+|---|---|---|
+| `yes_no` | `boolean` | `true` / `false` |
+| `choice` | `select` | the active option's stored value (matched by value, else by label, letter case ignored); every option of the question must match one |
+| `choice` | `text` | the option as written; every option must pass the field's rules |
+| `short_text` | `text` | the answer; the field's max length and pattern judge each answer |
+| `long_text` | — | never |
+
+— and the field has no `default_value`. A mapping the row already holds, on a
+question unchanged in id, type and options, is kept without asking the registry
+(a field retired afterwards must not make the view unsaveable). A refusal is a
+400 with a sentence naming the question.
+
+**At booking** (`fill`, in `bookUnderLock` after the slot is re-verified and
+the case found or made, before `createAppt`): each mapped answer goes through
+`fieldDefService.validateValue` and then the ordinary writers with
+`{ customFillOnly: true }` — `contactService.updateContact` and
+`caseService.updateCase`, as user 0 (the system user the booking page creates
+its contact and appointment as), `source: 'booking_page'` on `case.updated`.
+In that mode a writer takes the record's row with `SELECT … FOR UPDATE`, sets
+aside every key the locked row holds (`kept`), and writes the rest with
+`JSON_INSERT`, which never replaces a held key; it returns `filled` and `kept`.
+So a staff save racing the booking either committed first (read under the lock
+and kept) or waits on the row and lands after — it is never overwritten. The
+contact's log row, `contact.updated` / `case.updated` and their `changes` name
+only what was filled; a fill that writes nothing leaves no trace on the record.
+
+`fill` never throws and runs outside the appointment's transaction, so a
+failure cannot roll a booking back. It runs before `createAppt` so that the
+outcome is known when the appointment is written: the snapshot question gains
+`field: { entity, key, label, outcome, reason? }` and the creation log entry an
+`Intake N field` line, in the appointment's one transaction — no second write
+to race the first. `outcome` is `filled`, `same`, `differs`, `no_answer` or
+`not_written` (`reason`: `matched_by_email`, `invalid`, `stale`, `failed`). The
+value on file is never copied into the snapshot. The cost of running first: if
+`createAppt` then fails, a field can hold an answer for an appointment that was
+not made, like the contact and the case made a moment earlier.
+
+Alerts, all `source: 'app'`: `booking_field_review` (warning, one per booking,
+after the appointment exists: `differs`, `matched_by_email`, `invalid` —
+fields named, answers never); `booking_view_field_stale` (error: the view
+needs fixing); `booking_field_write_failed` (error: a registry read or a
+writer threw; the answers are on the appointment).
+
+The appointment form's **Intake answers** block and the log line show the
+outcome as text; the field's label is staff's own text and is still written
+with `textContent`.
+
+Not done (`ref/plans.md`, "From the leads arc — L2"): a review step where staff
+accept a differing answer; number, date and long-text targets; the column
+comments of `questions` and `appt_intake`.
 
 ### Text message consent
 

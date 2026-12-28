@@ -60,6 +60,19 @@
  * to appt_note. A stored question list that no longer passes the rules asks
  * nothing and alerts; it never takes the page down.
  *
+ * A question may also name a custom field of the contact or the case that its
+ * answer FILLS (leads L2c; field_entity + field_key on the stored question).
+ * That mapping is staff configuration: /config never sends it and the POST
+ * never reads one. services/bookingFieldService.js fill runs under the
+ * provider lock, after the slot re-check and the view's case, before
+ * createAppt: it writes only a field that holds NOTHING (the real writers,
+ * customFillOnly, decided under the record's row lock), never a contact field
+ * of a visitor matched by email only, and never fails the booking. What
+ * became of each answer rides the snapshot into createAppt (questions[].field
+ * .outcome) and the creation log entry ("Intake N field"); an answer that
+ * differs from the record, or was held back, raises ONE warning alert per
+ * booking (review). No response says anything about any of it.
+ *
  * ── Text-message consent (leads L2b) ─────────────────────────
  * A view may show consent wording above its Book button
  * (booking_views.sms_consent_mode 'notice' | 'required' + sms_consent_text;
@@ -177,6 +190,7 @@ const shellMeta        = require('../lib/shellMeta');
 const bookingQuestions = require('../lib/bookingQuestions');
 const bookingConsent   = require('../lib/bookingConsent');
 const bookingConsentService = require('../services/bookingConsentService');
+const bookingFields = require('../services/bookingFieldService');
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -1140,8 +1154,14 @@ function alertBookingCase(db, view, contactId, kind, title, detail) {
  * answers (lib/bookingQuestions.js snapshot), handed to createAppt as it is;
  * null (every caller but the booking POST — and the POST itself when the view
  * asks nothing and no number is to be kept) stores none.
+ * `matchedBy` (leads L2c) is resolveBookingContact's: how the visitor was
+ * identified, which decides whether an answer may fill a field of the record
+ * (services/bookingFieldService.js). `report`, when the caller hands an
+ * object, is filled on success with the booking's case id (`caseId`, null for
+ * a view with no case) and what became of each mapped answer
+ * (`fieldOutcomes`) — the return stays { apptId }.
  */
-async function bookUnderLock(db, view, providerId, dateStr, start, contactId, note, apptSource, intake = null) {
+async function bookUnderLock(db, view, providerId, dateStr, start, contactId, note, apptSource, intake = null, { matchedBy = null, report = null } = {}) {
   // Per database (lib/dbLock, Tenancy T5): 'book:<provider>:<DATABASE()>'
   // (a lost fence double-books).
   const lockKey = `book:${providerId}`;
@@ -1190,6 +1210,14 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
       }
     }
 
+    // Answers that are also saved to a custom field (leads L2c), only now:
+    // the slot is ours and the case exists. Fill-empty only, through the real
+    // writers; never throws and never refuses the booking. What happened to
+    // each answer comes back IN the snapshot, so createAppt's one transaction
+    // stores it and writes it into the creation log entry.
+    const fields = await bookingFields.fill(db, { view, intake, contactId, caseRef, matchedBy });
+    intake = fields.intake;
+
     // createAppt internally takes its own pool connection for its
     // transaction — fine; the named lock (held on `conn`) is what
     // serializes check+insert across requests/instances.
@@ -1226,6 +1254,10 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
       }
       throw err;
     });
+    if (report) {
+      report.caseId = caseRef ? caseRef.case_id : null;
+      report.fieldOutcomes = fields.outcomes;
+    }
     return { apptId: result.appt_id };
   } finally {
     if (lock && lock.held.length) {
@@ -1448,8 +1480,9 @@ router.post('/api/book/:slug', async (req, res) => {
 
     let booked = null;
     let providerId = null;
+    const fieldReport = { caseId: null, fieldOutcomes: [] };
     for (const pid of candidates) {
-      booked = await bookUnderLock(req.db, view, pid, dateStr, start, contactId, note, apptSource, intake);
+      booked = await bookUnderLock(req.db, view, pid, dateStr, start, contactId, note, apptSource, intake, { matchedBy: ident.matchedBy, report: fieldReport });
       if (booked) { providerId = pid; break; }
     }
     if (!booked) {
@@ -1463,6 +1496,13 @@ router.post('/api/book/:slug', async (req, res) => {
     const consented = await bookingConsentService.afterBooking(req.db, {
       view, intake, apptId: booked.apptId, contactId,
       matchedBy: ident.matchedBy, phoneTyped: ident.phoneTyped || null,
+    });
+
+    // ── 6c. Answers saved to custom fields (leads L2c): ONE warning alert
+    //    when an answer differs from the record or was held back. Staff only:
+    //    nothing about it reaches the response.
+    bookingFields.review(req.db, {
+      view, apptId: booked.apptId, contactId, caseId: fieldReport.caseId, outcomes: fieldReport.fieldOutcomes,
     });
 
     // ── 7. Post-create side effects (fire-and-forget) ──

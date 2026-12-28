@@ -34,6 +34,13 @@
    "redirect_url": null,
    "footer_html": null,
    "brand_id": 1,
+   "create_case_type": "Bankruptcy",
+   "questions": [
+    {"id": "q_garnish", "label": "Are your wages being garnished?", "type": "yes_no", "required": true},
+    {"id": "q_referral", "label": "Who referred you to us?", "type": "short_text", "required": false, "field_entity": "contact", "field_key": "cf_referral_source_detail"},
+    {"id": "q_court", "label": "Which court is your case in?", "type": "choice", "required": false, "options": ["Michigan Eastern", "Michigan Western"], "field_entity": "case", "field_key": "cf_court"},
+    {"id": "q_employer", "label": "Who is your employer?", "type": "short_text", "required": false, "field_entity": "contact", "field_key": "cf_retired_field"}
+   ],
    "created_at": "2026-12-01T15:00:00.000Z"
   },
   {

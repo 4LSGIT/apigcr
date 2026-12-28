@@ -67,7 +67,7 @@ body. Governing migrations in `ref/migrations/`.*
   contact; the refusal is `400 invalid_answers` / `missing_answer`, a code only, nothing
   typed is echoed; (3) `/config` sends the keys `forPage` NAMES (`id, label, type,
   required, options`), never the stored object — a key added to a stored question later
-  (L2c's `field_key`) does not reach the public page by itself; (4) `createAppt`'s `intake`
+  (L2c's `field_entity` / `field_key`) does not reach the public page by itself; (4) `createAppt`'s `intake`
   argument is the snapshot `{v, view_id, view_slug, questions:[{…, answer}], typed_phone?, consent?}`:
   stored in `appts.appt_intake` by its OWN `UPDATE` on the transaction connection right
   after the `INSERT` (the INSERT's binds are read by position in tests and do not move),
@@ -86,8 +86,32 @@ body. Governing migrations in `ref/migrations/`.*
   is NOT changed. Migration `scripts/leadsL2aMigrate.js` (two nullable json columns,
   `ALGORITHM=INSTANT`) runs BEFORE the backend: a booking on a view that asks questions
   (or with a typed number to keep) writes `appt_intake` and would 500 without it, as would
-  any save of a view. Neither column is in `lib/reportSchema/manifest.js`. Filling
-  custom fields from an answer (L2c) is not built: `ref/plans.md` "From the leads arc — L2".
+  any save of a view. Neither column is in `lib/reportSchema/manifest.js`.
+- **An answer saved to a custom field (12-28; leads L2c — manual 06 chapter 4 "Questions on
+  a booking page" / "An answer saved to a custom field"; the writer side is §36):** a
+  stored question may carry `field_entity` (`contact | case`) + `field_key` (a `cf_` key), both or neither, inside `booking_views.questions` — no
+  migration. `lib/bookingQuestions.js` judges the shape; `services/bookingFieldService.js`
+  holds the registry and writer side and `FIT`, the whole type table (`yes_no → boolean`,
+  `choice → select | text`, `short_text → text`, `long_text →` nothing). Invariants: (1)
+  the mapping is the view's configuration: `forPage` does not name it, the POST never
+  reads one, and no config, refusal or success body differs with a mapping, a fill or a
+  value on file; (2) on save `checkMappings` reads `field_defs` FRESH: exists, active,
+  fits, has no `default_value`, a case field needs `create_case_type`; a stored mapping on
+  a question unchanged in id, type and options is kept without asking (a retired field must
+  not make the view unsaveable); (3) FILL-EMPTY ONLY, decided by the writers under the
+  row lock (`{ customFillOnly: true }`, user 0, `source: 'booking_page'` for a case) — a
+  value on file is never replaced, by a booking or by a race with a staff save; (4) `fill`
+  runs in `bookUnderLock` after the case and BEFORE `createAppt`, outside the
+  appointment's transaction, and never throws: a booking cannot fail or roll back on it,
+  and the outcome rides the snapshot (`questions[].field {entity, key, label, outcome,
+  reason?}`) and the creation log entry (`Intake N field`) in the appointment's one
+  transaction — no second write; (5) outcomes `filled | same | differs | no_answer |
+  not_written` (`matched_by_email | invalid | stale | failed`); a visitor matched by EMAIL
+  only writes nothing to the contact or to a lead that already existed (a case this
+  booking opened is written); (6) alerts: `booking_field_review` (warning, ONE per booking,
+  fields named, never an answer), `booking_view_field_stale` (error; the page still
+  books), `booking_field_write_failed` (error); (7) no code path creates a field. Left:
+  `ref/plans.md` "From the leads arc — L2".
 - **Text message consent on a booking view (12-28; leads L2b — manual 06 chapter 4 "Text
   message consent"; the ledger side is §38):** `booking_views.sms_consent_mode` (NULL |
   `notice` | `required`) + `sms_consent_text` (plain text, 600, required with a mode);
@@ -5185,7 +5209,15 @@ What a session touching unrelated code needs to know:
   `lib/ services/ routes/` for it, comments included.
 - **The only writers** are `caseService.updateCase` / `contactService.updateContact`;
   `fieldDefService.splitCustomFields` + `customAssignment` compose one
-  `JSON_SET`/`JSON_REMOVE` into the same UPDATE as the core columns. At
+  `JSON_SET`/`JSON_REMOVE` into the same UPDATE as the core columns. Both
+  take an opt-in `{ customFillOnly: true }` (leads L2c — the public booking
+  page is its one caller): the payload is `cf_` values only (400 otherwise),
+  the row is read `FOR UPDATE`, the keys it holds are returned as `kept` and
+  left alone, the rest are written with `JSON_INSERT` (`customAssignment`'s
+  `insertOnly`) and returned as `filled`; the log row, the event and
+  `contact_updated` follow only what was filled. Off by default — every
+  other caller is unchanged. A caller that must never overwrite a value
+  uses this mode rather than reading first and writing after. At
   creation the only thing written is a def's `default_value` (S6), stamped
   once by the create chokepoints below; a `cf_` key in a create payload is a
   400 — values go through PATCH.
