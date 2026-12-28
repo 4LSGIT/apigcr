@@ -2,7 +2,7 @@
 
 One Worker forwards every request for a firm host to the single Cloud Run
 service and tells the origin what it cannot learn any other way. The origin's
-half is `lib/frontDoor.js`; the contract is in `ref/AI_CONTEXT.md` §0 "Front
+half is `lib/frontDoor.js`; the contract is in `ref/AI_CONTEXT.md` §41 "Front
 door" and pinned by `tests/frontDoorWorker.test.js`.
 
 This directory is not part of the app: nothing in the service requires it and

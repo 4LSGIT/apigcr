@@ -834,7 +834,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   present; (c) an unknown host is a hard
   failure, never the staff app (today a host mapped to Cloud Run but absent
   from the public rows of `hosts` gets `/login`).
-- **Built (hosts-routes S4a; contract in AI_CONTEXT §0 "Front door"):** the
+- **Built (hosts-routes S4a; contract in AI_CONTEXT §41 "Front door"):** the
   origin's half. `lib/frontDoor.js` recognises the secret header
   `x-yc-front-door`; `routes/pageLanding.js` reads the request host through it,
   and `lib/rateLimiter.getClientIp` (the key of every limiter built on
@@ -843,7 +843,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   settings load; changeable with gcloud when the app is unreachable), else the
   row `front_door_mode`; the secrets are rows (`front_door_secret` /
   `front_door_secret_prev`, compared trimmed). All of it is inert while the
-  mode is unset — the production state. (b) holds in `accept` and `enforce`
+  mode is unset; production runs `accept`. (b) holds in `accept` and `enforce`
   for those limiters; (a) holds in `enforce` only; (c) holds in `enforce`, and
   in `accept` for a request from the front door on an instance that holds a
   host list (hosts-routes S5a).
@@ -851,7 +851,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   (it was `cf-connecting-ip || req.ip`). `lib/publicHosts.appHosts()` reads
   the `role = 'app'` rows; `scripts/hostsS4aComments.js` (CHECK / `--apply`)
   corrects the `hosts.role` column comment.
-- **Built, no row yet (hosts-routes S4d-1; AI_CONTEXT §0 "Portal hosts"):** a
+- **Built, first row live (hosts-routes S4d-1; AI_CONTEXT §41 "Portal hosts"):** a
   `portal` host role, app side. A `hosts` row with role `portal` (and a
   `brand_id`, NULL for the firm) names an origin that serves only the client
   portal — `/portal`, `/api/portal/` — and 404s the rest
@@ -884,7 +884,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     as an unknown host — the whole app — exactly as a landing host is;
     `enforce` answers 421. `prove` cannot see it (the runbook says so); it
     ends with `enforce`.
-- **Built and deployed (hosts-routes S4b1; contract in AI_CONTEXT §0 "Front
+- **Built and deployed (hosts-routes S4b1; contract in AI_CONTEXT §41 "Front
   door", `cloudflare/front-door/README.md`):** the Worker. It forwards every
   request to `ORIGIN_URL` with the secret, `x-original-host` and
   `x-yc-client-ip` (the visitor's address, from the incoming
@@ -896,7 +896,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   on node's `Request` / `fetch` against the real middleware — NOT on
   Cloudflare.
 - **Built, and run against the real accounts (hosts-routes S5b–S5f;
-  AI_CONTEXT §0 "Front door", rollout tooling):** a client's own hostname by API — Cloudflare for
+  AI_CONTEXT §41 "Front door", rollout tooling):** a client's own hostname by API — Cloudflare for
   SaaS custom hostnames. `scripts/frontDoor.js` `platform` and `hostname add |
   status | remove | release`, `check` / `prove` for such a row, the migration
   `scripts/hostsS5bCustomHostname.js` (`hosts.cf_custom_hostname_id`, the
@@ -1325,7 +1325,7 @@ slug lives under `/r/`, a booking view under `/b/`, so their slugs are not
 judged. `host_routes.path` takes the same two rules.
 
 **One table for pins (`host_routes`)** instead of `host`/`path` columns per
-feature. Built (hosts-routes S2; contract in AI_CONTEXT §0 "Addresses"):
+feature. Built (hosts-routes S2; contract in AI_CONTEXT §41 "Addresses"):
 `host` (a registered public host, any of them), `path` (`''` = root), `kind`
 (page | booking | form | redirect), `target` (the natural key), `mode`
 (serve | redirect), `src_tag` (booking default), `is_site`, `active`. One
@@ -1341,7 +1341,7 @@ The Addresses screen is the second view of the Landing Pages pane (S2b); a
 launcher tile of its own is a later choice.
 
 **The hosts table (`hosts`).** Built (hosts-routes S3a; contract in
-AI_CONTEXT §0 "Hosts"): a host is "registered" by being an active row —
+AI_CONTEXT §41 "Hosts"): a host is "registered" by being an active row —
 `hostname`, `role` (public | app), `is_primary`, `redirect_to_primary`,
 `brand_id`, `status` — and `lib/publicHosts.js` is the one reader; the
 `landing_hosts` setting is no longer read (its row is deleted by
@@ -3286,6 +3286,7 @@ Active surfaces with known next steps.
 
 - **Hook raw-input >512 KB is dropped silently (found 2026-10-12, maintenance/hook-spool slice).** `hookService.executeHook` slices the raw-input JSON *string* at 512 KB; `hook_executions.raw_input`/`hooks.captured_sample` are JSON columns, so the write fails (ERROR 3140), the receiver still answers 200, and the event vanishes with no execution row. Never hit in prod (max 24 KB over 31k rows). Fix: store a valid JSON stub (`{truncated:true, bytes:N, head:'…'}`) or reject >512 KB with a 413. Also touches the maintenance spool: a spooled event of 512–900 KB would 500 on replay until the queue's max attempts. Manual (09-yisrahook.md Truncation) documents the defect meanwhile.
 
+- **The Appointments tab stays for now (U9b-P4, 2026-11-12).** Staff use it. Retire it only once the Calendar has an "Appointments" preset and its users have moved by choice; count the tab's use in `jwt_api_audit_log` first.
 - **Deadline dialogs live twice (U9b-P2, 2026-10-13).** `public/scripts.js` `eventCompleteDeadline` / `eventCancelDeadline` / `eventPatchStatus` (the Calendar list's quick actions) are copies of `eventform.html`'s `efCompleteDeadline` / `efCancelDeadline` / `efPatchStatus` — the pane's copies can't be reached from the shell. Move eventform onto the scripts.js twins (its action bar then branches exactly as the Calendar list does) and delete its copies.
 
 - **`apptUpdate()` refetches the Appts tab from anywhere (U9b-P2, 2026-10-13).** All six of its write branches call `tabApptsGet(offsets.appts)` unconditionally, so an action from the Calendar list also costs a hidden GET /api/appts (+ calendar-types), non-silent — an empty or failed Appts fetch toasts over the Calendar tab. Dies with the old tabs at U9b-P4; if apptUpdate outlives them, gate the refetch on the Appts tab being the caller.

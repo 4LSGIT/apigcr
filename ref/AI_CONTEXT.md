@@ -10,15 +10,13 @@
 <!-- KNOWN MISSING SECTIONS (no debt key holds these; this is the list): e-sign, -->
 <!-- portal, YisraForms/templates, reports, pipeline engine, document sync,  -->
 <!-- booking landings. manual/ is authoritative for those meanwhile.        -->
-<!-- CONSCIOUS DEFERRALS (review #5): §0 holds 82 entries (~1,950 lines) and -->
-<!-- was NOT folded — a fold that size needs Fred's eyes. Candidates, their  -->
-<!-- arcs closed or quiet: Casey v2 S0–S15 (into §33, today a stub), Brands  -->
-<!-- BR1–BR14b (a new section), hosts / front door / host_routes (a new      -->
-<!-- section), AUTO_UI (into §6 / §12). The mailbox (S2/S3/S5/S-PH) and comms -->
-<!-- entries stay while migadu-native is open; the court NEF, forms/sync-bus -->
-<!-- (11-11..14) and Sept (G2/G4/W1/DBKQ/FIL1/Manage/SYNC-1) entries wait    -->
-<!-- for the sections above. Sections 39 (follow-ups) and 40 (tenant spine)  -->
-<!-- were added by their arcs since review #4.                               -->
+<!-- CONSCIOUS DEFERRALS (review #5, fold 2026-12-28): §0 holds 46 entries  -->
+<!-- (~1,050 lines). Folded, entries verbatim: Casey v2 (§33), hosts /       -->
+<!-- addresses / front door (§41), Brands (§42), AUTO_UI (§6), the create    -->
+<!-- idempotency rule (§4). The mailbox (S2/S3/S5/S-PH) and comms entries    -->
+<!-- stay while migadu-native is open; the court, forms/sync-bus (11-11..14) -->
+<!-- and Sept (G2/G4/W1/DBKQ/FIL1/Manage/SYNC-1) entries wait for the        -->
+<!-- sections above.                                                         -->
 <!-- Doc-debt queue: scratch ns=docs. File doc≠code divergences there at    -->
 <!-- discovery; each arc fixes its own before it closes (CLAUDE.md,         -->
 <!-- Living documentation). A DOCS_REVIEW.md run, on request, updates this. -->
@@ -150,519 +148,6 @@ body. Governing migrations in `ref/migrations/`.*
   key). Operator test fire: `scripts/alertLastResortTest.js [--dry-run]`. Not wired to
   `POST /api/alert/it` (synchronous — a failed send is already its caller's 502). Tests:
   `tests/alertLastResort.test.js`, `tests/alertingLastResort.test.js`.
-- **Hosts — the `hosts` table (hosts-routes S3a, 12-08):** the firm's public hosts are
-  rows, not a setting (`landing_hosts` is no longer read; its row is deleted by
-  `scripts/hostsS3aMigrate.js --retire-setting`): `hostname` (unique, lower-case),
-  `role` public | app | portal, `is_primary`, `redirect_to_primary`, `brand_id`, `status`
-  active | off. `lib/publicHosts.js` is the ONE reader — synchronous over a 60 s cache,
-  `role IN ('public', 'app', 'portal') AND status = 'active' ORDER BY (brand_id IS NULL) DESC, is_primary DESC, id`, the public rows kept apart from the app rows and from the portal rows; `list()`,
-  `primary()`, `redirectsToPrimary(host)`. `brand_id` groups them (S3c): the firm's hosts (NULL, listed
-  first) and each brand's, one primary per group — `primary()` is the firm's, `primaryFor(brandId)` a
-  brand's (null when it has no host), `brandOf(host)`, `primaryOfGroup(host)`; a flagged host redirects
-  to the primary of ITS group, and so does a redirect-mode address. A dead end on a brand's host
-  goes to that brand's `site_url` when it is an http(s) URL, else to the firm's
-  (`pageLanding.brandDeadUrl`; a retired brand's host still goes to the brand's site). `firmConfig.publicUrlFor(brandId)`
-  = that brand's primary else `publicUrl()`, never null. These key on the host row's status only — a
-  retired brand's host keeps resolving. No production row carries a brand yet (S4: the app cannot see
-  a brand's host until the front-door Worker passes it). Everything that decides "is this a public
-  host" reads it: `pageHostMiddleware`'s gate, `hostRouteService`'s host rule,
-  `firmConfig.publicUrl()` (the primary, else `app_url`). `GET /api/host-routes` hands them to the
-  Addresses screen as `hosts` (names) and `host_rows` (name, `is_primary` = leads its group, `redirect_to_primary`, `redirects_to`, `brand_id`; its read-only
-  "Public hosts" line, S3b). Invariants: (1) a failed
-  refresh — or a load that has not answered in 5 s — KEEPS the last good rows (retry in 5 s) — an empty list un-gates every public
-  host, so nothing may empty it on an error; (2) before the first successful load the
-  list is empty, so the middleware awaits `ready()` (the first load attempt finished;
-  bounded at 3 s) and `server.js` primes at boot — a first load that FAILS, or outlasts
-  the bound, still leaves that instance ungated until a refresh succeeds; (3) a
-  secondary host 302s GET / HEAD to the primary only when its row has
-  `redirect_to_primary` (the seed sets it on every secondary); with the flag off it
-  serves in place under the same allowlist; (4) two primaries or none never throw —
-  the first row of the GROUP by that ORDER BY leads, and the reader logs it per group; (5) `role = 'app'`
-  rows are read for ONE caller — `appHosts()` (names only), for `lib/frontDoor.kindOfHost` — and are
-  never in `list()` / `rows()`; a public row is never in `appHosts()` (S4a); (6) `role = 'portal'`
-  rows are in `portalHosts()` / `isPortal(host)` and nowhere else — never a landing host, never an
-  app host, no link minted on one; `brandOfHost(host)` is the brand of a public OR a portal row
-  (`brandOf` stays public-only), and `lib/hostBrand.js` `hostBrand(req)` → `{ brand_id }` | null
-  (never throws) is the one function a route asks whose host a request came for (a public PAGE with no brand of its own asks `lib/pageBrand.js` `pageBrand(req, db, { stamped, caseId })` instead — stamp, then host, then the case's brand, then the firm — and prints `identity(brand)`, never a firm value where the brand has none (a brand that cannot be read at all is the firm's page): the video page and the `/r/` dead-link page); any other role
-  is ignored (S4d). No editor: rows change in the SU db
-  console (other instances converge within 60 s). `landing_redirect` stays a setting.
-  Seed + retire: `scripts/hostsS3aMigrate.js` (`--apply` before the backend,
-  `--retire-setting` after it is live).
-- **Portal hosts (hosts-routes S4d-1, 12-10):** a `hosts` row with role `portal` names an origin
-  of the client portal (`brand_id` = whose; NULL = the firm's). The portal keeps its token in
-  localStorage, so that origin serves ONLY repo portal code: on a portal request
-  `pageHostMiddleware` lets through GET/HEAD `/portal`, `/portal/`, `/portal/<one safe file
-  segment>`, GET/HEAD/POST under `/api/portal/` (the slash is part of the prefix —
-  `/api/portal-access-admin`, `/api/portal-cards-admin` are staff routes and are not it),
-  GET/HEAD `/favicon.ico`, and `/api/readonly/front-door` from the front door only; `/` → 302
-  `/portal/`; GET/HEAD of a short link (`/r/<slug>`) or a migrated public path → 302 to the same
-  URL on the portal's brand's primary public host, else the firm's (404 with no public host;
-  not gated on `landing_redirect`); EVERYTHING else is a plain 404, `no-store` — never
-  `next()`, never a page, never a `host_routes` lookup, and an error inside the middleware is a
-  404 too. Which requests: any `frontDoor.hostCandidates` name that is a portal host (the union rule;
-  `portalHostOf`); one whose candidates name a landing host too gets neither surface, a 404.
-  An allowed path carries no `%`, backslash or empty segment (`req.path` is not decoded and
-  `express.static` decodes). `kindOfHost` says
-  `portal`, so `enforce` serves it. Like the landing gate, it does not exist before the first
-  successful host load (invariant 2). The allowlist is `portalAllowed`; a new same-origin URL in
-  `public/portal/*` fails `tests/pageLanding.portalAssets.test.js` until it is on it. The portal
-  still answers on the app host as before. The first portal row is live
-  (`portal.virtualmediationcenter.com`, `hosts` row 6, brand 1, since 2026-12-19); its rollout
-  is `scripts/frontDoor.js` `host --portal` / `check` / `prove` and the runbook's "A portal host"
-  (the rollout tooling, below).
-- **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08) + the Worker
-  `cloudflare/front-door/` (S4b1, 12-08; deployed as `yc-front-door` by the rollout tooling, below):** the one place that decides
-  whether a request came through the firm's own proxy, and so which of its headers are believed.
-  The proxy (the Cloudflare Worker) proves itself with a shared secret in the
-  header `x-yc-front-door`, compared in constant time against `front_door_secret` /
-  `front_door_secret_prev` (kind `secret`, dual slot like the internal key; an empty slot matches
-  nothing; stored values are compared trimmed, the header as sent). The MODE: the env var
-  `FRONT_DOOR_MODE`, when it is `off` / `accept` / `enforce`, IS the mode and the row is not
-  consulted; only otherwise does the row `front_door_mode` decide (console-only; unset, blank or
-  anything else = `off`). Env first because it is there before the first settings load and can be
-  changed with gcloud when the app cannot be reached (the way out of an `enforce` lockout); the
-  row is the no-deploy convenience for off / accept. An `enforce` set ONLY by the row has a
-  cold-start window — a cold instance, or one whose first settings load fails, reads the row as
-  unset and runs `off` — so the crossover sets `enforce` by env. The modes:
-  **off** — today's behaviour, and a correct secret changes nothing: the host is
-  `x-original-host`, else `req.hostname` (both client-suppliable, hence pageLanding's union
-  rule), the client IP the last X-Forwarded-For element; the middleware only logs a client-sent
-  `x-original-host` / `X-Forwarded-Host` that differs from the raw `Host` (`[frontDoor]
-  client-sent host header …`, one line per (Host, header name) per hour showing the first value
-  seen, ≤ 200 keys; pairs that find the map full are counted and the count logged once an hour) —
-  the evidence for turning `accept` on. **accept** — a request WITHOUT the secret is never refused,
-  whatever its `Host` (the run.app URL, Cloud Tasks, loopback); a front-door request whose host is
-  `unknown` to `kindOfHost` is refused (421 `Misdirected Request` with `x-yc-refused: unknown-host`, as in `enforce`) — never the staff
-  app on a hostname merely pointed at the Worker (Fred, 2026-12-10) — after the same bounded wait for
-  a cold instance's first host list, but ONLY while the instance holds a host list (`hostListKnown`:
-  a load has landed ≥ 1 active row of any role): with none — the first load failed or outlasted the
-  wait, or the table has no active row — `accept` FAILS OPEN and serves as before, so an unreadable
-  list never takes the routed app host down (`enforce` stays closed: 421). From the front door the host is
-  `x-original-host` (the raw `Host` when missing or blank) and the client IP is
-  `x-yc-client-ip`, else `cf-connecting-ip` (each only when it parses as an IP); from anyone else
-  the host is the raw `Host` ONLY and the IP the last XFF element — neither client-IP header is
-  read. **enforce** — `accept`, and a request without the secret is refused (403) unless its
-  SOCKET is loopback (the MCP tools and Casey's `api_get` call `127.0.0.1`) or its path is on
-  `DIRECT_PATHS`; a front-door request whose host is not public, portal or app
-  (`kindOfHost`: a public row | a portal row | the `app_url` host or an app row | unknown) is refused (421).
-  `enforce` is for the crossover only, once every host is behind the front door. All three keys
-  are PLATFORM settings, not a firm's choice (they are rows only because that is the one store
-  that changes without a deploy). Readers: `routes/pageLanding.js` (`hostOf`, `hostCandidates`,
-  `clientIpOf`) and `lib/rateLimiter.getClientIp` (= `clientIpOf`, the key of every limiter built
-  on `lib/rateLimiter` — pageLanding's own limiter too, which until S4a keyed on
-  `cf-connecting-ip || req.ip`). The three throttles that keyed on `req.ip` call `getClientIp`
-  too (S4b1): `routes/api.hooks.js` (`<slug>:<ip>`), `routes/api.esign.js` and
-  `routes/api.emailIngest.js` (express-rate-limit `keyGenerator`); so do the document-request page's four limiters
-  (`routes/api.checklists.js`) and the short link's (`routes/api.redirects.js`), which a brand's
-  host serves through the front door. Under `trust proxy 1` `req.ip` IS the last XFF element, so
-  a request not from the front door keys as before (`tests/frontDoorLimiterKeys.test.js` holds
-  the comparison; the one differing input, a tab or a no-break space straight after the last
-  comma — `String.trim` strips both, express keeps both — cannot come through Google's front
-  end). In production `req.ip` is the caller's address (measured 12-08 in
-  `email_ingest_executions.remote_ip`: 29,173 rows of public IPv4 over 199 addresses, 21 IPv6,
-  4 `0.0.0.0`, 9 `::1` in one four-minute burst on 05-27). `req.ip` written to LOG rows (`hook_executions.remote_ip`, the
-  email ingest rows) is unchanged: behind the Worker it is Cloudflare's egress address.
-  **The Worker** (`cloudflare/front-door/src/handler.js`, plain CommonJS so jest requires it;
-  `src/index.mjs` is the module entry, run by no test; `README.md` there is the contract): every
-  request goes to `ORIGIN_URL` + the visitor's path and query, sliced from the URL string — the
-  handler rewrites nothing, but the `fetch` it hands that string to parses it (node sends
-  `/a/../b` as `/b`; `%2F` stays; the Workers runtime is unverified). It SETS three headers — `x-yc-front-door` (the secret), `x-original-host` (the
-  visitor's URL host, lower-case, no port), `x-yc-client-ip` (the incoming `CF-Connecting-IP`;
-  none when there is none) — after STRIPPING six from the visitor's request: those three,
-  `x-forwarded-host`, and `x-yc-tenant` / `x-yc-tenant-proof` (the origin's own loopback self-calls name their tenant with them, and
-  the origin honours them on a loopback socket only — §40, the request entry); `host` is not copied; every other header passes untouched. Why its own
-  client-IP header and not `cf-connecting-ip`: what an origin receives there on a Worker
-  subrequest depends on the origin's kind (a non-Cloudflare origin gets what the Worker
-  forwards, another Cloudflare zone a fixed Worker address). The body is handed on as the
-  stream it arrived as (never read — uploads); `redirect: 'manual'`, so the origin's 302s reach
-  the visitor unfollowed; the origin's response is returned as it is. `cache: 'no-store'` on
-  every subrequest: a Worker's fetch otherwise reads through its zone's cache keyed on the
-  SUBREQUEST's hostname — the origin URL, one key for every visitor host — so a public host's
-  302 / 404 for `/scripts.js` would be served to the app host, and a cacheable 200 from behind a
-  login without reaching the origin (needs compatibility date ≥ 2024-11-11,
-  `cache_option_enabled`). The origin's half of that: every answer `routes/pageLanding.js`
-  itself generates that depends on the host says `Cache-Control: no-store` (`deadPage`'s 302 /
-  303 / 404, the canonical and migrated-path redirects, the 405s, the submit 303). Its own answers are fixed
-  plain text, `no-store`, never the secret or the origin URL: 503 (`ORIGIN_URL` /
-  `FRONT_DOOR_SECRET` missing, or `ORIGIN_URL` not a bare https origin), 508 (the request is for
-  the origin's own host), 400, 502 (the subrequest threw). `ORIGIN_URL` and the secret are
-  Worker secrets set at deploy and the routes are per host — none is in `wrangler.toml`
-  (`ORIGIN_URL` because a secret survives `wrangler deploy` and keeps a project number out of
-  the file, NOT because the URL is unknown: it is not a secret in fact, and only `enforce`
-  closes the direct path); `workers_dev` /
-  `preview_urls` are off. The header names are constants on both sides
-  (`frontDoor.HEADER` / `HOST_HEADER` / `CLIENT_IP_HEADER`) and
-  `tests/frontDoorWorker.test.js` sends the Worker's request over a socket to the real
-  middleware, so a rename on either side fails. `cloudflare/` is in `.dockerignore`.
-  **What the origin saw — `GET` | `POST /api/readonly/front-door`** (`routes/api.readonly.js`,
-  S4b2a): a session key holding `sql.ro` (`X-Readonly-Api-Key`, gated like
-  `GET /api/readonly/settings`, so a legacy NULL-scope key passes; no staff JWT path), one
-  `readonly_query_log` row per AUTHENTICATED call (a 401 / 403 writes `admin_audit_log`, as on
-  every key route), `Cache-Control: no-store, no-transform` on every answer
-  (`compression()` honours `no-transform`, so the answer leaves as written). It echoes the caller's OWN request as the origin judged it: `mode`,
-  `from_front_door`, `host` / `host_kind`, `tenant` (`{id, slug}` of the tenant the request was entered as — the key's own; null when the request carries none), `client_ip`, `req_ip`, `socket.address` /
-  `socket.loopback`, the forwarding headers under `seen` (header values and the values derived from
-  them cut at 300 characters, `seen.path` at 2000; never a credential;
-  `secret_header_present` must read false), the build `commit`, and for a POST the body's
-  `bytes` + `sha256`, hashed as it streams (send `application/vnd.yisracase.proof`, a type no
-  parser claims — NOT `application/octet-stream`: `routes/badge-ask-route.js` mounts a pathless
-  `express.raw` for it, and `server.js` loads `routes/` in `readdirSync` order, so whether it
-  runs ahead of this route depends on the image's directory order; a body it buffered reads
-  `bytes` + `sha256` + `note: "buffered upstream"`, a JSON or urlencoded body the global
-  parsers consumed reads nulls + `note: "parsed upstream"`;
-  over 64 MB → 413, 30 s idle → 408). It is what the front door's live proofs read, and how the
-  socket address Cloud Run presents is measured before `enforce` (whose loopback exemption
-  rests on it). The contract is pinned key by key in `tests/frontDoorEcho.test.js`.
-  **Rollout tooling — `scripts/frontDoor.js` + `ref/FRONT_DOOR_RUNBOOK.md` (S4b2b; run for
-  `4lsg.yisracase.com` 2026-12-08, the app in `accept`):** the only way the Worker is deployed and the secret set. Stages `check` | `deploy` |
-  `secret` | `rotate` | `host` | `routes` | `prove` | `platform` | `hostname` | `zone`, each read-only without `--apply`, no prompt, a time
-  limit on every external call, ONE `GO` / `NO-GO` last line, every line (the children's too)
-  through one masker; the Cloud Run env var, the Worker route (or Custom Domain) of a whole hostname and every zone
-  Cache Rule are by hand, from the runbook. A host reaches the Worker by a zone route OR by a
-  Custom Domain of the Worker (the first host's way); `check` reads both and no route list
-  shows the second. A BRAND's public host whose site is hosted elsewhere is routed by PATH
-  (`host --public --brand <id>` writes its row; `check` and `prove` choose their variant by the
-  row's role). Every stage that inserts a `hosts` row or changes its status (`host`, `hostname add`,
-  `hostname status --apply`, `hostname remove`) writes the name's `tenant_hosts` row in the tenant
-  registry IN THE SAME TRANSACTION and refuses a name the registry gives to another tenant
-  (`scripts/front-door/lib.js` `readRegistry` / `planRegistryHost` / `syncRegistryHost`) — the
-  registry's primary key on the host name, not an earlier read, keeps a name with one tenant; a
-  new hosts write joins it in the same slice (`tests/frontDoorScript.test.js` sweeps the script for
-  one that does not). Those stages need an account that can read and write the registry
-  (`admin_user` / `admin_password`; `scripts/frontDoorAccountProvision.js` makes one, `yc_hosts`: five
-  table grants, no delete, no write to `app_settings`): MySQL answers "denied" for a missing schema and a forbidden one
-  alike, so "denied" is never read as "no registry". A removal is never held up by it. `check`
-  compares every `hosts` row with its registry row; `prove --tenant <slug>` makes the tenant the
-  origin entered the request as a proof. The runbook's "The tenant registry" is the operator's page. Its expected routes are `PUBLIC_ROUTE_PATHS` (`scripts/front-door/lib.js`): every
-  path `landingAllowed` serves but `/favicon.ico`, and `tests/frontDoorScript.test.js` fails on
-  a line added to that allowlist without a route (or a named exemption) — a new kind of public
-  link adds its route, its runbook table row and its test row in the same slice. `routes --host`
-  prints the Cache Rule expression of that list (`publicCacheRuleExpression`; the rule stays by
-  hand) and with `--apply` creates the MISSING routes with the API token, never editing or
-  deleting one; the two vendored files are EXACT routes, so a vendored-file version bump adds a
-  route that must be created on every brand host (`routes --host <host> --apply`, and the new
-  Cache Rule expression) BEFORE the deploy that serves the new name; a root page slug and a `host_routes` address cannot work on a path-routed host; for `prove` the diagnostic route is on the public-host allowlist, exact path,
-  GET / HEAD / POST, ONLY for a request the front door sent (`landingAllowed`) — its siblings
-  stay dead ends on every public host. A PORTAL host (`host --portal [--brand <id>]`; no brand = the firm's own) is the
-  whole hostname or nothing, because whatever answers any path of that origin can read the
-  client's login: `check` counts it routed only by a Custom Domain or a route `<host>/*` (path
-  routes are a `!`) and never points at `prove` while the routes or the Custom Domains are
-  unread; `prove`, before ANY request goes to the host, reads both lists (unread, or a zone not `active`,
-  = refusal) and refuses a route covering the hostname on ANY path that names another Worker or
-  none (a wildcard-hostname `/*` loses to our exact `<host>/*` and is only a `!`),
-  asks the keyless question a public host is asked, and holds the host to the portal allowlist
-  without a key (`/` → 302 `/portal/`, the login page, six paths that must be 404, one of them the
-  encoded way round the allowlist) — then the cache on `/portal/portal.js` and the brand seam on
-  `/api/portal/branding`'s `Cache-Control` (`no-store` for a brand's portal, `public, max-age=300`
-  for the firm's). The row comes BEFORE the routing and goes AFTER it: in `accept` a routed
-  hostname the app does not know is refused (421), and by an instance holding no host list is
-  served the staff app. An APP row's hostname gets
-  that same whole-hostname judgement (`wholeHostState`, one function for both kinds — path routes
-  alone are not "routed" for `check` and are a refusal for `prove`), then the keyless question per
-  address family, before anything goes to it, and every keyed request to the target names a family
-  that passed (`keyedSender` refuses any other; the path rule stays public / portal only). Only the
-  app's own host — the ORIGIN of `app_url`, port included — is not judged or asked: the key goes
-  there on every run. A row's role is read by ONE reader (`lib.js` `roleOf`, `lib/publicHosts.js`
-  `roleOf` mirrored: case and trailing spaces aside, no role = public; `readHosts` returns rows
-  already read so); a role outside app / public / portal is a NO-GO naming the row, never a
-  fallback kind. The keyless answer shows our app answered, not that nothing sits in front of it. A FIRM's own public host (a public row with no brand and no custom
-  hostname id — `brand_id` decides; hosts-routes S5d, built and rehearsed against the stand-in only, never run for real; in the
-  runbook's "The firm's own hosts (4lsg.com, www)" this is the FALLBACK — the procedure there attaches the firm's hosts as client
-  hostnames, ADOPTION below) is the app on every path, so it is judged as a WHOLE hostname: by a route `<host>/*`
-  only — a Custom Domain is a ✗ in `check` and a refusal in `prove`, because it replaces the DNS record whose "DNS only" switch is
-  the undo — and `check` reads the Cloud Run domain mapping that undo rests on (`gcloud beta run domain-mappings describe`; READ and
-  missing / not ready / another service's is a ✗ — a NO-GO while the host is neither routed nor answered through Cloudflare, a ✗
-  that is printed and does not decide once it is; unread is a `!`; never a ✓). `prove`, before any request carries the key: the whole-host judgement, the keyless
-  question per family, then the landing boundary without a key (`FIRM_DEAD_ENDS` each a 302 to a site or a 404, `no-store`, never
-  a 200; `/api/manage-config` and `/theme.css` twice, not from Cloudflare's cache, the css byte-for-byte the app's own); then the
-  key, to the diagnostic path only; last a cross-host cache proof (`/scripts.js` on the public host, then on a routed app host,
-  which must get the app's own 200) — not made without such a host, and then the GO line says EXCEPT. A public row that REDIRECTS
-  to its primary (`redirect_to_primary` = 1 and not its group's leader — `groupPrimary` / `redirectsToPrimary`, compared with the
-  real `lib/publicHosts.js` on a real engine) answers every GET with that 302 before the allowlist is acted on, so `check`'s host
-  line, the keyless question and every keyed request are a POST there, and its boundary is "every GET is the 302 to the same path
-  on the primary"; the stand-in's copy of that step is pinned to `routes/pageLanding.js` — change the canonicalize step or
-  `landingAllowed`'s `/theme.css` / `/api/manage-config` lines and the copy in one slice. `zone --export <file> [--zone]
-  [--proxied a,b] [--account other]` is READ-ONLY and writes nothing (no database, GET only, the API token of the `hostname` stages; no child but
-  the `git rev-parse` that finds the config when `--config` is not given): the export is a hand-made copy of the old DNS host
-  (`scripts/front-door/zoneExport.js`: the strict JSON format, a strict Markdown-table converter that refuses whatever it would
-  skip or guess, how records compare; the export stays out of the repo), so THREE things are held to each other — the OLD HOST's
-  own nameservers (while the world's NS records do not name Cloudflare: every export set, every set Cloudflare lists, and always
-  the apex MX / TXT / A / AAAA and `_dmarc`, both directions; a dead name proven at its doubled name and not as typed; a wildcard
-  found by asking a name nobody made), Cloudflare's record list (every page, both directions; an extra there is reported with
-  what the old host answered for it, never a flat "delete it") and each ASSIGNED nameserver. Every nameserver question goes to
-  each address by itself (a disagreement or a silent server is a ✗). Apex `NS` is compared nowhere; `SRV` / `CAA` are counted,
-  never compared as text (a `!`). Not found by anything: a record at a name nobody listed. `--proxied` is the exact set of proxied names; an entry marked
-  `"drop": true` with a `"reason"` is deliberately not copied and a ✗ if found; a name ending `<zone>.<zone>` (a registrar that
-  appends the zone to a host typed in full) is dead and must be entered under that real name or marked dropped — never as typed,
-  which at Cloudflare lands on the apex; no `TXT` value is ever printed. `--account other` (the firm's zone as a tenant's, Fred
-  2026-12-16: the platform's account holds only the platform) wants the zone in `FRONT_DOOR_OTHER_ACCOUNT_ID` and NOT in
-  `CLOUDFLARE_ACCOUNT_ID` (a ✗ if the token sees it there), and reads `FRONT_DOOR_CF_ZONE_TOKEN` before the other two token
-  variables — masked, kept from every child (`ALL_TOKEN_VARS`; `scripts/ensure-sql-proxy.js` strips it too) and fake-only in a
-  rehearsal, like them; a DNS-only `CNAME` at the zone's apex in both the export and the list is flattened, so it is compared at
-  the API only (a `!`). A CLIENT's own hostname (hosts-routes S5b; run against the real accounts since 2026-12-17 —
-  `michtax.net` added, proven and removed that day, the firm's own two hosts adopted 12-19; runbook, "A client's own hostname
-  (Cloudflare for SaaS)") is a custom hostname on the platform zone (`FRONT_DOOR_PLATFORM_ZONE`, whose route `*/*` names the
-  Worker) and a `public` row that also carries Cloudflare's id, `hosts.cf_custom_hostname_id`
-  (`scripts/hostsS5bCustomHostname.js`, then `scripts/hostsS5eAdoptedAt.js` for `hosts.cf_adopted_at` — each CHECK / `--apply`; every stage
-  that reads or writes a client hostname's row is a NO-GO naming the missing one until then) —
-  the id is what makes a row a client hostname to the script. Stages `platform` (read-only) and `hostname add | status | remove | release
-  --host <h> [--brand <id>]` (`add` also `--dcv http|txt`, `--apex`, `--adopt`); these are the one place the script writes to Cloudflare's API itself, with an API token from the
-  environment (`FRONT_DOOR_CF_API_TOKEN`, else `CF_FULL_ACCESS_TOKEN`; masked like every secret), never wrangler's login. Rules:
-  the app must run mode `accept` or `enforce` (`platform`, `hostname add` and `hostname status --apply` are a NO-GO in `off` or
-  when the mode cannot be read: `off` refuses no host, so a pending name would get the staff app);
-  an apex is refused unless `--apex` AND its public NS records, read, all end `.ns.cloudflare.com` (a zone hosted at Cloudflare
-  flattens an apex CNAME); `--dcv txt` makes `hostname status` print the certificate's TXT record whole (`masker.allow` — public
-  DNS data, never the token) and read NOT READY until `ssl.status` is active;
-  the row is inserted `pending` — a status `lib/publicHosts.js` does not load — never primary, and turned `active` only by
-  `hostname status --apply` when Cloudflare reports the hostname AND its certificate active AND, before the write, the whole
-  platform judgement holds and the name itself, asked without a key per address family, answers the app's refusal of an unknown
-  host through Cloudflare (`421`, `cf-ray`, `no-store`, `text/plain`, `Misdirected Request`, the app's own header
-  `x-yc-refused: unknown-host`, set on that answer and no other — a copy of `lib/frontDoor.js`'s
-  `refuse`, pinned by `tests/frontDoorScript.test.js`; change the app's answer and that copy in one slice); primary only when
-  its owner has no other active public host, decided under the server's named lock `yc_front_door_client_host_activation` (one
-  activation at a time, whatever the isolation level); `remove --apply` switches the row off FIRST from the database alone, then
-  asks Cloudflare — with Cloudflare down or the token missing it is a NO-GO saying the row IS off and the DELETE is still to do;
-  ADOPTION (hosts-routes S5e, the firm as the first tenant; live for `4lsg.com` and `www.4lsg.com` since 2026-12-19): `hostname add --adopt` attaches
-  an existing ACTIVE public row as it stands — ONE POST, then ONE statement writing `cf_custom_hostname_id` and the MARK
-  `cf_adopted_at` = `UTC_TIMESTAMP()` (the row read back and compared in the transaction) — and `hostname release` is its undo:
-  Cloudflare's DELETE first, then the id and the mark cleared in one statement, the row left ACTIVE, refused while the name still
-  answers with a `cf-ray`. INVARIANT: what a row IS comes from the mark, never from anything read outside the database — a row
-  with `cf_adopted_at` set is never switched off by the script (`remove` refuses it before gcloud or Cloudflare is asked, the
-  switch-off `UPDATE` restates `cf_adopted_at IS NULL` on the locked row, and no line names `remove --apply` for it; `wayOut`
-  picks release or remove from the mark; a plain `hostname add` refuses a marked row up front in lib `planClientHost`, and the
-  two statements that write a pending row — the id filled, the row turned active — restate `cf_adopted_at IS NULL`). A marked
-  row that is not active is a hand state: status, release and remove say so and name no command. `directRoad` — the name's Cloud Run domain mapping read by gcloud (`own` | `none` |
-  `other` | `notready` | `unread`; "none" only on gcloud's NOT_FOUND naming that host and kind DOMAIN_MAPPING; `gcloud beta` run
-  only after `gcloud info` lists the component) — answers one run-time question, whether the name's own road stands today: only
-  `own` permits adopt and release, and `status` / `check` of an attached adopted host say a road that does not stand as a NO-GO.
-  `remove` asks gcloud nothing. `hostname status` never changes an adopted row's status or primary; attached-and-not-yet-pointed
-  is a GO in `status` (the stage that says what to do next) and a NO-GO "nothing proven yet, and nothing wrong" in `check` and
-  "nothing to prove yet" in `prove` (exit 1 both); after the tenant's DNS change the row is proven as any client row; an
-  adoption that stopped half-way (a custom hostname, an active row without its id) is looked up and named by `status` and
-  `check`; a hostname Cloudflare reports gone, replaced, moved, blocked or being deleted under a live row is a NO-GO naming
-  `remove` (or `release`, by the row's mark),
-  never an automatic write, and an active row is left alone only while the hostname reads `active` or `active_redeploying`; ANY
-  route of the platform zone that does not name the Worker is a fault. A rehearsal (`FRONT_DOOR_STUB=1`) refuses any API token
-  that is not a fake (`stub-…`): a real token is never sent to a stand-in. And NO request to a client hostname carries the session key, on any path:
-  `prove` branches before the key is read and `keyedSender` refuses the kind — the client's DNS, proxy or own Cloudflare zone
-  can stand in front of us; the keyed proofs are made on a host whose zone is ours. Invariants: (1) the secret lives in the row and on the Worker only and
-  reaches wrangler on stdin; the row is written first, then 75 s (one `firmConfig` TTL + margin),
-  then the Worker — the wait does NOT mean every instance knows the value: an instance re-reads
-  only on a request at least 60 s after its own last settings read and answers that request
-  from the old cache, so after a rotation the Worker's first request to an instance is
-  expected to be judged a stranger's (`ref/plans.md`, before enforce: the re-read on a
-  mismatch); (2) wrangler
-  cannot read a secret back, so nothing asks whether the Worker has it: `secret` never makes a
-  second secret — it re-sends the stored one, and is the repair for any doubt — and `rotate`
-  ALWAYS sends the stored one first and rotates only when the locked row still holds exactly
-  that value (`writeSecret` refuses otherwise, and decides young-or-old — 600 s — from its own
-  locked read), so the Worker's value is the current or the previous slot at every moment;
-  between that put and the rotation it waits 30 s, never skipped (Cloudflare's locations take a
-  new Worker version up one after another; the number is ours, Cloudflare documents none);
-  (3) `secret` / `rotate` hold `GET_LOCK('yc_front_door_secret')`; a first secret is refused
-  while the service carries a `FRONT_DOOR_SECRET` env var; (4) never run `wrangler secret put`
-  on a Worker that may not exist (it creates a draft unasked) and never add a route to
-  `wrangler.toml` (a deploy would replace the hand-made ones); (5) wrangler gets an ALLOWLISTED
-  environment (a shell `CLOUDFLARE_API_TOKEN` / `WRANGLER_*` never reaches it), its config by
-  `--config` (it would otherwise take a `wrangler.json(c)` from any directory above), and
-  `cloudflare/front-door/` is listed before every call — a stray `.env` there (gitignored, so
-  invisible to git) would be loaded into wrangler's environment; (6) every `--apply` runs from a
-  clean checkout of a commit on origin/main; (7) `prove` sends the session key only to an active
-  `hosts` row or the `app_url` host, and `--app-url` must repeat the row; (8) the wrong-account
-  guard is the ZONE: `FRONT_DOOR_APP_ZONE` must be a zone of `CLOUDFLARE_ACCOUNT_ID` by
-  Cloudflare's own answer — ✗ in `check`, a refusal in `deploy` / `secret` / `rotate` — because
-  wrangler's login lists every account and `FRONT_DOOR_OTHER_ACCOUNT_ID` only feeds the masker;
-  (9) SIGINT / SIGTERM / SIGHUP kill the child's process group and end on one NO-GO line.
-  Config: `local/front-door.env` of the main checkout (`CLOUDFLARE_ACCOUNT_ID`,
-  `FRONT_DOOR_OTHER_ACCOUNT_ID`, `WRANGLER_VERSION`, `FRONT_DOOR_APP_ZONE`).
-  Rehearsal (the real pinned wrangler against a stand-in API and a scratch database):
-  `node scripts/front-door/stubRun.js`. Tests: `tests/frontDoorScript.test.js`, and the
-  real-engine twin `tests/frontDoorScript.mysql.test.js` on its OWN variable
-  `YC_TEST_MYSQL_URL_FRONTDOOR` (database `yc_frontdoor_test`).
-  Invariants: (1) the middleware is mounted in `server.js` right after `trust proxy`, before
-  anything that reads the host, keys a limiter or records headers, and DELETES the secret header
-  (and its `rawHeaders` pair) in every mode; the name is also on the audit log's and the hook
-  receiver's credential-header lists as a net; (2) the request is judged once (`{mode,
-  fromDoor}` on a Symbol) and that never throws — if reading the settings THROWS, the request is
-  "not from the front door" under the last mode read. That covers a throw only: `firmConfig.cfg`
-  does not throw for a registered key, so an empty settings cache reads as "row unset", and a
-  secret not loaded yet matches nothing (under env `enforce` a cold instance refuses, it does
-  not open); the env var is what holds the mode; (3) the
-  gate's own error lets the request through in `off` / `accept` and refuses it (503) in
-  `enforce`; (4) `DIRECT_PATHS` is exact paths / anchored bounded patterns of the machine
-  callers that reach Cloud Run directly (Cloud Scheduler `/process-jobs`, `/mailbox-ingest`;
-  Cloud Tasks `/process-job/<id>`, `/process-domain-event/<id>`, `/process-hook-execution/<id>`,
-  `/internal/hook-replay`) — never a prefix; an exemption opens nothing, each route keeps its
-  own credential; a new direct machine caller adds its path there in the same slice; (5) a new
-  reader of the request host or of the client IP (`x-yc-client-ip`, `cf-connecting-ip`) goes
-  through this module, never the headers, and a new limiter keys on `getClientIp`, never
-  `req.ip`. Before `enforce` may be used: the loopback exemption is measured on ONE path only — an
-  outside request through the `app.4lsg.com` domain mapping reaches the container on a link-local
-  socket (`::ffff:169.254.169.126`), not loopback (`GET /api/readonly/front-door`, 2026-12-08).
-  The run.app URL and the path through the Worker are still to be measured (`prove`); replace
-  the exemption with a per-process token if either can arrive on a loopback socket
-  (`ref/plans.md`). The `hosts.role` column comment is corrected by
-  `scripts/hostsS4aComments.js` (CHECK / `--apply`; `ref/migrations/2026-12-08_hosts_s4a_comments.sql`), then
-  for the portal role by `scripts/hostsS4dPortalRoleComment.js` (same stages, run after it;
-  `ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql`).
-- **Addresses — `host_routes` (hosts-routes S2, 12-07):** one table binds host + path on
-  a public (landing) host to what the platform already serves at a canonical path:
-  kind `page` → `/p/<slug>`, `booking` → `/b/<slug>`, `form` → `/f/<key>`, `redirect` →
-  `/r/<slug>`; `target` is that natural key (no FK — a renamed target leaves the address
-  dead). `mode` serve | redirect (302 to the canonical path on the primary public host).
-  `services/hostRouteService.js` owns the rules, the CRUD (`/api/host-routes`,
-  jwtOrApiKey) and the lookup cache (all active rows in one Map, 60 s, dropped on
-  write); `pageHostMiddleware` → `servePin` serves. Invariants: (1) the ALLOWLIST still
-  wins — the lookup runs only for a non-allowlisted path, and a path the allowlist
-  answers is refused at write; (2) the lookup runs BEFORE the canonical-host redirect,
-  so a secondary landing host serves its own addresses, and only on `lHosts.includes
-  (effectiveHost)` — a row on any other host is inert; (3) a one-character first
-  segment is reserved (S1) at write and never looked up; (4) `path` is `''` for the
-  root, never NULL, so UNIQUE(host, path) covers it; (5) a booking address serves
-  `book.html` through `lib/bookShell.js`, which names the view in
-  `<meta name="yc-book-slug">` (+ `yc-book-src`, the row's default tag) — the page reads
-  the meta before its pathname; never hand an EMBED a redirect-mode address (the
-  iframe leaves the origin its host page checks); (6) form and redirect kinds are
-  served by rewriting `req.url` to the canonical path — one implementation; (7) a page
-  on a host other than the primary public host is `noindex` unless the row is `is_site`.
-  `pages.host` / `pages.path` are retired (always NULL; a write with a value is a 400;
-  no query names the two columns since S2c — `scripts/pagesHostPathDrop.js` drops
-  them, after that code is live). The tag shape is `lib/bookingSrc.js`, shared with
-  `routes/booking.js`. UI: the Addresses view of `public/pageManager.html` (the one editor;
-  a PATCH carries only the changed fields — the service re-checks whatever it is sent); `bookingviewsmanager.html` lists a view's
-  addresses read-only. Operator view: manual 06 "Addresses".
-- **Brands BR1 — the table, the service, the stamp (12-07):** a brand is a separately
-  branded public face of the one account, an OVERRIDE layer on the firm identity — not
-  a tenant (`ref/BRANDS_DESIGN.md`). `brands` (nullable columns, each COMMENT naming the
-  firm setting it inherits), `services/brandService.js` (the one reader/writer; 60 s
-  `getCached`; no delete — retire with `active = 0`), `routes/api.brands.js` (any staff
-  reads, `firm.settings` writes). `booking_views.brand_id` is set through the views API.
-  `appts.brand_id` is STAMPED, never derived: `createAppt` stores what it is handed
-  (bind 17, last), the booking widget hands its view's brand, and the two successor
-  paths — `rescheduleAppt` and the manage-page rebook — hand the PREDECESSOR's, so a
-  view edited later cannot re-brand a booking. `POST /api/appts` takes the staff pick: the body's
-  `brand_id` through `brandService.stampable` (null or an ACTIVE brand, read fresh; else 400),
-  handed over after the body spread. No route changes an existing appointment's brand.
-  `brands` (with `staff_user`), `appts.brand_id`, `cases.brand_id` and `cases.staff_user` are in the report manifest.
-  `cases.brand_id` (BR5b) is a case's brand, set through `caseService` only: `createCase` /
-  `updateCase` take NULL or an ACTIVE brand (`stampable`; `updateCase` keeps the value the case
-  already holds, retired or not). The case page's Brand box writes it (BR5c), and
-  `newApptDialog`'s Brand box follows the case chosen in it (`followCaseBrand`:
-  `caseFixed.brand_id`, the case-list rows, the picker's rows —
-  `contactService.getContact` 'cases' and `caseService.searchCases` return
-  `brand_id`) until staff change the box by hand. Not in the report manifest yet.
-  `{{staff.*}}` (BR6b) is the person a message is from — `lib/staffRef.js` alone decides:
-  `refs.staff_user`, `appts.appt_with`, `cases.staff_user`, the send's brand's
-  `brands.staff_user`, setting `firm_default_staff`, the first ACTIVE user (never user 0). The
-  two `staff_user` columns take NULL or an active user through `caseService` / `brandService`
-  only (an update keeps the held value). In workflow steps since BR6d (next bullet). Screens (BR6c): the
-  case page's Staff box and the Brands tab's Default person, both from `firmData.users`
-  (ref/BRANDS_DESIGN.md "The person a message is from").
-- **Brands BR6d — a workflow run knows its case and appointment (12-08):**
-  `workflow_executions.case_id` / `appt_id`, stamped at creation by
-  `workflow_engine.resolveExecutionLinks` (explicit > `init_data[workflows.default_case_id_from
-  / default_appt_id_from]` > a sequence enrollment's `appt_id` > NULL) at all four creation
-  sites — a fifth site joins the helper AND `tests/brandsBr6d.test.js`'s INSERT sweep. They
-  list the run on the case page (`listCaseWorkflows`), move on a case merge, and anchor
-  `{{firm.X}}` / `{{brand.X}}` / `{{staff.X}}` in step configs (`lib/workflowBrandRefs.js` →
-  the resolver, one bare token at a time, read AFTER the run's variables; unfillable → `''`).
-  `PUT /workflows/:id` is the only writer of the three `default_*_id_from` keys
-  (ref/BRANDS_DESIGN.md "Workflow steps").
-- **Brands BR9 — a marketing campaign may be sent as a brand (12-09):** its `refs.firm`
-  snapshot and compliance footer come from `campaignService.marketingSender` →
-  `brandService.marketingValues`: the brand's name / phone / address over the firm's, and
-  the attorney, debt-relief and ad-label lines per `brands.marketing_footer` (firm's /
-  none / own). `buildComplianceFooter({omit})` drops only a named line; never the sender,
-  the address or the unsubscribe links. Frozen in `campaigns.send_snapshot` (`brand_id`,
-  `omit` keys only on a branded one).
-- **Brands BR14 — a marketing transport belongs to one sender (12-19):** the firm's are
-  the `bulk_ok` rows no brand claims; a brand's is `brands.marketing_sender`.
-  `campaignService.assertTransportFor` refuses any other pairing (`sender_brand_mismatch`,
-  `brand_no_transport` — a brand with none sends no marketing, never from the firm's) at
-  create, test send, first send, and every over-cap operational send on a bulk row,
-  reading the brand row fresh. Reply-To of a brand's
-  send = `marketing_reply_to` → brand `email` → none (`marketingReplyToFor`).
-  `sendPromotional` derives the brand from the transport's owner (a retired owner →
-  `brand_retired`, nothing sent); its default is the firm's only unclaimed bulk row. A new marketing send path asks the rule and uses
-  `marketingReplyToFor` — `tests/brandsBr14.test.js` block G pins the sites.
-- **Brands BR14b — the unsubscribe page is the brand's (12-20):**
-  `comm_unsub_tokens.brand_id` is STAMPED at mint (`mintOrReuseUnsubToken({brandId})`: the
-  campaign snapshot's brand, a promotional send's transport owner; a reused token is
-  re-stamped) and `/u/` names that brand — name / address / phone from
-  `brandService.marketingValues` — else the firm; with no token known, the serving host's
-  brand (`routes/unsubActions.js` `senderInfo`). Consent and the topic list are NOT per
-  brand. The link host: `unsubService.urlFor(token, base)`, `base = baseFor(brand)` — the
-  brand's `public_url`, else its primary public host — ONLY while `brands.unsub_own_host`
-  = 1; default the firm's host. The app cannot see which paths a brand's site routes to it
-  (the list is `scripts/front-door` `PUBLIC_ROUTE_PATHS`), so the switch is turned on by
-  hand after that host answers `/u/`. A campaign freezes its base in
-  `send_snapshot.unsub_base` (absent = the firm's); a switch turned OFF mid-campaign
-  moves the remaining sends to the firm's host. A new marketing send path passes both
-  the brand and the base — `tests/brandsBr14b.test.js` block D pins the sites.
-- **Brands BR8 — documents take the case's brand (12-09):** e-sign `firm.*` prefills
-  (`esignPrefillService`: the brand row is stashed on the context under the `_BRAND`
-  symbol by `buildContext`; brand's own value, else the firm's; `attorney.name` is
-  always the firm's), the recall notice's "from", and the form PDF logo (case or
-  appointment link). No column, no setting; an unbranded case reads what it read.
-- **Brands BR7 — an operational campaign may be sent as a brand (12-09):**
-  `campaigns.brand_id` (NULL = the firm), set only by `createCampaign` through
-  `campaignService.campaignBrand` — null or an ACTIVE brand. `executeSend` and
-  `previewCampaign` pass `refs.brand_id` only when it is set, and never for a marketing
-  campaign (BR9, above). The sender is not changed by
-  the brand. `campaigns` is in the report manifest: a new column there needs the
-  `yc_report` regrant (ref/BRANDS_DESIGN.md "Where a send's brand comes from").
-- **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
-  `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;
-  a RETIRED brand still brands the appointments stamped with it. There is no one
-  "identity" read: each consumer merges where it already read the firm —
-  `brandService.sendersFor(db, {brandId})` is the senders of a
-  client send — used at exactly three sites: `routes/booking.js` `fireSideEffects` (the
-  view's brand), `routes/manage.js` `fireManageSms` (the appointment's), `apptService.
-  sendApptConfirmation` (one `SELECT brand_id FROM appts`; if it throws, nothing is sent —
-  never a fallback to the firm line). Each site passes `refs.brand_id` to the resolver.
-  Staff / office / provider notices are not branded; opt-out is global. INVARIANT — the
-  firm identity has TWO read paths and each caller keeps its own: `lib/firmConfig`
-  (cached, env fallback) for template values, a fresh `getSettings` for the senders and
-  the manage settings (`sms_default_from`, `email_default_from` and `manage_*` are NOT in
-  firmConfig's REGISTRY — `cfg()` throws on them). So `routes/manage.js` overlays the
-  brand row on `loadManageSettings` (`loadManageSettingsFor`): texts, fallback link,
-  logo, site, phone, tab icon (`favicon_url`, null = the pages' built-in firm icons —
-  also in the booking config, from the view's brand; BR10); the view's logo still wins;
-  allow flags / cutoff / horizon stay firm-wide; `/api/manage-config` (no token) is
-  the brand of the public HOST the request came for (`hosts.brand_id` through
-  `lib/hostBrand.js`: `frontDoor.hostOf` → `publicHosts.brandOfHost`, the same overlay; `no-store`), else the firm
-  with `favicon_url` null (hosts-routes S4c1b). `getCached` hands out copies and a generation counter stops a read in
-  flight across a write from re-caching the old row. The PORTAL takes a brand through
-  ONE seam, `lib/portalBrand.js` `brandIdOf(req)` (BR11) — the brand of the request's
-  role-`portal` host row (hosts-routes S4d), null on every other host; `portal.branding` lays the brand over the
-  firm's values and `portalAuthService.requestPin({brandId})` names and sends the code
-  as the brand. The two callers never read a host or a request value themselves — only
-  the seam's id: the branding route is unauthenticated. EACH PORTAL SHOWS ITS OWN CASES
-  (BR12): `portalBrand.caseScope(id)` — `c.brand_id IS NULL` on the firm's portal, `= ?`
-  on a brand's — is in every statement that decides which case a client reads (the list,
-  a case by id, its documents); a new portal read of a case takes the clause and the
-  seam's id in the same slice (`tests/brandsBr12.test.js` inventories every route of `routes/portal.*.js`). EACH PORTAL
-  SHOWS ITS OWN CARDS (BR13): `portal_cards.brand_id` (NULL = the firm's portal) through `portalBrand.cardScope(id)` in
-  `portalCardEngine.renderCards`'s one SELECT; a new caller of `renderCards` passes `brandId` or it renders the firm's
-  cards. Resolver: §8. Operator
-  view and the set-up checklist: manual 05/18.
-- **Casey offers, looks before "I cannot", and tells IT at once (Casey v2 S15, 12-24; ref/CASEY_V2_DESIGN.md §9
-  S15):** prompt v2.10; `lookup_routes` matches `q` word by word ("send" = SEND_PATHS too); `whoami` returns
-  `sends_from`, the user's default number and address; `read_source`'s `dir` may be one file. `log.log_link_id` on
-  `case` rows is the docket for `court email` / `event` and the `case_id` for every other type — match both.
-- **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
-  (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three
-  lazy sections: Chats (`caseyReview.html`, su only), Notes (`caseyNotes.html`) and
-  Rules (`caseyRules.html`, new — an editor over `casey_web_lookup_blocked_patterns`
-  through `PUT /api/app-settings/:key`; Restore defaults saves BLANK, Turn off saves
-  `[]`; its dry run `POST /api/casey/web-lookup-rules/check {rules?, question?, answer?}`,
-  system.settings, the lookup's own compileRules / scrub / redact). The tiles
-  `adminCaseyNotes` / `adminCaseyChats` are RETIRED (never reuse an id); the shell's
-  `WS_PANEL_ALIAS` (`wsRestoreDrill`) keeps `?open=tabPanel~adminCaseyChats~c23~s5`
-  landing on the chat as `adminCasey~chats~c23~s5`. The host hands the panes
-  `apiSend` and a live `firmData` getter and is a ycSubTab host AND leaf
-  (`<section>~<pane rest>`). Live Admin page: a DATA step after the deploy,
-  `scripts/caseyS12AdminTile.snippet.js`. Design §9 S12; manual 08-Admin-Tools/13.
 - **A key revokes itself (12-01):** `POST /api/keys/self/revoke {reason?}`
   (`routes/api.keySelfRevoke.js`) — `x-api-key` (an `api_keys` row) or
   `X-Readonly-Api-Key` (a session key). Possession is the whole proof; revoking only
@@ -750,253 +235,6 @@ body. Governing migrations in `ref/migrations/`.*
   `ACK_TOKENS` — pinned equal to the guest's list). No `contact_id` on the send: the
   Log tab gets the message through ingest, by address. Tests:
   `tests/followupsF0.test.js`, `tests/followupsF0.mysql.test.js`.
-- **The blocked-pattern rules ARE the web lookup's check (Casey v2 S10 → S11 →
-  S13, 12-03; ref/CASEY_V2_DESIGN.md §9 S11, S13):** `casey_web_lookup_blocked_patterns`
-  (json: up to 20 rules, each `{pattern, label, answer?, paused?}` or a BUILT-IN
-  `{builtin, label?, answer?, paused?}`) is the whole check — nothing is
-  hard-coded behind it (Fred: "it's bad to have a setting that is hiding a
-  hardcoded rule"). A built-in (`BUILTINS` in `lib/caseyWebLookup.js`; the one
-  today is `luhn`, the S10 card check: a 13–19-digit run, contiguous / grouped /
-  Amex, that passes Luhn) is code the list CARRIES — it runs only when a rule
-  names it, once per list, the Rules page shows it as a checkbox and a card
-  without a pattern. `paused:true` keeps a rule in the list, compiled (its
-  problems are problems) but skipped by `scrub` and `redact`. Blank =
-  `DEFAULT_RULES` (an SSN shape, an EIN shape, nine bare digits with
-  `answer:false`, `{builtin:'luhn'}` — a non-Luhn 16-digit run passes again),
-  printed verbatim in the description; `[]` = no check at all (a bare SSN then
-  goes to the web — the description says so). The page's Reset to defaults puts
-  the defaults in the editor; a Save of exactly the default list writes BLANK. Rules compile on V8's LINEAR-TIME engine (`l` flag, enabled at load like
-  ctaService; no lookarounds / backreferences / repeats > 16; no `i`, so the
-  pattern's literals are lower-cased outside escapes and the text is NFKC
-  lower-cased — a digit boundary is written `(^|\D)…(\D|$)`); a rule that can
-  match the empty string or only separators is refused. `compileRules` names
-  every problem, the registry `check` refuses the save, the tool FAILS CLOSED
-  (`RULES_INVALID`) on a value that cannot be applied — the defaults included, so
-  a Node without the engine refuses every lookup. A hit refuses the question with
-  the rule's LABEL (never the match); rules with `answer` on cut their spans from
-  the answer (`[withheld]`, one pass over a same-length lower-cased copy — İ
-  folded — overlapping hits re-scanned so adjacent numbers are all cut, boundary
-  whitespace / punctuation kept, at most 200 hits per rule or the whole answer is
-  withheld; overlapping rules merge so a partial rule cannot leave the rest of a
-  number; no rule sees a marker).
-- **Casey looks things up on the web as a SIDE CALL (Casey v2 S9, 12-03; §33 /
-  ref/CASEY_V2_DESIGN.md §9 S9):** the `web_lookup` tool
-  (`services/casey/tools/web_lookup.js`, offered only while `casey_web_lookup`
-  is not `'0'` — seeded `'0'`, so dark until a firm flips it (4LSG's is `'1'`
-  since 2026-12-03); a flip changes
-  the tool list and so the prompt signature) runs `lib/caseyWebLookup.js`: a
-  separate NON-STREAMING `aiService.converse` (new `stream:false` option) whose
-  whole context is a fixed system text and the one question, with Anthropic's
-  basic `web_search_20250305` server tool (`max_uses` 3, `blocked_domains` from
-  `casey_web_lookup_blocked_domains`; NO allowlist, Fred 2026-12-03), model
-  `casey_web_lookup_model` (blank = Sonnet 5.6), effort low. The web search
-  tool never enters Casey's own turn (the chat's case data would make the
-  query the exfiltration channel; result blocks would have to replay
-  verbatim). The question is scrubbed first (`scrub()`: SSN / EIN shapes, nine
-  bare digits, a Luhn-valid card → REFUSED; names, case numbers, phones,
-  addresses pass — the question may be about the client). The answer + the
-  pages read (`sources`, cited first) + the search count come back as an
-  `untrusted` envelope; the loop's `tool_result` event and the stored
-  `tool_calls` summary carry `sources`, which the pane shows under the step as
-  links. `converse` now puts `cache_control` only on the last CUSTOM tool
-  (a `type`d server tool is passed as given), bills `WEB_SEARCH_CENTS` (1¢)
-  per `usage.server_tool_use.web_search_requests` on top of the tokens, and
-  logs each search query as `[server_tool_use web_search "…"]` in the
-  ai_calls response. The side call's row: `prompt_key casey_web_lookup`,
-  `consumer_ref assistant_v2:u<user>:c<chat>:web` (the cap sums it). Not
-  offered to MCP keys.
-- **Casey cards name their ids and preview enrolls / starts (Casey v2 S8,
-  12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S8):** `lib/caseyCardNames.js` adds
-  `names` to every step of the OWNER's card read (`cards.presentFor` — never the
-  review read) for `case_id` / `contact_id` / `appt_with` / `mailbox_id` /
-  `line_id` and kin, the polymorphic pairs a note / task / document / form is
-  filed with (`link_type`+`link_id`, `about_type`+`about_id`,
-  `task_link_type`+`task_link_id`; case / contact), the tasks route's `to`,
-  and the path's `:id` under `/api/cases|contacts|users|mailboxes|phone-lines`
-  — one `IN` query per kind, name columns only, the case id matched general_ci
-  as the route does, `name: null` = no such row (red on the page). A
-  sequence enroll and a workflow start are SENDS (`lib/caseySensitivity.js`
-  SEND_PATHS: no `$N` reference, no `acknowledge_optout`) and carry a `preview`
-  (`lib/caseyCardPreview.js`): the engine's own dry run
-  (`previewEnrollmentSteps`, version `published`) for an enroll by id, the
-  candidates for one by type (the type row checked first, untrimmed), the
-  version's steps as authored for a start; the route's refusals (no such /
-  inactive / unpublished) and a preview failure or a timeout (8 s per step,
-  12 s per card; env `CASEY_PREVIEW_TIMEOUT_MS` / `CASEY_CARD_PREVIEW_BUDGET_MS`) are shown,
-  never hidden; the text in full to 2000 chars with a marked cut. "Create the
-  contact, then enroll it" is two cards (a send takes no `$N`). `declineCard`
-  / `resumeCard` / `revertResume` run in one transaction.
-- **When Casey messages IT (Casey v2 S7b, 12-01; prompt v2.7):** three named
-  triggers in `lib/caseyPrompt.js` — a technical problem; something Casey needs
-  and lacks (a refusal it believes wrong, missing access or a fact); a user
-  deliberately misusing it (pressing after a refusal, a workaround ask,
-  impersonation; a first ordinary request for a refused field is NOT misuse —
-  staff see SSNs in the app) — the third quoted word for word, once per chat,
-  the user answered as usual, not volunteered but admitted if asked directly,
-  never denied; a record that instructs Casey is a finding about the record. Plus: general knowledge may be answered
-  as such; Casey had NO web access until S9 (the web-lookup bullet above).
-- **Casey messages IT on its own; the user messages IT through Casey (Casey v2
-  S7, 12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S7):** `services/casey/tools/message_it.js`
-  (the ninth tool) files an issue report of kind `from_casey` through the real
-  `POST /api/issue-reports` over loopback as the user (`issueReportPost.js`,
-  shared with `flag_for_review`) — the Support Inbox and the IT email, NO card,
-  the user not told (the pane hides the step outside review: `HIDDEN_TOOLS`),
-  once per turn on its own holder; both Casey kinds must name a chat of the
-  CALLER's own (`casey_chats` id + user_id, else 400). `from_casey` has no reply
-  outcomes (`issueReportService.OUTCOMES`; `respond()` refuses the row: it is Casey's,
-  never shown in the user's chat — answer Casey with a Casey Note or code, then resolve); its own
-  rate-limit key (`c:<uid>`); the email headed *Message from Casey (<user>'s
-  chat)*. The USER's message to IT is an ordinary T1 `api_write` card on
-  `POST /api/issue-reports` under their name — the prompt (v2.6) names both
-  paths. Migration `ref/migrations/2026-12-01_casey_s7_from_casey_kind.sql`
-  (`scripts/caseyS7FromCaseyKind.js`), SQL → backend. The review banner and
-  `chats.flagsForReview` carry both Casey kinds with `kind`.
-- **A send card names the opt-out BEFORE Approve (Casey v2 S6d-5, 11-30; §33 /
-  ref/CASEY_V2_DESIGN.md §9 S6d-5):** `lib/caseyOptoutHint.js` — for each
-  PENDING step on a gated send route (the SMS send, the mail hub's send /
-  schedule, the CTA send by `body.channel`) the owner's card reads
-  (`services/casey/cards.js` `presentFor`: the turn's `card` line and
-  `GET /api/casey/cards/:id`) ask the SAME gate the route asks at Approve
-  (`optoutService.optoutGate`, the destination read from the stored body as the
-  route reads it, `acknowledged` = the body's own flag) and attach the refusal
-  as `step.optout = { message }` — the route's 409 text, so the card, the
-  confirm and a declined step read one set of words. Computed on read, never
-  stored; a settled step carries none; any failure → no hint and a warn line
-  (the hint is a courtesy, the route stays the gate); the review read
-  (`listForChat`) stays `present()`. `public/casey.html` renders it under the
-  step's purpose line with "Approve asks before sending." Tests:
-  `tests/caseyOptoutHint.test.js` (the real gate over the consent fake).
-- **Casey's send cards honour the opt-out confirm (Casey v2 S6d-4, 11-30; §33
-  / ref/CASEY_V2_DESIGN.md §9 S6d-4):** `public/casey.html`'s card runner sends
-  every step through `public/js/optoutAck.js` (`ycOptoutAck.send`) — the first
-  attempt the stored body STRING byte for byte, a 409 `opted_out` the shared
-  confirm, OK ONE resend of the stored body plus `acknowledge_optout:true` under
-  the same `Idempotency-Key` (the gate answers BEFORE the idempotency claim, so
-  none was taken and the key is reusable), Cancel the step
-  failed with the route's 409 (`declined.refusal`). The settle carries
-  `acknowledged_optout:true`; `services/casey/cards.js` `settleStep` then sets
-  `body_sent` to the STORED body plus the flag (computed server-side, never
-  taken from the page — `ackedBody`), the pane's outcome reads "opt-out
-  acknowledged", and `outcomeText` tells the model "the recipient had opted
-  out; the user acknowledged it and sent anyway" (a failed resend is recorded
-  too — "tried to send it anyway"). The ledger acks SEND steps only
-  (`isSendPath`), and the validator (`services/casey/tools/api_write.js`)
-  refuses a send body that already carries `acknowledge_optout` — the flag is
-  the user's to give at run time, never the model's to pre-set. Ruling 17
-  (`ref/archive/ASK_CASEY_ACTIONS_PLAN.md`, 2026-10-27, "casey is like the
-  user") holds in its confirm half here; its "shows the opt-out up front"
-  half is S6d-5 (next entry).
-- **A create's idempotency claim survives a lost commit acknowledgement
-  (Casey v2 S6d-3, 11-30; lib/requestIdempotency.js's header is the
-  authority):** `withIdempotency`'s default release rule is
-  `releaseUnlessAmbiguous` — a throwing create releases UNLESS the error is a
-  connection-loss code on an OPEN connection (`lib/dbTransientRetry.js`
-  `isAmbiguousWriteError`: PROTOCOL_CONNECTION_LOST / ECONNRESET / EPIPE /
-  ETIMEDOUT / PROTOCOL_SEQUENCE_TIMEOUT — never a statement that was never
-  sent: a closed connection, a connect-phase failure), when the row may exist
-  and the claim is KEPT: the same key reads 409 `in_flight` → `unknown`, a new
-  key creates. And `startup/db.js`'s pool re-runs a dead-socket statement once
-  ONLY when it was never sent or the statement is a read (`retryDecision`) — a
-  write that may have been applied is handed back. Found
-  by `tests/createRoutes.idempotency.test.js` at S6d-2 (a Casey card's retry
-  could double a hook / job / workflow / rule).
-- **Plain-English skin on the workflow step editor (AUTO_UI U1, 11-30):**
-  WORDS ONLY — every stored value, option value, element id and the gather are
-  unchanged. `public/automation/fnPicker.js` `ycHumanize(name)` (shared; the
-  firm's acronyms upper-cased: SMS, MMS, ID, URL, PDF, AI, DB, CTA, …) and in
-  workflows.html the tables `WF_STEP_TYPE_LABELS` ("Call a URL (webhook)",
-  "Built-in action", "Code (JavaScript)"), `WF_STRATEGY_LABELS` (the "If this
-  step fails" select: ignore / stop / retry-then-continue / retry-then-stop) and
-  `WF_STRATEGY_BADGES` (the card badge; the raw strategy in its title);
-  `wfStepHeadline(step)` = the label, else the action in words — the card
-  headline (raw function name on the sub line), the tester's "Testing:" line
-  and the `names` map `renderWfCanvas` hands the "goes to" chips so a chip
-  reads "then 4 Send email", never a bare number. Param labels are the
-  humanized name + `<code class="pname">` with the raw name. sequences.html
-  still speaks the registry's dialect — `ref/plans.md`. Tests:
-  `tests/workflows.plainEnglish.test.js`; the flowgraph / editorPane /
-  reorder harnesses lift the tables and the helper with the functions.
-- **Mapper rule builder, one module (AUTO_UI T2, 11-30):**
-  `public/automation/mapperRules.js` (`ycMapperRules.create({ container,
-  transforms, templateHint, textarea?, onChange? })`, instances addressed by
-  container id from inline handlers as `ycMapperRules.at(id).remove(i)`)
-  replaces hooks.html's own renderMapperRules / collectMapperRules /
-  syncMapperRulesFromDom / add / remove / ruleTypeChanged (thin wrappers keep
-  hooks' `mapperRules` buffer semantics and window exports) and mounts under
-  the `rules` param of a `transform` step in workflows.html (`#e-rules-panel`,
-  two-way sync with the `e-pf-rules` JSON textarea — the textarea stays the
-  gathered source of truth, the esignTplPanel contract). Carries `default`
-  (hooks' collect dropped it on every save — why the manual's documented
-  fallback never reached a saved rule), a transform picker fed by
-  `GET /api/hooks/meta` (manageHooks; a 403 degrades to free text), and the
-  rule-shape notes (missing `to`, empty source, duplicate `to`, unknown
-  transform) the server only reports at run time. emailIngest / phoneIngest
-  still carry their own `.mr-*` copy — plans.md. Tests:
-  `tests/mapperRules.test.js`.
-- **`transform` internal function (AUTO_UI T1, 11-30):** `lib/internal_functions/
-  variables.js` — runs `services/hookMapper.js` `executeMapper(rules, input)`
-  (the engine behind hook / ingest-rule mapper transforms) inside a workflow
-  step and returns the output as `set_vars` (one variable per top-level `to`,
-  or all under `output_var`); `output` carries it for `{{this.output.x}}`.
-  Any rule error FAILS the step with the rule named (no partial result —
-  hooks' partial-delivery posture does not apply). `input` is an object param
-  with `placeholderAllowed` (a whole `{{body}}` survives the engine's
-  single-placeholder fast path). A `template` rule is WORKFLOW text: the
-  engine fills its `{{…}}` (variables, this, env) before the function, which
-  then hands it to the mapper as a `value` LITERAL — never re-read as a mapper
-  template, or a sender-controlled variable value could carry
-  `{{x|regex:…}}` into `new RegExp` in-process (review r1); `{{x|t}}` written
-  in a step config is refused at save (`findModifierPlaceholders`), so
-  transforms go on a `from` rule's chain.
-  `services/hookTransforms.js` gained `date_add:N[:unit]` (date-only in →
-  `yyyy-LL-dd` out, shifted as a UTC calendar day; datetime in → ISO out),
-  `eq:X`, `ne:X`, `empty`, `not_empty`, `length` (T1), `add:N`, `in:A:B`,
-  `lines`, `lookup:K=V:K2=V2` (T3 — what the remaining replaceable code steps
-  needed: a counter, a fixed-list validator, a text-to-list split, a table),
-  and ONE parser widening
-  shared by `date:` / `tz:` / `date_add:` — the US `M/d/yyyy` shape (no live
-  mapper rule used a date transform; checked), and `executeRule` gained the
-  rule-level `default:` the hooks manual had documented since the mapper
-  shipped and no code honoured (null / undefined only; no live rule carried
-  the key). Denied to CTA plans
-  (`CTA_FN_DENYLIST` — plumbing). Not a fourth `workflow_steps.type`: no
-  migration, no dispatch change, no code gate; the Test tab previews it. T2 (entry above) mounts the shared rule builder over `rules` in the editor.
-  Tests: `tests/transformFn.test.js`.
-- **Automation runs have a link (AUTO_UI S1, 11-30; no section for the
-  manager's record grammar — `public/automationManager.html` RECORD_KINDS is
-  the authority):** one vocabulary per sub-page — a primary kind (workflow,
-  sequence, job, hook, rule) and the secondary kinds (execution, enrollment) —
-  drives a URL rest (`parseRecordRest`: `<sub>` | `<sub>~<id>` |
-  `<sub>~<id>~<kind>`, closed, fails closed) and the panes' reports (the
-  assistant bridge that also parsed it went with Casey v1's shell navigation at
-  Casey v2 S6d-1, the same day) (`ycSubRecordChanged(frame, id,
-  record)` → `<id>` / `<id>~<kind>`; an unknown kind reports NONE). Pane side:
-  `public/automation/recordLink.js` — `report(id, record)` and a **Copy link**
-  button that copies the ADDRESS BAR minus `files` (the shell owns the grammar
-  and the head; a pane never builds the URL). Every run viewer reports on open
-  and un-reports on close — only the LAST-opened run does (sweetalert2 resolves
-  a replaced popup; per-viewer open tokens); workflows' modal first selects
-  the owning workflow — after waiting, bounded, for the list on a cold boot,
-  and never while a step editor is open — so its own report cannot land after
-  the run's; hooks / sequences open the run where the pane stands; triggers'
-  `rule` focus waits for the rules the same way; the ingest / trigger panes'
-  `onFocusRecord` take record `rule` to open the rule itself; the bare `{id}`
-  an Activity row sends keeps its T4 meaning (that pane's run viewer).
-  `…~hooks~41384~execution` is 4 segments — exactly the rest's cap
-  (`ycSubTab` MAX_DEPTH), so no fifth segment can ever join. Server-minted
-  (S1b, 11-30): `lib/deepLinks.js` `automationLink(kind, id)` — a closed
-  table mirroring RECORD_KINDS (pinned against it by `tests/deepLinks.test.js`),
-  base `cfg('app_url')` (the staff shell, never `publicUrl()`), head `tabMore`
-  — the hub ALIAS, which falls back to the panel tab for a reader without the
-  firm's More page where `firm:more` lands on Home; null for a bad id, and
-  the caller omits the line. Readers: the failure digest's group blocks and
-  the critical immediate email ("Open the run in YisraCase", from the row's
-  `context` ids / its ref), and `request_decision` — the `[[execution_url]]`
-  token ('' for a `contact` recipient, whatever the template says), plus a
-  staff-only line in the default email and the paired task (`recipient_kind`
-  'user').
-  Tests: `tests/automationRecordLinks.test.js`, the round trip in
-  `tests/wsurlS5ca.test.js`, the bridge in `tests/assistantSidebar.test.js`.
 - **Booking embed — `?src=<tag>` attribution + auto-resize (11-25; booking
   landings have no section yet — manual 06-Client-Facing/04 is authoritative):**
   `GET /b/<slug>?src=<tag>` (a QUERY parameter — `book.html` takes the slug as
@@ -1025,164 +263,6 @@ body. Governing migrations in `ref/migrations/`.*
   the first) when the frame's top is above the viewport. Tests:
   `bookingSrcTag`, `bookingSrcTag.hook`, `bookingSrcTag.mysql`,
   `bookingRedirect`.
-
-- **Casey v2 S5a — the MCP server, for session keys (11-23):** `POST /mcp`
-  (`routes/mcp.js`, Streamable HTTP, STATELESS, `@modelcontextprotocol/sdk`
-  1.32.2) authenticates a `ycro_` session key (`lib/auth.readonly`, class
-  `key`) and offers tools BY SCOPE (`services/mcp/tools.js`): whoami /
-  lookup_routes / read_source / search_docs to any key; readonly_sql,
-  settings_read, scratch_get on `sql.ro`; scratch_put / delete on `scratch`;
-  alert_it on `alert`; casey_review_list / _chat on the NEW `casey.review`
-  scope (explicit, 24 h-capped like `sql.ro.sensitive` — the keys routes now
-  share one CAPPED rule). Tools with a route call it over loopback with the
-  key's header (one code path, the route's logs and refusals); the review
-  tools audit every read in `readonly_query_log` (the route's columns, fail
-  closed — no row, no answer) and page a transcript. Record / file content
-  comes behind an UNTRUSTED DATA line; results are cut at 60 KB of bytes; one
-  JSON-RPC message per request. Never a JWT, never a machine key, never the
-  acting tools (api_get / api_write — S5b; the user-bound credential they wait
-  for is designed in `ref/MCP_OAUTH_DESIGN.md`; its tables exist and `routes/mcpOauth.js` holds the metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`, dark behind `mcp_oauth_enabled`; grants and tokens are `services/mcpOauthTokens.js`; the consent pane is `public/mcpConnect.html` + `routes/api.mcpOauthConsent.js`; what a `read` connection may DO — tasks for staff (owner = `tasks.task_mcp_grant_id`, never `task_source`), an alert to IT (`services/itAlert.js`), email from the address in `mcp_email_from` to staff, the firm's own domains, mailbox addresses and `mcp_email_extra_recipients` — is `services/mcp/actTools.js`; every free text goes through its `plainText`, a thrown error reaches the model only as a fixed sentence, and the budgets are counted per person in `mcp_call_log` under a lock that is asked for, never waited for on a held connection (design §12 P1d); where a forgotten-password link is mailed — `users.recovery_email`, else the staff address — is `lib/resetAddress.js`, set only by the person with their password (`routes/auth.recovery.js`) and in force only once the code mailed to the new address is entered there — until then it waits in `user_recovery_pending`, which only that route uses (no rule reads it), and a sign-in from before the last password change cannot confirm it; the current-password check behind a person's own recovery-address, staff-address and password changes, with their shared ten-tries budget, is `lib/ownPassword.js` (sign-in, the step-up and the comms purge keep their own limiters), and a row may not become a superuser while its reset would be mailed inside (`resetRuleRefusal`, `routes/admin.users.js`); the connections page is `public/mcpConnections.html` + `routes/api.mcpOauthConnections.js` (one's own grants and ending them; a superuser, stepped up, ends anyone's and edits the three `mcp_oauth_*` settings there — the only editor in the app, the keys stay `edit: 'console'`; these routes answer while the switch is off); a disabled account ends that person's connections BEFORE the row is written (`endConnections`), and a new password is written ONLY by `setPassword` (both `lib/mcpOauthUserRevoke.js`): one transaction holding the hash, `users.password_version` + 1 and the end of that person's connections — a new route that sets a password calls it and never writes `password_hash` itself; `/login` and `/admin/elevate` read that version with the hash and carry it in their token (`pwv`), and the consent approves only when it equals the row's, under a share lock (`approveRequest`), so a session opened under an old password connects nothing new; no forgotten-password link is kept in what the app stores — `lib/accountMailScrub.js` cuts its token out of every first write of a received or sent message's text and subject (the send adapters' `email_log` rows, `ingestEmail`'s first statements, the mailbox worker before `mail_messages`, the activity-log entry of a hub send and of a case link), the two received-mail sites also drop any string that still carries a reset code live at that moment (`scrubLive`, one read of `user_secrets` per message), and a new place that stores mail text calls it; a staff token that carries the `mcp_grant` claim is judged by `lib/mcpGrantRule.js` in both staff gates (closed: superuser routes, tier 2–3, the never-lists, every write until P3; it acts without the `su` role) — its request runs in `lib/mcpGrantContext.js`, under which `mailboxService.isSuperuser` (the users-row check of mail, phone lines and the comms archive) answers false; the only mint is `lib/mcpInternalToken.js` (120 seconds, for a connection's own loopback read; never handed out), and a new file that verifies a staff token joins `tests/mcpGrantRule.test.js`'s list; dead token rows are swept daily by `services/mcpOauthSweep.js`, which never deletes a spent code or refresh token of a live grant; the shell, the consent pane and the connections page are sent `frame-ancestors 'self'`, decided by the file sent (`lib/shellFraming.js`, which now holds both senders of a `public/` file — the static middleware and `/:page`; `server.js` sends no file itself. `/:page` is ONE path segment naming a file directly in `public/` — an encoded slash is a 404, not a way to another folder's `.html` — and it sends `docReq.html` rewritten for a brand's own host, same headers: `lib/brandedPage.js`); `/mcp`'s gate is `lib/auth.mcp.js`: a session key goes to `readonlyApiKeyAuth` as before; while the switch is on, a connection's access token (`resolveAccess`, read fresh on every request — the grant, the users row, the live levels) runs the request as that person without `su`, inside the grant context, with its own tools (`services/mcp/grantTools.js`: `whoami`, the catalog, source and manual, and under `read` Casey's `api_get` — only where `grantMayCall` opens the route, over loopback with the internal token — and `sql_read` on the report pool, keyed `mcp_grant:<id>` in `report_runs`), each call logged first in `mcp_call_log` (with the method, route, tier and status of an `api_get`); the developer level (`dev`: whole-database read-only SQL with the sensitive tier, settings, scratch read and write, the Casey review reads) is offered by `lib/mcpLevels.js` `LEVELS_SHIPPED` — the one list every reader asks — and held only by a person `mayHoldDev` of the fresh row says may (a superuser today), judged on every call; it is turned on, renewed and removed on the connections page, never at consent (`POST /api/mcp-oauth/consent-dev {grant, password}`: the person's current password in that request, each time, checked by `lib/ownPassword.js` on its one budget of tries — a step-up already made in the tab does not count; `tickDev` is the only writer of a developer row and its 30-day `expires_at`), and the daily sweep mails its holder once a week before it ends (`warnDevExpiry`: claim `expiry_warned_at` with a conditional UPDATE, send, release the claim if the mail was not handed over); a connection is sent MCP `instructions` saying whom it acts as and that others may share the AI account; a new tool for a connection is added there, never to `services/mcp/tools.js`, whose `keyAllows` reads absent scopes as everything). Dev sessions: `claude mcp add
-  --transport http yisracase https://app.4lsg.com/mcp --header
-  "X-Readonly-Api-Key: ycro_…"` — local or user scope, never `--scope project`.
-  Design §9 S5a; manual 08-Admin-Tools/02.
-- **Casey v2 S4b — flag for review; a superuser reads any chat (11-23):**
-  `issue_reports.kind` gains `casey` (a flagged Casey answer; `context.casey`
-  `{chat_id, seq, model, prompt_version, by}`; a blank note allowed, the chat
-  required). The pane's flag control under every stored answer, and the
-  `flag_for_review` tool (one per turn, filed through the real route over
-  loopback as the user) file it; the Support Inbox shows a Casey card and an
-  "Open chat" link. S7 (12-01) adds `from_casey` — Casey's own message to IT via
-  `message_it`, same route, no card, hidden from the user's chat, no reply outcomes (§0).
-  RULING (Fred): a superuser may read ANY chat — `GET
-  /api/casey/review[/:id]` behind the SU casey guard (elevation); Admin → Casey Admin → Chats (`public/caseyReview.html`, a section of `caseyAdmin.html` since S12) lists every
-  user's chats and hosts the pane in review mode (`casey.html?review=<id>`).
-  The S2 "private to its user, superusers included" rule is over; the manual
-  says so. Design §9 S4b; manual 05-Subsystems/17, 09; 08-Admin-Tools/13.
-- **Casey v2 S4a — Casey Notes, the pitfalls document (11-23):** `casey_notes`
-  (versions per `scope`: `global`, or a route family as `lib/routeFamilies.familyOf`
-  names it; never updated or deleted — a restore is a new version) edited in
-  Admin → Casey Admin → Notes (`public/caseyNotes.html`, a section of `caseyAdmin.html`
-  since S12; `/api/casey/notes*`, gate
-  `system.settings`). The GLOBAL note is appended to
-  the system text (`lib/caseyPrompt.systemText(notes)`) and hashed into the
-  chat's `prompt_version` (`signature(tools, notes)`): an edit is a prompt
-  change — open chats drop their stored thinking on their next turn, as
-  after a deploy. A FAMILY note rides as `family_notes` on a `lookup_routes`
-  result, once per returned family (`services/casey/notes.current`, read
-  once per turn, cached 30 s per process). Caps 20,000 / 2,000 characters,
-  checked on the raw length first; the normalisation is linear. A concurrent
-  save is re-run once on ER_LOCK_DEADLOCK (InnoDB's verdict on the waiter).
-  Casey cannot write here (`/api/casey` is never proposable). The Admin tile
-  reaches the firm's page by a data step (`scripts/caseyS4aAdminTile.snippet.js`).
-  Design §9 S4a; manual 08-Admin-Tools/13.
-- **Casey v2 S3c — references, abort on disconnect, size guard (11-23):**
-  `services/casey/cardRefs.js`: a WHOLE value `$N.path` in a later step's
-  body, or a whole path segment, is filled in at CLAIM from the earlier
-  step's stored (redacted) result — never a `[redacted]` value, never an
-  object; the resolved path is re-checked against the catalog for the user
-  and the card's tier; what was sent is stored as `casey_card_steps.path_sent`
-  / `body_sent` (migration `2026-11-23_casey_v2_s3c_sent.sql`, script
-  `scripts/caseyV2S3cMigrate.js`); an unresolvable reference fails the step
-  before anything is sent. A client disconnect after the `chat` line calls
-  `requestStop` (the turn ends after the round in flight). The history loads
-  before the stream; past `loop.MAX_CHAT_CHARS` (600k) the turn is a 409
-  "start a new chat"; `final.chat_chars`. Prompt v2.3. Design §9 S3c.
-
-- **Casey v2 S3b-2 — bearers never reach the model (11-23):**
-  `lib/caseyRedact.js` `redact(value)` — values under a bearer-shaped key
-  (…token, …secret, password, api_key, authorization, cookie, jwt, otp;
-  paging cursors like `nextPageToken` exempt, and the two exact keys
-  `appt_manage_token` / `contact_token` — the client's own manage and booking
-  links, not secrets by Fred's ruling of 2026-12-21, so Casey reads them and
-  may give them to staff), credential-named entries of a
-  `headers` map (`x-hook-key`, `Authorization`; `Content-Type` stays) and
-  `{name|key, value}` pairs inside one become `[redacted]`; each redacted
-  string of 8–2048 chars is scrubbed from every other string (a token inside
-  a URL) by an Aho–Corasick pass — linear whatever the values share; > 4,000
-  bearers in one answer fail closed to a `withheld` marker. Applied to `api_get`'s answer (+ `redacted: n`
-  before the body) and in `cards.storedResult` at settle — after the claim
-  token is checked, never before (any staff JWT can post a settle; 256 KB
-  cap). Two hook GETs (targets, a delivery's request) joined NEVER_AUTO_GET.
-  Design §9 S3b-2.
-
-- **Casey v2 S3b — api_write, cards, the ledger (11-23):** the seventh tool
-  PROPOSES 1–5 non-GET calls as a card (`services/casey/tools/api_write.js`:
-  catalog + `proposable` + the user's own permission judged, `$N` refs refused
-  until S3c; a non-SU never gets a T3 card); the loop ends the turn on a
-  `card` line; the PAGE runs the steps as the user through `apiSend` (claim →
-  send the stored body STRING with `Idempotency-Key casey:<card>:<step>` →
-  settle; stop at the first failure), then `POST /api/casey/turn/resume`
-  feeds the outcome — `cards.outcomeText`, from the ledger rows ONLY — as the
-  first text block of the next user message (not a tool_result: a divergence
-  from §4.6 recorded in design §9 S3b). Tables `casey_cards` /
-  `casey_card_steps` (migration `2026-11-23_casey_v2_s3b_cards.sql`, script
-  `scripts/caseyV2S3bMigrate.js`); `services/casey/cards.js` (claim order in
-  SQL, claim tokens, a claimed-unsettled step is UNKNOWN and never re-sent —
-  the page settles `failed` only for a route's own 4xx / 500; no status or a
-  502 / 503 / 504 leaves the step claimed, review B1);
-  `lib/caseyCardContent.js` renders the T2 content server-side (no field
-  hidden); prompt v2.2. Routes: `GET /api/casey/cards/:id`, `POST …/claim`,
-  `…/settle`, `…/decline`, `POST /api/casey/turn/resume` (staff, flag, no
-  View-as). A plain turn while a card is open declines it implicitly and
-  reports that first. Design §9 S3b.
-
-- **Casey v2 S3a-2 — the model picker (11-22):** the pane offers a model
-  dropdown while a NEW chat is being started; the firm's menu is the csv
-  setting `casey_v2_models` (blank = all three), `casey_v2_model` the one
-  preselected; `GET /api/casey/boot` → `models`, `POST /api/casey/turn` takes
-  `model` for a new chat only (400 off the menu or with a chat_id). A chat
-  keeps its model for life. S3a-3 (same day): the csv's order is the
-  dropdown's, `casey_v2_model_notes` (json id → text) overrides the note shown
-  beside each model, and the registry gained a per-key `check` hook. Design
-  §9 S3a-2, S3a-3.
-
-- **Casey v2 S3a — the page (11-22):** `public/casey.html` in the shell's
-  `#caseyFrame` (since S6, 2026-11-24, the only pane — the boot choice and
-  the v1 fallback are gone). The turn / chat
-  routes are staff (`jwtOrApiKey` + `staffOnly`,
-  checked in the handler); `POST /api/casey/turn/stop` + `casey_chats.
-  stop_requested_at` (migration `2026-11-22_casey_v2_s3a_stop.sql`); the
-  page's `context` → the user message's Page line; default model Sonnet 5.6;
-  `thinking.display: summarized`; `delivery_info` readable by `sql_read`;
-  prompt v2.1. Design §9 S3a.
-
-- **Casey v2 S2 — the loop (11-22):** `aiService.converse()` (messages + tools,
-  streamed, blocks verbatim, one `ai_calls` row, per-model cache-read pricing)
-  beside `call()`; `lib/caseyPrompt.js` (the system prompt as code; `signature`
-  over prompt + tools = a chat's `prompt_version`); `services/casey/loop.js`
-  `runTurn` (tool_use → `runTool` as the user → tool_result, until text; the
-  stops and the budget in design §9 S2); `services/casey/chats.js` over
-  `casey_chats` / `casey_messages` (the raw block array, user-private — until S4b: a superuser reads any chat through the review routes — one turn
-  per chat by a conditional claim); `POST /api/casey/turn` (NDJSON) + the chat
-  routes, SU only (the `casey_v2_enabled` switch retired at S6). Settings `casey_v2_model`
-  / `casey_v2_effort` are frozen on each chat. Volatile text (time, user) is the
-  first block of each user message, NEVER the system prompt — the prefix is the
-  cache key and the thinking binding. Migration
-  `ref/migrations/2026-11-22_casey_v2_chats.sql` (script `caseyV2ChatsMigrate.js`).
-
-- **Casey v2 S1 — the tool layer (11-22):** `services/casey/tools/` — `whoami`,
-  `sql_read` (report pool + `lib/caseySqlRules.js`, v1's three rules), `api_get`
-  (loopback as the user, catalog-gated by `routeCatalog.findRoute` + `autoGet`,
-  JSON only, Authorization forwarded, elevation not), `lookup_routes` (judged
-  for the caller), `read_source` (real-path confined to six dirs),
-  `search_docs` (`services/casey/knowledge.js` ranking, 2026-12-01: snake_case
-  words survive indexing (`office_alerts_to` is one term), filler words are
-  dropped from the query, and one term's body count is capped at 6 so a long
-  chapter repeating a common word cannot outrank the chapter about the
-  subject); `runTool` wraps every result in one envelope. Exposed only to
-  SU through `POST /api/casey/tools/:name` (the switch retired at S6).
-  A new tool = a file there + its row in `tests/caseyTools.test.js`'s name list.
-  Design §9 S1.
-
-- **Casey v2 S0 — route catalog + sensitivity (11-22):** `lib/routeCatalog.js`
-  classifies every live route (six auth classes from identity, the new
-  `authMeta` stamps on the auth factories in `lib/auth.*`, and a pinned
-  name table of route-local gates — an unknown gate fails
-  `tests/routeCatalog.test.js` by name); `lib/caseySensitivity.js` gives each
-  a tier T0–T3, `proposable`, `autoGet`; `GET /api/casey/catalog` (SU) reads
-  it. A NEW auth middleware joins `LOCAL_GATES` or stamps `authMeta` in the
-  same slice. Design and as-built: `ref/CASEY_V2_DESIGN.md` §8–9. v1 (§33)
-  is frozen, deleted at S6.
 
 - **A13X — mail unlink (native route) + Casey unlink / bulk read (11-16;
   plan doc A13 "Released 2026-11-16"; design §4.3 / §4.4 "Case UNLINK"; manual
@@ -1565,7 +645,7 @@ body. Governing migrations in `ref/migrations/`.*
   workflows/sequences sub-pages report their open record through the
   Automations manager (`ycSubRecordChanged`) into the workspace URL
   (`open=firm:more~moreAutomations~workflows~27`; every record-bearing
-  sub-page and the open RUN since AUTO_UI S1, entry above); Casey v1 derived and
+  sub-page and the open RUN since AUTO_UI S1, §6); Casey v1 derived and
   verified `workspace.automation {kind, id, label}` from it (went at S6; v2
   carries the shell's context snapshot on the turn as data). Keyed on the REST under any drill head —
   a firm page `firm:<slug>` (More Features and Admin are `firm:more` /
@@ -2559,6 +1639,21 @@ route). Conventions:
   autocommitted INSERT BEFORE the route's own transaction — never inside
   `withTransaction`.
 
+- **A create's idempotency claim survives a lost commit acknowledgement
+  (Casey v2 S6d-3, 11-30; lib/requestIdempotency.js's header is the
+  authority):** `withIdempotency`'s default release rule is
+  `releaseUnlessAmbiguous` — a throwing create releases UNLESS the error is a
+  connection-loss code on an OPEN connection (`lib/dbTransientRetry.js`
+  `isAmbiguousWriteError`: PROTOCOL_CONNECTION_LOST / ECONNRESET / EPIPE /
+  ETIMEDOUT / PROTOCOL_SEQUENCE_TIMEOUT — never a statement that was never
+  sent: a closed connection, a connect-phase failure), when the row may exist
+  and the claim is KEPT: the same key reads 409 `in_flight` → `unknown`, a new
+  key creates. And `startup/db.js`'s pool re-runs a dead-socket statement once
+  ONLY when it was never sent or the statement is a read (`retryDecision`) — a
+  write that may have been applied is handed back. Found
+  by `tests/createRoutes.idempotency.test.js` at S6d-2 (a Casey card's retry
+  could double a hook / job / workflow / rule).
+
 ## 5. INTERNAL FUNCTIONS
 
 Registry: `lib/internal_functions/` — `index.js` auto-loads sibling files, so
@@ -2632,6 +1727,105 @@ undeclared param keys and `params:null` are refused by
 `BRANCH_TARGET_PARAMS` + the terminal sentinels live in `lib/versionDiff.js`.
 Tests: `tests/workflows.expectedBase.test.js`, `tests/caseyWorkflowPublish.test.js`,
 `tests/caseyWorkflowStart.test.js`.
+
+### Step editor, transforms and run links (AUTO_UI, Nov 2026)
+
+- **`transform` internal function (AUTO_UI T1, 11-30):** `lib/internal_functions/
+  variables.js` — runs `services/hookMapper.js` `executeMapper(rules, input)`
+  (the engine behind hook / ingest-rule mapper transforms) inside a workflow
+  step and returns the output as `set_vars` (one variable per top-level `to`,
+  or all under `output_var`); `output` carries it for `{{this.output.x}}`.
+  Any rule error FAILS the step with the rule named (no partial result —
+  hooks' partial-delivery posture does not apply). `input` is an object param
+  with `placeholderAllowed` (a whole `{{body}}` survives the engine's
+  single-placeholder fast path). A `template` rule is WORKFLOW text: the
+  engine fills its `{{…}}` (variables, this, env) before the function, which
+  then hands it to the mapper as a `value` LITERAL — never re-read as a mapper
+  template, or a sender-controlled variable value could carry
+  `{{x|regex:…}}` into `new RegExp` in-process (review r1); `{{x|t}}` written
+  in a step config is refused at save (`findModifierPlaceholders`), so
+  transforms go on a `from` rule's chain.
+  `services/hookTransforms.js` gained `date_add:N[:unit]` (date-only in →
+  `yyyy-LL-dd` out, shifted as a UTC calendar day; datetime in → ISO out),
+  `eq:X`, `ne:X`, `empty`, `not_empty`, `length` (T1), `add:N`, `in:A:B`,
+  `lines`, `lookup:K=V:K2=V2` (T3 — what the remaining replaceable code steps
+  needed: a counter, a fixed-list validator, a text-to-list split, a table),
+  and ONE parser widening
+  shared by `date:` / `tz:` / `date_add:` — the US `M/d/yyyy` shape (no live
+  mapper rule used a date transform; checked), and `executeRule` gained the
+  rule-level `default:` the hooks manual had documented since the mapper
+  shipped and no code honoured (null / undefined only; no live rule carried
+  the key). Denied to CTA plans
+  (`CTA_FN_DENYLIST` — plumbing). Not a fourth `workflow_steps.type`: no
+  migration, no dispatch change, no code gate; the Test tab previews it. T2 (next entry) mounts the shared rule builder over `rules` in the editor.
+  Tests: `tests/transformFn.test.js`.
+- **Mapper rule builder, one module (AUTO_UI T2, 11-30):**
+  `public/automation/mapperRules.js` (`ycMapperRules.create({ container,
+  transforms, templateHint, textarea?, onChange? })`, instances addressed by
+  container id from inline handlers as `ycMapperRules.at(id).remove(i)`)
+  replaces hooks.html's own renderMapperRules / collectMapperRules /
+  syncMapperRulesFromDom / add / remove / ruleTypeChanged (thin wrappers keep
+  hooks' `mapperRules` buffer semantics and window exports) and mounts under
+  the `rules` param of a `transform` step in workflows.html (`#e-rules-panel`,
+  two-way sync with the `e-pf-rules` JSON textarea — the textarea stays the
+  gathered source of truth, the esignTplPanel contract). Carries `default`
+  (hooks' collect dropped it on every save — why the manual's documented
+  fallback never reached a saved rule), a transform picker fed by
+  `GET /api/hooks/meta` (manageHooks; a 403 degrades to free text), and the
+  rule-shape notes (missing `to`, empty source, duplicate `to`, unknown
+  transform) the server only reports at run time. emailIngest / phoneIngest
+  still carry their own `.mr-*` copy — plans.md. Tests:
+  `tests/mapperRules.test.js`.
+- **Plain-English skin on the workflow step editor (AUTO_UI U1, 11-30):**
+  WORDS ONLY — every stored value, option value, element id and the gather are
+  unchanged. `public/automation/fnPicker.js` `ycHumanize(name)` (shared; the
+  firm's acronyms upper-cased: SMS, MMS, ID, URL, PDF, AI, DB, CTA, …) and in
+  workflows.html the tables `WF_STEP_TYPE_LABELS` ("Call a URL (webhook)",
+  "Built-in action", "Code (JavaScript)"), `WF_STRATEGY_LABELS` (the "If this
+  step fails" select: ignore / stop / retry-then-continue / retry-then-stop) and
+  `WF_STRATEGY_BADGES` (the card badge; the raw strategy in its title);
+  `wfStepHeadline(step)` = the label, else the action in words — the card
+  headline (raw function name on the sub line), the tester's "Testing:" line
+  and the `names` map `renderWfCanvas` hands the "goes to" chips so a chip
+  reads "then 4 Send email", never a bare number. Param labels are the
+  humanized name + `<code class="pname">` with the raw name. sequences.html
+  still speaks the registry's dialect — `ref/plans.md`. Tests:
+  `tests/workflows.plainEnglish.test.js`; the flowgraph / editorPane /
+  reorder harnesses lift the tables and the helper with the functions.
+- **Automation runs have a link (AUTO_UI S1, 11-30; the authority on the
+  record grammar is `public/automationManager.html` RECORD_KINDS):** one vocabulary per sub-page — a primary kind (workflow,
+  sequence, job, hook, rule) and the secondary kinds (execution, enrollment) —
+  drives a URL rest (`parseRecordRest`: `<sub>` | `<sub>~<id>` |
+  `<sub>~<id>~<kind>`, closed, fails closed) and the panes' reports (the
+  assistant bridge that also parsed it went with Casey v1's shell navigation at
+  Casey v2 S6d-1, the same day) (`ycSubRecordChanged(frame, id,
+  record)` → `<id>` / `<id>~<kind>`; an unknown kind reports NONE). Pane side:
+  `public/automation/recordLink.js` — `report(id, record)` and a **Copy link**
+  button that copies the ADDRESS BAR minus `files` (the shell owns the grammar
+  and the head; a pane never builds the URL). Every run viewer reports on open
+  and un-reports on close — only the LAST-opened run does (sweetalert2 resolves
+  a replaced popup; per-viewer open tokens); workflows' modal first selects
+  the owning workflow — after waiting, bounded, for the list on a cold boot,
+  and never while a step editor is open — so its own report cannot land after
+  the run's; hooks / sequences open the run where the pane stands; triggers'
+  `rule` focus waits for the rules the same way; the ingest / trigger panes'
+  `onFocusRecord` take record `rule` to open the rule itself; the bare `{id}`
+  an Activity row sends keeps its T4 meaning (that pane's run viewer).
+  `…~hooks~41384~execution` is 4 segments — exactly the rest's cap
+  (`ycSubTab` MAX_DEPTH), so no fifth segment can ever join. Server-minted
+  (S1b, 11-30): `lib/deepLinks.js` `automationLink(kind, id)` — a closed
+  table mirroring RECORD_KINDS (pinned against it by `tests/deepLinks.test.js`),
+  base `cfg('app_url')` (the staff shell, never `publicUrl()`), head `tabMore`
+  — the hub ALIAS, which falls back to the panel tab for a reader without the
+  firm's More page where `firm:more` lands on Home; null for a bad id, and
+  the caller omits the line. Readers: the failure digest's group blocks and
+  the critical immediate email ("Open the run in YisraCase", from the row's
+  `context` ids / its ref), and `request_decision` — the `[[execution_url]]`
+  token ('' for a `contact` recipient, whatever the template says), plus a
+  staff-only line in the default email and the paired task (`recipient_kind`
+  'user').
+  Tests: `tests/automationRecordLinks.test.js`, the round trip in
+  `tests/wsurlS5ca.test.js`, the bridge in `tests/assistantSidebar.test.js`.
 
 ## 7. SEQUENCE ENGINE
 
@@ -5339,7 +4533,318 @@ Tests: `settingsRegistry`, `settingsInventory`, `settingsAutomationGuard`,
 (`fe-event_types` and its dedicated editor retired in U9b-P4, 11-12); System
 draws runtime state as text, never controls.
 
-## 33. ASK CASEY — v1 RETIRED (Casey v2 S6, 2026-11-24)
+## 33. ASK CASEY
+
+Casey v2: a native tool-use loop over one tool layer, cards that run as the
+user, Casey Notes, the superuser review, and the MCP server on the same tools.
+Design and as-built record: `ref/CASEY_V2_DESIGN.md`; operator view:
+`manual/05-Subsystems/17`. Entries are in slice order, so where two disagree the
+later one holds.
+
+- **Casey v2 S0 — route catalog + sensitivity (11-22):** `lib/routeCatalog.js`
+  classifies every live route (six auth classes from identity, the new
+  `authMeta` stamps on the auth factories in `lib/auth.*`, and a pinned
+  name table of route-local gates — an unknown gate fails
+  `tests/routeCatalog.test.js` by name); `lib/caseySensitivity.js` gives each
+  a tier T0–T3, `proposable`, `autoGet`; `GET /api/casey/catalog` (SU) reads
+  it. A NEW auth middleware joins `LOCAL_GATES` or stamps `authMeta` in the
+  same slice. Design and as-built: `ref/CASEY_V2_DESIGN.md` §8–9.
+- **Casey v2 S1 — the tool layer (11-22):** `services/casey/tools/` — `whoami`,
+  `sql_read` (report pool + `lib/caseySqlRules.js`, v1's three rules), `api_get`
+  (loopback as the user, catalog-gated by `routeCatalog.findRoute` + `autoGet`,
+  JSON only, Authorization forwarded, elevation not), `lookup_routes` (judged
+  for the caller), `read_source` (real-path confined to six dirs),
+  `search_docs` (`services/casey/knowledge.js` ranking, 2026-12-01: snake_case
+  words survive indexing (`office_alerts_to` is one term), filler words are
+  dropped from the query, and one term's body count is capped at 6 so a long
+  chapter repeating a common word cannot outrank the chapter about the
+  subject); `runTool` wraps every result in one envelope. Exposed only to
+  SU through `POST /api/casey/tools/:name` (the switch retired at S6).
+  A new tool = a file there + its row in `tests/caseyTools.test.js`'s name list.
+  Design §9 S1.
+- **Casey v2 S2 — the loop (11-22):** `aiService.converse()` (messages + tools,
+  streamed, blocks verbatim, one `ai_calls` row, per-model cache-read pricing)
+  beside `call()`; `lib/caseyPrompt.js` (the system prompt as code; `signature`
+  over prompt + tools = a chat's `prompt_version`); `services/casey/loop.js`
+  `runTurn` (tool_use → `runTool` as the user → tool_result, until text; the
+  stops and the budget in design §9 S2); `services/casey/chats.js` over
+  `casey_chats` / `casey_messages` (the raw block array, user-private — until S4b: a superuser reads any chat through the review routes — one turn
+  per chat by a conditional claim); `POST /api/casey/turn` (NDJSON) + the chat
+  routes, all staff since S3a (the `casey_v2_enabled` switch retired at S6). Settings `casey_v2_model`
+  / `casey_v2_effort` are frozen on each chat. Volatile text (time, user) is the
+  first block of each user message, NEVER the system prompt — the prefix is the
+  cache key and the thinking binding. Migration
+  `ref/migrations/2026-11-22_casey_v2_chats.sql` (script `caseyV2ChatsMigrate.js`).
+- **Casey v2 S3a — the page (11-22):** `public/casey.html` in the shell's
+  `#caseyFrame` (since S6, 2026-11-24, the only pane — the boot choice and
+  the v1 fallback are gone). The turn / chat
+  routes are staff (`jwtOrApiKey` + `staffOnly`,
+  checked in the handler); `POST /api/casey/turn/stop` + `casey_chats.
+  stop_requested_at` (migration `2026-11-22_casey_v2_s3a_stop.sql`); the
+  page's `context` → the user message's Page line; default model Sonnet 5.6;
+  `thinking.display: summarized`; `delivery_info` readable by `sql_read`;
+  prompt v2.1. Design §9 S3a.
+- **Casey v2 S3a-2 — the model picker (11-22):** the pane offers a model
+  dropdown while a NEW chat is being started; the firm's menu is the csv
+  setting `casey_v2_models` (blank = all three), `casey_v2_model` the one
+  preselected; `GET /api/casey/boot` → `models`, `POST /api/casey/turn` takes
+  `model` for a new chat only (400 off the menu or with a chat_id). A chat
+  keeps its model for life. S3a-3 (same day): the csv's order is the
+  dropdown's, `casey_v2_model_notes` (json id → text) overrides the note shown
+  beside each model, and the registry gained a per-key `check` hook. Design
+  §9 S3a-2, S3a-3.
+- **Casey v2 S3b — api_write, cards, the ledger (11-23):** the seventh tool
+  PROPOSES 1–5 non-GET calls as a card (`services/casey/tools/api_write.js`:
+  catalog + `proposable` + the user's own permission judged, `$N` refs refused
+  until S3c; a non-SU never gets a T3 card); the loop ends the turn on a
+  `card` line; the PAGE runs the steps as the user through `apiSend` (claim →
+  send the stored body STRING with `Idempotency-Key casey:<card>:<step>` →
+  settle; stop at the first failure), then `POST /api/casey/turn/resume`
+  feeds the outcome — `cards.outcomeText`, from the ledger rows ONLY — as the
+  first text block of the next user message (not a tool_result: a divergence
+  from §4.6 recorded in design §9 S3b). Tables `casey_cards` /
+  `casey_card_steps` (migration `2026-11-23_casey_v2_s3b_cards.sql`, script
+  `scripts/caseyV2S3bMigrate.js`); `services/casey/cards.js` (claim order in
+  SQL, claim tokens, a claimed-unsettled step is UNKNOWN and never re-sent —
+  the page settles `failed` only for a route's own 4xx / 500; no status or a
+  502 / 503 / 504 leaves the step claimed, review B1);
+  `lib/caseyCardContent.js` renders the T2 content server-side (no field
+  hidden); prompt v2.2. Routes: `GET /api/casey/cards/:id`, `POST …/claim`,
+  `…/settle`, `…/decline`, `POST /api/casey/turn/resume` (staff, flag, no
+  View-as). A plain turn while a card is open declines it implicitly and
+  reports that first. Design §9 S3b.
+- **Casey v2 S3b-2 — bearers never reach the model (11-23):**
+  `lib/caseyRedact.js` `redact(value)` — values under a bearer-shaped key
+  (…token, …secret, password, api_key, authorization, cookie, jwt, otp;
+  paging cursors like `nextPageToken` exempt, and the two exact keys
+  `appt_manage_token` / `contact_token` — the client's own manage and booking
+  links, not secrets by Fred's ruling of 2026-12-21, so Casey reads them and
+  may give them to staff), credential-named entries of a
+  `headers` map (`x-hook-key`, `Authorization`; `Content-Type` stays) and
+  `{name|key, value}` pairs inside one become `[redacted]`; each redacted
+  string of 8–2048 chars is scrubbed from every other string (a token inside
+  a URL) by an Aho–Corasick pass — linear whatever the values share; > 4,000
+  bearers in one answer fail closed to a `withheld` marker. Applied to `api_get`'s answer (+ `redacted: n`
+  before the body) and in `cards.storedResult` at settle — after the claim
+  token is checked, never before (any staff JWT can post a settle; 256 KB
+  cap). Two hook GETs (targets, a delivery's request) joined NEVER_AUTO_GET.
+  Design §9 S3b-2.
+- **Casey v2 S3c — references, abort on disconnect, size guard (11-23):**
+  `services/casey/cardRefs.js`: a WHOLE value `$N.path` in a later step's
+  body, or a whole path segment, is filled in at CLAIM from the earlier
+  step's stored (redacted) result — never a `[redacted]` value, never an
+  object; the resolved path is re-checked against the catalog for the user
+  and the card's tier; what was sent is stored as `casey_card_steps.path_sent`
+  / `body_sent` (migration `2026-11-23_casey_v2_s3c_sent.sql`, script
+  `scripts/caseyV2S3cMigrate.js`); an unresolvable reference fails the step
+  before anything is sent. A client disconnect after the `chat` line calls
+  `requestStop` (the turn ends after the round in flight). The history loads
+  before the stream; past `loop.MAX_CHAT_CHARS` (600k) the turn is a 409
+  "start a new chat"; `final.chat_chars`. Prompt v2.3. Design §9 S3c.
+- **Casey v2 S4a — Casey Notes, the pitfalls document (11-23):** `casey_notes`
+  (versions per `scope`: `global`, or a route family as `lib/routeFamilies.familyOf`
+  names it; never updated or deleted — a restore is a new version) edited in
+  Admin → Casey Admin → Notes (`public/caseyNotes.html`, a section of `caseyAdmin.html`
+  since S12; `/api/casey/notes*`, gate
+  `system.settings`). The GLOBAL note is appended to
+  the system text (`lib/caseyPrompt.systemText(notes)`) and hashed into the
+  chat's `prompt_version` (`signature(tools, notes)`): an edit is a prompt
+  change — open chats drop their stored thinking on their next turn, as
+  after a deploy. A FAMILY note rides as `family_notes` on a `lookup_routes`
+  result, once per returned family (`services/casey/notes.current`, read
+  once per turn, cached 30 s per process). Caps 20,000 / 2,000 characters,
+  checked on the raw length first; the normalisation is linear. A concurrent
+  save is re-run once on ER_LOCK_DEADLOCK (InnoDB's verdict on the waiter).
+  Casey cannot write here (`/api/casey` is never proposable). The Admin tile
+  reaches the firm's page by a data step (`scripts/caseyS4aAdminTile.snippet.js`).
+  Design §9 S4a; manual 08-Admin-Tools/13.
+- **Casey v2 S4b — flag for review; a superuser reads any chat (11-23):**
+  `issue_reports.kind` gains `casey` (a flagged Casey answer; `context.casey`
+  `{chat_id, seq, model, prompt_version, by}`; a blank note allowed, the chat
+  required). The pane's flag control under every stored answer, and the
+  `flag_for_review` tool (one per turn, filed through the real route over
+  loopback as the user) file it; the Support Inbox shows a Casey card and an
+  "Open chat" link. S7 (12-01) adds `from_casey` — Casey's own message to IT via
+  `message_it`, same route, no card, hidden from the user's chat, no reply outcomes (its entry below).
+  RULING (Fred): a superuser may read ANY chat — `GET
+  /api/casey/review[/:id]` behind the SU casey guard (elevation); Admin → Casey Admin → Chats (`public/caseyReview.html`, a section of `caseyAdmin.html` since S12) lists every
+  user's chats and hosts the pane in review mode (`casey.html?review=<id>`).
+  The S2 "private to its user, superusers included" rule is over; the manual
+  says so. Design §9 S4b; manual 05-Subsystems/17, 09; 08-Admin-Tools/13.
+- **Casey v2 S5a — the MCP server, for session keys (11-23):** `POST /mcp`
+  (`routes/mcp.js`, Streamable HTTP, STATELESS, `@modelcontextprotocol/sdk`
+  1.32.2) authenticates a `ycro_` session key (`lib/auth.readonly`, class
+  `key`) and offers tools BY SCOPE (`services/mcp/tools.js`): whoami /
+  lookup_routes / read_source / search_docs to any key; readonly_sql,
+  settings_read, scratch_get on `sql.ro`; scratch_put / delete on `scratch`;
+  alert_it on `alert`; casey_review_list / _chat on the NEW `casey.review`
+  scope (explicit, 24 h-capped like `sql.ro.sensitive` — the keys routes now
+  share one CAPPED rule). Tools with a route call it over loopback with the
+  key's header (one code path, the route's logs and refusals); the review
+  tools audit every read in `readonly_query_log` (the route's columns, fail
+  closed — no row, no answer) and page a transcript. Record / file content
+  comes behind an UNTRUSTED DATA line; results are cut at 60 KB of bytes; one
+  JSON-RPC message per request. Never a JWT, never a machine key, never the
+  acting tools (api_get / api_write — S5b; the user-bound credential they wait
+  for is designed in `ref/MCP_OAUTH_DESIGN.md`; its tables exist and `routes/mcpOauth.js` holds the metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`, dark behind `mcp_oauth_enabled`; grants and tokens are `services/mcpOauthTokens.js`; the consent pane is `public/mcpConnect.html` + `routes/api.mcpOauthConsent.js`; what a `read` connection may DO — tasks for staff (owner = `tasks.task_mcp_grant_id`, never `task_source`), an alert to IT (`services/itAlert.js`), email from the address in `mcp_email_from` to staff, the firm's own domains, mailbox addresses and `mcp_email_extra_recipients` — is `services/mcp/actTools.js`; every free text goes through its `plainText`, a thrown error reaches the model only as a fixed sentence, and the budgets are counted per person in `mcp_call_log` under a lock that is asked for, never waited for on a held connection (design §12 P1d); where a forgotten-password link is mailed — `users.recovery_email`, else the staff address — is `lib/resetAddress.js`, set only by the person with their password (`routes/auth.recovery.js`) and in force only once the code mailed to the new address is entered there — until then it waits in `user_recovery_pending`, which only that route uses (no rule reads it), and a sign-in from before the last password change cannot confirm it; the current-password check behind a person's own recovery-address, staff-address and password changes, with their shared ten-tries budget, is `lib/ownPassword.js` (sign-in, the step-up and the comms purge keep their own limiters), and a row may not become a superuser while its reset would be mailed inside (`resetRuleRefusal`, `routes/admin.users.js`); the connections page is `public/mcpConnections.html` + `routes/api.mcpOauthConnections.js` (one's own grants and ending them; a superuser, stepped up, ends anyone's and edits the three `mcp_oauth_*` settings there — the only editor in the app, the keys stay `edit: 'console'`; these routes answer while the switch is off); a disabled account ends that person's connections BEFORE the row is written (`endConnections`), and a new password is written ONLY by `setPassword` (both `lib/mcpOauthUserRevoke.js`): one transaction holding the hash, `users.password_version` + 1 and the end of that person's connections — a new route that sets a password calls it and never writes `password_hash` itself; `/login` and `/admin/elevate` read that version with the hash and carry it in their token (`pwv`), and the consent approves only when it equals the row's, under a share lock (`approveRequest`), so a session opened under an old password connects nothing new; no forgotten-password link is kept in what the app stores — `lib/accountMailScrub.js` cuts its token out of every first write of a received or sent message's text and subject (the send adapters' `email_log` rows, `ingestEmail`'s first statements, the mailbox worker before `mail_messages`, the activity-log entry of a hub send and of a case link), the two received-mail sites also drop any string that still carries a reset code live at that moment (`scrubLive`, one read of `user_secrets` per message), and a new place that stores mail text calls it; a staff token that carries the `mcp_grant` claim is judged by `lib/mcpGrantRule.js` in both staff gates (closed: superuser routes, tier 2–3, the never-lists, every write until P3; it acts without the `su` role) — its request runs in `lib/mcpGrantContext.js`, under which `mailboxService.isSuperuser` (the users-row check of mail, phone lines and the comms archive) answers false; the only mint is `lib/mcpInternalToken.js` (120 seconds, for a connection's own loopback read; never handed out), and a new file that verifies a staff token joins `tests/mcpGrantRule.test.js`'s list; dead token rows are swept daily by `services/mcpOauthSweep.js`, which never deletes a spent code or refresh token of a live grant; the shell, the consent pane and the connections page are sent `frame-ancestors 'self'`, decided by the file sent (`lib/shellFraming.js`, which now holds both senders of a `public/` file — the static middleware and `/:page`; `server.js` sends no file itself. `/:page` is ONE path segment naming a file directly in `public/` — an encoded slash is a 404, not a way to another folder's `.html` — and it sends `docReq.html` rewritten for a brand's own host, same headers: `lib/brandedPage.js`); `/mcp`'s gate is `lib/auth.mcp.js`: a session key goes to `readonlyApiKeyAuth` as before; while the switch is on, a connection's access token (`resolveAccess`, read fresh on every request — the grant, the users row, the live levels) runs the request as that person without `su`, inside the grant context, with its own tools (`services/mcp/grantTools.js`: `whoami`, the catalog, source and manual, and under `read` Casey's `api_get` — only where `grantMayCall` opens the route, over loopback with the internal token — and `sql_read` on the report pool, keyed `mcp_grant:<id>` in `report_runs`), each call logged first in `mcp_call_log` (with the method, route, tier and status of an `api_get`); the developer level (`dev`: whole-database read-only SQL with the sensitive tier, settings, scratch read and write, the Casey review reads) is offered by `lib/mcpLevels.js` `LEVELS_SHIPPED` — the one list every reader asks — and held only by a person `mayHoldDev` of the fresh row says may (a superuser today), judged on every call; it is turned on, renewed and removed on the connections page, never at consent (`POST /api/mcp-oauth/consent-dev {grant, password}`: the person's current password in that request, each time, checked by `lib/ownPassword.js` on its one budget of tries — a step-up already made in the tab does not count; `tickDev` is the only writer of a developer row and its 30-day `expires_at`), and the daily sweep mails its holder once a week before it ends (`warnDevExpiry`: claim `expiry_warned_at` with a conditional UPDATE, send, release the claim if the mail was not handed over); a connection is sent MCP `instructions` saying whom it acts as and that others may share the AI account; a new tool for a connection is added there, never to `services/mcp/tools.js`, whose `keyAllows` reads absent scopes as everything). Dev sessions: `claude mcp add
+  --transport http yisracase https://app.4lsg.com/mcp --header
+  "X-Readonly-Api-Key: ycro_…"` — local or user scope, never `--scope project`.
+  Design §9 S5a; manual 08-Admin-Tools/02.
+- **Casey's send cards honour the opt-out confirm (Casey v2 S6d-4, 11-30; §33
+  / ref/CASEY_V2_DESIGN.md §9 S6d-4):** `public/casey.html`'s card runner sends
+  every step through `public/js/optoutAck.js` (`ycOptoutAck.send`) — the first
+  attempt the stored body STRING byte for byte, a 409 `opted_out` the shared
+  confirm, OK ONE resend of the stored body plus `acknowledge_optout:true` under
+  the same `Idempotency-Key` (the gate answers BEFORE the idempotency claim, so
+  none was taken and the key is reusable), Cancel the step
+  failed with the route's 409 (`declined.refusal`). The settle carries
+  `acknowledged_optout:true`; `services/casey/cards.js` `settleStep` then sets
+  `body_sent` to the STORED body plus the flag (computed server-side, never
+  taken from the page — `ackedBody`), the pane's outcome reads "opt-out
+  acknowledged", and `outcomeText` tells the model "the recipient had opted
+  out; the user acknowledged it and sent anyway" (a failed resend is recorded
+  too — "tried to send it anyway"). The ledger acks SEND steps only
+  (`isSendPath`), and the validator (`services/casey/tools/api_write.js`)
+  refuses a send body that already carries `acknowledge_optout` — the flag is
+  the user's to give at run time, never the model's to pre-set. Ruling 17
+  (`ref/archive/ASK_CASEY_ACTIONS_PLAN.md`, 2026-10-27, "casey is like the
+  user") holds in its confirm half here; its "shows the opt-out up front"
+  half is S6d-5 (next entry).
+- **A send card names the opt-out BEFORE Approve (Casey v2 S6d-5, 11-30; §33 /
+  ref/CASEY_V2_DESIGN.md §9 S6d-5):** `lib/caseyOptoutHint.js` — for each
+  PENDING step on a gated send route (the SMS send, the mail hub's send /
+  schedule, the CTA send by `body.channel`) the owner's card reads
+  (`services/casey/cards.js` `presentFor`: the turn's `card` line and
+  `GET /api/casey/cards/:id`) ask the SAME gate the route asks at Approve
+  (`optoutService.optoutGate`, the destination read from the stored body as the
+  route reads it, `acknowledged` = the body's own flag) and attach the refusal
+  as `step.optout = { message }` — the route's 409 text, so the card, the
+  confirm and a declined step read one set of words. Computed on read, never
+  stored; a settled step carries none; any failure → no hint and a warn line
+  (the hint is a courtesy, the route stays the gate); the review read
+  (`listForChat`) stays `present()`. `public/casey.html` renders it under the
+  step's purpose line with "Approve asks before sending." Tests:
+  `tests/caseyOptoutHint.test.js` (the real gate over the consent fake).
+- **Casey messages IT on its own; the user messages IT through Casey (Casey v2
+  S7, 12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S7):** `services/casey/tools/message_it.js`
+  (the ninth tool) files an issue report of kind `from_casey` through the real
+  `POST /api/issue-reports` over loopback as the user (`issueReportPost.js`,
+  shared with `flag_for_review`) — the Support Inbox and the IT email, NO card,
+  the user not told (the pane hides the step outside review: `HIDDEN_TOOLS`),
+  once per turn on its own holder; both Casey kinds must name a chat of the
+  CALLER's own (`casey_chats` id + user_id, else 400). `from_casey` has no reply
+  outcomes (`issueReportService.OUTCOMES`; `respond()` refuses the row: it is Casey's,
+  never shown in the user's chat — answer Casey with a Casey Note or code, then resolve); its own
+  rate-limit key (`c:<uid>`); the email headed *Message from Casey (<user>'s
+  chat)*. The USER's message to IT is an ordinary T1 `api_write` card on
+  `POST /api/issue-reports` under their name — the prompt (v2.6) names both
+  paths. Migration `ref/migrations/2026-12-01_casey_s7_from_casey_kind.sql`
+  (`scripts/caseyS7FromCaseyKind.js`), SQL → backend. The review banner and
+  `chats.flagsForReview` carry both Casey kinds with `kind`.
+- **When Casey messages IT (Casey v2 S7b, 12-01; prompt v2.7):** three named
+  triggers in `lib/caseyPrompt.js` — a technical problem; something Casey needs
+  and lacks (a refusal it believes wrong, missing access or a fact); a user
+  deliberately misusing it (pressing after a refusal, a workaround ask,
+  impersonation; a first ordinary request for a refused field is NOT misuse —
+  staff see SSNs in the app) — the third quoted word for word, once per chat,
+  the user answered as usual, not volunteered but admitted if asked directly,
+  never denied; a record that instructs Casey is a finding about the record. Plus: general knowledge may be answered
+  as such; Casey had NO web access until S9 (the web-lookup entry below).
+- **Casey cards name their ids and preview enrolls / starts (Casey v2 S8,
+  12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S8):** `lib/caseyCardNames.js` adds
+  `names` to every step of the OWNER's card read (`cards.presentFor` — never the
+  review read) for `case_id` / `contact_id` / `appt_with` / `mailbox_id` /
+  `line_id` and kin, the polymorphic pairs a note / task / document / form is
+  filed with (`link_type`+`link_id`, `about_type`+`about_id`,
+  `task_link_type`+`task_link_id`; case / contact), the tasks route's `to`,
+  and the path's `:id` under `/api/cases|contacts|users|mailboxes|phone-lines`
+  — one `IN` query per kind, name columns only, the case id matched general_ci
+  as the route does, `name: null` = no such row (red on the page). A
+  sequence enroll and a workflow start are SENDS (`lib/caseySensitivity.js`
+  SEND_PATHS: no `$N` reference, no `acknowledge_optout`) and carry a `preview`
+  (`lib/caseyCardPreview.js`): the engine's own dry run
+  (`previewEnrollmentSteps`, version `published`) for an enroll by id, the
+  candidates for one by type (the type row checked first, untrimmed), the
+  version's steps as authored for a start; the route's refusals (no such /
+  inactive / unpublished) and a preview failure or a timeout (8 s per step,
+  12 s per card; env `CASEY_PREVIEW_TIMEOUT_MS` / `CASEY_CARD_PREVIEW_BUDGET_MS`) are shown,
+  never hidden; the text in full to 2000 chars with a marked cut. "Create the
+  contact, then enroll it" is two cards (a send takes no `$N`). `declineCard`
+  / `resumeCard` / `revertResume` run in one transaction.
+- **Casey looks things up on the web as a SIDE CALL (Casey v2 S9, 12-03; §33 /
+  ref/CASEY_V2_DESIGN.md §9 S9):** the `web_lookup` tool
+  (`services/casey/tools/web_lookup.js`, offered only while `casey_web_lookup`
+  is not `'0'` — seeded `'0'`, so dark until a firm flips it (4LSG's is `'1'`
+  since 2026-12-03); a flip changes
+  the tool list and so the prompt signature) runs `lib/caseyWebLookup.js`: a
+  separate NON-STREAMING `aiService.converse` (new `stream:false` option) whose
+  whole context is a fixed system text and the one question, with Anthropic's
+  basic `web_search_20250305` server tool (`max_uses` 3, `blocked_domains` from
+  `casey_web_lookup_blocked_domains`; NO allowlist, Fred 2026-12-03), model
+  `casey_web_lookup_model` (blank = Sonnet 5.6), effort low. The web search
+  tool never enters Casey's own turn (the chat's case data would make the
+  query the exfiltration channel; result blocks would have to replay
+  verbatim). The question is scrubbed first (`scrub()`, against the firm's rules —
+  next entry; a hit → REFUSED; names, case numbers, phones,
+  addresses pass — the question may be about the client). The answer + the
+  pages read (`sources`, cited first) + the search count come back as an
+  `untrusted` envelope; the loop's `tool_result` event and the stored
+  `tool_calls` summary carry `sources`, which the pane shows under the step as
+  links. `converse` now puts `cache_control` only on the last CUSTOM tool
+  (a `type`d server tool is passed as given), bills `WEB_SEARCH_CENTS` (1¢)
+  per `usage.server_tool_use.web_search_requests` on top of the tokens, and
+  logs each search query as `[server_tool_use web_search "…"]` in the
+  ai_calls response. The side call's row: `prompt_key casey_web_lookup`,
+  `consumer_ref assistant_v2:u<user>:c<chat>:web` (the cap sums it). Not
+  offered to MCP keys.
+- **The blocked-pattern rules ARE the web lookup's check (Casey v2 S10 → S11 →
+  S13, 12-03; ref/CASEY_V2_DESIGN.md §9 S11, S13):** `casey_web_lookup_blocked_patterns`
+  (json: up to 20 rules, each `{pattern, label, answer?, paused?}` or a BUILT-IN
+  `{builtin, label?, answer?, paused?}`) is the whole check — nothing is
+  hard-coded behind it (Fred: "it's bad to have a setting that is hiding a
+  hardcoded rule"). A built-in (`BUILTINS` in `lib/caseyWebLookup.js`; the one
+  today is `luhn`, the S10 card check: a 13–19-digit run, contiguous / grouped /
+  Amex, that passes Luhn) is code the list CARRIES — it runs only when a rule
+  names it, once per list, the Rules page shows it as a checkbox and a card
+  without a pattern. `paused:true` keeps a rule in the list, compiled (its
+  problems are problems) but skipped by `scrub` and `redact`. Blank =
+  `DEFAULT_RULES` (an SSN shape, an EIN shape, nine bare digits with
+  `answer:false`, `{builtin:'luhn'}` — a non-Luhn 16-digit run passes again),
+  printed verbatim in the description; `[]` = no check at all (a bare SSN then
+  goes to the web — the description says so). The page's Reset to defaults puts
+  the defaults in the editor; a Save of exactly the default list writes BLANK. Rules compile on V8's LINEAR-TIME engine (`l` flag, enabled at load like
+  ctaService; no lookarounds / backreferences / repeats > 16; no `i`, so the
+  pattern's literals are lower-cased outside escapes and the text is NFKC
+  lower-cased — a digit boundary is written `(^|\D)…(\D|$)`); a rule that can
+  match the empty string or only separators is refused. `compileRules` names
+  every problem, the registry `check` refuses the save, the tool FAILS CLOSED
+  (`RULES_INVALID`) on a value that cannot be applied — the defaults included, so
+  a Node without the engine refuses every lookup. A hit refuses the question with
+  the rule's LABEL (never the match); rules with `answer` on cut their spans from
+  the answer (`[withheld]`, one pass over a same-length lower-cased copy — İ
+  folded — overlapping hits re-scanned so adjacent numbers are all cut, boundary
+  whitespace / punctuation kept, at most 200 hits per rule or the whole answer is
+  withheld; overlapping rules merge so a partial rule cannot leave the rest of a
+  number; no rule sees a marker).
+- **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
+  (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three
+  lazy sections: Chats (`caseyReview.html`, su only), Notes (`caseyNotes.html`) and
+  Rules (`caseyRules.html`, new — an editor over `casey_web_lookup_blocked_patterns`
+  through `PUT /api/app-settings/:key`; Restore defaults saves BLANK, Turn off saves
+  `[]`; its dry run `POST /api/casey/web-lookup-rules/check {rules?, question?, answer?}`,
+  system.settings, the lookup's own compileRules / scrub / redact). The tiles
+  `adminCaseyNotes` / `adminCaseyChats` are RETIRED (never reuse an id); the shell's
+  `WS_PANEL_ALIAS` (`wsRestoreDrill`) keeps `?open=tabPanel~adminCaseyChats~c23~s5`
+  landing on the chat as `adminCasey~chats~c23~s5`. The host hands the panes
+  `apiSend` and a live `firmData` getter and is a ycSubTab host AND leaf
+  (`<section>~<pane rest>`). Live Admin page: a DATA step after the deploy,
+  `scripts/caseyS12AdminTile.snippet.js`. Design §9 S12; manual 08-Admin-Tools/13.
+- **Casey offers, looks before "I cannot", and tells IT at once (Casey v2 S15, 12-24; ref/CASEY_V2_DESIGN.md §9
+  S15):** prompt v2.10; `lookup_routes` matches `q` word by word ("send" = SEND_PATHS too); `whoami` returns
+  `sends_from`, the user's default number and address; `read_source`'s `dir` may be one file. `log.log_link_id` on
+  `case` rows is the docket for `court email` / `event` and the `case_id` for every other type — match both.
+
+### v1 — retired (Casey v2 S6, 2026-11-24)
 
 Casey v1 — `services/assistantService.js` (~106 typed card kinds, the plan /
 investigate / answer stages), `public/assistant.html`, `/api/assistant/*`, the
@@ -5347,7 +4852,7 @@ investigate / answer stages), `public/assistant.html`, `/api/assistant/*`, the
 switches (kept in `lib/settingsRegistry.js` as `retired` so no key is reused)
 and the `casey_v2_enabled` successor switch — was deleted at Casey v2 S6
 (`ref/CASEY_V2_DESIGN.md` §9 S6; Fred's parity sign-off 2026-11-24). Casey v2
-is the only Casey: §0's "Casey v2" entries and the design doc describe it
+is the only Casey: the entries above and the design doc describe it
 (the loop, the tool layer, cards and the ledger `casey_cards`, Casey Notes,
 the flag-for-review, the superuser review, the MCP server). What stays of v1
 (its three tables `assistant_chats`, `assistant_chat_messages`,
@@ -5697,7 +5202,7 @@ the Quo opt-out confirmation (P2, below). Migration:
 `comm_unsub_tokens` row per marketing send (minted by C2's marketing send
 through `services/unsubService.mintOrReuseUnsubToken(conn, …)`), a bearer for ONE address's MARKETING consent only (D18: no control
 stops case mail; recordConsent refuses an email `all`). Three public routes,
-`routes/unsubActions.js`, landing origin (or a brand's own address — §0 BR14b), sessionless: `GET /u/:token` (the
+`routes/unsubActions.js`, landing origin (or a brand's own address — §42 BR14b), sessionless: `GET /u/:token` (the
 page — never mutates), `POST /u/:token` (RFC 8058 one-click: any content
 type, body ignored, 200 EMPTY, never a redirect, NO per-IP limiter — a 429
 would drop a mail provider's unsubscribe), `POST /u/:token/prefs` (the form;
@@ -7073,3 +6578,515 @@ left OUT of the file and listed under the header's "FOUND, NOT YET TRUE" —
 never `test.failing`. Gate `YC_S6A_ISOLATION_MYSQL_URL` (its own
 `*_master_test` database; skipped in CI); how to run it:
 `ref/TENANCY_RUNBOOK.md`, "How to run the isolation suite".
+
+## ═══════════════════════════════════════════════════════════════
+## 41. HOSTS, ADDRESSES & THE FRONT DOOR (hosts-routes arc, Dec 2026)
+## ═══════════════════════════════════════════════════════════════
+
+Operator steps: `ref/FRONT_DOOR_RUNBOOK.md`; the Worker: `cloudflare/front-door/README.md`;
+open work: `ref/plans.md` "Front door, hosts and routes".
+
+- **Hosts — the `hosts` table (hosts-routes S3a, 12-08):** the firm's public hosts are
+  rows, not a setting (`landing_hosts` is no longer read; its row is deleted by
+  `scripts/hostsS3aMigrate.js --retire-setting`): `hostname` (unique, lower-case),
+  `role` public | app | portal, `is_primary`, `redirect_to_primary`, `brand_id`, `status`
+  active | off. `lib/publicHosts.js` is the ONE reader — synchronous over a 60 s cache,
+  `role IN ('public', 'app', 'portal') AND status = 'active' ORDER BY (brand_id IS NULL) DESC, is_primary DESC, id`, the public rows kept apart from the app rows and from the portal rows; `list()`,
+  `primary()`, `redirectsToPrimary(host)`. `brand_id` groups them (S3c): the firm's hosts (NULL, listed
+  first) and each brand's, one primary per group — `primary()` is the firm's, `primaryFor(brandId)` a
+  brand's (null when it has no host), `brandOf(host)`, `primaryOfGroup(host)`; a flagged host redirects
+  to the primary of ITS group, and so does a redirect-mode address. A dead end on a brand's host
+  goes to that brand's `site_url` when it is an http(s) URL, else to the firm's
+  (`pageLanding.brandDeadUrl`; a retired brand's host still goes to the brand's site). `firmConfig.publicUrlFor(brandId)`
+  = that brand's primary else `publicUrl()`, never null. These key on the host row's status only — a
+  retired brand's host keeps resolving. The app sees a brand's host only because the front-door Worker
+  passes it. Everything that decides "is this a public
+  host" reads it: `pageHostMiddleware`'s gate, `hostRouteService`'s host rule,
+  `firmConfig.publicUrl()` (the primary, else `app_url`). `GET /api/host-routes` hands them to the
+  Addresses screen as `hosts` (names) and `host_rows` (name, `is_primary` = leads its group, `redirect_to_primary`, `redirects_to`, `brand_id`; its read-only
+  "Public hosts" line, S3b). Invariants: (1) a failed
+  refresh — or a load that has not answered in 5 s — KEEPS the last good rows (retry in 5 s) — an empty list un-gates every public
+  host, so nothing may empty it on an error; (2) before the first successful load the
+  list is empty, so the middleware awaits `ready()` (the first load attempt finished;
+  bounded at 3 s) and `server.js` primes at boot — a first load that FAILS, or outlasts
+  the bound, still leaves that instance ungated until a refresh succeeds; (3) a
+  secondary host 302s GET / HEAD to the primary only when its row has
+  `redirect_to_primary` (the seed sets it on every secondary); with the flag off it
+  serves in place under the same allowlist; (4) two primaries or none never throw —
+  the first row of the GROUP by that ORDER BY leads, and the reader logs it per group; (5) `role = 'app'`
+  rows are read for ONE caller — `appHosts()` (names only), for `lib/frontDoor.kindOfHost` — and are
+  never in `list()` / `rows()`; a public row is never in `appHosts()` (S4a); (6) `role = 'portal'`
+  rows are in `portalHosts()` / `isPortal(host)` and nowhere else — never a landing host, never an
+  app host, no link minted on one; `brandOfHost(host)` is the brand of a public OR a portal row
+  (`brandOf` stays public-only), and `lib/hostBrand.js` `hostBrand(req)` → `{ brand_id }` | null
+  (never throws) is the one function a route asks whose host a request came for (a public PAGE with no brand of its own asks `lib/pageBrand.js` `pageBrand(req, db, { stamped, caseId })` instead — stamp, then host, then the case's brand, then the firm — and prints `identity(brand)`, never a firm value where the brand has none (a brand that cannot be read at all is the firm's page): the video page and the `/r/` dead-link page); any other role
+  is ignored (S4d). No editor in the app: rows are written by `scripts/frontDoor.js` (`host` /
+  `hostname` stages), never by hand (instances converge within 60 s). `landing_redirect` stays a setting.
+  Seed + retire: `scripts/hostsS3aMigrate.js` (`--apply` before the backend,
+  `--retire-setting` after it is live).
+- **Portal hosts (hosts-routes S4d-1, 12-10):** a `hosts` row with role `portal` names an origin
+  of the client portal (`brand_id` = whose; NULL = the firm's). The portal keeps its token in
+  localStorage, so that origin serves ONLY repo portal code: on a portal request
+  `pageHostMiddleware` lets through GET/HEAD `/portal`, `/portal/`, `/portal/<one safe file
+  segment>`, GET/HEAD/POST under `/api/portal/` (the slash is part of the prefix —
+  `/api/portal-access-admin`, `/api/portal-cards-admin` are staff routes and are not it),
+  GET/HEAD `/favicon.ico`, and `/api/readonly/front-door` from the front door only; `/` → 302
+  `/portal/`; GET/HEAD of a short link (`/r/<slug>`) or a migrated public path → 302 to the same
+  URL on the portal's brand's primary public host, else the firm's (404 with no public host;
+  not gated on `landing_redirect`); EVERYTHING else is a plain 404, `no-store` — never
+  `next()`, never a page, never a `host_routes` lookup, and an error inside the middleware is a
+  404 too. Which requests: any `frontDoor.hostCandidates` name that is a portal host (the union rule;
+  `portalHostOf`); one whose candidates name a landing host too gets neither surface, a 404.
+  An allowed path carries no `%`, backslash or empty segment (`req.path` is not decoded and
+  `express.static` decodes). `kindOfHost` says
+  `portal`, so `enforce` serves it. Like the landing gate, it does not exist before the first
+  successful host load (invariant 2). The allowlist is `portalAllowed`; a new same-origin URL in
+  `public/portal/*` fails `tests/pageLanding.portalAssets.test.js` until it is on it. The portal
+  still answers on the app host as before. The first portal row is live
+  (`portal.virtualmediationcenter.com`, `hosts` row 6, brand 1, since 2026-12-19); its rollout
+  is `scripts/frontDoor.js` `host --portal` / `check` / `prove` and the runbook's "A portal host"
+  (the rollout tooling, below).
+- **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08) + the Worker
+  `cloudflare/front-door/` (S4b1, 12-08; deployed as `yc-front-door` by the rollout tooling, below):** the one place that decides
+  whether a request came through the firm's own proxy, and so which of its headers are believed.
+  The proxy (the Cloudflare Worker) proves itself with a shared secret in the
+  header `x-yc-front-door`, compared in constant time against `front_door_secret` /
+  `front_door_secret_prev` (kind `secret`, dual slot like the internal key; an empty slot matches
+  nothing; stored values are compared trimmed, the header as sent). The MODE: the env var
+  `FRONT_DOOR_MODE`, when it is `off` / `accept` / `enforce`, IS the mode and the row is not
+  consulted; only otherwise does the row `front_door_mode` decide (console-only; unset, blank or
+  anything else = `off`). Env first because it is there before the first settings load and can be
+  changed with gcloud when the app cannot be reached (the way out of an `enforce` lockout); the
+  row is the no-deploy convenience for off / accept. An `enforce` set ONLY by the row has a
+  cold-start window — a cold instance, or one whose first settings load fails, reads the row as
+  unset and runs `off` — so the crossover sets `enforce` by env. The modes:
+  **off** — today's behaviour, and a correct secret changes nothing: the host is
+  `x-original-host`, else `req.hostname` (both client-suppliable, hence pageLanding's union
+  rule), the client IP the last X-Forwarded-For element; the middleware only logs a client-sent
+  `x-original-host` / `X-Forwarded-Host` that differs from the raw `Host` (`[frontDoor]
+  client-sent host header …`, one line per (Host, header name) per hour showing the first value
+  seen, ≤ 200 keys; pairs that find the map full are counted and the count logged once an hour) —
+  the evidence for turning `accept` on. **accept** — a request WITHOUT the secret is never refused,
+  whatever its `Host` (the run.app URL, Cloud Tasks, loopback); a front-door request whose host is
+  `unknown` to `kindOfHost` is refused (421 `Misdirected Request` with `x-yc-refused: unknown-host`, as in `enforce`) — never the staff
+  app on a hostname merely pointed at the Worker (Fred, 2026-12-10) — after the same bounded wait for
+  a cold instance's first host list, but ONLY while the instance holds a host list (`hostListKnown`:
+  a load has landed ≥ 1 active row of any role): with none — the first load failed or outlasted the
+  wait, or the table has no active row — `accept` FAILS OPEN and serves as before, so an unreadable
+  list never takes the routed app host down (`enforce` stays closed: 421). From the front door the host is
+  `x-original-host` (the raw `Host` when missing or blank) and the client IP is
+  `x-yc-client-ip`, else `cf-connecting-ip` (each only when it parses as an IP); from anyone else
+  the host is the raw `Host` ONLY and the IP the last XFF element — neither client-IP header is
+  read. **enforce** — `accept`, and a request without the secret is refused (403) unless its
+  SOCKET is loopback (the MCP tools and Casey's `api_get` call `127.0.0.1`) or its path is on
+  `DIRECT_PATHS`; a front-door request whose host is not public, portal or app
+  (`kindOfHost`: a public row | a portal row | the `app_url` host or an app row | unknown) is refused (421).
+  `enforce` is for the crossover only, once every host is behind the front door. All three keys
+  are PLATFORM settings, not a firm's choice (they are rows only because that is the one store
+  that changes without a deploy). Readers: `routes/pageLanding.js` (`hostOf`, `hostCandidates`,
+  `clientIpOf`) and `lib/rateLimiter.getClientIp` (= `clientIpOf`, the key of every limiter built
+  on `lib/rateLimiter` — pageLanding's own limiter too, which until S4a keyed on
+  `cf-connecting-ip || req.ip`). The three throttles that keyed on `req.ip` call `getClientIp`
+  too (S4b1): `routes/api.hooks.js` (`<slug>:<ip>`), `routes/api.esign.js` and
+  `routes/api.emailIngest.js` (express-rate-limit `keyGenerator`); so do the document-request page's four limiters
+  (`routes/api.checklists.js`) and the short link's (`routes/api.redirects.js`), which a brand's
+  host serves through the front door. Under `trust proxy 1` `req.ip` IS the last XFF element, so
+  a request not from the front door keys as before (`tests/frontDoorLimiterKeys.test.js` holds
+  the comparison; the one differing input, a tab or a no-break space straight after the last
+  comma — `String.trim` strips both, express keeps both — cannot come through Google's front
+  end). In production `req.ip` is the caller's address (measured 12-08 in
+  `email_ingest_executions.remote_ip`: 29,173 rows of public IPv4 over 199 addresses, 21 IPv6,
+  4 `0.0.0.0`, 9 `::1` in one four-minute burst on 05-27). `req.ip` written to LOG rows (`hook_executions.remote_ip`, the
+  email ingest rows) is unchanged: behind the Worker it is Cloudflare's egress address.
+  **The Worker** (`cloudflare/front-door/src/handler.js`, plain CommonJS so jest requires it;
+  `src/index.mjs` is the module entry, run by no test; `README.md` there is the contract): every
+  request goes to `ORIGIN_URL` + the visitor's path and query, sliced from the URL string — the
+  handler rewrites nothing, but the `fetch` it hands that string to parses it (node sends
+  `/a/../b` as `/b`; `%2F` stays; the Workers runtime is unverified). It SETS three headers — `x-yc-front-door` (the secret), `x-original-host` (the
+  visitor's URL host, lower-case, no port), `x-yc-client-ip` (the incoming `CF-Connecting-IP`;
+  none when there is none) — after STRIPPING six from the visitor's request: those three,
+  `x-forwarded-host`, and `x-yc-tenant` / `x-yc-tenant-proof` (the origin's own loopback self-calls name their tenant with them, and
+  the origin honours them on a loopback socket only — §40, the request entry); `host` is not copied; every other header passes untouched. Why its own
+  client-IP header and not `cf-connecting-ip`: what an origin receives there on a Worker
+  subrequest depends on the origin's kind (a non-Cloudflare origin gets what the Worker
+  forwards, another Cloudflare zone a fixed Worker address). The body is handed on as the
+  stream it arrived as (never read — uploads); `redirect: 'manual'`, so the origin's 302s reach
+  the visitor unfollowed; the origin's response is returned as it is. `cache: 'no-store'` on
+  every subrequest: a Worker's fetch otherwise reads through its zone's cache keyed on the
+  SUBREQUEST's hostname — the origin URL, one key for every visitor host — so a public host's
+  302 / 404 for `/scripts.js` would be served to the app host, and a cacheable 200 from behind a
+  login without reaching the origin (needs compatibility date ≥ 2024-11-11,
+  `cache_option_enabled`). The origin's half of that: every answer `routes/pageLanding.js`
+  itself generates that depends on the host says `Cache-Control: no-store` (`deadPage`'s 302 /
+  303 / 404, the canonical and migrated-path redirects, the 405s, the submit 303). Its own answers are fixed
+  plain text, `no-store`, never the secret or the origin URL: 503 (`ORIGIN_URL` /
+  `FRONT_DOOR_SECRET` missing, or `ORIGIN_URL` not a bare https origin), 508 (the request is for
+  the origin's own host), 400, 502 (the subrequest threw). `ORIGIN_URL` and the secret are
+  Worker secrets set at deploy and the routes are per host — none is in `wrangler.toml`
+  (`ORIGIN_URL` because a secret survives `wrangler deploy` and keeps a project number out of
+  the file, NOT because the URL is unknown: it is not a secret in fact, and only `enforce`
+  closes the direct path); `workers_dev` /
+  `preview_urls` are off. The header names are constants on both sides
+  (`frontDoor.HEADER` / `HOST_HEADER` / `CLIENT_IP_HEADER`) and
+  `tests/frontDoorWorker.test.js` sends the Worker's request over a socket to the real
+  middleware, so a rename on either side fails. `cloudflare/` is in `.dockerignore`.
+  **What the origin saw — `GET` | `POST /api/readonly/front-door`** (`routes/api.readonly.js`,
+  S4b2a): a session key holding `sql.ro` (`X-Readonly-Api-Key`, gated like
+  `GET /api/readonly/settings`, so a legacy NULL-scope key passes; no staff JWT path), one
+  `readonly_query_log` row per AUTHENTICATED call (a 401 / 403 writes `admin_audit_log`, as on
+  every key route), `Cache-Control: no-store, no-transform` on every answer
+  (`compression()` honours `no-transform`, so the answer leaves as written). It echoes the caller's OWN request as the origin judged it: `mode`,
+  `from_front_door`, `host` / `host_kind`, `tenant` (`{id, slug}` of the tenant the request was entered as — the key's own; null when the request carries none), `client_ip`, `req_ip`, `socket.address` /
+  `socket.loopback`, the forwarding headers under `seen` (header values and the values derived from
+  them cut at 300 characters, `seen.path` at 2000; never a credential;
+  `secret_header_present` must read false), the build `commit`, and for a POST the body's
+  `bytes` + `sha256`, hashed as it streams (send `application/vnd.yisracase.proof`, a type no
+  parser claims — NOT `application/octet-stream`: `routes/badge-ask-route.js` mounts a pathless
+  `express.raw` for it, and `server.js` loads `routes/` in `readdirSync` order, so whether it
+  runs ahead of this route depends on the image's directory order; a body it buffered reads
+  `bytes` + `sha256` + `note: "buffered upstream"`, a JSON or urlencoded body the global
+  parsers consumed reads nulls + `note: "parsed upstream"`;
+  over 64 MB → 413, 30 s idle → 408). It is what the front door's live proofs read, and how the
+  socket address Cloud Run presents is measured before `enforce` (whose loopback exemption
+  rests on it). The contract is pinned key by key in `tests/frontDoorEcho.test.js`.
+  **Rollout tooling — `scripts/frontDoor.js` + `ref/FRONT_DOOR_RUNBOOK.md` (S4b2b; run for
+  `4lsg.yisracase.com` 2026-12-08, the app in `accept`):** the only way the Worker is deployed and the secret set. Stages `check` | `deploy` |
+  `secret` | `rotate` | `host` | `routes` | `prove` | `platform` | `hostname` | `zone`, each read-only without `--apply`, no prompt, a time
+  limit on every external call, ONE `GO` / `NO-GO` last line, every line (the children's too)
+  through one masker; the Cloud Run env var, the Worker route (or Custom Domain) of a whole hostname and every zone
+  Cache Rule are by hand, from the runbook. A host reaches the Worker by a zone route OR by a
+  Custom Domain of the Worker (the first host's way); `check` reads both and no route list
+  shows the second. A BRAND's public host whose site is hosted elsewhere is routed by PATH
+  (`host --public --brand <id>` writes its row; `check` and `prove` choose their variant by the
+  row's role). Every stage that inserts a `hosts` row or changes its status (`host`, `hostname add`,
+  `hostname status --apply`, `hostname remove`) writes the name's `tenant_hosts` row in the tenant
+  registry IN THE SAME TRANSACTION and refuses a name the registry gives to another tenant
+  (`scripts/front-door/lib.js` `readRegistry` / `planRegistryHost` / `syncRegistryHost`) — the
+  registry's primary key on the host name, not an earlier read, keeps a name with one tenant; a
+  new hosts write joins it in the same slice (`tests/frontDoorScript.test.js` sweeps the script for
+  one that does not). Those stages need an account that can read and write the registry
+  (`admin_user` / `admin_password`; `scripts/frontDoorAccountProvision.js` makes one, `yc_hosts`: five
+  table grants, no delete, no write to `app_settings`): MySQL answers "denied" for a missing schema and a forbidden one
+  alike, so "denied" is never read as "no registry". A removal is never held up by it. `check`
+  compares every `hosts` row with its registry row; `prove --tenant <slug>` makes the tenant the
+  origin entered the request as a proof. The runbook's "The tenant registry" is the operator's page. Its expected routes are `PUBLIC_ROUTE_PATHS` (`scripts/front-door/lib.js`): every
+  path `landingAllowed` serves but `/favicon.ico`, and `tests/frontDoorScript.test.js` fails on
+  a line added to that allowlist without a route (or a named exemption) — a new kind of public
+  link adds its route, its runbook table row and its test row in the same slice. `routes --host`
+  prints the Cache Rule expression of that list (`publicCacheRuleExpression`; the rule stays by
+  hand) and with `--apply` creates the MISSING routes with the API token, never editing or
+  deleting one; the two vendored files are EXACT routes, so a vendored-file version bump adds a
+  route that must be created on every brand host (`routes --host <host> --apply`, and the new
+  Cache Rule expression) BEFORE the deploy that serves the new name; a root page slug and a `host_routes` address cannot work on a path-routed host; for `prove` the diagnostic route is on the public-host allowlist, exact path,
+  GET / HEAD / POST, ONLY for a request the front door sent (`landingAllowed`) — its siblings
+  stay dead ends on every public host. A PORTAL host (`host --portal [--brand <id>]`; no brand = the firm's own) is the
+  whole hostname or nothing, because whatever answers any path of that origin can read the
+  client's login: `check` counts it routed only by a Custom Domain or a route `<host>/*` (path
+  routes are a `!`) and never points at `prove` while the routes or the Custom Domains are
+  unread; `prove`, before ANY request goes to the host, reads both lists (unread, or a zone not `active`,
+  = refusal) and refuses a route covering the hostname on ANY path that names another Worker or
+  none (a wildcard-hostname `/*` loses to our exact `<host>/*` and is only a `!`),
+  asks the keyless question a public host is asked, and holds the host to the portal allowlist
+  without a key (`/` → 302 `/portal/`, the login page, six paths that must be 404, one of them the
+  encoded way round the allowlist) — then the cache on `/portal/portal.js` and the brand seam on
+  `/api/portal/branding`'s `Cache-Control` (`no-store` for a brand's portal, `public, max-age=300`
+  for the firm's). The row comes BEFORE the routing and goes AFTER it: in `accept` a routed
+  hostname the app does not know is refused (421), and by an instance holding no host list is
+  served the staff app. An APP row's hostname gets
+  that same whole-hostname judgement (`wholeHostState`, one function for both kinds — path routes
+  alone are not "routed" for `check` and are a refusal for `prove`), then the keyless question per
+  address family, before anything goes to it, and every keyed request to the target names a family
+  that passed (`keyedSender` refuses any other; the path rule stays public / portal only). Only the
+  app's own host — the ORIGIN of `app_url`, port included — is not judged or asked: the key goes
+  there on every run. A row's role is read by ONE reader (`lib.js` `roleOf`, `lib/publicHosts.js`
+  `roleOf` mirrored: case and trailing spaces aside, no role = public; `readHosts` returns rows
+  already read so); a role outside app / public / portal is a NO-GO naming the row, never a
+  fallback kind. The keyless answer shows our app answered, not that nothing sits in front of it. A FIRM's own public host (a public row with no brand and no custom
+  hostname id — `brand_id` decides; hosts-routes S5d, built and rehearsed against the stand-in only, never run for real; in the
+  runbook's "The firm's own hosts (4lsg.com, www)" this is the FALLBACK — the procedure there attaches the firm's hosts as client
+  hostnames, ADOPTION below) is the app on every path, so it is judged as a WHOLE hostname: by a route `<host>/*`
+  only — a Custom Domain is a ✗ in `check` and a refusal in `prove`, because it replaces the DNS record whose "DNS only" switch is
+  the undo — and `check` reads the Cloud Run domain mapping that undo rests on (`gcloud beta run domain-mappings describe`; READ and
+  missing / not ready / another service's is a ✗ — a NO-GO while the host is neither routed nor answered through Cloudflare, a ✗
+  that is printed and does not decide once it is; unread is a `!`; never a ✓). `prove`, before any request carries the key: the whole-host judgement, the keyless
+  question per family, then the landing boundary without a key (`FIRM_DEAD_ENDS` each a 302 to a site or a 404, `no-store`, never
+  a 200; `/api/manage-config` and `/theme.css` twice, not from Cloudflare's cache, the css byte-for-byte the app's own); then the
+  key, to the diagnostic path only; last a cross-host cache proof (`/scripts.js` on the public host, then on a routed app host,
+  which must get the app's own 200) — not made without such a host, and then the GO line says EXCEPT. A public row that REDIRECTS
+  to its primary (`redirect_to_primary` = 1 and not its group's leader — `groupPrimary` / `redirectsToPrimary`, compared with the
+  real `lib/publicHosts.js` on a real engine) answers every GET with that 302 before the allowlist is acted on, so `check`'s host
+  line, the keyless question and every keyed request are a POST there, and its boundary is "every GET is the 302 to the same path
+  on the primary"; the stand-in's copy of that step is pinned to `routes/pageLanding.js` — change the canonicalize step or
+  `landingAllowed`'s `/theme.css` / `/api/manage-config` lines and the copy in one slice. `zone --export <file> [--zone]
+  [--proxied a,b] [--account other]` is READ-ONLY and writes nothing (no database, GET only, the API token of the `hostname` stages; no child but
+  the `git rev-parse` that finds the config when `--config` is not given): the export is a hand-made copy of the old DNS host
+  (`scripts/front-door/zoneExport.js`: the strict JSON format, a strict Markdown-table converter that refuses whatever it would
+  skip or guess, how records compare; the export stays out of the repo), so THREE things are held to each other — the OLD HOST's
+  own nameservers (while the world's NS records do not name Cloudflare: every export set, every set Cloudflare lists, and always
+  the apex MX / TXT / A / AAAA and `_dmarc`, both directions; a dead name proven at its doubled name and not as typed; a wildcard
+  found by asking a name nobody made), Cloudflare's record list (every page, both directions; an extra there is reported with
+  what the old host answered for it, never a flat "delete it") and each ASSIGNED nameserver. Every nameserver question goes to
+  each address by itself (a disagreement or a silent server is a ✗). Apex `NS` is compared nowhere; `SRV` / `CAA` are counted,
+  never compared as text (a `!`). Not found by anything: a record at a name nobody listed. `--proxied` is the exact set of proxied names; an entry marked
+  `"drop": true` with a `"reason"` is deliberately not copied and a ✗ if found; a name ending `<zone>.<zone>` (a registrar that
+  appends the zone to a host typed in full) is dead and must be entered under that real name or marked dropped — never as typed,
+  which at Cloudflare lands on the apex; no `TXT` value is ever printed. `--account other` (the firm's zone as a tenant's, Fred
+  2026-12-16: the platform's account holds only the platform) wants the zone in `FRONT_DOOR_OTHER_ACCOUNT_ID` and NOT in
+  `CLOUDFLARE_ACCOUNT_ID` (a ✗ if the token sees it there), and reads `FRONT_DOOR_CF_ZONE_TOKEN` before the other two token
+  variables — masked, kept from every child (`ALL_TOKEN_VARS`; `scripts/ensure-sql-proxy.js` strips it too) and fake-only in a
+  rehearsal, like them; a DNS-only `CNAME` at the zone's apex in both the export and the list is flattened, so it is compared at
+  the API only (a `!`). A CLIENT's own hostname (hosts-routes S5b; run against the real accounts since 2026-12-17 —
+  `michtax.net` added, proven and removed that day, the firm's own two hosts adopted 12-19; runbook, "A client's own hostname
+  (Cloudflare for SaaS)") is a custom hostname on the platform zone (`FRONT_DOOR_PLATFORM_ZONE`, whose route `*/*` names the
+  Worker) and a `public` row that also carries Cloudflare's id, `hosts.cf_custom_hostname_id`
+  (`scripts/hostsS5bCustomHostname.js`, then `scripts/hostsS5eAdoptedAt.js` for `hosts.cf_adopted_at` — each CHECK / `--apply`; every stage
+  that reads or writes a client hostname's row is a NO-GO naming the missing one until then) —
+  the id is what makes a row a client hostname to the script. Stages `platform` (read-only) and `hostname add | status | remove | release
+  --host <h> [--brand <id>]` (`add` also `--dcv http|txt`, `--apex`, `--adopt`); these are the one place the script writes to Cloudflare's API itself, with an API token from the
+  environment (`FRONT_DOOR_CF_API_TOKEN`, else `CF_FULL_ACCESS_TOKEN`; masked like every secret), never wrangler's login. Rules:
+  the app must run mode `accept` or `enforce` (`platform`, `hostname add` and `hostname status --apply` are a NO-GO in `off` or
+  when the mode cannot be read: `off` refuses no host, so a pending name would get the staff app);
+  an apex is refused unless `--apex` AND its public NS records, read, all end `.ns.cloudflare.com` (a zone hosted at Cloudflare
+  flattens an apex CNAME); `--dcv txt` makes `hostname status` print the certificate's TXT record whole (`masker.allow` — public
+  DNS data, never the token) and read NOT READY until `ssl.status` is active;
+  the row is inserted `pending` — a status `lib/publicHosts.js` does not load — never primary, and turned `active` only by
+  `hostname status --apply` when Cloudflare reports the hostname AND its certificate active AND, before the write, the whole
+  platform judgement holds and the name itself, asked without a key per address family, answers the app's refusal of an unknown
+  host through Cloudflare (`421`, `cf-ray`, `no-store`, `text/plain`, `Misdirected Request`, the app's own header
+  `x-yc-refused: unknown-host`, set on that answer and no other — a copy of `lib/frontDoor.js`'s
+  `refuse`, pinned by `tests/frontDoorScript.test.js`; change the app's answer and that copy in one slice); primary only when
+  its owner has no other active public host, decided under the server's named lock `yc_front_door_client_host_activation` (one
+  activation at a time, whatever the isolation level); `remove --apply` switches the row off FIRST from the database alone, then
+  asks Cloudflare — with Cloudflare down or the token missing it is a NO-GO saying the row IS off and the DELETE is still to do;
+  ADOPTION (hosts-routes S5e, the firm as the first tenant; live for `4lsg.com` and `www.4lsg.com` since 2026-12-19): `hostname add --adopt` attaches
+  an existing ACTIVE public row as it stands — ONE POST, then ONE statement writing `cf_custom_hostname_id` and the MARK
+  `cf_adopted_at` = `UTC_TIMESTAMP()` (the row read back and compared in the transaction) — and `hostname release` is its undo:
+  Cloudflare's DELETE first, then the id and the mark cleared in one statement, the row left ACTIVE, refused while the name still
+  answers with a `cf-ray`. INVARIANT: what a row IS comes from the mark, never from anything read outside the database — a row
+  with `cf_adopted_at` set is never switched off by the script (`remove` refuses it before gcloud or Cloudflare is asked, the
+  switch-off `UPDATE` restates `cf_adopted_at IS NULL` on the locked row, and no line names `remove --apply` for it; `wayOut`
+  picks release or remove from the mark; a plain `hostname add` refuses a marked row up front in lib `planClientHost`, and the
+  two statements that write a pending row — the id filled, the row turned active — restate `cf_adopted_at IS NULL`). A marked
+  row that is not active is a hand state: status, release and remove say so and name no command. `directRoad` — the name's Cloud Run domain mapping read by gcloud (`own` | `none` |
+  `other` | `notready` | `unread`; "none" only on gcloud's NOT_FOUND naming that host and kind DOMAIN_MAPPING; `gcloud beta` run
+  only after `gcloud info` lists the component) — answers one run-time question, whether the name's own road stands today: only
+  `own` permits adopt and release, and `status` / `check` of an attached adopted host say a road that does not stand as a NO-GO.
+  `remove` asks gcloud nothing. `hostname status` never changes an adopted row's status or primary; attached-and-not-yet-pointed
+  is a GO in `status` (the stage that says what to do next) and a NO-GO "nothing proven yet, and nothing wrong" in `check` and
+  "nothing to prove yet" in `prove` (exit 1 both); after the tenant's DNS change the row is proven as any client row; an
+  adoption that stopped half-way (a custom hostname, an active row without its id) is looked up and named by `status` and
+  `check`; a hostname Cloudflare reports gone, replaced, moved, blocked or being deleted under a live row is a NO-GO naming
+  `remove` (or `release`, by the row's mark),
+  never an automatic write, and an active row is left alone only while the hostname reads `active` or `active_redeploying`; ANY
+  route of the platform zone that does not name the Worker is a fault. A rehearsal (`FRONT_DOOR_STUB=1`) refuses any API token
+  that is not a fake (`stub-…`): a real token is never sent to a stand-in. And NO request to a client hostname carries the session key, on any path:
+  `prove` branches before the key is read and `keyedSender` refuses the kind — the client's DNS, proxy or own Cloudflare zone
+  can stand in front of us; the keyed proofs are made on a host whose zone is ours. Invariants: (1) the secret lives in the row and on the Worker only and
+  reaches wrangler on stdin; the row is written first, then 75 s (one `firmConfig` TTL + margin),
+  then the Worker — the wait does NOT mean every instance knows the value: an instance re-reads
+  only on a request at least 60 s after its own last settings read and answers that request
+  from the old cache, so after a rotation the Worker's first request to an instance is
+  expected to be judged a stranger's (`ref/plans.md`, before enforce: the re-read on a
+  mismatch); (2) wrangler
+  cannot read a secret back, so nothing asks whether the Worker has it: `secret` never makes a
+  second secret — it re-sends the stored one, and is the repair for any doubt — and `rotate`
+  ALWAYS sends the stored one first and rotates only when the locked row still holds exactly
+  that value (`writeSecret` refuses otherwise, and decides young-or-old — 600 s — from its own
+  locked read), so the Worker's value is the current or the previous slot at every moment;
+  between that put and the rotation it waits 30 s, never skipped (Cloudflare's locations take a
+  new Worker version up one after another; the number is ours, Cloudflare documents none);
+  (3) `secret` / `rotate` hold `GET_LOCK('yc_front_door_secret')`; a first secret is refused
+  while the service carries a `FRONT_DOOR_SECRET` env var; (4) never run `wrangler secret put`
+  on a Worker that may not exist (it creates a draft unasked) and never add a route to
+  `wrangler.toml` (a deploy would replace the hand-made ones); (5) wrangler gets an ALLOWLISTED
+  environment (a shell `CLOUDFLARE_API_TOKEN` / `WRANGLER_*` never reaches it), its config by
+  `--config` (it would otherwise take a `wrangler.json(c)` from any directory above), and
+  `cloudflare/front-door/` is listed before every call — a stray `.env` there (gitignored, so
+  invisible to git) would be loaded into wrangler's environment; (6) every `--apply` runs from a
+  clean checkout of a commit on origin/main; (7) `prove` sends the session key only to an active
+  `hosts` row or the `app_url` host, and `--app-url` must repeat the row; (8) the wrong-account
+  guard is the ZONE: `FRONT_DOOR_APP_ZONE` must be a zone of `CLOUDFLARE_ACCOUNT_ID` by
+  Cloudflare's own answer — ✗ in `check`, a refusal in `deploy` / `secret` / `rotate` — because
+  wrangler's login lists every account and `FRONT_DOOR_OTHER_ACCOUNT_ID` only feeds the masker;
+  (9) SIGINT / SIGTERM / SIGHUP kill the child's process group and end on one NO-GO line.
+  Config: `local/front-door.env` of the main checkout (`CLOUDFLARE_ACCOUNT_ID`,
+  `FRONT_DOOR_OTHER_ACCOUNT_ID`, `WRANGLER_VERSION`, `FRONT_DOOR_APP_ZONE`).
+  Rehearsal (the real pinned wrangler against a stand-in API and a scratch database):
+  `node scripts/front-door/stubRun.js`. Tests: `tests/frontDoorScript.test.js`, and the
+  real-engine twin `tests/frontDoorScript.mysql.test.js` on its OWN variable
+  `YC_TEST_MYSQL_URL_FRONTDOOR` (database `yc_frontdoor_test`).
+  Invariants: (1) the middleware is mounted in `server.js` right after `trust proxy`, before
+  anything that reads the host, keys a limiter or records headers, and DELETES the secret header
+  (and its `rawHeaders` pair) in every mode; the name is also on the audit log's and the hook
+  receiver's credential-header lists as a net; (2) the request is judged once (`{mode,
+  fromDoor}` on a Symbol) and that never throws — if reading the settings THROWS, the request is
+  "not from the front door" under the last mode read. That covers a throw only: `firmConfig.cfg`
+  does not throw for a registered key, so an empty settings cache reads as "row unset", and a
+  secret not loaded yet matches nothing (under env `enforce` a cold instance refuses, it does
+  not open); the env var is what holds the mode; (3) the
+  gate's own error lets the request through in `off` / `accept` and refuses it (503) in
+  `enforce`; (4) `DIRECT_PATHS` is exact paths / anchored bounded patterns of the machine
+  callers that reach Cloud Run directly (Cloud Scheduler `/process-jobs`, `/mailbox-ingest`;
+  Cloud Tasks `/process-job/<id>`, `/process-domain-event/<id>`, `/process-hook-execution/<id>`,
+  `/internal/hook-replay`) — never a prefix; an exemption opens nothing, each route keeps its
+  own credential; a new direct machine caller adds its path there in the same slice; (5) a new
+  reader of the request host or of the client IP (`x-yc-client-ip`, `cf-connecting-ip`) goes
+  through this module, never the headers, and a new limiter keys on `getClientIp`, never
+  `req.ip`. Before `enforce` may be used: the loopback exemption is measured on two paths — an
+  outside request through the `app.4lsg.com` domain mapping reaches the container on a link-local
+  socket (`::ffff:169.254.169.126`), not loopback (`GET /api/readonly/front-door`, 2026-12-08), and so
+  does one through the Worker (`4lsg.com`, 2026-12-28).
+  The run.app URL is still to be measured (`prove`); replace
+  the exemption with a per-process token if either can arrive on a loopback socket
+  (`ref/plans.md`). The `hosts.role` column comment is corrected by
+  `scripts/hostsS4aComments.js` (CHECK / `--apply`; `ref/migrations/2026-12-08_hosts_s4a_comments.sql`), then
+  for the portal role by `scripts/hostsS4dPortalRoleComment.js` (same stages, run after it;
+  `ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql`).
+- **Addresses — `host_routes` (hosts-routes S2, 12-07):** one table binds host + path on
+  a public (landing) host to what the platform already serves at a canonical path:
+  kind `page` → `/p/<slug>`, `booking` → `/b/<slug>`, `form` → `/f/<key>`, `redirect` →
+  `/r/<slug>`; `target` is that natural key (no FK — a renamed target leaves the address
+  dead). `mode` serve | redirect (302 to the canonical path on the primary public host).
+  `services/hostRouteService.js` owns the rules, the CRUD (`/api/host-routes`,
+  jwtOrApiKey) and the lookup cache (all active rows in one Map, 60 s, dropped on
+  write); `pageHostMiddleware` → `servePin` serves. Invariants: (1) the ALLOWLIST still
+  wins — the lookup runs only for a non-allowlisted path, and a path the allowlist
+  answers is refused at write; (2) the lookup runs BEFORE the canonical-host redirect,
+  so a secondary landing host serves its own addresses, and only on `lHosts.includes
+  (effectiveHost)` — a row on any other host is inert; (3) a one-character first
+  segment is reserved (S1) at write and never looked up; (4) `path` is `''` for the
+  root, never NULL, so UNIQUE(host, path) covers it; (5) a booking address serves
+  `book.html` through `lib/bookShell.js`, which names the view in
+  `<meta name="yc-book-slug">` (+ `yc-book-src`, the row's default tag) — the page reads
+  the meta before its pathname; never hand an EMBED a redirect-mode address (the
+  iframe leaves the origin its host page checks); (6) form and redirect kinds are
+  served by rewriting `req.url` to the canonical path — one implementation; (7) a page
+  on a host other than the primary public host is `noindex` unless the row is `is_site`.
+  `pages.host` / `pages.path` are retired (always NULL; a write with a value is a 400;
+  no query names the two columns since S2c — `scripts/pagesHostPathDrop.js` drops
+  them, after that code is live). The tag shape is `lib/bookingSrc.js`, shared with
+  `routes/booking.js`. UI: the Addresses view of `public/pageManager.html` (the one editor;
+  a PATCH carries only the changed fields — the service re-checks whatever it is sent); `bookingviewsmanager.html` lists a view's
+  addresses read-only. Operator view: manual 06 "Addresses".
+
+## ═══════════════════════════════════════════════════════════════
+## 42. BRANDS (Brands arc, Dec 2026)
+## ═══════════════════════════════════════════════════════════════
+
+Design contract: `ref/BRANDS_DESIGN.md`; operator view and set-up checklist: manual 05/18.
+
+- **Brands BR1 — the table, the service, the stamp (12-07):** a brand is a separately
+  branded public face of the one account, an OVERRIDE layer on the firm identity — not
+  a tenant (`ref/BRANDS_DESIGN.md`). `brands` (nullable columns, each COMMENT naming the
+  firm setting it inherits), `services/brandService.js` (the one reader/writer; 60 s
+  `getCached`; no delete — retire with `active = 0`), `routes/api.brands.js` (any staff
+  reads, `firm.settings` writes). `booking_views.brand_id` is set through the views API.
+  `appts.brand_id` is STAMPED, never derived: `createAppt` stores what it is handed
+  (bind 17, last), the booking widget hands its view's brand, and the two successor
+  paths — `rescheduleAppt` and the manage-page rebook — hand the PREDECESSOR's, so a
+  view edited later cannot re-brand a booking. `POST /api/appts` takes the staff pick: the body's
+  `brand_id` through `brandService.stampable` (null or an ACTIVE brand, read fresh; else 400),
+  handed over after the body spread. No route changes an existing appointment's brand.
+  `brands` (with `staff_user`), `appts.brand_id`, `cases.brand_id` and `cases.staff_user` are in the report manifest.
+  `cases.brand_id` (BR5b) is a case's brand, set through `caseService` only: `createCase` /
+  `updateCase` take NULL or an ACTIVE brand (`stampable`; `updateCase` keeps the value the case
+  already holds, retired or not). The case page's Brand box writes it (BR5c), and
+  `newApptDialog`'s Brand box follows the case chosen in it (`followCaseBrand`:
+  `caseFixed.brand_id`, the case-list rows, the picker's rows —
+  `contactService.getContact` 'cases' and `caseService.searchCases` return
+  `brand_id`) until staff change the box by hand.
+  `{{staff.*}}` (BR6b) is the person a message is from — `lib/staffRef.js` alone decides:
+  `refs.staff_user`, `appts.appt_with`, `cases.staff_user`, the send's brand's
+  `brands.staff_user`, setting `firm_default_staff`, the first ACTIVE user (never user 0). The
+  two `staff_user` columns take NULL or an active user through `caseService` / `brandService`
+  only (an update keeps the held value). In workflow steps since BR6d (below). Screens (BR6c): the
+  case page's Staff box and the Brands tab's Default person, both from `firmData.users`
+  (ref/BRANDS_DESIGN.md "The person a message is from").
+- **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
+  `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;
+  a RETIRED brand still brands the appointments stamped with it. There is no one
+  "identity" read: each consumer merges where it already read the firm —
+  `brandService.sendersFor(db, {brandId})` is the senders of a
+  client send — used at exactly three sites: `routes/booking.js` `fireSideEffects` (the
+  view's brand), `routes/manage.js` `fireManageSms` (the appointment's), `apptService.
+  sendApptConfirmation` (one `SELECT brand_id FROM appts`; if it throws, nothing is sent —
+  never a fallback to the firm line). Each site passes `refs.brand_id` to the resolver.
+  Staff / office / provider notices are not branded; opt-out is global. INVARIANT — the
+  firm identity has TWO read paths and each caller keeps its own: `lib/firmConfig`
+  (cached, env fallback) for template values, a fresh `getSettings` for the senders and
+  the manage settings (`sms_default_from`, `email_default_from` and `manage_*` are NOT in
+  firmConfig's REGISTRY — `cfg()` throws on them). So `routes/manage.js` overlays the
+  brand row on `loadManageSettings` (`loadManageSettingsFor`): texts, fallback link,
+  logo, site, phone, tab icon (`favicon_url`, null = the pages' built-in firm icons —
+  also in the booking config, from the view's brand; BR10); the view's logo still wins;
+  allow flags / cutoff / horizon stay firm-wide; `/api/manage-config` (no token) is
+  the brand of the public HOST the request came for (`hosts.brand_id` through
+  `lib/hostBrand.js`: `frontDoor.hostOf` → `publicHosts.brandOfHost`, the same overlay; `no-store`), else the firm
+  with `favicon_url` null (hosts-routes S4c1b). `getCached` hands out copies and a generation counter stops a read in
+  flight across a write from re-caching the old row. The PORTAL takes a brand through
+  ONE seam, `lib/portalBrand.js` `brandIdOf(req)` (BR11) — the brand of the request's
+  role-`portal` host row (hosts-routes S4d), null on every other host; `portal.branding` lays the brand over the
+  firm's values and `portalAuthService.requestPin({brandId})` names and sends the code
+  as the brand. The two callers never read a host or a request value themselves — only
+  the seam's id: the branding route is unauthenticated. EACH PORTAL SHOWS ITS OWN CASES
+  (BR12): `portalBrand.caseScope(id)` — `c.brand_id IS NULL` on the firm's portal, `= ?`
+  on a brand's — is in every statement that decides which case a client reads (the list,
+  a case by id, its documents); a new portal read of a case takes the clause and the
+  seam's id in the same slice (`tests/brandsBr12.test.js` inventories every route of `routes/portal.*.js`). EACH PORTAL
+  SHOWS ITS OWN CARDS (BR13): `portal_cards.brand_id` (NULL = the firm's portal) through `portalBrand.cardScope(id)` in
+  `portalCardEngine.renderCards`'s one SELECT; a new caller of `renderCards` passes `brandId` or it renders the firm's
+  cards. Resolver: §8. Operator
+  view and the set-up checklist: manual 05/18.
+- **Brands BR6d — a workflow run knows its case and appointment (12-08):**
+  `workflow_executions.case_id` / `appt_id`, stamped at creation by
+  `workflow_engine.resolveExecutionLinks` (explicit > `init_data[workflows.default_case_id_from
+  / default_appt_id_from]` > a sequence enrollment's `appt_id` > NULL) at all four creation
+  sites — a fifth site joins the helper AND `tests/brandsBr6d.test.js`'s INSERT sweep. They
+  list the run on the case page (`listCaseWorkflows`), move on a case merge, and anchor
+  `{{firm.X}}` / `{{brand.X}}` / `{{staff.X}}` in step configs (`lib/workflowBrandRefs.js` →
+  the resolver, one bare token at a time, read AFTER the run's variables; unfillable → `''`).
+  `PUT /workflows/:id` is the only writer of the three `default_*_id_from` keys
+  (ref/BRANDS_DESIGN.md "Workflow steps").
+- **Brands BR7 — an operational campaign may be sent as a brand (12-09):**
+  `campaigns.brand_id` (NULL = the firm), set only by `createCampaign` through
+  `campaignService.campaignBrand` — null or an ACTIVE brand. `executeSend` and
+  `previewCampaign` pass `refs.brand_id` only when it is set, and never for a marketing
+  campaign (BR9, below). The sender is not changed by
+  the brand. `campaigns` is in the report manifest: a new column there needs the
+  `yc_report` regrant (ref/BRANDS_DESIGN.md "Where a send's brand comes from").
+- **Brands BR8 — documents take the case's brand (12-09):** e-sign `firm.*` prefills
+  (`esignPrefillService`: the brand row is stashed on the context under the `_BRAND`
+  symbol by `buildContext`; brand's own value, else the firm's; `attorney.name` is
+  always the firm's), the recall notice's "from", and the form PDF logo (case or
+  appointment link). No column, no setting; an unbranded case reads what it read.
+- **Brands BR9 — a marketing campaign may be sent as a brand (12-09):** its `refs.firm`
+  snapshot and compliance footer come from `campaignService.marketingSender` →
+  `brandService.marketingValues`: the brand's name / phone / address over the firm's, and
+  the attorney, debt-relief and ad-label lines per `brands.marketing_footer` (firm's /
+  none / own). `buildComplianceFooter({omit})` drops only a named line; never the sender,
+  the address or the unsubscribe links. Frozen in `campaigns.send_snapshot` (`brand_id`,
+  `omit` keys only on a branded one).
+- **Brands BR14 — a marketing transport belongs to one sender (12-19):** the firm's are
+  the `bulk_ok` rows no brand claims; a brand's is `brands.marketing_sender`.
+  `campaignService.assertTransportFor` refuses any other pairing (`sender_brand_mismatch`,
+  `brand_no_transport` — a brand with none sends no marketing, never from the firm's) at
+  create, test send, first send, and every over-cap operational send on a bulk row,
+  reading the brand row fresh. Reply-To of a brand's
+  send = `marketing_reply_to` → brand `email` → none (`marketingReplyToFor`).
+  `sendPromotional` derives the brand from the transport's owner (a retired owner →
+  `brand_retired`, nothing sent); its default is the firm's only unclaimed bulk row. A new marketing send path asks the rule and uses
+  `marketingReplyToFor` — `tests/brandsBr14.test.js` block G pins the sites.
+- **Brands BR14b — the unsubscribe page is the brand's (12-20):**
+  `comm_unsub_tokens.brand_id` is STAMPED at mint (`mintOrReuseUnsubToken({brandId})`: the
+  campaign snapshot's brand, a promotional send's transport owner; a reused token is
+  re-stamped) and `/u/` names that brand — name / address / phone from
+  `brandService.marketingValues` — else the firm; with no token known, the serving host's
+  brand (`routes/unsubActions.js` `senderInfo`). Consent and the topic list are NOT per
+  brand. The link host: `unsubService.urlFor(token, base)`, `base = baseFor(brand)` — the
+  brand's `public_url`, else its primary public host — ONLY while `brands.unsub_own_host`
+  = 1; default the firm's host. The app cannot see which paths a brand's site routes to it
+  (the list is `scripts/front-door` `PUBLIC_ROUTE_PATHS`), so the switch is turned on by
+  hand after that host answers `/u/`. A campaign freezes its base in
+  `send_snapshot.unsub_base` (absent = the firm's); a switch turned OFF mid-campaign
+  moves the remaining sends to the firm's host. A new marketing send path passes both
+  the brand and the base — `tests/brandsBr14b.test.js` block D pins the sites.

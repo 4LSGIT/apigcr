@@ -3,7 +3,7 @@
 For the person at the keyboard. Each step says what it does, the exact
 command or dashboard path, what GO looks like, what to do on NO-GO, and how
 to undo it. Why any of this exists: `ref/plans.md` "Front door, hosts and
-routes"; the contract: `ref/AI_CONTEXT.md` §0 "Front door" and
+routes"; the contract: `ref/AI_CONTEXT.md` §41 "Front door" and
 `cloudflare/front-door/README.md`.
 
 The script is `scripts/frontDoor.js`. Every stage is read-only without
