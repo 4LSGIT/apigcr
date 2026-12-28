@@ -167,7 +167,7 @@ gated('yc_master on a real engine', () => {
     expect(tables.map((t) => t.t)).toEqual(['tenant_credentials', 'tenant_hosts', 'tenants']);
     for (const t of tables) { expect(t.c.length).toBeGreaterThan(20); expect(t.coll).toBe('utf8mb4_general_ci'); }
     const [cols] = await root.query('SELECT table_name AS t, column_name AS c, column_comment AS k FROM information_schema.columns WHERE table_schema = ?', [MASTER]);
-    expect(cols).toHaveLength(22);
+    expect(cols).toHaveLength(23);
     expect(cols.filter((c) => !c.k)).toEqual([]);
     const [[auto]] = await root.query("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = ? AND extra LIKE '%auto_increment%'", [MASTER]);
     expect(Number(auto.n)).toBe(0);
@@ -483,7 +483,7 @@ gated('yc_master on a real engine', () => {
       expect(tenant.implicit()).toBe(implicit);
       expect(tenant.all()).toEqual([implicit]);
       expect(tenant.record(implicit)).toEqual({
-        dbName: SOURCE, status: 'active', credentialRef: null,
+        dbName: SOURCE, status: 'active', credentialRef: null, docBucket: null,
         hosts: WANT_HOSTS.map(({ hostname, role, kind }) => ({ hostname, role, kind })),
       });
       expect(mockAlert).not.toHaveBeenCalled();
@@ -497,7 +497,7 @@ gated('yc_master on a real engine', () => {
       await root.query(`UPDATE \`${MASTER}\`.tenants SET status = 'active' WHERE id = 2`);
       expect(await reg.refresh()).toBe(true);
       expect(tenant.all().map((t) => t.id)).toEqual([1, 2]);
-      expect(tenant.record(tenant.byId(2))).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, hosts: [{ hostname: 'acme.platform.example.test', role: 'app', kind: 'platform' }] });
+      expect(tenant.record(tenant.byId(2))).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: null, hosts: [{ hostname: 'acme.platform.example.test', role: 'app', kind: 'platform' }] });
     });
 
     test('both tables are read as of ONE moment: a tenant and its host committed between the two reads are not in that load, and are in the next', async () => {
@@ -527,7 +527,7 @@ gated('yc_master on a real engine', () => {
         expect(slipped).toBe(1);
         expect(tenant.all().map((t) => t.id)).toEqual([1, 2]);         // not half of tenant 4: none of it
         expect(await reg.refresh()).toBe(true);
-        expect(tenant.record(tenant.byId(4))).toEqual({ dbName: 'yc_dune', status: 'active', credentialRef: null, hosts: [{ hostname: 'dune.platform.example.test', role: 'app', kind: 'platform' }] });
+        expect(tenant.record(tenant.byId(4))).toEqual({ dbName: 'yc_dune', status: 'active', credentialRef: null, docBucket: null, hosts: [{ hostname: 'dune.platform.example.test', role: 'app', kind: 'platform' }] });
         expect(mockAlert).not.toHaveBeenCalled();
       } finally {
         reg._test({ db: pool });
@@ -657,13 +657,28 @@ gated('yc_master on a real engine', () => {
 });
 
 // twin: db-free — runs with no URL; it builds no connection
-describe('the migration record matches the script', () => {
-  test('ref/migrations/2026-12-22_yc_master_create.sql carries the script\'s DDL, statement for statement, and no host name', () => {
-    const { ddl } = require('../scripts/ycMasterCreate');
+describe('the migration record is the record of what was applied that day', () => {
+  const crypto = require('crypto');
+  // sha256 of ref/migrations/2026-12-22_yc_master_create.sql as it was filed: a dated record is not a template
+  // (ref/README.md), so a later column is a later record (2026-12-28_yc_master_doc_bucket.sql, pinned to its
+  // script in tests/tenantDocBucket.rules.test.js) and this file does not change.
+  const FILED_SHA = '4422e19081eb035dce0b908c5a74e4fce93bb92a209b6e90aeeb953396de5d81';
+
+  test('ref/migrations/2026-12-22_yc_master_create.sql is the file that was filed, to the byte; the script\'s DDL is that record plus the one column added since, and no host name', () => {
+    const { ddl, DOC_BUCKET } = require('../scripts/ycMasterCreate');
     const sql = fs.readFileSync(path.join(__dirname, '..', 'ref', 'migrations', '2026-12-22_yc_master_create.sql'), 'utf8');
+    expect(crypto.createHash('sha256').update(sql).digest('hex')).toBe(FILED_SHA);
+    expect(sql).not.toContain(DOC_BUCKET.column);
     const statements = ddl('`yc_master`');
     expect(statements.map(([t]) => t)).toEqual(['tenants', 'tenant_hosts', 'tenant_credentials']);
-    for (const [, create] of statements) expect(sql).toContain(create + ';');
+    // the two tables not changed since are still the record's, statement for statement
+    for (const [, create] of statements.slice(1)) expect(sql).toContain(create + ';');
+    // `tenants`: today's statement less the column, its key and its CHECK IS the statement the record holds
+    const lines = statements[0][1].split('\n');
+    const added = lines.filter((l) => l.includes('`' + DOC_BUCKET.column + '`'));
+    expect(added.map((l) => l.trim().split(' ').slice(0, 3).join(' '))).toEqual(['`doc_bucket` varchar(63) DEFAULT', 'UNIQUE KEY `uq_tenants_doc_bucket`', 'CONSTRAINT `chk_tenants_doc_bucket` CHECK']);
+    const then = lines.filter((l) => !added.includes(l)).join('\n').replace("'c')),\n) ENGINE", "'c'))\n) ENGINE");
+    expect(sql).toContain(then + ';');
     // the script's limit on db_name is lib/tenant.js's
     expect(statements[0][1]).toContain("regexp_like(`db_name`, '^[a-z0-9_]{1,32}$', 'c')");
     expect((sql.match(/^CREATE TABLE /gm) || [])).toHaveLength(3);

@@ -683,7 +683,22 @@ time-limited), never a bypass account.
   hosts-s8; provisioning already refuses a name tenant 1 holds in its
   `hosts` table or as its `app_url` host, at every write). Not built: the
   first admin's invitation (needs a platform sender); an
-  `abandon` verb (hand SQL in the runbook). Undecided:
+  `abandon` verb (hand SQL in the runbook); a caller of
+  `tenantDb.docBucketFor(db, what)` — the accessor to a tenant's document
+  bucket is built and nothing calls it: the storage provider still takes its
+  bucket from the `storage_gcs_bucket` setting. GATE on that first caller
+  (storage D5c) and on the first registry row given a bucket: tenant 1's
+  `DOC_BUCKET` is set on the service, or its bucket name otherwise
+  reserved, BEFORE either — the rule that keeps a row from naming tenant
+  1's bucket (`doc_bucket_is_implicit`) sees only the service's
+  environment, which has no `DOC_BUCKET` today, so `set-doc-bucket` would
+  give tenant 1's bucket to another tenant without a refusal (runbook P8;
+  `provision --doc-bucket` prints no reminder of it, `set-doc-bucket` does).
+  The registry's other CHECK patterns (slug, database name, host
+  name) end on `$`, which the engine also matches before a line end that
+  closes the text — every writer validates in JavaScript first, so nothing
+  reaches them, but the CHECKs alone do not refuse `name\n`; `doc_bucket`'s
+  ends on `\z`. Undecided:
   `MAX_USER_CONNECTIONS` on the three printed accounts (the number per
   role). Known and left: the `registry` step inserts the `tenants` row
   before the `database` step creates the schema, so a run that stops
@@ -776,7 +791,8 @@ deferred until the budget shows it's needed.
     (ui-custom S3.3b, 2026-10-15) (§3-12).
 13. Heartbeat per-tenant vs platform (§3-13).
 14. Provider-console webhook URL inventory at migration time (§3-14).
-15. GCS per-tenant buckets vs prefixes (§3-15). 16. **RESOLVED 2026-10-17**
+15. **RESOLVED 2026-12-24** (§3-15): one GCS bucket per tenant; its name is
+    on the registry row (`yc_master.tenants.doc_bucket`, AI_CONTEXT §40). 16. **RESOLVED 2026-10-17**
     (§3-16): the classification is `lib/settingsRegistry.js`'s `kind` per
     key (firm / vocab tenant-configured, system platform-provisioned, state,
     secret, access, retired), reviewed key by key against the live table.

@@ -83,13 +83,15 @@ const STATE = {
   'lib/safeCodeRunner.js': { modulePromise: 'P' },   // the engine module on its capped memory, one per throwaway child; each run gets its own runtime (tests/safeCodeMemory.test.js)
   'lib/taskQueue.js': { client: 'P', projectIdPromise: 'P', warnedOff: 'T', warnedNoTenant: 'P' },
   // T8c: hostOwners — whose name is it, of the one registry
-  'lib/tenant.js': { made: 'P', byIdMap: 'P', records: 'P', hostOwners: 'P', registryClaimed: 'P', counting: 'P' },
+  // implicitBucket — tenant 1's document bucket once env DOC_BUCKET has been judged: the platform's own value, read from the environment
+  'lib/tenant.js': { made: 'P', byIdMap: 'P', records: 'P', hostOwners: 'P', implicitBucket: 'P', registryClaimed: 'P', counting: 'P' },
   // T8b: credentials / pools / deniedAlerted are KEYED by tenant id (one entry per tenant, read by that id alone); the rest is the platform's
   'lib/tenantDb.js': { handedOut: 'P', credentials: 'P', pools: 'P', retiring: 'P', deniedAlerted: 'P', noKey: 'P', credentialsClaimed: 'P', retireTimer: 'P', installFailed: 'P' },
   // T8d-1: `${tenant id}:${what}` already logged as having no default
   'lib/tenantDefaults.js': { warned: 'T' },
   // T8a: ONE registry per process — which tenants exist is the platform's, not a tenant's
-  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', credentialFaults: 'P', implicitRowsAlerted: 'P', noKeyAlerted: 'P', siftFailed: 'P', timer: 'P', inflight: 'P', failures: 'P', loads: 'P', testDb: 'P', viaMaster: 'P' },
+  // bucketAlerts — which document-bucket alerts this process has raised (the column not there yet; a tenant id → the rule): alert dedup, never a bucket name
+  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', credentialFaults: 'P', bucketAlerts: 'P', implicitRowsAlerted: 'P', noKeyAlerted: 'P', siftFailed: 'P', timer: 'P', inflight: 'P', failures: 'P', loads: 'P', testDb: 'P', viaMaster: 'P' },
   'lib/tickFanOut.js': { failures: 'T' },
   'routes/admin.apiTester.js': { schemaReady: 'T' },
   'routes/admin.dbConsole.js': { schemaReady: 'T' },

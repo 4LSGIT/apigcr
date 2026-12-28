@@ -94,6 +94,7 @@ d('a tenant\'s own pools on real MySQL', () => {
 
   const key = (id, role) => `${id}:${role}`;
   const T = (id) => tenant.byId(id);
+  const BUCKET_2 = 'lsg-yc-docs-alpha-pools-test';
   /** A handle from a getter — refused unless it is on the vetted port. */
   const on = (handle) => {
     const port = handle && handle.pool && handle.pool.config && handle.pool.config.connectionConfig && handle.pool.config.connectionConfig.port;
@@ -133,7 +134,7 @@ d('a tenant\'s own pools on real MySQL', () => {
     }
     await dropAccounts();
     for (const [, sql] of require('../scripts/ycMasterCreate').ddl(`\`${MASTER}\``)) await root.query(sql);
-    await root.query(`INSERT INTO \`${MASTER}\`.tenants (id, slug, db_name, status) VALUES (1, '4lsg', ?, 'active'), (2, 'alpha', ?, 'active'), (3, 'beta', ?, 'active')`, [DB_ONE, DB[2], DB[3]]);
+    await root.query(`INSERT INTO \`${MASTER}\`.tenants (id, slug, db_name, status, doc_bucket) VALUES (1, '4lsg', ?, 'active', NULL), (2, 'alpha', ?, 'active', ?), (3, 'beta', ?, 'active', NULL)`, [DB_ONE, DB[2], BUCKET_2, DB[3]]);
     for (const id of [2, 3]) {
       await root.query(`CREATE TABLE \`${DB[id]}\`.notes (id int NOT NULL AUTO_INCREMENT PRIMARY KEY, body varchar(64) NOT NULL) ENGINE=InnoDB`);
       await root.query(`CREATE TABLE \`${DB[id]}\`.figures (id int NOT NULL PRIMARY KEY, n int NOT NULL) ENGINE=InnoDB`);
@@ -180,7 +181,7 @@ d('a tenant\'s own pools on real MySQL', () => {
     expect(tenantDb._test()).toEqual({ open: [], retiring: 0, timer: false, noKey: false });
     expect(mockAlert).not.toHaveBeenCalled();
     expect(lines.join('\n')).not.toMatch(/yc_t8b_[ab]_/);
-    expect(tenant.record(T(2))).toEqual({ dbName: DB[2], status: 'active', credentialRef: null, hosts: [] });
+    expect(tenant.record(T(2))).toEqual({ dbName: DB[2], status: 'active', credentialRef: null, docBucket: BUCKET_2, hosts: [] });
   });
 
   test('six handles: each is its own account on its own schema', async () => {
@@ -195,6 +196,17 @@ d('a tenant\'s own pools on real MySQL', () => {
     for (const id of [2, 3]) for (const h of [getDb(id), getRoDb(id), getReportDb(id)]) expect(tenantDb.tenantOf(h)).toBe(T(id));
     const [[mine]] = await getDb(2).query('SELECT body FROM notes');
     expect(mine.body).toBe('seed of tenant 2');
+  });
+
+  test('docBucketFor on real pools: each of a tenant\'s three handles answers that tenant\'s registry bucket with no ambient, and none answers another\'s', () => {
+    for (const h of [getDb(2), getRoDb(2), getReportDb(2)]) expect(tenantDb.docBucketFor(h, 'pools.test')).toBe(BUCKET_2);
+    for (const h of [getDb(3), getRoDb(3), getReportDb(3)]) expect(tenantDb.docBucketFor(h, 'pools.test')).toBeNull();
+    expect(tenant.run(T(2), () => tenantDb.docBucketFor(getDb(2), 'pools.test'))).toBe(BUCKET_2);
+    for (const [handle, ambient] of [[getDb(3), 2], [getDb(2), 3], [getRoDb(2), 3]]) {
+      let err = null;
+      try { tenant.run(T(ambient), () => tenantDb.docBucketFor(handle, 'pools.test')); } catch (e) { err = e; }
+      expect(err).toMatchObject({ code: 'TENANT_MISMATCH' });
+    }
   });
 
   test('the ENGINE refuses the other tenant\'s schema to every account — by its own error code, both ways', async () => {

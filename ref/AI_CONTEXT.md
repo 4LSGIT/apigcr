@@ -5748,12 +5748,39 @@ COMMENTs are the schema's documentation).
 - **Objects vs records.** A tenant object is made once per id and never
   changes or goes away, so identity (`=== implicit()`, WeakMap keys, `t.id`
   cache keys) survives every reload. The mutable part is `tenant.record(t)`:
-  a frozen snapshot `{dbName, status, credentialRef, hosts:[{hostname, role,
-  kind}]}`, new per load, null once the row is gone or set aside. It never
+  a frozen snapshot `{dbName, status, credentialRef, docBucket,
+  hosts:[{hostname, role, kind}]}`, new per load, null once the row is gone
+  or set aside. It never
   carries a credential. Its ONE production reader is `lib/tenantDb.js` (is
-  the tenant live; which database is its own — sweep-pinned). Only the
+  the tenant live; which database is its own; which document bucket —
+  sweep-pinned). Only the
   loader can write: `tenant.claimRegistry()` hands `{apply}` to one caller per
   process.
+- **The document bucket.** `docBucket` is the NAME of the tenant's document
+  bucket or null (it has none). It is `yc_master.tenants.doc_bucket`
+  (varchar(63), unique, CHECK), written only by `scripts/tenants.js` as root
+  (`provision --doc-bucket`, `set-doc-bucket`) — on the registry and not a
+  setting, because a firm's superuser can write its own settings. TENANT 1's
+  is env `DOC_BUCKET` (unset or blank = null) and its row's column is not
+  read. The shape is `services/gcsDocumentProvider.js` `BUCKET_SHAPE`,
+  required when a record is built; the table's CHECK is that pattern ending
+  on `\z`, since the engine's `$` also matches before a line end that closes
+  the text. A value that cannot be kept never refuses a load and never sets
+  a tenant aside: the tenant stays live with `docBucket` null and one error
+  alert `tenant_registry_bad_doc_bucket` per tenant and rule
+  (`bad_doc_bucket`, `duplicate_doc_bucket` — neither holder gets it,
+  `doc_bucket_is_implicit` — the name tenant 1's environment holds,
+  `bad_doc_bucket_env`, `doc_bucket_shape_unread`). The loader asks
+  information_schema whether the column exists before it reads it, so the
+  code and `scripts/ycMasterDocBucket.js` reach production in either order;
+  absent, every record carries null and one warning
+  `tenant_registry_no_doc_bucket_column` names the script. The storage
+  code asks `tenantDb.docBucketFor(db, what)` — the name or null, for the
+  tenant strict `tenantFor()` answers (its refusals, `TENANT_MISMATCH` and
+  `NO_TENANT`; never the one-tenant answer), read at each call; nothing
+  calls it yet (`tests/tenantCaches.sweep.test.js` lists its callers).
+  `tenantFor()` itself returns the tenant OBJECT (`{id, slug}`), which has
+  no such field.
 - **Live.** `active` and `suspended` rows are live (`all()`, `byId()`);
   `active()` drops the suspended — the tick fan-out uses it, so a suspended
   firm's jobs do not run. `provisioning`, a row that is gone, or a row set
@@ -5845,7 +5872,7 @@ COMMENTs are the schema's documentation).
 steps; its header is the contract), `services/platform/schemaTemplate.js`
 (the schema a new tenant gets), `scripts/tenants.js` (the command line: `list`,
 `status`, `provision`, `store-credentials`, `activate`, `suspend`,
-`operator-login`), the ledger
+`operator-login`, `set-doc-bucket`), the ledger
 `yc_master.tenant_provisioning_steps` (`scripts/ycMasterProvisioningLedger.js`;
 DDL in `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`). Who
 runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.

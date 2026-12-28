@@ -9,7 +9,9 @@
  * ── WHAT IT DOES ─────────────────────────────────────────────────────────────
  *   1. the schema (name from --database, default `yc_master`);
  *   2. three tables: `tenants`, `tenant_hosts`, `tenant_credentials` (the DDL
- *      is below and filed as ref/migrations/2026-12-22_yc_master_create.sql;
+ *      is below; ref/migrations/2026-12-22_yc_master_create.sql is the record
+ *      of it as first applied, 2026-12-28_yc_master_doc_bucket.sql of the
+ *      column added since;
  *      every table and column carries its COMMENT — the comments are the doc);
  *   3. the day-one rows, READ from the live database this script is pointed
  *      at, never typed: tenant 1 = (TENANT_SLUG or `4lsg`, the env `database`
@@ -39,6 +41,11 @@
  * shown nothing of the schema, so it must not say "would create".
  * `tenant_credentials` is created EMPTY (lib/tenantRegistry.js reads it with
  * every load since T8b; tenant 1 never has a row).
+ * `tenants.doc_bucket` (a tenant's document bucket) is part of the table this
+ * script creates. A registry made BEFORE that column existed is not drift and
+ * is not altered here: its `tenants` table is checked against the shape of
+ * that day, and the output names the script that adds the column
+ * (scripts/ycMasterDocBucket.js).
  *
  * `tenant_hosts.kind` (platform | custom) cannot be read from a `hosts` row:
  * it says whether the name is on the platform's own app zone. The zone comes
@@ -99,6 +106,15 @@ const ROLES = ['app', 'public', 'portal'];
 const KINDS = ['platform', 'custom'];
 const HOST_STATUSES = ['active', 'pending', 'off'];
 const CREDENTIAL_ROLES = ['app', 'ro', 'report'];
+// A document bucket's name: services/gcsDocumentProvider.js BUCKET_SHAPE, to the character but
+// for its last one (tests/tenantDocBucket.rules.test.js pins the two; this file loads nothing
+// but `path`). The engine's `$` is not JavaScript's: it also matches BEFORE a line end that
+// closes the text, so `…$` takes "name\n" (measured on MySQL 8.4; the twin asks the engine).
+// `\z` is the end of the text and nothing else. This constant is the pattern as a SQL string
+// literal spells it (the backslash doubled), which is how the DDL carries it.
+// A change of that shape is a migration of the CHECK, not an edit here alone.
+const DOC_BUCKET_CHECK = '^lsg-yc-docs-[a-z0-9-]{0,50}[a-z0-9]\\\\z';
+const DOC_BUCKET_COMMENT = 'The NAME of this tenant\'\'s document bucket (Google Cloud Storage), or NULL: it has none. The platform\'\'s bucket prefix, lower-case, 63 characters at most (CHECK); unique - no two tenants share a bucket. Written ONLY by scripts/tenants.js as root (provision --doc-bucket, set-doc-bucket), never by the app, and NOT a setting: a firm\'\'s superuser can write its own settings. Read by lib/tenantRegistry.js into the tenant\'\'s record (docBucket). For tenant 1 the column is NOT read: its bucket is the service\'\'s DOC_BUCKET';
 const oneOf = (list) => `^(${list.join('|')})$`;
 const ACCOUNT_RE = /^[A-Za-z0-9_]{1,32}$/;
 const ACCOUNT_HOST_RE = /^[A-Za-z0-9_.%~-]{1,255}$/;
@@ -113,15 +129,18 @@ function ddl(m) {
   \`status\` varchar(16) NOT NULL DEFAULT 'provisioning' COMMENT 'provisioning | active | suspended (CHECK, and lib/tenant.js at every load). active and suspended are LIVE: the app knows the tenant. suspended = live but its scheduled jobs do not run. provisioning = being created, not live. NOTE: the first load that sees a SECOND row here, in any status, ends the app''s one-tenant allowance for the life of each process (code that names no tenant then fails instead of answering tenant 1) - within about a minute on every instance',
   \`credential_ref\` varchar(255) DEFAULT NULL COMMENT 'Reserved: the name of this tenant''s database credentials in a secret store. NULL = not used (credentials are in tenant_credentials, or for tenant 1 in the service''s environment). Read by nothing yet',
   \`schema_version\` varchar(64) DEFAULT NULL COMMENT 'Reserved for the migration runner: the last migration applied to this tenant''s schema. NULL = not recorded. Read by nothing yet',
+  \`doc_bucket\` varchar(63) DEFAULT NULL COMMENT '${DOC_BUCKET_COMMENT}',
   \`created_at\` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC',
   \`updated_at\` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP COMMENT 'UTC',
   PRIMARY KEY (\`id\`),
   UNIQUE KEY \`uq_tenants_slug\` (\`slug\`),
   UNIQUE KEY \`uq_tenants_db_name\` (\`db_name\`),
+  UNIQUE KEY \`uq_tenants_doc_bucket\` (\`doc_bucket\`),
   CONSTRAINT \`chk_tenants_id\` CHECK (\`id\` >= 1),
   CONSTRAINT \`chk_tenants_slug\` CHECK (regexp_like(\`slug\`, '^[a-z0-9][a-z0-9-]{0,62}$', 'c')),
   CONSTRAINT \`chk_tenants_db_name\` CHECK (regexp_like(\`db_name\`, '^[a-z0-9_]{1,32}$', 'c')),
-  CONSTRAINT \`chk_tenants_status\` CHECK (regexp_like(\`status\`, '${oneOf(STATUSES)}', 'c'))
+  CONSTRAINT \`chk_tenants_status\` CHECK (regexp_like(\`status\`, '${oneOf(STATUSES)}', 'c')),
+  CONSTRAINT \`chk_tenants_doc_bucket\` CHECK (regexp_like(\`doc_bucket\`, '${DOC_BUCKET_CHECK}', 'c'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The tenants of this deployment: one row per firm. Control plane only - no business data. Kept NARROW on purpose: billing, plan limits, feature flags and usage each get their OWN table keyed by tenant_id, never a column here. Read by lib/tenantRegistry.js (every 60 s per instance) when the service''s MASTER_DATABASE names this schema.'`],
     ['tenant_hosts', `CREATE TABLE ${m}.\`tenant_hosts\` (
   \`hostname\` varchar(253) NOT NULL COMMENT 'A host name in NORMAL FORM: lower-case, no scheme, no port, no path, no trailing dot; at least two labels, the last not all digits (no IP address, no localhost). The primary key - the one authority for which tenant a host name belongs to. Every writer normalizes before it writes; the CHECK refuses anything else',
@@ -156,7 +175,7 @@ function ddl(m) {
 
 /** Column names each table must have, in order — what "the table already exists" is checked against. */
 const COLUMNS = {
-  tenants: ['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'created_at', 'updated_at'],
+  tenants: ['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'doc_bucket', 'created_at', 'updated_at'],
   tenant_hosts: ['hostname', 'tenant_id', 'role', 'kind', 'status', 'verified_at', 'created_at', 'updated_at'],
   tenant_credentials: ['tenant_id', 'role', 'username', 'password_enc', 'created_at', 'updated_at'],
 };
@@ -173,9 +192,9 @@ const COLUMNS = {
  */
 const SHAPE = {
   tenants: {
-    checks: { chk_tenants_slug: ['slug', '^[a-z0-9][a-z0-9-]{0,62}$'], chk_tenants_db_name: ['db_name', '^[a-z0-9_]{1,32}$'], chk_tenants_status: ['status', oneOf(STATUSES)] },
+    checks: { chk_tenants_slug: ['slug', '^[a-z0-9][a-z0-9-]{0,62}$'], chk_tenants_db_name: ['db_name', '^[a-z0-9_]{1,32}$'], chk_tenants_status: ['status', oneOf(STATUSES)], chk_tenants_doc_bucket: ['doc_bucket', DOC_BUCKET_CHECK] },
     exprs: { chk_tenants_id: '(`id`>=1)' },
-    indexes: { PRIMARY: [true, ['id']], uq_tenants_slug: [true, ['slug']], uq_tenants_db_name: [true, ['db_name']] },
+    indexes: { PRIMARY: [true, ['id']], uq_tenants_slug: [true, ['slug']], uq_tenants_db_name: [true, ['db_name']], uq_tenants_doc_bucket: [true, ['doc_bucket']] },
     fks: {},
   },
   tenant_hosts: {
@@ -190,8 +209,20 @@ const SHAPE = {
   },
 };
 
+/**
+ * `tenants` as this script made it BEFORE the doc_bucket column: its columns and its shape. A registry in that
+ * state is whole but for the column, which scripts/ycMasterDocBucket.js adds (and which it reads from here).
+ */
+const DOC_BUCKET = Object.freeze({ column: 'doc_bucket', after: 'schema_version', check: 'chk_tenants_doc_bucket', index: 'uq_tenants_doc_bucket', pattern: DOC_BUCKET_CHECK, comment: DOC_BUCKET_COMMENT, script: 'scripts/ycMasterDocBucket.js' });
+const withoutKey = (o, k) => Object.fromEntries(Object.entries(o).filter(([name]) => name !== k));
+const BEFORE_DOC_BUCKET = Object.freeze({
+  columns: Object.freeze(COLUMNS.tenants.filter((c) => c !== DOC_BUCKET.column)),
+  shape: Object.freeze({ ...SHAPE.tenants, checks: withoutKey(SHAPE.tenants.checks, DOC_BUCKET.check), indexes: withoutKey(SHAPE.tenants.indexes, DOC_BUCKET.index) }),
+});
+
 /** information_schema hands a CHECK clause back with its quotes escaped and charset introducers added: undo both. */
-const plainClause = (text) => String(text).replace(/\\'/g, "'").replace(/_utf8mb4/g, '').replace(/\s+/g, '');
+// (information_schema escapes a quote AND a backslash of the clause: both are undone, in one pass)
+const plainClause = (text) => String(text).replace(/\\(['\\])/g, '$1').replace(/_utf8mb4/g, '').replace(/\s+/g, '');
 
 /** How an existing table differs from SHAPE[table] (or the shape a sibling script passes): [] when it does not. Read-only. */
 async function shapeFaults(conn, masterDb, table, want = SHAPE[table]) {
@@ -330,12 +361,14 @@ function kindOf(hostname, zone) {
 
 /**
  * Read everything and say what is wrong and what is missing. Read-only.
- * → { problems: [text], actions: [{ what, sql, params }], notes: [text], hosts: [rows to hold], skipped: [rows] }
+ * → { problems: [text], actions: [{ what, sql, params }], notes: [text], hosts: [rows to hold], skipped: [rows],
+ *     owed: [a script to run next — the registry is whole as it was made and lacks what that script adds] }
  */
 async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv }) {
   const problems = [];
   const actions = [];
   const notes = [];
+  const owed = [];
   const m = q(masterDb);
 
   if (!SCHEMA_RE.test(masterDb)) problems.push(`the schema name "${masterDb}" is not lower-case [a-z0-9_] (1-64)`);
@@ -411,6 +444,15 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
   }
   for (const [table, sql] of ddl(m)) {
     if (!have[table]) { actions.push({ what: `create table ${table}`, sql }); continue; }
+    if (table === 'tenants' && have[table].join(',') === BEFORE_DOC_BUCKET.columns.join(',')) {
+      // made before the doc_bucket column: checked as it was made; the column is another script's to add
+      for (const f of await shapeFaults(conn, masterDb, table, BEFORE_DOC_BUCKET.shape)) {
+        problems.push(`table ${masterDb}.${table}: ${f} — this script never alters a table`);
+      }
+      owed.push(DOC_BUCKET.script);
+      notes.push(`table ${masterDb}.tenants was made before its ${DOC_BUCKET.column} column — not altered here; add it with: node ${DOC_BUCKET.script}${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`);
+      continue;
+    }
     if (have[table].join(',') !== COLUMNS[table].join(',')) {
       problems.push(`table ${masterDb}.${table} exists with other columns (${have[table].join(', ')}) — this script never alters a table`);
       continue;
@@ -419,7 +461,7 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
       problems.push(`table ${masterDb}.${table}: ${f} — this script never alters a table`);
     }
   }
-  if (problems.length) return { problems, actions, notes, hosts, skipped };
+  if (problems.length) return { problems, actions, notes, hosts, skipped, owed };
 
   // ── the rows ──
   const want1 = { id: 1, slug, db_name: sourceDb, status: 'active' };
@@ -459,7 +501,7 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
       problems.push(`tenant 1 has a host row the source does not: ${r.hostname} (${r.role}, ${r.status}) — not a day-one state; read it before going on`);
     }
   }
-  return { problems, actions, notes, hosts, skipped };
+  return { problems, actions, notes, hosts, skipped, owed };
 }
 
 /**
@@ -539,6 +581,11 @@ async function run(conn, { apply = false, masterDb = DEFAULT_MASTER, sourceDb, s
     log(`\nGO — ${state.actions.length} step(s) to run, nothing changed yet. Next: ${rerun} --apply`);
     return { ok: true, applied, pending: state.actions.length };
   }
+  if ((state.owed || []).length) {
+    // whole as it was made, and one column short: never a silent "complete"
+    log(`\nGO — ${masterDb} is as this script made it (${applied ? `${applied} statement(s) ran, end state verified` : 'nothing to do'}) and has NO tenants.${DOC_BUCKET.column} column yet. Next: node ${state.owed[0]}${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`);
+    return { ok: true, applied, pending: 0, owed: [...state.owed] };
+  }
   log(`\nGO — ${masterDb} is complete (${applied ? `${applied} statement(s) ran, end state verified` : 'nothing to do'}). Next: create the registry account above, then set MASTER_DATABASE / MASTER_DB_USER / MASTER_DB_PASSWORD on the service.`);
   return { ok: true, applied, pending: 0 };
 }
@@ -593,4 +640,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER };
+module.exports = { run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER, DOC_BUCKET, DOC_BUCKET_CHECK, BEFORE_DOC_BUCKET };

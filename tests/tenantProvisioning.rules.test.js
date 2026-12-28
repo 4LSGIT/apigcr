@@ -106,7 +106,7 @@ describe('validateRequest and lib/tenant.js apply() judge a row alike', () => {
     const ok = { slug: 'acme', dbName: 'yc_acme', hosts: [{ hostname: 'acme.platform.example.test', role: 'app' }, { hostname: 'office.example.test', role: 'public' }], timezone: 'America/Chicago' };
     const v = validateRequest(ok, { platformZone: ZONE });
     expect(v.problems).toEqual([]);
-    expect(v.request).toEqual({ slug: 'acme', dbName: 'yc_acme', timezone: 'America/Chicago', id: null, alertRecipients: '', appUrl: 'https://acme.platform.example.test',
+    expect(v.request).toEqual({ slug: 'acme', dbName: 'yc_acme', timezone: 'America/Chicago', id: null, alertRecipients: '', docBucket: null, appUrl: 'https://acme.platform.example.test',
       hosts: [{ hostname: 'acme.platform.example.test', role: 'app', kind: 'platform' }, { hostname: 'office.example.test', role: 'public', kind: 'custom' }] });
     const bad = (change, opts = { platformZone: ZONE }) => validateRequest({ ...ok, ...change }, opts).problems.join(' | ');
     expect(bad({ hosts: [{ hostname: 'office.example.test', role: 'public' }] })).toMatch(/at least one host of role app/);
@@ -132,11 +132,11 @@ describe('scripts/tenants.js reads its arguments', () => {
     expect(cli.parseArgs(['provision', '--slug', 'acme', '--host', 'a.example.test:public', '--host', 'b.example.test:portal', '--apply'])).toEqual({
       verb: 'provision', positional: [], flags: { '--slug': ['acme'], '--host': ['a.example.test:public', 'b.example.test:portal'], '--apply': [true] } });
     expect(cli.parseArgs(['status', 'acme'])).toEqual({ verb: 'status', positional: ['acme'], flags: {} });
-    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login']);
+    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket']);
   });
 
   test.each([
-    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend, operator-login\. Nothing was changed\.$/],
+    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend, operator-login, set-doc-bucket\. Nothing was changed\.$/],
     [[], /^\nNO-GO — the verb must be one of/],
     [['store-credentials', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],
     [['operator-login', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],

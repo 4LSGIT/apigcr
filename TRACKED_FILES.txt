@@ -886,6 +886,7 @@ ref/migrations/2026-12-28_leads_l1c_cases_brand_id_comment.sql
 ref/migrations/2026-12-28_leads_l2a_columns.sql
 ref/migrations/2026-12-28_leads_l2b_sms_consent.sql
 ref/migrations/2026-12-28_migadu_fk1_mailbox_send_credential.sql
+ref/migrations/2026-12-28_yc_master_doc_bucket.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1390,6 +1391,7 @@ scripts/usersRecoveryEmailAdd.js
 scripts/verifyTrusteeReadthrough.js
 scripts/verify_strictstring_live.js
 scripts/ycMasterCreate.js
+scripts/ycMasterDocBucket.js
 scripts/ycMasterProvisioningLedger.js
 scripts/yisramailC1Migrate.js
 scripts/yisramailC2Migrate.js
@@ -2822,6 +2824,8 @@ tests/tenantDefaults.fixes.test.js
 tests/tenantDefaults.sites.test.js
 tests/tenantDefaults.sweep.test.js
 tests/tenantDefaults.test.js
+tests/tenantDocBucket.mysql.test.js
+tests/tenantDocBucket.rules.test.js
 tests/tenantEntry.stack.test.js
 tests/tenantEntry.test.js
 tests/tenantEntry.unset.capture.test.js

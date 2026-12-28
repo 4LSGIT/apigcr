@@ -101,6 +101,7 @@ jest.mock('../startup/dbMaster', () => {
   const query = async (arg) => {
     if (/^START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY$|^COMMIT$/.test(arg.sql)) return [{}, undefined];
     if (/FROM tenant_hosts ORDER BY hostname$/.test(arg.sql)) return [mockMaster.hosts.map((r) => ({ ...r })), []];
+    if (/^SELECT COUNT\(\*\) AS n FROM information_schema\.columns WHERE /.test(arg.sql)) return [[{ n: 1 }], []];   // the doc_bucket column is there
     if (/FROM tenants ORDER BY id$/.test(arg.sql)) return [mockMaster.tenants.map((r) => ({ ...r })), []];
     if (/FROM tenant_credentials ORDER BY tenant_id, role$/.test(arg.sql)) return [[], []];     // T8b's third read: no tenant has an account
     throw new Error('unscripted registry statement');

@@ -38,7 +38,7 @@ describe('implicit mode: nothing loaded', () => {
     expect(t.active()).toEqual([t.implicit()]);
     expect(t.byId(1)).toBe(t.implicit());
     const r = t.record(t.implicit());
-    expect(r).toEqual({ dbName: 'yc_one', status: 'active', credentialRef: null, hosts: [] });
+    expect(r).toEqual({ dbName: 'yc_one', status: 'active', credentialRef: null, docBucket: null, hosts: [] });
     expect(Object.isFrozen(r) && Object.isFrozen(r.hosts)).toBe(true);
   });
 
@@ -80,7 +80,7 @@ describe('apply: a good load', () => {
     const r = t.record(implicit);
     expect(r).not.toBe(before);
     expect(r).toEqual({
-      dbName: 'yc_one', status: 'active', credentialRef: 'ref-1',
+      dbName: 'yc_one', status: 'active', credentialRef: 'ref-1', docBucket: null,
       hosts: [{ hostname: 'a.example.test', role: 'app', kind: 'platform' }, { hostname: 'b.example.test', role: 'public', kind: 'custom' }],
     });
     expect(Object.isFrozen(r) && Object.isFrozen(r.hosts) && Object.isFrozen(r.hosts[0])).toBe(true);
@@ -101,7 +101,7 @@ describe('apply: a good load', () => {
     expect(second.made).toEqual([]);
     expect(t.byId(2)).toBe(acme);
     expect(t.record(acme)).not.toBe(r1);
-    expect(t.record(acme)).toEqual({ dbName: 'yc_acme_2', status: 'suspended', credentialRef: null, hosts: [] });
+    expect(t.record(acme)).toEqual({ dbName: 'yc_acme_2', status: 'suspended', credentialRef: null, docBucket: null, hosts: [] });
     expect(r1.dbName).toBe('yc_acme');            // the old snapshot is untouched
   });
 
@@ -239,7 +239,7 @@ describe('apply: a fault of ONE other tenant\'s own row or hosts sets that tenan
     // the rest applied: tenant 1's and tenant 5's NEW records
     expect(t.record(t.implicit()).hosts).toEqual([{ hostname: 'one.example.test', role: 'app', kind: 'custom' }]);
     expect(t.record(echo)).not.toBe(recEcho);
-    expect(t.record(echo)).toEqual({ dbName: 'yc_echo', status: 'suspended', credentialRef: null, hosts: [{ hostname: 'new.example.test', role: 'app', kind: 'custom' }] });
+    expect(t.record(echo)).toEqual({ dbName: 'yc_echo', status: 'suspended', credentialRef: null, docBucket: null, hosts: [{ hostname: 'new.example.test', role: 'app', kind: 'custom' }] });
     // tenant 2: not live, no record, none of its hosts — not even the good one
     expect(t.all()).toEqual([t.implicit(), echo]);
     expect(t.byId(2)).toBeNull();
@@ -403,9 +403,9 @@ describe('the jest seam', () => {
     const t = load();
     const acme = t._test({ add: { id: 2, slug: 'acme' } });
     expect(t.all()).toEqual([t.implicit(), acme]);
-    expect(t.record(acme)).toEqual({ dbName: null, status: 'active', credentialRef: null, hosts: [] });
+    expect(t.record(acme)).toEqual({ dbName: null, status: 'active', credentialRef: null, docBucket: null, hosts: [] });
     const bolt = t._test({ add: { id: 3, slug: 'bolt', record: { dbName: 'yc_bolt', status: 'suspended', hosts: [{ hostname: 'bolt.example.test', role: 'app', kind: 'platform' }] } } });
-    expect(t.record(bolt)).toEqual({ dbName: 'yc_bolt', status: 'suspended', credentialRef: null, hosts: [{ hostname: 'bolt.example.test', role: 'app', kind: 'platform' }] });
+    expect(t.record(bolt)).toEqual({ dbName: 'yc_bolt', status: 'suspended', credentialRef: null, docBucket: null, hosts: [{ hostname: 'bolt.example.test', role: 'app', kind: 'platform' }] });
     expect(t.active()).toEqual([t.implicit(), acme]);
     t._test({ setRecord: [acme, { status: 'provisioning' }] });
     expect(t.all()).toEqual([t.implicit(), bolt]);

@@ -598,7 +598,8 @@ test('lib/tenantDb.js: the getters never read the ambient — the tenant is thei
   expect(getters).not.toMatch(/\.(current|must|currentOrOnly)\s*\(/);
   // T8b: byId / record — is this tenant live, and which database is its own (the registry's answer, never a caller's)
   expect(getters.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.record', 'tenants.record', 'tenants.record']);
-  expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.current', 'tenants.currentOrOnly', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.isTenant', 'tenants.must', 'tenants.record', 'tenants.record', 'tenants.record']);
+  // + one record: docBucketFor — the document bucket of the tenant tenantFor() answers, strictly
+  expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.current', 'tenants.currentOrOnly', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.isTenant', 'tenants.must', 'tenants.record', 'tenants.record', 'tenants.record', 'tenants.record']);
 });
 
 test('server.js is handed the tenant once (the entry) and enters twice; it reads the ambient in its two process guards alone; every database it touches is asked for by tenant or is the platform sink', () => {
@@ -786,12 +787,13 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
     expect(where(/\.apply\(\{/)).toEqual({ 'lib/tenantRegistry.js': ['const res = port.apply({ tenants, hosts });'] });
   });
 
-  test('tenant.record() has ONE production reader: lib/tenantDb.js (T8b) — is the tenant live, and which database is its own', () => {
+  test('tenant.record() has ONE production reader: lib/tenantDb.js (T8b) — is the tenant live, which database is its own, and which document bucket', () => {
     expect(where(/\b(?:tenant|tenants)\.record\(/)).toEqual({
       'lib/tenantDb.js': [
         'const liveTenant = (tenant) => tenants.byId(tenant.id) === tenant && tenants.record(tenant) !== null;',
         'const rec = t ? tenants.record(t) : null;',
         'const dbName = tenants.record(tenant).dbName;',
+        'const rec = tenants.record(tenantFor(handle, what, { strict: true }));',
       ],
     });
     expect(where(/\brecord\(/)['lib/tenant.js']).toEqual(['function record(t) {']);

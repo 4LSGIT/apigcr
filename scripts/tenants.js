@@ -10,11 +10,13 @@
  *
  * ── VERBS ────────────────────────────────────────────────────────────────────
  *   list                                 every tenant row
- *   status <slug>                        one tenant: row, hosts, ledger, which
- *                                        credentials are stored (never a value)
+ *   status <slug>                        one tenant: row, hosts, ledger, its
+ *                                        document bucket, which credentials are
+ *                                        stored (never a value)
  *   provision --slug <s> --db <schema> --app-host <name> --timezone <zone>
  *             [--host <name>:<app|public|portal>]… [--id <n>]
- *             [--alert-email <a,b>] [--i-know-second-row] [--apply]
+ *             [--alert-email <a,b>] [--doc-bucket <name>]
+ *             [--i-know-second-row] [--apply]
  *                                        CHECK by default (SELECTs only): the
  *                                        plan; the registry's second row is a
  *                                        WARNING there. --apply first checks
@@ -48,6 +50,24 @@
  *                                        enabled. CHECK by default: says what
  *                                        would change (a password it has now is
  *                                        REPLACED). Never tenant 1.
+ *   set-doc-bucket <slug> --doc-bucket <name> [--apply]
+ *   set-doc-bucket <slug> --clear [--apply]
+ *                                        records which document bucket is the
+ *                                        tenant's (the bucket is made first, by
+ *                                        the storage runbook), or takes the
+ *                                        name away. CHECK by default. Refuses
+ *                                        tenant 1 (its bucket is the service's
+ *                                        DOC_BUCKET), a name another tenant
+ *                                        holds, and a swap of one name for
+ *                                        another (clear first). A name is never
+ *                                        compared with tenant 1's own bucket
+ *                                        here (it is not on the registry): one
+ *                                        `!` line says so when this shell has
+ *                                        no DOC_BUCKET. `--clear` also works
+ *                                        on an abandoned tenant. `provision
+ *                                        --doc-bucket` writes it with a NEW
+ *                                        tenant's row, and never changes a row
+ *                                        that exists.
  *   every verb: [--master <schema>]      the registry schema (default yc_master)
  *
  * ── INPUT THAT IS NOT AN ARGUMENT ────────────────────────────────────────────
@@ -86,8 +106,8 @@
 
 const path = require('path');
 
-const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login'];
-const FLAGS = { '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--apply': 0, '--i-know-second-row': 0, '--stdin': 0 };
+const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket'];
+const FLAGS = { '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--doc-bucket': 1, '--apply': 0, '--i-know-second-row': 0, '--stdin': 0, '--clear': 0 };
 const SHOWN = /^[A-Za-z0-9_.:,@/+-]*$/;       // an argument is echoed in a "Next:" line only when it is plain
 
 /** argv → { verb, positional: [..], flags: { name: [values] } } or { error }. */
@@ -157,6 +177,8 @@ function connectLogin({ host, port } = {}) {
  * proof that an account logs in: connectLogin below), env }.
  * → { ok } — the last line logged is the GO / NO-GO line.
  */
+const NO_ENV_BUCKET_WARNING = '  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant 1\'s here — confirm tenant 1\'s bucket by hand: it must not be this name';
+
 async function main(argv, io) {
   const { conn, log, env = {} } = io;
   const provisioning = require('../services/platform/provisionTenant');
@@ -190,7 +212,7 @@ async function main(argv, io) {
       hosts.push(at < 0 ? { hostname: h, role: null } : { hostname: h.slice(0, at), role: h.slice(at + 1) });
     }
     const idRaw = one(flags, '--id');
-    const request = { slug: one(flags, '--slug'), dbName: one(flags, '--db'), hosts, timezone: one(flags, '--timezone'), alertRecipients: one(flags, '--alert-email') };
+    const request = { slug: one(flags, '--slug'), dbName: one(flags, '--db'), hosts, timezone: one(flags, '--timezone'), alertRecipients: one(flags, '--alert-email'), docBucket: one(flags, '--doc-bucket') };
     if (idRaw !== undefined) request.id = /^[0-9]{1,9}$/.test(idRaw) ? Number(idRaw) : NaN;
     const again = [base, 'provision'];
     for (const [name, values] of Object.entries(flags)) {
@@ -231,6 +253,8 @@ async function main(argv, io) {
     for (const h of st.hosts) log(`  host ${h.hostname}  ${h.role}  ${h.kind}  ${h.status}`);
     for (const s of st.steps) log(`  step ${s.name}: ${s.status}`);
     for (const s of st.records || []) log(`  step ${s.name}: ${s.status}`);
+    if (st.tenant.id === 1) log('  document bucket: the service\'s DOC_BUCKET (tenant 1\'s row is not read for it)');
+    else log(`  document bucket: ${st.docBucketColumn ? (st.docBucket === null ? 'none' : st.docBucket) : 'none — this registry has no doc_bucket column yet (node scripts/ycMasterDocBucket.js)'}`);
     log(`  credentials stored for: ${st.credentialRoles.length ? st.credentialRoles.join(', ') : 'none'}`);
     return go(`${who} is ${st.tenant.status}. Next: ${nextFor(st, provisioning, base, tail, false)}`);
   }
@@ -256,6 +280,20 @@ async function main(argv, io) {
     if (!r.ok) return noGo(`${r.problem}. Set TENANT_APP_PASSWORD, TENANT_RO_PASSWORD and TENANT_REPORT_PASSWORD (or --stdin: three lines), then: ${base} store-credentials ${st.tenant.slug}${how}${tail}`);
     if (r.pending) return go(`the three accounts log in; nothing was written. Next: ${base} store-credentials ${st.tenant.slug}${how} --apply${tail}`);
     return go(`the three credentials of ${who} are stored, encrypted, and read back. Next: ${st.tenant.status === 'provisioning' ? `${base} activate ${st.tenant.slug}${tail}` : `${base} status ${st.tenant.slug}${tail}`}`);
+  }
+
+  if (verb === 'set-doc-bucket') {
+    const clear = !!flags['--clear'];
+    const name = one(flags, '--doc-bucket');
+    const again = `${base} set-doc-bucket ${st.tenant.slug}${clear ? ' --clear' : ` --doc-bucket ${name === undefined ? '<name>' : show(name)}`}`;
+    log(`set-doc-bucket — ${apply ? 'APPLY' : 'CHECK (read-only)'}; ${who}; registry schema ${masterDb}`);
+    // The name tenant 1 holds is not on the registry, so no check here can see it. The service refuses a
+    // row that names it only where ITS environment has DOC_BUCKET; this shell's environment is not the service's.
+    if (!clear && (env.DOC_BUCKET === undefined || String(env.DOC_BUCKET).trim() === '')) log(NO_ENV_BUCKET_WARNING);
+    const r = await provisioning.setDocBucket(conn, { slug, docBucket: name, clear, apply, masterDb, log });
+    if (!r.ok) return noGo(`${r.problem}; ${r.changed ? 'the row WAS written — read it' : 'nothing was changed'}. Next: ${base} status ${st.tenant.slug}${tail}`);
+    if (r.pending) return go(`1 change to make, nothing changed yet. Next: ${again} --apply${tail}`);
+    return go(`${who} ${clear ? 'has no document bucket' : `has the document bucket ${show(name)}`}${r.changed ? ' (written and read back)' : ' (nothing to do)'}. Next: ${base} status ${st.tenant.slug}${tail}`);
   }
 
   if (verb === 'operator-login') {

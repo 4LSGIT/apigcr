@@ -78,7 +78,7 @@ describe('lib/tenantDb.tenantFor', () => {
       'lib/hookCredentialHeaders.js': ["const t = require('./tenantDb').tenantFor(db, 'hookCredentialHeaders.configuredHeaderNames', { tenant, caller: configuredHeaderNames });"],
       'lib/internal_functions/db.js': ["return require('../tenantDb').tenantFor(db, fnName, { caller });"],
       'lib/portalCardEngine.js': ["try { slot = `${require('./tenantDb').tenantFor(db, 'portalCardEngine.fireRefusalAlert').id}:${cardKey}`; }"],
-      'lib/tenantDb.js': ['function tenantFor(handle, what, opts) {'],
+      'lib/tenantDb.js': ['function tenantFor(handle, what, opts) {', 'const rec = tenants.record(tenantFor(handle, what, { strict: true }));'],   // docBucketFor: the tenant whose bucket is asked for
       'routes/admin.apiKeys.js': ["const t = require('../lib/tenantDb').tenantFor(db, 'admin.apiKeys.rotateInternal', { tenant: forTenant });"],
       'routes/admin.apiTester.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'admin.apiTester.ensureSchema').id;"],
       'routes/admin.dbConsole.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'admin.dbConsole.ensureSchema').id;"],
@@ -112,8 +112,12 @@ describe('lib/tenantDb.tenantFor', () => {
     expect(fn.indexOf('tenantFor(')).toBeLessThan(fn.indexOf('(async () =>'));       // never inside the single-flight loader
   });
 
-  test('only strict callers skip the one-tenant answer: gcsDocumentProvider.js, reportService.js', () => {
-    expect(Object.keys(callers(/tenantFor\([^\n]*strict:\s*true/))).toEqual(['services/gcsDocumentProvider.js', 'services/reportService.js']);
+  test('only strict callers skip the one-tenant answer: tenantDb.js (docBucketFor), gcsDocumentProvider.js, reportService.js', () => {
+    expect(Object.keys(callers(/tenantFor\([^\n]*strict:\s*true/))).toEqual(['lib/tenantDb.js', 'services/gcsDocumentProvider.js', 'services/reportService.js']);
+  });
+
+  test('docBucketFor (a tenant\'s document bucket, from the registry) has no caller yet: the first one is added here', () => {
+    expect(callers(/docBucketFor\(/)).toEqual({ 'lib/tenantDb.js': ['function docBucketFor(handle, what) {'] });
   });
 });
 

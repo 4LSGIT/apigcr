@@ -22,6 +22,14 @@ deliberately in no committed file.
 3. **The ledger table exists**: `node scripts/ycMasterProvisioningLedger.js`
    (CHECK), then `--apply`. DDL of record:
    `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`.
+   **And `tenants` has its `doc_bucket` column** — only to give a tenant a
+   document bucket (P8); everything else works without it. A registry made
+   before the column: `node scripts/ycMasterDocBucket.js` (CHECK), then
+   `--apply` — one statement, the column with its unique key and its CHECK.
+   The CHECK run says so when the column is already there. DDL of record:
+   `ref/migrations/2026-12-28_yc_master_doc_bucket.sql`. The service runs
+   with or without the column (it asks before it reads it) and raises one
+   warning, `tenant_registry_no_doc_bucket_column`, while it is absent.
 4. **The service can open a tenant's pool from stored credentials** (the pool
    factory and `lib/masterCredentials.js`). Without it `store-credentials`
    answers NO-GO and an activated tenant has no database handle.
@@ -103,8 +111,9 @@ is who does it now.
     --timezone America/Chicago --alert-email office@example.test
   ```
   Further hosts: `--host <name>:<app|public|portal>`, repeated. A fixed id:
-  `--id <n>` (otherwise the highest id + 1). For the registry's second row
-  the CHECK prints a WARNING and still shows the whole plan.
+  `--id <n>` (otherwise the highest id + 1). The tenant's document bucket,
+  when it is already made (P8): `--doc-bucket <name>`. For the registry's
+  second row the CHECK prints a WARNING and still shows the whole plan.
 - **What it checks:** the slug, database name and host names by the rules
   `lib/tenant.js` enforces at every registry load (its exported `rules` — the
   same objects, not a copy); a reserved slug; a server-owned schema name; a
@@ -340,9 +349,49 @@ is who does it now.
 
 ### P8 — storage
 
-- **Today:** a person with gcloud; which of bucket or prefix per tenant is an
-  open decision (`ref/plans.md`). The seed writes only `storage_provider`.
-- **Automates it:** the provisioner job, once decided.
+- **Today:** a person with gcloud makes the tenant's own bucket — one bucket
+  per tenant (`scripts/storageSeam/d5_bucket.sh`, run in Cloud Shell) — and a
+  person with root writes its NAME on the tenant's registry row. The seed
+  writes only `storage_provider`.
+- **Command** — at P2/P3 with `--doc-bucket <name>` on `provision`, or at
+  any time after:
+  ```
+  node scripts/tenants.js set-doc-bucket <slug> --doc-bucket <name>           # CHECK
+  node scripts/tenants.js set-doc-bucket <slug> --doc-bucket <name> --apply
+  ```
+  The name is `tenants.doc_bucket` on the registry: the platform's bucket
+  prefix, lower-case letters, digits and hyphens, 63 characters at most (the
+  shape `services/gcsDocumentProvider.js` exports; the table's CHECK holds
+  it too), and no two tenants hold one name (a unique key). It is on the
+  registry and not in the tenant's settings because a firm's superuser can
+  write its own settings. Refused: tenant 1 (its bucket is the service's
+  `DOC_BUCKET`, `ref/INFRA_GCP.md`), a name another tenant holds, a name of
+  another shape, a name for an abandoned tenant (`--clear` works on one, so
+  its name can be released), a registry without the column, and one
+  name swapped for another in one step — the documents stay where they are,
+  so take the name away first: `set-doc-bucket <slug> --clear [--apply]`.
+  Clearing is never implied; the bucket and what it holds are not touched by
+  either. The same name again is nothing to do. Ledger record `doc_bucket`;
+  `status <slug>` shows the bucket. Every instance reads the row at its next
+  registry load, within about a minute.
+- **GATE — tenant 1's bucket is reserved first.** Tenant 1's bucket name is
+  not on the registry. The service keeps a row from naming it
+  (`doc_bucket_is_implicit`) only where the SERVICE's environment has
+  `DOC_BUCKET`; while that is unset — as it is in production today, where
+  tenant 1's provider reads its bucket from a setting — `set-doc-bucket
+  <another tenant> --doc-bucket <tenant 1's bucket>` passes every check.
+  So: `DOC_BUCKET` is set on the service to tenant 1's bucket (or that name
+  is otherwise reserved) BEFORE any registry row is given a bucket and
+  BEFORE the first caller of `tenantDb.docBucketFor` lands. Until then the
+  person running `set-doc-bucket` confirms by hand that the name is not
+  tenant 1's; the command prints one `!` line saying so whenever the shell
+  it runs in has no `DOC_BUCKET` — the shell's environment is not the
+  service's, so the line is a reminder, and its absence proves nothing.
+- **What reads it:** the storage code asks `tenantDb.docBucketFor(db, what)`
+  (AI_CONTEXT §40); nothing calls it yet — the storage provider still takes
+  its bucket from the tenant's `storage_gcs_bucket` setting until that is
+  changed (`ref/DOCUMENTS_V3_DESIGN.md`, D5).
+- **Automates it:** the provisioner job.
 
 ### P9 — the host
 
@@ -465,6 +514,9 @@ is who does it now.
   1. marks it, so that it is never built again or activated:
      `INSERT INTO yc_master.tenant_provisioning_steps (tenant_id, step, status) VALUES (<id>, 'abandoned', 'done');`
   2. deletes its rows from `tenant_credentials` and `tenant_hosts`;
+     a document bucket name it holds is released with
+     `node scripts/tenants.js set-doc-bucket <slug> --clear --apply` (the
+     one `set-doc-bucket` an abandoned tenant is allowed);
   3. drops its three accounts and its schema.
   The `tenants` row and its ledger rows STAY, status `provisioning` (not
   live). That is what keeps the id and the slug used: a new tenant is
