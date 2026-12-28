@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-28T17:59:24.383Z
+-- Generated: 2026-12-28T19:26:20.010Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:27ad2facc287f6a5d765beb7eb7afa9c
+-- Fingerprint: sha256:f3b2132e27ba31b374829a9ed53385d1
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4782,6 +4782,7 @@ CREATE TABLE `users` (
   `user_title` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'lib/staffName: Mr., Mrs., Ms., Rabbi… as typed, with its period. NULL = none set',
   `user_pname` varchar(50) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'lib/staffName: preferred name, used when user_name_style is ''preferred''. NULL = none; read through lib/staffName, which falls back to the first name',
   `user_name_style` varchar(10) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'lib/staffName: how the system greets this person. NULL or ''first'' = first name; ''preferred'' = user_pname; ''formal'' = title + last name. App-validated',
+  `ai_as_staff` tinyint(1) NOT NULL DEFAULT '0' COMMENT 'AI users (lib/userKind.js): the "show as staff" switch of an AI user. 1 = this AI user is offered wherever staff are picked (task assignees, staff lists), so the firm may give it tasks; 0 = it is not. Means nothing unless user_type = 2: on a person or the automations user it is 0 and is never read. App-validated: only routes/admin.users.js writes it, and only on an AI user',
   CONSTRAINT `chk_does_appts_requires_phone` CHECK (((`does_appts` = 0) or (`default_phone` is not null)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 

@@ -391,7 +391,8 @@ test('the save reads every users column but the recovery address, the password v
   const at = lines.findIndex((l) => l.startsWith('CREATE TABLE `users`'));
   const cols = [];
   for (let i = at + 1; /^ {2}`/.test(lines[i]); i++) cols.push(/^ {2}`(\w+)`/.exec(lines[i])[1]);
-  const OUT = ['recovery_email', 'password_version', ...require('../lib/userSecrets').SECRET_COLUMNS];
+  // ai_as_staff: the "show as staff" switch of an AI user (ref/MCP_OAUTH_DESIGN.md); not part of a person's own profile.
+  const OUT = ['recovery_email', 'password_version', 'ai_as_staff', ...require('../lib/userSecrets').SECRET_COLUMNS];
   expect(cols.length).toBeGreaterThan(25);
   expect(cols.filter((c) => !OUT.includes(c)).sort()).toEqual([...PROFILE_COLUMNS].sort());
   expect(PROFILE_COLUMNS.filter((c) => OUT.includes(c))).toEqual([]);
