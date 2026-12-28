@@ -2241,6 +2241,7 @@ tests/frontDoorLimiterKeys.test.js
 tests/frontDoorScript.mysql.test.js
 tests/frontDoorScript.test.js
 tests/frontDoorWorker.test.js
+tests/gcsDocumentProvider.gcs.test.js
 tests/gcsDocumentProvider.test.js
 tests/genTypeKeyBackfill.test.js
 tests/guardedFetch.defaults.test.js
