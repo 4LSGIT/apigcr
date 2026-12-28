@@ -359,8 +359,8 @@ async function validateView(db, v, { isCreate = false, stored = null } = {}) {
   out.share_image_url = shareImageUrl.clean(v.share_image_url);
 
   // create_case_type (leads L1b) — null = a booking makes no case; a case
-  // type = a booking finds the contact's open lead or makes a case of this
-  // type (routes/booking.js bookingCase). TEXT before anything else: a JSON
+  // type = a booking finds the contact's open lead of this type or makes a
+  // case of this type (routes/booking.js bookingCase). TEXT before anything else: a JSON
   // body can send an array or a number here.
   if (v.create_case_type == null || v.create_case_type === '') {
     out.create_case_type = null;

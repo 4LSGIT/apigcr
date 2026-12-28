@@ -22,7 +22,8 @@
  *     column of another shape is a NO-GO that alters nothing;
  *   - the OPEN LEAD set. The intake pipeline as 4LSG has it (template 1 and
  *     its twelve stages, read from the live rows 2026-12-28; config, no client
- *     data): a booking joins the contact's case whose LATEST stage is lead,
+ *     data): a booking joins the contact's case OF THE VIEW'S TYPE (the type
+ *     rule is leads L1c's, tests/leadsL1c.mysql.test.js) whose LATEST stage is lead,
  *     reached_out, contact_made, consult_booked, intake_complete,
  *     consult_held, contract_sent, no_show, not_eligible_yet, not_interested
  *     or retained (a non-terminal stage of the intake template, the stage's
@@ -245,9 +246,11 @@ d('leads L1b on real MySQL', () => {
       expect((await q('SELECT stage_key FROM pipeline_stages WHERE template_id = ? AND is_terminal = 1', [INTAKE])).map((r) => r.stage_key)).toEqual(['dead_lead']);
     });
 
-    test('an open lead of ANOTHER type is joined too (the lead flow\'s rule, not the same-type one)', async () => {
+    test('an open lead of ANOTHER type is NOT joined (leads L1c — tests/leadsL1c.mysql.test.js has the rule): a new case of the view\'s type', async () => {
       const lead = await seedCase(602, { stages: ['lead'], type: 'Civil Litigation' });
-      expect(await bookingCase(pool, VIEW, 602)).toEqual({ case_id: lead, created: false });
+      const r = await bookingCase(pool, VIEW, 602);
+      expect([r.created, r.case_id === lead]).toEqual([true, false]);
+      expect(await q('SELECT case_type FROM cases WHERE case_id = ?', [r.case_id])).toEqual([{ case_type: 'Bankruptcy' }]);
     });
 
     test.each([

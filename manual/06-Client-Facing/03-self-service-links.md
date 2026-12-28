@@ -3,7 +3,7 @@
 Every appointment gets a private **manage link** the moment it is created:
 
 ```
-https://4lsg.com/m/<32-character token>
+https://4lsg.com/m/<token>
 ```
 
 A client who opens it sees their appointment — type, date, provider — and,

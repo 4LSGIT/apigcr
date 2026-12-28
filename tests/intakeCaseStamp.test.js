@@ -32,6 +32,13 @@ test('no stamp: update_case is never called and the output carries no stamp keys
   expect(Object.keys(out).sort()).toEqual(['action', 'case_id', 'case_relate_id', 'message', 'other_open_cases', 'stage_key']);
 });
 
+test('the lead lookup is asked with the contact alone — no case type: intake_case stays cross-type (leads L1c)', async () => {
+  intakeService.findIntakeCase.mockResolvedValue({ case_id: 'REUSE001', stage_key: 'lead' });
+  await fns.intake_case({ contact_id: 5, case_type: 'Bankruptcy', case_subtype: 'Chapter 7' }, db);
+  await fns.intake_case({ contact_id: '5', case_type: 'Mediation', reuse: 'intake' }, db);
+  expect(intakeService.findIntakeCase.mock.calls).toEqual([[db, 5], [db, 5]]);
+});
+
 test('reused, found and created cases are all stamped fill-only, with what was written reported', async () => {
   intakeService.findIntakeCase.mockResolvedValueOnce({ case_id: 'REUSE001', stage_key: 'lead' });
   const reused = (await fns.intake_case({ contact_id: 5, stamp: STAMP }, db)).output;

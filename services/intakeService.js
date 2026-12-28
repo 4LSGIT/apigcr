@@ -44,7 +44,7 @@
  *      it as action 'updated' + name_conflict). See the NAME REVIEW block.
  *
  * NEW (lead flow, no route equivalent):
- *   findIntakeCase(db, contactId) — the contact's most recent case whose
+ *   findIntakeCase(db, contactId[, { caseType }]) — the contact's most recent case whose
  *     CURRENT pipeline position (latest case_stage_log row) is a
  *     non-terminal stage of a role='intake' template. This is the reuse
  *     target for repeat website submissions: it deliberately does NOT match
@@ -584,6 +584,13 @@ async function intakeContact(db, body = {}, { forceContactId = null } = {}) {
 //                       function only): permit case_type ''/absent, for
 //                       leads whose matter type is not yet known. The HTTP
 //                       route never sets it.
+//                       { brandId } — brands.id stamped on a case this call
+//                       CREATES (cases.brand_id; leads L1c, the booking
+//                       page's view). Read from opts ONLY: `body` is a
+//                       request body on the HTTP route, and a brand_id in it
+//                       is never read. Validated by createCase
+//                       (brandService.stampable — a retired or unknown brand
+//                       throws 400 and no case is made). null = the firm.
 //
 // @returns one of:
 //   { outcome:'invalid',   message }
@@ -592,7 +599,7 @@ async function intakeContact(db, body = {}, { forceContactId = null } = {}) {
 //   { outcome:'found',     case_id }
 //   { outcome:'created',   case_id, case_relate_id }
 // ─────────────────────────────────────────────────────────────
-async function intakeCase(db, body = {}, { allowBlankType = false } = {}) {
+async function intakeCase(db, body = {}, { allowBlankType = false, brandId = null } = {}) {
   const { contact_id, duplicate = "return" } = body;
   let caseType = body.case_type;
 
@@ -721,6 +728,7 @@ async function intakeCase(db, body = {}, { allowBlankType = false } = {}) {
     ...(caseNumberFull !== null ? { case_number_full: caseNumberFull }      : {}),
     ...(judgeContactId !== null ? { case_judge_contact_id: judgeContactId } : {}),
     ...(judgeName      !== null ? { case_judge: judgeName }                 : {}),
+    ...(brandId != null             ? { brand_id: brandId }                 : {}),
   });
   const case_id = created.case_id;
 
@@ -793,9 +801,20 @@ async function intakeCase(db, body = {}, { allowBlankType = false } = {}) {
 //     is a NEW lead)
 //   - Closed/Concluded case_stage → no match, regardless of log
 //
+// opts.caseType (leads L1c) narrows it to leads of ONE case type — the booking
+// page's rule (routes/booking.js bookingCase): two kinds of view open cases,
+// and a mediation booking must not land on a bankruptcy lead. Only a non-blank
+// STRING narrows, and it reaches the statement as a bound parameter; anything
+// else — no opts, null, a number, an array — is the cross-type lookup above,
+// statement and parameters unchanged. In SQL because the answer is ONE row:
+// a filter on the result would miss an older lead of the type behind a newer
+// lead of another. cases.case_type is utf8mb4_general_ci: letter case ignored.
+//
 // @returns { case_id, stage_key, internal_label } | null
 // ─────────────────────────────────────────────────────────────
-async function findIntakeCase(db, contactId) {
+async function findIntakeCase(db, contactId, opts) {
+  const caseType = opts && typeof opts.caseType === 'string' ? opts.caseType.trim() : '';
+  const typed = caseType !== '';
   const [rows] = await db.query(
     `SELECT c.case_id, l.stage_key, ps.internal_label
        FROM case_relate cr
@@ -814,10 +833,11 @@ async function findIntakeCase(db, contactId) {
         AND cr.case_relate_type = 'Primary'
         AND pt.role = 'intake'
         AND COALESCE(ps.is_terminal, 0) = 0
-        AND c.case_stage NOT IN ('Closed', 'Concluded')
+        AND c.case_stage NOT IN ('Closed', 'Concluded')${typed ? `
+        AND c.case_type = ?` : ''}
       ORDER BY c.case_open_date DESC
       LIMIT 1`,
-    [contactId]
+    typed ? [contactId, caseType] : [contactId]
   );
   return rows[0] || null;
 }

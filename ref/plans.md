@@ -4584,3 +4584,21 @@ citation check" tool; a DB-held, versioned prompt belongs there.
 - **Quill 1.3.7 on the sending forms** (`sendingform.html`, `sendingform-bk.html`, from a CDN)
   is end of life, and its paste writes to a node in the page before it reads it. Upgrade both
   to the 2.x the campaign page uses, and re-check the image blot and the video insert with it.
+
+## From the leads arc — L1c a booking's case by type and brand (2026-12-28) — deferred
+
+- **The website-form path is still cross-type.** `intake_case` (reuse `intake`) calls
+  `intakeService.findIntakeCase` with no case type, by design: a second form from another
+  site lands on the same lead. So a person with an open Mediation lead who submits the
+  bankruptcy site's form joins the Mediation case. Narrowing it is a decision about the
+  workflows that call `intake_case` (they would pass a type), not a change to the lookup.
+- **A booking does not adopt an untyped lead.** A lead with a blank `case_type` is left alone
+  and a second, typed case is opened (Fred's ruling 2026-12-28: strict same-type). If staff
+  end up merging many of these, the alternative is to join a blank-type lead and write the
+  view's type on it.
+- **Config a Mediation case type needs, none of it code:** a `no_show` sequence template
+  filtered on `case_type: Mediation` (today a mediation no-show falls to the generic
+  fallback, which names the firm and its number, and whose last step closes the case as a
+  stale lead); a `role = 'case'` pipeline template for Mediation (without one a retained
+  mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
+  `storage_folders` (the default path gives `Potential - Mediation`).

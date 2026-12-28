@@ -36,8 +36,11 @@ body. Governing migrations in `ref/migrations/`.*
   case. `routes/booking.js` `bookingCase` runs inside `bookUnderLock`, AFTER the slot
   re-check and BEFORE `createAppt` — `createAppt` freezes `trigger_data.case_id` for the
   reminder sequences from its argument, so a case added afterwards is never seen by them.
-  Invariants: (1) reuse is `intakeService.findIntakeCase` only (latest stage a non-terminal
-  stage of the intake template; live: every intake stage but `dead_lead`), else a NEW case
+  Invariants: (1) reuse is `intakeService.findIntakeCase` with `{ caseType }` only (latest
+  stage a non-terminal stage of the intake template; live: every intake stage but
+  `dead_lead`; AND `cases.case_type` the view's, since leads L1c — a lead of another type
+  or of none is not joined; the same function with no `caseType`, as `intake_case` calls
+  it, stays cross-type), else a NEW case
   via `intakeCase` `duplicate:'duplicate'` — never the same-type find, because booking
   identity can be a phone number alone; (2) a case that cannot be had REFUSES the booking
   (no appointment, alert `booking_case_failed`, severity error) — never a case-less
@@ -45,7 +48,11 @@ body. Governing migrations in `ref/migrations/`.*
   (3) nothing is created on a lost slot or a fake-success answer (honeypot, too fast, rate
   limit) — the call sits below all of them; (4) the type is checked against `fe-case_types`
   on the server at save (`lib/caseTypeVocab.js`; an unchanged stored value is kept) and
-  again at booking; (5) the case takes no brand from the view. `share_image_url` on
+  again at booking; (5) a case the booking CREATES is stamped with the view's brand
+  (`cases.brand_id`, via `intakeCase`'s option `brandId` — never its `body`, which is a
+  request body on `POST /api/intake/case`); a joined lead keeps its own; a brand
+  `brandService.stampable` refuses (status 400) gives an unbranded case and a
+  `booking_case_brand` warning, never a refused booking (leads L1c). `share_image_url` on
   `booking_views` and `brands` (`lib/shareImageUrl.js`: https, never an SVG) feeds
   `lib/shellMeta.js` `previewImage`: view's share image, brand's, then a logo that is not
   an SVG — an SVG logo alone means NO `og:image`. Migration `scripts/leadsL1bMigrate.js`

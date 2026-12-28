@@ -107,7 +107,8 @@
  * is test-locked in tests/pageLanding.originsep.test.js; do not "tidy" it.
  *
  * ALL of /m, /m/*, /api/m/* carry X-Robots-Tag noindex on the landing host —
- * appt_manage_token is a bearer credential in the path. /api/manage-config
+ * appt_manage_token is in the path, and a client's own page is not for a
+ * search index. /api/manage-config
  * does not (public config of the firm or of the host's brand, no token in any variant).
  */
 

@@ -122,12 +122,16 @@ point the view at it, or make a separate booking view for each site.
 A view set to *Yes — <case type>* attaches every booking to a case, so that
 the appointment's reminders and the automations that read the case have one.
 
-- **An open lead is joined.** If the person already has a lead in the intake
-  pipeline that is still open, the appointment goes on that case, whatever its
-  type. Open means the case's latest pipeline stage is any intake stage except
-  *Dead lead* — Lead, Reached out, Contact made, Consult booked, Intake
-  complete, Consult held, Contract sent, No show, Not eligible yet, Not
-  interested — and the case is not Closed or Concluded.
+- **An open lead of the view's case type is joined.** If the person already
+  has a lead of that type in the intake pipeline that is still open, the
+  appointment goes on that case. Open means the case's latest pipeline stage
+  is any intake stage except *Dead lead* — Lead, Reached out, Contact made,
+  Consult booked, Intake complete, Consult held, Contract sent, No show, Not
+  eligible yet, Not interested — and the case is not Closed or Concluded. A
+  lead of another type, or one with no type yet, is left alone: a person with
+  an open Bankruptcy lead who books on a Mediation view gets a second,
+  Mediation case. Two leads that turn out to be one matter are merged by
+  staff.
 - **Otherwise a new case is opened**, of the view's case type, with the person
   as its Primary contact. It is a new case even when the person has an older
   case of the same type: a retained client, a dead lead and a case the
@@ -143,7 +147,13 @@ the appointment's reminders and the automations that read the case have one.
   Types & Subtypes. The Booking Manager shows such a view's type as *(not a
   current case type)* and says bookings on it are refused until another is
   picked; saving the view without touching the setting keeps it as it is.
-- The case takes no brand from the view. A brand is put on a case by staff.
+- **A new case takes the view's brand.** A view that belongs to a brand
+  stamps that brand on the case it opens, as it does on the appointment, so a
+  contract, a document request or the portal for that case speak for the
+  brand the person booked with. A lead that is joined keeps the brand it has,
+  set or not; staff change it on the case. If the view's brand has been
+  retired, the booking still goes through: the case is opened with no brand
+  and IT gets a warning naming the view.
 
 The picker lists the firm's case types. A view can only be saved with one of
 them (or with *No*).
@@ -359,10 +369,11 @@ lock the requested slot is re-derived through `getSlots` and only then does
 
 ### Identity resolution on POST
 
-In priority order: the `c` contact token (32 hex) resolves the contact; an
+In priority order: the `c` contact token (10–40 characters, `lib/token.js`
+`PUBLIC_TOKEN_RE`) resolves the contact; an
 invalid token falls through to the public path if public-identity fields were
 also sent. The token lives in `contacts.contact_token` — renamed from
-`booking_token` in 2026-08-17 because the same per-contact bearer now also
+`booking_token` in 2026-08-17 because the same per-contact token now also
 identifies contacts on video landing pages. The route path
 (`POST /api/contacts/:id/booking-link`) is unchanged.
 
@@ -424,7 +435,7 @@ before a change of the firm's primary public host (the `hosts` table) stops redi
 and its visitors stay on the thank-you message until the code is re-copied.
 
 `book.html` sets `<meta name="referrer" content="strict-origin">`: a prefill
-link's URL carries the contact's bearer token (`?c=`), and a redirect to a
+link's URL carries the contact's token (`?c=`), and a redirect to a
 `4lsg.com` page would otherwise send that full URL as the Referer.
 
 ### The case of a booking
@@ -438,17 +449,30 @@ freezes `trigger_data.case_id` from its argument.
 1. The type is looked up in the firm's case types as they are now
    (`caseTypeVocab.canonical`, letter case ignored). Unknown, or the setting
    unreadable → throws `BOOKING_CASE_TYPE_UNKNOWN`.
-2. `intakeService.findIntakeCase` — the lead flow's reuse rule: the contact's
-   most recent Primary case whose LATEST `case_stage_log` row is a
-   non-terminal stage of a `role = 'intake'` template, with `cases.case_stage`
-   not Closed or Concluded. A hit is returned as `{ case_id, created: false }`.
-   A stage's `active` flag is not part of the rule, so the retired `retained`
-   intake stage still counts.
+2. `intakeService.findIntakeCase(db, contactId, { caseType })` — the lead
+   flow's reuse rule narrowed to the view's type: the contact's most recent
+   Primary case whose LATEST `case_stage_log` row is a non-terminal stage of a
+   `role = 'intake'` template, with `cases.case_stage` not Closed or
+   Concluded, and `cases.case_type` equal to the type (a bound parameter;
+   the column's collation ignores letter case). A hit is returned as
+   `{ case_id, created: false }`. A stage's `active` flag is not part of the
+   rule, so the retired `retained` intake stage still counts. The type is in
+   the statement, not a filter on its answer: the lookup returns one row, and
+   an older lead of the type can sit behind a newer lead of another. Called
+   with no `caseType` — the `intake_case` internal function — the lookup is
+   cross-type, as it was.
 3. Otherwise `intakeService.intakeCase` with `duplicate: 'duplicate'` — always
    a new case. Its own same-type find is not used: booking identity can be a
    phone number alone, too weak to attach a stranger's appointment to a
    retained client's case. `{ case_id, created: true }`; `case.created` fires
-   with source `intake` as for any intake case.
+   with source `intake` as for any intake case. The view's brand goes in as
+   the option `{ brandId }` and `caseService.createCase` writes it to
+   `cases.brand_id`; `intakeCase` reads no brand from its `body`, which on
+   `POST /api/intake/case` is the request body. Before the call
+   `brandService.stampable` judges the view's brand: a status-400 answer
+   (retired, unknown, malformed) means the case is made with no brand and a
+   `booking_case_brand` alert, severity `warning`, names the view and the
+   brand id; any other error is the refusal below.
 
 Any throw refuses the booking: no appointment, the route's ordinary 500, and a
 `system_alerts` row of kind `booking_case_failed`, severity `error`, grouped
@@ -458,7 +482,8 @@ alert, `booking_case_orphan`, names it. The lookup and the insert are not one
 transaction: two bookings by one contact at the same moment under different
 providers' locks can each open a case.
 
-`tests/leadsL1b.mysql.test.js` pins the stage set on the engine.
+`tests/leadsL1b.mysql.test.js` pins the stage set on the engine;
+`tests/leadsL1c.mysql.test.js` the type rule and the brand.
 
 ### Link preview: the shell's `<head>`
 

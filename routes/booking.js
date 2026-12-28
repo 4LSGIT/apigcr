@@ -929,18 +929,31 @@ async function anyAutoCandidates(db, view, dateStr, start, perProvider) {
  * BEFORE createAppt and be handed to it. Which views need one, and of what
  * type, is the view's own setting: nothing here names a type.
  *
- * WHICH CASE: the contact's open lead — intakeService.findIntakeCase: Primary,
- * not Closed/Concluded, and its LATEST pipeline row on a non-terminal stage of
- * an intake-role template — else a NEW case of the view's type. Never "the
- * contact's open case of the same type": the public page knows its visitor by
- * a typed phone number alone, so that rule would put a stranger's booking, its
- * reminder texts and its intake link on a retained client's live matter. A
- * second lead is merged in a click; that is not.
+ * WHICH CASE: the contact's open lead OF THE VIEW'S TYPE —
+ * intakeService.findIntakeCase with { caseType }: Primary, not Closed/
+ * Concluded, its LATEST pipeline row on a non-terminal stage of an intake-role
+ * template, and cases.case_type the view's (leads L1c: two kinds of view open
+ * cases, and a mediation booking must not land on a bankruptcy lead, nor the
+ * reverse; an untyped lead is not adopted either) — else a NEW case of the
+ * view's type. Never "the contact's open case of the same type" whatever its
+ * pipeline position: the public page knows its visitor by a typed phone number
+ * alone, so that rule would put a stranger's booking, its reminder texts and
+ * its intake link on a retained client's live matter. A second lead is merged
+ * in a click; that is not.
  *
  * The type must be one the firm has NOW (lib/caseTypeVocab): a type removed
  * after the view was saved throws here, and the caller refuses the booking —
- * never a quiet case-less appointment. The case takes no brand from the view
- * (cases.brand_id is set by staff, never derived).
+ * never a quiet case-less appointment.
+ *
+ * THE BRAND (leads L1c): a case this function CREATES is stamped with the
+ * view's brand (cases.brand_id), as the appointment is — a stamp at creation,
+ * never a derivation at read time — so what is later sent about the case with
+ * no appointment of its own (a contract, a document request, the portal)
+ * speaks for the brand the client booked with. A lead that is JOINED keeps the
+ * brand it has, set or not. A brand that cannot be stamped (retired, unknown,
+ * a malformed id) does not refuse the booking: the case is made with no brand
+ * and a warning alert names the view and the brand id. Any other failure of
+ * the brand read, or of the case, is the refusal below.
  *
  * Runs on the pool, like createAppt: intakeCase is three autocommit writes
  * (case, Primary link, log) and its own fire-and-forget case.created.
@@ -953,12 +966,32 @@ async function bookingCase(db, view, contactId) {
     e.code = 'BOOKING_CASE_TYPE_UNKNOWN';
     throw e;
   }
-  const lead = await intakeService.findIntakeCase(db, contactId);
+  const lead = await intakeService.findIntakeCase(db, contactId, { caseType: type });
   if (lead && lead.case_id) return { case_id: String(lead.case_id), created: false };
+
+  // The view's brand, for the case about to be made. brandService.stampable
+  // throws status 400 for a brand that may not be stamped — that alone is
+  // answered with an unbranded case; a read that failed is not a verdict.
+  let brandId = null;
+  if (view.brand_id != null) {
+    try {
+      brandId = await require('../services/brandService').stampable(db, view.brand_id);   // lazy require (convention)
+    } catch (err) {
+      if (!err || err.status !== 400) throw err;
+      alert(db, {
+        source: 'app', kind: 'booking_case_brand', severity: 'warning',
+        group_key: `booking_case:${view.slug}`,
+        title:   `Booking: the case was created without the view's brand (view ${view.slug})`,
+        message: `view=${view.slug} contact=${contactId} brand_id=${JSON.stringify(view.brand_id)}: ${err.message}`,
+        context: { view_id: view.id, slug: view.slug, contact_id: contactId, brand_id: view.brand_id },
+      });
+    }
+  }
 
   // duplicate:'duplicate' — intakeCase's own find is the same-type rule this
   // function exists to avoid (see above); the lead lookup already ran.
-  const made = await intakeService.intakeCase(db, { contact_id: contactId, case_type: type, duplicate: 'duplicate' });
+  // The brand goes in the OPTIONS, never the body (intakeCase reads no brand from a body).
+  const made = await intakeService.intakeCase(db, { contact_id: contactId, case_type: type, duplicate: 'duplicate' }, { brandId });
   if (!made || made.outcome !== 'created' || !made.case_id) {
     throw new Error(`the case was not created (${(made && made.outcome) || 'no answer'}${made && made.message ? ': ' + made.message : ''})`);
   }

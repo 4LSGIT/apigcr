@@ -10,9 +10,13 @@
  *     createAppt, and hands createAppt that case_id (createAppt freezes it
  *     into the reminder sequence's trigger_data — services/apptService.js
  *     enrollApptReminderSequences, unchanged);
- *   - which case: the contact's open lead (findIntakeCase), else a NEW case of
- *     the view's type — intakeCase is told `duplicate`, so its own same-type
- *     find never runs;
+ *   - which case: the contact's open lead OF THE VIEW'S TYPE (findIntakeCase
+ *     with { caseType }, leads L1c), else a NEW case of the view's type —
+ *     intakeCase is told `duplicate`, so its own same-type find never runs;
+ *   - the brand (leads L1c): a case the booking creates takes the view's
+ *     brand through intakeCase's options; a joined lead is not touched; a
+ *     brand that cannot be stamped gives an unbranded case and a warning,
+ *     never a refused booking;
  *   - a case that cannot be had refuses the booking: no createAppt, the
  *     route's ordinary 500, one error alert naming the view and the contact id;
  *   - a slot that is gone, and every dropped request (rate limit, honeypot,
@@ -66,7 +70,7 @@ const VIEW = { id: 7, slug: 'bk-consult', active: 1, source_tag: null, provider_
   thankyou_html: '<p>Booked.</p>', redirect_url: null, brand_id: null, create_case_type: 'Bankruptcy' };
 
 /** A pool: the lock's connection, the case-type setting, and a log of every statement in order. */
-function makeDb({ types = TYPES, views = {} } = {}) {
+function makeDb({ types = TYPES, views = {}, brands = {} } = {}) {
   const log = [];
   const unmatched = [];
   const conn = {
@@ -88,6 +92,13 @@ function makeDb({ types = TYPES, views = {} } = {}) {
         log.push('view'); const v = views[params[0]]; return [v ? [{ ...v }] : []];
       }
       if (/^SELECT contact_id FROM contacts WHERE contact_token = \?/i.test(f)) { log.push('contact'); return [[{ contact_id: 77 }]]; }
+      // brandService.stampable (leads L1c): the view's brand, judged before the case is made
+      if (f === 'SELECT id, active FROM brands WHERE id = ? LIMIT 1') {
+        log.push(`brand:${params[0]}`);
+        const b = brands[params[0]];
+        if (b instanceof Error) throw b;
+        return [b ? [{ id: Number(params[0]), active: b.active }] : []];
+      }
       unmatched.push(f); return [[]];
     },
     getConnection: async () => conn,
@@ -144,9 +155,10 @@ describe('bookUnderLock — a view WITH create_case_type', () => {
 
     await expect(book(db)).resolves.toEqual({ apptId: 9001 });
     expect(order).toEqual(['slots', 'findLead', 'intakeCase', 'createAppt']);
-    expect(intakeService.findIntakeCase.mock.calls).toEqual([[db, 77]]);
-    // duplicate: intakeCase's own same-type find must not run (see bookingCase)
-    expect(intakeService.intakeCase.mock.calls).toEqual([[db, { contact_id: 77, case_type: 'Bankruptcy', duplicate: 'duplicate' }]]);
+    // the lead lookup is narrowed to the view's type (leads L1c)
+    expect(intakeService.findIntakeCase.mock.calls).toEqual([[db, 77, { caseType: 'Bankruptcy' }]]);
+    // duplicate: intakeCase's own same-type find must not run (see bookingCase); a view with no brand stamps none
+    expect(intakeService.intakeCase.mock.calls).toEqual([[db, { contact_id: 77, case_type: 'Bankruptcy', duplicate: 'duplicate' }, { brandId: null }]]);
     expect(lastCreate()).toMatchObject({ case_id: 'NEWCASE1', contact_id: 77, appt_view_id: 7, type_key: 'iss', source: 'client' });
     // the lock is held across the case and the appointment, then released
     expect(db.log).toEqual(['GET_LOCK', 'setting:fe-case_types', 'RELEASE_LOCK', 'conn.release']);
@@ -167,13 +179,74 @@ describe('bookUnderLock — a view WITH create_case_type', () => {
     const db = makeDb();
     await book(db, { ...VIEW, create_case_type: '  civil litigation ' });
     expect(intakeService.intakeCase.mock.calls[0][1]).toEqual({ contact_id: 77, case_type: 'Civil Litigation', duplicate: 'duplicate' });
+    // and the lead lookup is asked for that same spelling, not the row's
+    expect(intakeService.findIntakeCase.mock.calls[0][2]).toEqual({ caseType: 'Civil Litigation' });
   });
 
-  test('the case takes nothing from the view but its type: no brand, no subtype', async () => {
-    const db = makeDb();
-    await book(db, { ...VIEW, brand_id: 3 });
+  // ── leads L1c: the brand of a case the booking CREATES ──────────────────────
+  test('a view with an active brand: the case is stamped with it through intakeCase\'s OPTIONS — the body carries no brand', async () => {
+    const db = makeDb({ brands: { 3: { active: 1 } } });
+    await expect(book(db, { ...VIEW, brand_id: 3 })).resolves.toEqual({ apptId: 9001 });
+    expect(intakeService.intakeCase.mock.calls).toEqual([[db, { contact_id: 77, case_type: 'Bankruptcy', duplicate: 'duplicate' }, { brandId: 3 }]]);
     expect(Object.keys(intakeService.intakeCase.mock.calls[0][1]).sort()).toEqual(['case_type', 'contact_id', 'duplicate']);
-    expect(lastCreate().brand_id).toBe(3);   // the APPOINTMENT's brand is the view's, as before
+    expect(lastCreate()).toMatchObject({ case_id: 'NEWCASE1', brand_id: 3 });   // the APPOINTMENT's brand is the view's, as before
+    expect(db.log).toEqual(['GET_LOCK', 'setting:fe-case_types', 'brand:3', 'RELEASE_LOCK', 'conn.release']);
+    expect(alert).not.toHaveBeenCalled();
+    expect(db.unmatched).toEqual([]);
+  });
+
+  test('a lead that is JOINED keeps its own brand: the view\'s brand is not even read, and nothing is written to the case', async () => {
+    const db = makeDb({ brands: { 3: { active: 1 } } });
+    intakeService.findIntakeCase.mockImplementation(async () => ({ case_id: 'LEAD0001', stage_key: 'lead' }));
+    await expect(book(db, { ...VIEW, brand_id: 3 })).resolves.toEqual({ apptId: 9001 });
+    expect(intakeService.intakeCase).not.toHaveBeenCalled();
+    expect(db.log).toEqual(['GET_LOCK', 'setting:fe-case_types', 'RELEASE_LOCK', 'conn.release']);
+    expect(lastCreate()).toMatchObject({ case_id: 'LEAD0001', brand_id: 3 });
+    expect(db.unmatched).toEqual([]);
+  });
+
+  test('a brand that cannot be stamped — retired, unknown, a malformed id: the booking goes through, the case is UNBRANDED, one warning names the view and the brand id', async () => {
+    const cases = [
+      ['retired', 3, { 3: { active: 0 } }, 'That brand is retired — pick an active brand or the firm.'],
+      ['unknown', 4, {}, 'Brand 4 does not exist.'],
+      ['malformed', 'vmc', {}, 'brand_id must be a brand id or null.'],
+      ['zero', 0, {}, 'brand_id must be a brand id or null.'],
+    ];
+    for (const [name, brandId, brands, why] of cases) {
+      jest.clearAllMocks();
+      const db = makeDb({ brands });
+      await expect(book(db, { ...VIEW, brand_id: brandId })).resolves.toEqual({ apptId: 9001 });
+      expect([name, intakeService.intakeCase.mock.calls]).toEqual([name, [[db, { contact_id: 77, case_type: 'Bankruptcy', duplicate: 'duplicate' }, { brandId: null }]]]);
+      expect([name, lastCreate().case_id]).toEqual([name, 'NEWCASE1']);
+      expect([name, alert.mock.calls.length]).toEqual([name, 1]);
+      expect(alert.mock.calls[0][1]).toEqual({
+        source: 'app', kind: 'booking_case_brand', severity: 'warning', group_key: 'booking_case:bk-consult',
+        title: 'Booking: the case was created without the view\'s brand (view bk-consult)',
+        message: `view=bk-consult contact=77 brand_id=${JSON.stringify(brandId)}: ${why}`,
+        context: { view_id: 7, slug: 'bk-consult', contact_id: 77, brand_id: brandId },
+      });
+    }
+  });
+
+  test('the brand cannot be READ (not a verdict on the brand): the L1b refusal — no case, no appointment, an error alert', async () => {
+    const db = makeDb({ brands: { 3: new Error('read ECONNRESET') } });
+    let thrown = null;
+    try { await book(db, { ...VIEW, brand_id: 3 }); } catch (e) { thrown = e; }
+    expect(thrown && thrown.message).toBe('read ECONNRESET');
+    expect(intakeService.intakeCase).not.toHaveBeenCalled();
+    expect(apptService.createAppt).not.toHaveBeenCalled();
+    expect(alert.mock.calls.map((c) => [c[1].kind, c[1].severity])).toEqual([['booking_case_failed', 'error']]);
+  });
+
+  test('the case insert refuses the brand after all (retired between the two reads): still the refusal — never a second, unbranded try', async () => {
+    const db = makeDb({ brands: { 3: { active: 1 } } });
+    intakeService.intakeCase.mockImplementation(async () => { const e = new Error('That brand is retired — pick an active brand or the firm.'); e.status = 400; throw e; });
+    let thrown = null;
+    try { await book(db, { ...VIEW, brand_id: 3 }); } catch (e) { thrown = e; }
+    expect(thrown && thrown.status).toBe(400);
+    expect(intakeService.intakeCase).toHaveBeenCalledTimes(1);
+    expect(apptService.createAppt).not.toHaveBeenCalled();
+    expect(alert.mock.calls.map((c) => [c[1].kind, c[1].severity])).toEqual([['booking_case_failed', 'error']]);
   });
 
   test('the slot is gone: null, and nothing was asked or made', async () => {

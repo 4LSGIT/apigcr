@@ -102,7 +102,7 @@ describe('the case picker', () => {
     await t.openView(1);
     expect(t.options()).toEqual([NO, ...LISTED]);
     expect(t.$('#f-case-type').value).toBe('');
-    expect(t.hint()).toMatch(/^With a case type, a booking joins the contact's open lead, or opens a new case of that type/);
+    expect(t.hint()).toMatch(/^With a case type, a booking joins the contact's open lead of that type, or opens a new case of that type/);
     await t.save();
     expect(t.writes().map((c) => [c.method, c.endpoint])).toEqual([['PATCH', '/api/booking-views/1']]);
     expect(t.lastBody().create_case_type).toBeNull();
