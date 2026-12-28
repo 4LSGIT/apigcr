@@ -95,7 +95,6 @@ lib/errorMiddleware.js
 lib/escapeLike.js
 lib/firmConfig.js
 lib/firmTime.js
-lib/freshFileLinks.js
 lib/frontDoor.js
 lib/functionLookupKey.js
 lib/guardedFetch.js
@@ -2255,7 +2254,6 @@ tests/formsubmissions.x4.test.js
 tests/formtemplates.d4schema.test.js
 tests/formtemplates.formdev.test.js
 tests/formtemplates.x1visibility.test.js
-tests/freshFileLinks.test.js
 tests/frontDoor.tenants.test.js
 tests/frontDoor.test.js
 tests/frontDoorAccountProvision.mysql.test.js
