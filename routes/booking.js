@@ -841,6 +841,11 @@ async function resolveBookingContact(db, body) {
   const first = String(body.first || '').trim();
   const last  = String(body.last  || '').trim();
   if (!first || !last) return { error: { status: 400, code: 'missing_name' } };
+  // A name is shown on staff pages; markup characters have no place in one.
+  // Refused as a name that was not given (the page's own message for it).
+  if (/[<>]/.test(first) || /[<>]/.test(last)) {
+    return { error: { status: 400, code: 'missing_name' } };
+  }
 
   const phoneNorm = contactService.normalizePhone(String(body.phone || ''));
   if (phoneNorm.length !== 10) {

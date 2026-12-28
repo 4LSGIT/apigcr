@@ -806,21 +806,25 @@ function putAppt() {
     // when currentStatus is non-Scheduled (5th arg).
     const apptDateTime = `${appt.format_date} at ${appt.time}`;
     const s = appt.appt_status;
+    // Stored values are text, never markup or code: a cell takes escText; an
+    // onclick argument is a JS string literal (JSON) escaped for the attribute.
+    const id = Number(appt.appt_id);
+    const jsArg = v => escAttr(JSON.stringify(String(v == null ? "" : v)));
     const buttons = [];
     if (s !== "Attended") {
-      buttons.push(`<button onclick="P.apptUpdate(${appt.appt_id},'Attended',null,refreshAppts,'${s}')"><i class="fa-solid fa-user-check"></i> Attended</button>`);
+      buttons.push(`<button onclick="P.apptUpdate(${id},'Attended',null,refreshAppts,${jsArg(s)})"><i class="fa-solid fa-user-check"></i> Attended</button>`);
     }
     if (s !== "No Show") {
-      buttons.push(`<button onclick="P.apptUpdate(${appt.appt_id},'No Show',null,refreshAppts,'${s}')"><i class="fa-solid fa-user-xmark"></i> No Show</button>`);
+      buttons.push(`<button onclick="P.apptUpdate(${id},'No Show',null,refreshAppts,${jsArg(s)})"><i class="fa-solid fa-user-xmark"></i> No Show</button>`);
     }
     if (s !== "Canceled") {
-      buttons.push(`<button onclick="P.apptUpdate(${appt.appt_id},'Cancel','${apptDateTime}',refreshAppts,'${s}')"><i class="fa-solid fa-calendar-xmark"></i> Cancel</button>`);
+      buttons.push(`<button onclick="P.apptUpdate(${id},'Cancel',${jsArg(apptDateTime)},refreshAppts,${jsArg(s)})"><i class="fa-solid fa-calendar-xmark"></i> Cancel</button>`);
     }
     if (s !== "Rescheduled") {
-      buttons.push(`<button onclick="P.apptUpdate(${appt.appt_id},'Reschedule','${appt.appt_datetime_local}',refreshAppts,'${s}')"><i class="fa-solid fa-user-clock"></i> Reschedule</button>`);
+      buttons.push(`<button onclick="P.apptUpdate(${id},'Reschedule',${jsArg(appt.appt_datetime_local)},refreshAppts,${jsArg(s)})"><i class="fa-solid fa-user-clock"></i> Reschedule</button>`);
     }
     const rowHTML = `<td>${buttons.join(" ")}</td>`;
-    row.innerHTML = `<td><a href="#" onclick="P.showAppt(${appt.appt_id})">${appt.appt_id}</a></td><td>${appt.appt_type}</td><td>${appt.format_date}</td><td>${appt.time}</td><td>${appt.appt_length}</td><td>${appt.appt_status}</td><td>${appt.appt_note||""}</td>${rowHTML}`;
+    row.innerHTML = `<td><a href="#" onclick="P.showAppt(${id})">${escText(appt.appt_id)}</a></td><td>${escText(appt.appt_type)}</td><td>${escText(appt.format_date)}</td><td>${escText(appt.time)}</td><td>${escText(appt.appt_length)}</td><td>${escText(appt.appt_status)}</td><td>${escText(appt.appt_note||"")}</td>${rowHTML}`;
   });
 }
 

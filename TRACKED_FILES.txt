@@ -1662,6 +1662,7 @@ tests/appSettingsRegistry.test.js
 tests/applyFeSetting.test.js
 tests/apptBrandFollowsCase.mysql.test.js
 tests/apptBrandFollowsCase.test.js
+tests/apptRowEscape.test.js
 tests/apptService.followUpTask.test.js
 tests/apptService.lineage.test.js
 tests/apptService.providerCancelNotice.test.js
