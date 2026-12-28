@@ -474,3 +474,147 @@ describe('a tenant\'s read-only account: the list is lib/roGrants.js\'s, asked f
     expect(fs.readFileSync(path.join(ROOT, 'startup/init.js'), 'utf8').match(/require\('\.\.\/lib\/roGrants'\)\.reconcile\(getDb\((\w)\), getRoDb\(\1\)\)/g)).toHaveLength(2);
   });
 });
+
+describe('the seeded users: the Automations row is no person', () => {
+  const prov = require('../services/platform/provisionTenant');
+
+  test('row 0 is seeded user_type 0 (the automations pseudo-user, as tenant 1\'s is) and the operator 1 (a person)', () => {
+    expect(prov.SEED_USERS.map((u) => [u.user, u.username, u.user_type, u.roles, u.user_auth])).toEqual([
+      [0, 'automations', 0, 'automation', 'authorized'],
+      [1, prov.OPERATOR_USERNAME, 1, 'su', 'disabled'],
+    ]);
+  });
+
+  // status() over a stub that answers by SQL text: the tenant's own users rows are what is varied
+  const statusWith = async (users, { table = 1, seedNotes = true, fail = null } = {}) => {
+    const sent = [];
+    const conn = {
+      query: async ({ sql, values }) => {
+        sent.push(sql);
+        if (/FROM `m`\.`tenants` WHERE slug = \?/.test(sql)) return [[{ id: 7, slug: 'old', db_name: 'firm_db', status: 'active' }]];
+        if (/FROM information_schema\.columns /.test(sql)) return [[{ n: 0 }]];
+        if (/FROM information_schema\.tables WHERE table_schema = \? AND table_name = 'users'/.test(sql)) { if (fail === 'tables') throw Object.assign(new Error('refused'), { code: 'ER_TEST_REFUSED' }); expect(values).toEqual(['firm_db']); return [[{ n: table }]]; }
+        if (/FROM `firm_db`\.`users` WHERE `user` IN \(\?\)/.test(sql)) { if (fail === 'users') throw Object.assign(new Error("Unknown column 'user_type' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR' }); expect(values).toEqual([[0, 1]]); return [users]; }
+        return [[]];
+      },
+    };
+    const st = await prov.status(conn, { slug: 'old', masterDb: 'm', ...(seedNotes === null ? {} : { seedNotes }) });
+    return { st, sent };
+  };
+  const NOTE = 'users row 0 (automations) has user_type 1; the seed gives 0 — left as it is: this code never changes a row';
+
+  test('a tenant seeded with the old value: status says so in one line, and sends SELECTs only', async () => {
+    const { st, sent } = await statusWith([{ u: 0, username: 'automations', user_type: 1 }, { u: 1, username: 'operator', user_type: 1 }]);
+    expect(st.notes).toEqual([NOTE]);
+    expect(sent.filter((s) => !/^\s*SELECT\b/.test(s))).toEqual([]);
+    // through the command line: the line is there, the verdict is what it was
+    const cli = require('../scripts/tenants');
+    const lines = [];
+    const conn = { query: async (a) => {
+      const sql = a.sql;
+      if (/information_schema\.schemata/.test(sql)) return [[{ s: 'm' }, { n: 1 }]];
+      if (/FROM `m`\.`tenants` WHERE slug = \?/.test(sql)) return [[{ id: 7, slug: 'old', db_name: 'firm_db', status: 'active' }]];
+      if (/FROM information_schema\.tables WHERE table_schema = \? AND table_name = 'users'/.test(sql)) return [[{ n: 1 }]];
+      if (/FROM `firm_db`\.`users`/.test(sql)) return [[{ u: 0, username: 'automations', user_type: 1 }, { u: 1, username: 'operator', user_type: 1 }]];
+      if (/COUNT\(\*\) AS n/.test(sql)) return [[{ n: 1 }]];
+      return [[]];
+    } };
+    const r = await cli.main(['status', 'old', '--master', 'm'], { conn, log: (l) => lines.push(String(l)), env: {} });
+    expect(r).toEqual({ ok: true });
+    expect(lines.filter((l) => /note:/.test(l))).toEqual([`  note: ${NOTE}`]);
+    expect(lines[lines.length - 1]).toMatch(/^\nGO — tenant 7 \(old\) is active\. Next: /);
+  });
+
+  test('the seed\'s own values, a row under another username, no row, no users table: no line', async () => {
+    expect((await statusWith([{ u: 0, username: 'automations', user_type: 0 }, { u: 1, username: 'operator', user_type: 1 }])).st.notes).toEqual([]);
+    expect((await statusWith([{ u: 0, username: 'someone', user_type: 1 }])).st.notes).toEqual([]);
+    expect((await statusWith([])).st.notes).toEqual([]);
+    const none = await statusWith([{ u: 0, username: 'automations', user_type: 1 }], { table: 0 });
+    expect(none.st.notes).toEqual([]);
+    expect(none.sent.filter((s) => /`users`/.test(s))).toEqual([]);          // a schema with no users table is not read
+    // and only the status VERB asks: status() as every other verb reads it sends nothing about the tenant's own schema
+    for (const seedNotes of [null, false]) {
+      const quiet = await statusWith([{ u: 0, username: 'automations', user_type: 1 }], { seedNotes });
+      expect(quiet.st.notes).toEqual([]);
+      expect(quiet.sent.filter((s) => /firm_db|information_schema\.tables/.test(s))).toEqual([]);
+    }
+    const cli = require('../scripts/tenants');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tenants.js'), 'utf8');
+    expect((src.match(/provisioning\.status\(conn, \{ slug, masterDb, seedNotes: verb === 'status' \}\)/g) || []).length).toBe(1);
+    expect(cli.VERBS).toContain('status');
+  });
+
+  test('a read of the tenant\'s own schema that fails is no note and no failure: status answers as it would have', async () => {
+    const OLD = [{ u: 0, username: 'automations', user_type: 1 }];
+    const good = await statusWith(OLD);
+    for (const fail of ['users', 'tables']) {
+      const o = await statusWith(OLD, { fail });
+      expect([fail, o.st.notes]).toEqual([fail, []]);
+      expect({ ...o.st, notes: null }).toEqual({ ...good.st, notes: null });
+    }
+    // through the command line: GO, no note
+    const cli = require('../scripts/tenants');
+    const lines = [];
+    let asked = 0;
+    const conn = { query: async (a) => {
+      const sql = a.sql;
+      if (/information_schema\.schemata/.test(sql)) return [[{ s: 'm' }, { n: 1 }]];
+      if (/FROM `m`\.`tenants` WHERE slug = \?/.test(sql)) return [[{ id: 7, slug: 'old', db_name: 'firm_db', status: 'active' }]];
+      if (/FROM information_schema\.tables WHERE table_schema = \? AND table_name = 'users'/.test(sql)) return [[{ n: 1 }]];
+      if (/FROM `firm_db`\.`users`/.test(sql)) { asked += 1; throw Object.assign(new Error('View references invalid table(s)'), { code: 'ER_VIEW_INVALID' }); }
+      if (/COUNT\(\*\) AS n/.test(sql)) return [[{ n: 1 }]];
+      return [[]];
+    } };
+    const r = await cli.main(['status', 'old', '--master', 'm'], { conn, log: (l) => lines.push(String(l)), env: {} });
+    expect(asked).toBe(1);
+    expect(r).toEqual({ ok: true });
+    expect(lines.filter((l) => /note:|ER_|invalid/i.test(l))).toEqual([]);
+    expect(lines[lines.length - 1]).toMatch(/^\nGO — tenant 7 \(old\) is active\. Next: /);
+  });
+
+  test('any seeded row of another type than the seed\'s is said, each in its own line — said, never a fault', async () => {
+    const { st } = await statusWith([{ u: 0, username: 'automations', user_type: '2' }, { u: 1, username: 'operator', user_type: 0 }]);
+    expect(st.notes).toEqual([
+      'users row 0 (automations) has user_type 2; the seed gives 0 — left as it is: this code never changes a row',
+      'users row 1 (operator) has user_type 0; the seed gives 1 — left as it is: this code never changes a row',
+    ]);
+  });
+});
+
+describe('provision --doc-bucket says what set-doc-bucket says when this shell has no DOC_BUCKET', () => {
+  const cli = require('../scripts/tenants');
+  const dead = { query() { throw new Error('a refused request must not reach the database'); } };
+  const NO_ENV = '  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant 1\'s here — confirm tenant 1\'s bucket by hand: it must not be this name';
+  // a request refused before anything is read (no time zone, no platform zone): what is printed ahead of the refusal is what is looked at
+  const ARGS = ['provision', '--slug', 'acme', '--db', 'yc_acme', '--app-host', 'acme.platform.example.test'];
+  const run = async (extra, env) => {
+    const lines = [];
+    const r = await cli.main([...ARGS, ...extra], { conn: dead, log: (l) => lines.push(String(l)), env });
+    expect(r).toEqual({ ok: false });
+    expect(lines[lines.length - 1]).toMatch(/^\nNO-GO — \d problem\(s\) in the request \(above\); nothing was changed\. Fix it, then: node scripts\/tenants\.js provision /);
+    return lines;
+  };
+
+  test.each([[[]], [['--apply']]])('a name given, no DOC_BUCKET here (unset or blank): the line, right under the header — %j', async (mode) => {
+    for (const env of [{}, { DOC_BUCKET: '' }, { DOC_BUCKET: '   ' }]) {
+      const lines = await run(['--doc-bucket', 'lsg-yc-docs-acme', ...mode], env);
+      expect(lines.slice(0, 2)).toEqual([`provision — ${mode.length ? 'APPLY' : 'CHECK (read-only)'}; registry schema yc_master`, NO_ENV]);
+      expect(lines.filter((l) => /WARNING/.test(l))).toEqual([NO_ENV]);
+    }
+  });
+
+  test('a DOC_BUCKET here, or no name given: no such line', async () => {
+    for (const mode of [[], ['--apply']]) {
+      expect((await run(['--doc-bucket', 'lsg-yc-docs-acme', ...mode], { DOC_BUCKET: 'lsg-yc-docs-one' })).filter((l) => /WARNING/.test(l))).toEqual([]);
+      expect((await run(mode, {})).filter((l) => /WARNING/.test(l))).toEqual([]);
+    }
+  });
+
+  test('one wording, one condition: the text is written once and the shell\'s DOC_BUCKET is read in one function, which both verbs call', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tenants.js'), 'utf8');
+    expect(src.split('this shell has no DOC_BUCKET, so').length - 1).toBe(1);
+    expect((src.match(/env\.DOC_BUCKET/g) || []).length).toBe(2);                 // both in warnNoEnvBucket's one condition
+    expect((src.match(/log\(NO_ENV_BUCKET_WARNING\)/g) || []).length).toBe(1);
+    expect((src.match(/\bwarnNoEnvBucket\(env, log\)/g) || []).length).toBe(3);   // the function, provision, set-doc-bucket
+  });
+});

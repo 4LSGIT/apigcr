@@ -693,7 +693,7 @@ time-limited), never a bypass account.
   1's bucket (`doc_bucket_is_implicit`) sees only the service's
   environment, which has no `DOC_BUCKET` today, so `set-doc-bucket` would
   give tenant 1's bucket to another tenant without a refusal (runbook P8;
-  `provision --doc-bucket` prints no reminder of it, `set-doc-bucket` does).
+  `provision --doc-bucket` and `set-doc-bucket` both print a reminder of it).
   The registry's other CHECK patterns (slug, database name, host
   name) end on `$`, which the engine also matches before a line end that
   closes the text — every writer validates in JavaScript first, so nothing

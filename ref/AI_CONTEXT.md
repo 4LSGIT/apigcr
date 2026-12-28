@@ -5962,8 +5962,11 @@ runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
 - **Seeded rows are typed, requested or generated — never copied from another
   schema**: `app_url`, a fresh `internal_api_key` (+ empty `_prev`),
   `storage_provider`, `firm_timezone`, the alert settings, `operator_access`
-  = `1` (registered; nothing reads it yet), users 0 (Automations) and 1 (the
-  operator superuser: `disabled`, no password until `scripts/tenants.js
+  = `1` (registered; nothing reads it yet), users 0 (Automations, `user_type`
+  0 as on tenant 1 — a tenant seeded while the seed gave 1 still holds 1,
+  which `status`, `provision` and `activate` say in a `note:` line and never
+  rewrite or refuse on; the hand UPDATE is in the runbook, P7) and 1 (the
+  operator superuser, `user_type` 1: `disabled`, no password until `scripts/tenants.js
   operator-login <slug> --stdin --apply` sets one and enables it — bcrypt at
   the staff cost through `setPasswordHash`, on an active or suspended tenant,
   never tenant 1; ledger step `operator_login`).

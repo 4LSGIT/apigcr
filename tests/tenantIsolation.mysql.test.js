@@ -290,8 +290,8 @@ gated('two tenants, two databases, one process — isolation on a real engine', 
     const [[mode]] = await conn.query('SELECT @@SESSION.sql_mode AS m');
     if (id === 0) await conn.query("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'NO_AUTO_VALUE_ON_ZERO')");
     try { await conn.query(
-      'INSERT INTO users (user, username, user_type, user_real_name, user_name, user_fname, user_lname, user_initials, user_auth, ringcentral, roles, email) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 0, ?, ?)',
-      [id, username, name, name.split(' ')[0], name.split(' ')[0], name.split(' ')[1] || '', 'AA', 'authorized', roles, `${username}@staff.example.test`]); } finally { await conn.query('SET SESSION sql_mode = ?', [mode.m]); }
+      'INSERT INTO users (user, username, user_type, user_real_name, user_name, user_fname, user_lname, user_initials, user_auth, ringcentral, roles, email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)',
+      [id, username, id === 0 ? 0 : 1, name, name.split(' ')[0], name.split(' ')[0], name.split(' ')[1] || '', 'AA', 'authorized', roles, `${username}@staff.example.test`]); } finally { await conn.query('SET SESSION sql_mode = ?', [mode.m]); }
     await userSecrets.createCredentials(conn, id, await bcrypt.hash(password, 4));
   }
   const cliRun = async (argv, io = {}) => {

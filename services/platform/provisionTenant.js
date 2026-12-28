@@ -333,6 +333,8 @@ function seedSettings(ctx) {
 }
 // users 0 = the Automations user (task_from 0 joins to it; the contacts trigger logs as it):
 // 'authorized' as in tenant 1, and unable to log in — no password, no email to reset one through.
+// Its user_type is 0, as tenant 1's is: 0 = the automations pseudo-user, 1 = a person, 2 = an AI
+// user. With 1 it would be counted as a person wherever only the kind of a row is asked.
 // users 1 = the OPERATOR superuser: seeded DISABLED and without a password — it cannot log
 // in until operatorLogin() below gives it one and enables it (ref/TENANCY_RUNBOOK.md, P7).
 // Each has its user_secrets row (no hash, no link): a users row without one is what the
@@ -340,7 +342,7 @@ function seedSettings(ctx) {
 const ENABLED = 'authorized';            // users.user_auth of someone who may sign in — the Automations user's below
 const DISABLED = 'disabled';
 const SEED_USERS = Object.freeze([
-  Object.freeze({ user: SYSTEM_USER, username: 'automations', user_type: 1, user_real_name: 'Automations', user_name: 'Automations', user_fname: 'Automations', user_lname: '', user_initials: 'AU', user_auth: 'authorized', ringcentral: 0, roles: 'automation' }),
+  Object.freeze({ user: SYSTEM_USER, username: 'automations', user_type: 0, user_real_name: 'Automations', user_name: 'Automations', user_fname: 'Automations', user_lname: '', user_initials: 'AU', user_auth: 'authorized', ringcentral: 0, roles: 'automation' }),
   Object.freeze({ user: OPERATOR_USER, username: OPERATOR_USERNAME, user_type: 1, user_real_name: 'Platform Operator', user_name: 'Operator', user_fname: 'Platform', user_lname: 'Operator', user_initials: 'OP', user_auth: 'disabled', ringcentral: 0, roles: 'su' }),
 ]);
 
@@ -363,12 +365,29 @@ async function withTransaction(ctx, fn) {
   }
 }
 
+/**
+ * A seeded users row that is there under its own username with another
+ * user_type than the seed gives: SAID, never a fault and never rewritten —
+ * a tenant seeded before the Automations user was given type 0 holds 1 there,
+ * and must go on verifying, activating and suspending as it did.
+ * rows: [{ u, username, user_type }] → one plain line per such row.
+ */
+function seedUserNotes(rows) {
+  const notes = [];
+  for (const u of SEED_USERS) {
+    const row = rows.find((r) => Number(r.u) === u.user);
+    if (!row || row.username !== u.username) continue;
+    if (Number(row.user_type) !== u.user_type) notes.push(`users row ${u.user} (${u.username}) has user_type ${Number(row.user_type)}; the seed gives ${u.user_type} — left as it is: this code never changes a row`);
+  }
+  return notes;
+}
+
 async function seedState(ctx) {
   const db = ctx.request.dbName;
   const missing = { settings: [], users: [], secrets: [], hosts: [] };
   const problems = [];
   const tables = await ctx.send("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_name IN ('app_settings', 'users', 'user_secrets', 'hosts')", [db]);
-  if (tables.length !== 4) return { ready: false, missing, problems };
+  if (tables.length !== 4) return { ready: false, missing, problems, notes: [] };
   const wanted = seedSettings(ctx);
   const rows = await ctx.send(`SELECT \`key\` AS k, \`value\` AS v FROM ${q(db)}.\`app_settings\` WHERE \`key\` IN (?)`, [wanted.map((s) => s.key)]);
   const have = new Map(rows.map((r) => [r.k, r.v]));
@@ -377,7 +396,8 @@ async function seedState(ctx) {
     if (s.fixed && s.value !== undefined && have.get(s.key) !== s.value) problems.push(`setting ${s.key} holds another value than this request gives — this code never changes a row`);
     if (s.generate && String(have.get(s.key) || '') === '') problems.push(`setting ${s.key} is blank`);
   }
-  const users = await ctx.send(`SELECT \`user\` AS u, username FROM ${q(db)}.\`users\` WHERE \`user\` IN (?)`, [SEED_USERS.map((u) => u.user)]);
+  const users = await ctx.send(`SELECT \`user\` AS u, username, user_type FROM ${q(db)}.\`users\` WHERE \`user\` IN (?)`, [SEED_USERS.map((u) => u.user)]);
+  const notes = seedUserNotes(users);
   const haveUser = new Map(users.map((r) => [Number(r.u), r.username]));
   for (const u of SEED_USERS) {
     if (!haveUser.has(u.user)) missing.users.push(u);
@@ -401,7 +421,7 @@ async function seedState(ctx) {
       else if (roleOf.get(h.hostname) !== h.role) problems.push(`the tenant's own hosts row ${h.hostname} has role ${roleOf.get(h.hostname)}, not ${h.role} — this code never changes a row`);
     }
   }
-  return { ready: true, missing, problems };
+  return { ready: true, missing, problems, notes };
 }
 
 async function verifyFaults(ctx, { counts: compareCounts = true } = {}) {
@@ -416,6 +436,8 @@ async function verifyFaults(ctx, { counts: compareCounts = true } = {}) {
   const [left] = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [db, LEFT_OUT_TABLE]);
   if (Number(left.n) !== 0) faults.push(`the schema holds a \`${LEFT_OUT_TABLE}\` table`);
   const seed = await seedState(ctx);
+  // what is said and is no fault (seedUserNotes): kept for the caller to print
+  ctx.seedNotes = seed.notes;
   if (!seed.ready) faults.push('app_settings or users is missing');
   for (const s of seed.missing.settings) faults.push(`setting ${s.key} is missing`);
   for (const u of seed.missing.users) faults.push(`users row ${u.user} is missing`);
@@ -594,6 +616,7 @@ const STEPS = Object.freeze([
     async check(ctx) {
       const s = await seedState(ctx);
       if (s.problems.length) return { state: 'problem', text: s.problems.join('; ') };
+      for (const n of s.notes) if (ctx.note) ctx.note(n);
       ctx.seedMissing = s.missing;
       return { state: s.ready && !s.missing.settings.length && !s.missing.users.length && !s.missing.secrets.length && !s.missing.hosts.length ? 'done' : 'todo' };
     },
@@ -684,6 +707,9 @@ async function provision(conn, input, { apply = false, masterDb = DEFAULT_MASTER
   ctx.lived = !!existing && existing.status !== 'provisioning';      // active or suspended: it has been in use
   ctx.apply = !!apply;
   ctx.warn = (text) => { if (!out.warnings.includes(text)) { out.warnings.push(text); log(`  ! WARNING: ${text}`); } };
+  // said once and counted nowhere: a note is no warning and refuses nothing
+  const noted = new Set();
+  ctx.note = (text) => { if (!noted.has(text)) { noted.add(text); log(`  note: ${text}`); } };
   // EVERY step's check before anything is written: one that says `problem` stops the run here
   for (const step of STEPS) {
     const c = await step.check(ctx);
@@ -957,6 +983,7 @@ async function activate(conn, { slug, apply = false, masterDb = DEFAULT_MASTER, 
     for (const f of faults) log(`  ✗ ${f}`);
     return { ok: false, changed: false, problem: `${faults.length} thing(s) missing`, tenantId: t.id };
   }
+  for (const n of ctx.seedNotes || []) log(`  note: ${n}`);
   const pending = hosts.filter((h) => h.status === 'pending');
   if (t.status === 'active' && !pending.length) { log('  = active already'); return { ok: true, changed: false, problem: null, tenantId: t.id, pending: 0 }; }
   log(`  ${apply ? 'will' : 'would'}: set tenant ${t.id} (${t.slug}) ${t.status} → active${pending.length ? ` and ${pending.length} host row(s) pending → active` : ''}`);
@@ -1241,7 +1268,7 @@ async function list(conn, { masterDb = DEFAULT_MASTER } = {}) {
  * One tenant: its row, hosts, ledger and which credential roles are stored (never a value). Read-only.
  * `docBucket` is the row's bucket name or null; `docBucketColumn` false = this registry has no such column yet.
  */
-async function status(conn, { slug, masterDb = DEFAULT_MASTER } = {}) {
+async function status(conn, { slug, masterDb = DEFAULT_MASTER, seedNotes = false } = {}) {
   const ctx = context(conn, { masterDb });
   const t = await tenantBySlug(ctx, String(slug || ''));
   if (!t) return null;
@@ -1257,7 +1284,18 @@ async function status(conn, { slug, masterDb = DEFAULT_MASTER } = {}) {
     const [row] = await ctx.send(`SELECT doc_bucket FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [t.id]);
     docBucket = row && row.doc_bucket != null ? String(row.doc_bucket) : null;
   }
-  return { tenant: t, hosts, steps, records, credentialRoles: await credentialRoles(ctx, t.id), docBucket, docBucketColumn };
+  // the seeded users rows of the tenant's own schema, where there is one to read: said, never a fault (seedUserNotes).
+  // Only when ASKED (the status verb): every other verb reads this status too, and some must not read a tenant's schema.
+  // A note is a courtesy: a read that fails for any reason (a users table without the column, a view that no
+  // longer holds, a schema this account may not read) gives no note — it is never why status fails.
+  let notes = [];
+  if (seedNotes) {
+    try {
+      const [there] = await ctx.send("SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ? AND table_name = 'users'", [t.db_name]);
+      if (Number(there.n) === 1) notes = seedUserNotes(await ctx.send(`SELECT \`user\` AS u, username, user_type FROM ${q(t.db_name)}.\`users\` WHERE \`user\` IN (?)`, [SEED_USERS.map((u) => u.user)]));
+    } catch (_err) { notes = []; }
+  }
+  return { tenant: t, hosts, steps, records, credentialRoles: await credentialRoles(ctx, t.id), docBucket, docBucketColumn, notes };
 }
 
 module.exports = Object.freeze({

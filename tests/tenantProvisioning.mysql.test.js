@@ -565,10 +565,11 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
       { key: 'storage_provider', value: require('../lib/settingsRegistry').defaultOf('storage_provider'), is_secret: 0, is_editable: 0 },
     ]);
     const users = await rows(`SELECT * FROM \`${A}\`.users ORDER BY \`user\``);
-    // row 0 is stored AS 0 (the column is AUTO_INCREMENT), and neither user can log in
-    expect(users.map((u) => [u.user, u.username, u.user_auth, u.roles, u.email])).toEqual([
-      [0, 'automations', 'authorized', 'automation', null],
-      [1, 'operator', 'disabled', 'su', null],
+    // row 0 is stored AS 0 (the column is AUTO_INCREMENT), and neither user can log in;
+    // the Automations row is type 0 (no person — as tenant 1's is), the operator 1 (a person)
+    expect(users.map((u) => [u.user, u.username, u.user_type, u.user_auth, u.roles, u.email])).toEqual([
+      [0, 'automations', 0, 'authorized', 'automation', null],
+      [1, 'operator', 1, 'disabled', 'su', null],
     ]);
     const everything = JSON.stringify([settings, users]);
     expect(everything).not.toMatch(/4lsg/i);
@@ -1497,6 +1498,99 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
     expect(o.last).toBe(`GO — tenant 3 (birch) is suspended (written and read back). Next: ${base} status birch --master ${MASTER}`);
     expect((await run(['suspend', '4lsg', '--apply'])).last).toMatch(/^NO-GO — tenant 1 cannot be suspended/);
     expect(await rows(`SELECT id, status FROM \`${MASTER}\`.tenants ORDER BY id`)).toEqual([{ id: 1, status: 'active' }, { id: 2, status: 'active' }, { id: 3, status: 'suspended' }, { id: 4, status: 'provisioning' }, { id: 5, status: 'provisioning' }]);
+  });
+
+  test('a tenant seeded before the Automations row was given type 0 holds 1 there: status, provision and activate say so in one line; no verb refuses on it and none rewrites it', async () => {
+    const NOTE = '  note: users row 0 (automations) has user_type 1; the seed gives 0 — left as it is: this code never changes a row';
+    const types = async (name) => (await rows(`SELECT \`user\`, user_type FROM \`${name}\`.users ORDER BY \`user\``)).map((r) => [r.user, r.user_type]);
+    const cliRun = async (argv) => {
+      lines = [];
+      const w = wire(root);
+      const r = await cli.main([...argv, '--master', MASTER], { conn: w, log, env: { PLATFORM_APP_ZONE: ZONE, TENANT_ACCOUNT_PREFIX: PFX }, cipher: CIPHER, readStdin: async () => '' });
+      const verdicts = lines.filter((l) => /^\n(GO|NO-GO) — /.test(l));
+      expect(verdicts).toHaveLength(1);
+      return { ok: r.ok, last: verdicts[0].trim(), sent: w.sent, said: [...lines] };
+    };
+    const notes = (said) => said.filter((l) => /note: users row/.test(l));
+    const toUsers = (sent) => sent.filter((s) => /^(UPDATE|INSERT|DELETE|REPLACE)\b[^;]*`users`/i.test(s));
+    expect(await rows(`SELECT id, status FROM \`${MASTER}\`.tenants WHERE id IN (3, 4) ORDER BY id`)).toEqual([{ id: 3, status: 'suspended' }, { id: 4, status: 'provisioning' }]);
+    expect([await types(B), await types(C)]).toEqual([[[0, 0], [1, 1]], [[0, 0], [1, 1]]]);
+    // as seeded today: nobody says anything
+    expect(notes((await cliRun(['status', 'birch'])).said)).toEqual([]);
+    expect((await prov.status(root, { slug: 'birch', masterDb: MASTER, seedNotes: true })).notes).toEqual([]);
+
+    await root.query(`UPDATE \`${B}\`.users SET user_type = 1 WHERE \`user\` = 0`);
+    await root.query(`UPDATE \`${C}\`.users SET user_type = 1 WHERE \`user\` = 0`);
+    try {
+      const allSent = [];
+      // status
+      let o = await cliRun(['status', 'birch']);
+      allSent.push(...o.sent);
+      expect([o.ok, o.last]).toEqual([true, `GO — tenant 3 (birch) is suspended. Next: node scripts/tenants.js activate birch --master ${MASTER}`]);
+      expect(notes(o.said)).toEqual([NOTE]);
+      expect(o.sent.filter((s) => !READ.test(s))).toEqual([]);
+      // a users table the note cannot be read from (no such column): status is the GO it was, with no note
+      await root.query(`ALTER TABLE \`${B}\`.users RENAME COLUMN user_type TO user_type_moved`);
+      try {
+        await expect(root.query(`SELECT user_type FROM \`${B}\`.users`)).rejects.toMatchObject({ code: 'ER_BAD_FIELD_ERROR' });
+        o = await cliRun(['status', 'birch']);
+        expect([o.ok, o.last]).toEqual([true, `GO — tenant 3 (birch) is suspended. Next: node scripts/tenants.js activate birch --master ${MASTER}`]);
+        expect(notes(o.said)).toEqual([]);
+        expect(o.sent.filter((s) => /`users`/.test(s))).toHaveLength(1);           // it was asked
+      } finally { await root.query(`ALTER TABLE \`${B}\`.users RENAME COLUMN user_type_moved TO user_type`); }
+      expect(notes((await cliRun(['status', 'birch'])).said)).toEqual([NOTE]);
+      // provision again, CHECK then --apply: nothing to do, said once, no step runs
+      for (const apply of [false, true]) {
+        lines = [];
+        const w = wire(root);
+        const r = await prov.provision(w, REQ_B, opts({ apply }));
+        allSent.push(...w.sent);
+        expect(r).toMatchObject({ ok: true, pending: 0, ran: [], warnings: [] });
+        expect(notes(lines)).toEqual([NOTE]);
+        expect(lines.filter((l) => /✗|would:|WARNING/.test(l))).toEqual([]);
+        expect(lines.filter((l) => /^ {2}= /.test(l))).toHaveLength(6);
+      }
+      // the verify step itself, run on it: no fault
+      const verify = prov.STEPS.find((x) => x.name === 'verify');
+      const ctx = { send: async (sql, values) => (await root.query({ sql, values: values || [] }))[0], masterDb: MASTER, m: `\`${MASTER}\``, tenantId: 3, lived: true, request: { ...REQ_B, hosts: REQ_B.hosts.map((h) => ({ ...h })), appUrl: 'https://birch.platform.example.test' } };
+      await expect(verify.run(ctx)).resolves.toMatchObject({ tables: expect.any(Number) });
+      expect(await verify.check(ctx)).toEqual({ state: 'done' });
+      // activate (back from suspended): CHECK, then --apply; then suspend — each as before
+      o = await cliRun(['activate', 'birch']);
+      allSent.push(...o.sent);
+      expect([o.ok, o.last]).toEqual([true, `GO — 1 change to make, nothing changed yet. Next: node scripts/tenants.js activate birch --master ${MASTER} --apply`]);
+      expect(o.said.slice(0, -1)).toEqual([`activate — CHECK (read-only); tenant 3 (birch); registry schema ${MASTER}`, NOTE, '  would: set tenant 3 (birch) suspended → active']);
+      expect(o.sent.filter((s) => !READ.test(s))).toEqual([]);
+      o = await cliRun(['activate', 'birch', '--apply']);
+      allSent.push(...o.sent);
+      expect([o.ok, o.last]).toEqual([true, `GO — tenant 3 (birch) is active (written and read back). Next: node scripts/tenants.js status birch --master ${MASTER}`]);
+      expect(notes(o.said)).toEqual([NOTE]);
+      o = await cliRun(['suspend', 'birch', '--apply']);
+      allSent.push(...o.sent);
+      expect([o.ok, o.last]).toEqual([true, `GO — tenant 3 (birch) is suspended (written and read back). Next: node scripts/tenants.js status birch --master ${MASTER}`]);
+      expect(notes(o.said)).toEqual([]);                       // suspend reads nothing of the tenant's own schema
+      expect(o.sent.filter((s) => s.includes(B))).toEqual([]);
+      // the FIRST activation of such a tenant (its object counts compared too): not refused
+      lines = [];
+      const w = wire(root);
+      expect(await prov.activate(w, { slug: 'cedar', masterDb: MASTER, log })).toMatchObject({ ok: true, changed: false, pending: 1 });
+      allSent.push(...w.sent);
+      expect(lines).toEqual([NOTE, '  would: set tenant 4 (cedar) provisioning → active and 1 host row(s) pending → active']);
+      // and nothing wrote to a users table: the row is as it was found
+      expect(allSent.length).toBeGreaterThan(30);
+      expect(toUsers(allSent)).toEqual([]);
+      expect([await types(B), await types(C)]).toEqual([[[0, 1], [1, 1]], [[0, 1], [1, 1]]]);
+    } finally {
+      // what the operator runs by hand (ref/TENANCY_RUNBOOK.md P7): one row, and nothing when run again
+      for (const name of [B, C]) {
+        const fix = `UPDATE \`${name}\`.\`users\` SET \`user_type\` = 0 WHERE \`user\` = 0 AND \`username\` = 'automations' AND \`user_type\` = 1`;
+        expect((await root.query(fix))[0].affectedRows).toBe(1);
+        expect((await root.query(fix))[0].affectedRows).toBe(0);
+      }
+    }
+    expect([await types(B), await types(C)]).toEqual([[[0, 0], [1, 1]], [[0, 0], [1, 1]]]);
+    expect(notes((await cliRun(['status', 'birch'])).said)).toEqual([]);
+    expect(await rows(`SELECT id, status FROM \`${MASTER}\`.tenants WHERE id IN (3, 4) ORDER BY id`)).toEqual([{ id: 3, status: 'suspended' }, { id: 4, status: 'provisioning' }]);
   });
 
   const REAL_CIPHER = path.join(__dirname, '..', 'lib', 'masterCredentials.js');

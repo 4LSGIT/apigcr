@@ -167,8 +167,9 @@ is who does it now.
   freshly generated `internal_api_key` and an empty `internal_api_key_prev`,
   `storage_provider` (the code default), `firm_timezone`, the alert settings
   (`alert_recipients` from `--alert-email`, the rest blank or the code
-  defaults), `operator_access` = `1`; `users` — row 0, the Automations user,
-  and row 1, the operator superuser, DISABLED and without a password, each
+  defaults), `operator_access` = `1`; `users` — row 0, the Automations user
+  (`user_type` 0, as tenant 1's is: 1 is a person), and row 1, the operator
+  superuser (`user_type` 1), DISABLED and without a password, each
   with its `user_secrets` row (no hash, no reset link; a run again leaves a
   row that is there alone, so a password given since is kept); the
   tenant's own `hosts` table — one row per host of the request, `active`,
@@ -180,6 +181,15 @@ is who does it now.
 - **The operator's password:** none is seeded. The operator row cannot log
   in until `operator-login` (P11) gives it one and enables it. What replaces
   that is the console's "enter as operator".
+- **A tenant seeded before the Automations row was given `user_type` 0**
+  holds 1 there. Nothing here rewrites it and no verb refuses on it:
+  `status`, `provision` and `activate` print one `note:` line (`users row 0
+  (automations) has user_type 1; the seed gives 0 …`). The row is corrected
+  by hand, as root, once:
+  ```
+  UPDATE `<schema>`.`users` SET `user_type` = 0 WHERE `user` = 0 AND `username` = 'automations' AND `user_type` = 1;
+  ```
+  (`users` has no trigger; one row changes, or none when it is already 0.)
 - **Automates it:** already code.
 
 ### P5 — the three MySQL accounts
@@ -383,8 +393,9 @@ is who does it now.
   So: `DOC_BUCKET` is set on the service to tenant 1's bucket (or that name
   is otherwise reserved) BEFORE any registry row is given a bucket and
   BEFORE the first caller of `tenantDb.docBucketFor` lands. Until then the
-  person running `set-doc-bucket` confirms by hand that the name is not
-  tenant 1's; the command prints one `!` line saying so whenever the shell
+  person running `set-doc-bucket` or `provision --doc-bucket` confirms by
+  hand that the name is not tenant 1's; either command prints one `!` line
+  saying so whenever a name is given and the shell
   it runs in has no `DOC_BUCKET` — the shell's environment is not the
   service's, so the line is a reminder, and its absence proves nothing.
 - **What reads it:** the storage code asks `tenantDb.docBucketFor(db, what)`

@@ -12,7 +12,9 @@
  *   list                                 every tenant row
  *   status <slug>                        one tenant: row, hosts, ledger, its
  *                                        document bucket, which credentials are
- *                                        stored (never a value)
+ *                                        stored (never a value); a `note:` line
+ *                                        for a seeded users row whose user_type
+ *                                        is not the seed's (said, never changed)
  *   provision --slug <s> --db <schema> --app-host <name> --timezone <zone>
  *             [--host <name>:<app|public|portal>]… [--id <n>]
  *             [--alert-email <a,b>] [--doc-bucket <name>]
@@ -67,7 +69,8 @@
  *                                        on an abandoned tenant. `provision
  *                                        --doc-bucket` writes it with a NEW
  *                                        tenant's row, and never changes a row
- *                                        that exists.
+ *                                        that exists; it prints the same `!`
+ *                                        line under the same condition.
  *   every verb: [--master <schema>]      the registry schema (default yc_master)
  *
  * ── INPUT THAT IS NOT AN ARGUMENT ────────────────────────────────────────────
@@ -178,6 +181,12 @@ function connectLogin({ host, port } = {}) {
  * → { ok } — the last line logged is the GO / NO-GO line.
  */
 const NO_ENV_BUCKET_WARNING = '  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant 1\'s here — confirm tenant 1\'s bucket by hand: it must not be this name';
+// The name tenant 1 holds is not on the registry, so no check here can see it. The service refuses a
+// row that names it only where ITS environment has DOC_BUCKET; this shell's environment is not the service's.
+// Every verb that gives a tenant a bucket name says so through this one function.
+function warnNoEnvBucket(env, log) {
+  if (env.DOC_BUCKET === undefined || String(env.DOC_BUCKET).trim() === '') log(NO_ENV_BUCKET_WARNING);
+}
 
 async function main(argv, io) {
   const { conn, log, env = {} } = io;
@@ -221,6 +230,7 @@ async function main(argv, io) {
     }
     const rerun = again.join(' ');
     log(`provision — ${apply ? 'APPLY' : 'CHECK (read-only)'}; registry schema ${masterDb}`);
+    if (request.docBucket !== undefined && String(request.docBucket).trim() !== '') warnNoEnvBucket(env, log);
     const r = await provisioning.provision(conn, request, {
       apply, masterDb, log,
       platformZone: String(env.PLATFORM_APP_ZONE || '').trim().toLowerCase() || null,
@@ -244,7 +254,7 @@ async function main(argv, io) {
 
   const slug = positional[0];
   if (!slug || positional.length !== 1) return noGo(`${verb} takes one tenant slug. Nothing was changed.`);
-  const st = await provisioning.status(conn, { slug, masterDb });
+  const st = await provisioning.status(conn, { slug, masterDb, seedNotes: verb === 'status' });
   if (!st) return noGo(`no tenant with the slug "${show(slug)}" in ${masterDb}. Next: ${base} list${tail}`);
   const who = `tenant ${st.tenant.id} (${st.tenant.slug})`;
 
@@ -253,6 +263,7 @@ async function main(argv, io) {
     for (const h of st.hosts) log(`  host ${h.hostname}  ${h.role}  ${h.kind}  ${h.status}`);
     for (const s of st.steps) log(`  step ${s.name}: ${s.status}`);
     for (const s of st.records || []) log(`  step ${s.name}: ${s.status}`);
+    for (const n of st.notes || []) log(`  note: ${n}`);
     if (st.tenant.id === 1) log('  document bucket: the service\'s DOC_BUCKET (tenant 1\'s row is not read for it)');
     else log(`  document bucket: ${st.docBucketColumn ? (st.docBucket === null ? 'none' : st.docBucket) : 'none — this registry has no doc_bucket column yet (node scripts/ycMasterDocBucket.js)'}`);
     log(`  credentials stored for: ${st.credentialRoles.length ? st.credentialRoles.join(', ') : 'none'}`);
@@ -287,9 +298,7 @@ async function main(argv, io) {
     const name = one(flags, '--doc-bucket');
     const again = `${base} set-doc-bucket ${st.tenant.slug}${clear ? ' --clear' : ` --doc-bucket ${name === undefined ? '<name>' : show(name)}`}`;
     log(`set-doc-bucket — ${apply ? 'APPLY' : 'CHECK (read-only)'}; ${who}; registry schema ${masterDb}`);
-    // The name tenant 1 holds is not on the registry, so no check here can see it. The service refuses a
-    // row that names it only where ITS environment has DOC_BUCKET; this shell's environment is not the service's.
-    if (!clear && (env.DOC_BUCKET === undefined || String(env.DOC_BUCKET).trim() === '')) log(NO_ENV_BUCKET_WARNING);
+    if (!clear) warnNoEnvBucket(env, log);
     const r = await provisioning.setDocBucket(conn, { slug, docBucket: name, clear, apply, masterDb, log });
     if (!r.ok) return noGo(`${r.problem}; ${r.changed ? 'the row WAS written — read it' : 'nothing was changed'}. Next: ${base} status ${st.tenant.slug}${tail}`);
     if (r.pending) return go(`1 change to make, nothing changed yet. Next: ${again} --apply${tail}`);

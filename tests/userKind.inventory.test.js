@@ -75,7 +75,7 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 69, byId: 49, staff: 15, person: 26, flags: 3, never: 11 };
+const CLASS_COUNTS = { who: 69, byId: 50, staff: 15, person: 26, flags: 3, never: 11 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
 const SQL_COUNT = 27;
 const JS_COUNT = 17;
@@ -391,6 +391,7 @@ const INVENTORY = {
   'services/platform/provisionTenant.js': [
     ['byId'],
     ['byId'],
+    ['byId'],
   ],
   'services/portalCallbackService.js': [
     ['byId'],
@@ -447,7 +448,7 @@ const WRITERS = {
     ['UPDATE', 'recovery_email only, for the row ownRow handed back: ownRow refuses an AI user (403)'],
   ],
   'services/platform/provisionTenant.js': [
-    ['INSERT', 'the two seeded rows of a new tenant (Automations, the operator): user_type 1, no address'],
+    ['INSERT', 'the two seeded rows of a new tenant (Automations user_type 0, the operator user_type 1): no address'],
     ['UPDATE', "the operator's user_auth only (operator-login)"],
   ],
 };

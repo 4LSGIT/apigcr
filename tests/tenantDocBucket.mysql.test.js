@@ -479,8 +479,16 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       expect(plan.text).toContain(`  would: insert tenant 3 (birch, ${B}, provisioning, document bucket ${BIRCH}) and 1 host row(s), pending`);
       expect(plan.sent.filter((s) => !READ.test(s))).toEqual([]);
       expect(plan.last).toMatch(new RegExp(` --doc-bucket ${BIRCH} .*--apply$`));   // the command handed back carries the option
+      // a name is given and this shell has no DOC_BUCKET: the line set-doc-bucket prints, right under the header — and the verdict is what it was
+      expect(lines.slice(0, 2)).toEqual([`provision — CHECK (read-only); registry schema ${MASTER}`, NO_ENV]);
+      expect(plan.last).toBe(`GO — 6 step(s) to run, nothing changed yet. Next: ${BASE} provision --slug birch --db ${B} --app-host birch.platform.example.test --timezone America/Chicago --doc-bucket ${BIRCH}${TAIL} --apply`);
+      for (const [env, extra, warned] of [[{ DOC_BUCKET: ONES }, ['--doc-bucket', BIRCH], false], [{ DOC_BUCKET: ' ' }, ['--doc-bucket', BIRCH], true], [{}, [], false]]) {
+        await run(provisionArgs('birch', B, extra), { env });
+        expect([env, extra, lines.filter((l) => /WARNING/.test(l))]).toEqual([env, extra, warned ? [NO_ENV] : []]);
+      }
       expect(await count(`SELECT COUNT(*) AS n FROM \`${MASTER}\`.tenants`)).toBe(2);
       const o = await run(provisionArgs('birch', B, ['--doc-bucket', BIRCH, '--apply']));
+      expect(lines.slice(0, 2)).toEqual([`provision — APPLY; registry schema ${MASTER}`, NO_ENV]);
       expect(o.last).toMatch(/^GO — tenant 3 \(birch\) is provisioned, status provisioning \(6 step\(s\) ran, end state verified\)\./);
       expect(await bucketOf(3)).toBe(BIRCH);
       expect(o.sent.filter((s) => /^INSERT INTO `[a-z0-9_]+`\.`tenants`/.test(s))).toEqual([`INSERT INTO \`${MASTER}\`.\`tenants\` (id, slug, db_name, status, doc_bucket) VALUES (?, ?, ?, 'provisioning', ?)`]);
