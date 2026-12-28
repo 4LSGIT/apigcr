@@ -200,7 +200,10 @@ describe('https', () => {
     expect(hellos).toHaveLength(1);
     // The ALPN entry is the protocol name behind its one-byte length.
     expect(hellos[0].includes(Buffer.concat([Buffer.from([8]), Buffer.from('http/1.1')]))).toBe(true);
-    expect(hellos[0].includes(Buffer.from('h2'))).toBe(false);
+    // And nothing else: the whole ALPN extension (type 0x0010, 11 bytes, a 9-byte list) is that one entry.
+    // Not "the bytes 'h2' occur nowhere": a hello carries random bytes, and two of them spell it about once
+    // in two hundred runs (a land NO-GO on an unrelated commit, 2026-12-28).
+    expect(hellos[0].includes(Buffer.concat([Buffer.from([0x00, 0x10, 0x00, 0x0b, 0x00, 0x09, 0x08]), Buffer.from('http/1.1')]))).toBe(true);
   });
 
   test('a handshake that never completes ends at the connect limit', async () => {
