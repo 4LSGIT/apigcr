@@ -41,7 +41,7 @@ const crypto = require('crypto');
 const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 const { generateToken } = require('../lib/token');
 const { setPasswordHash } = require('../lib/userSecrets');
-const { sha256, CHALLENGE_RE } = require('./mcpOauthService');
+const { sha256, CHALLENGE_RE, writeEnabled } = require('./mcpOauthService');
 const mcpLevels = require('../lib/mcpLevels');   // asked through the module object, never copied (its header says why)
 
 const PREFIX = Object.freeze({ code: 'ycoc_', access: 'ycoa_', refresh: 'ycor_' });
@@ -344,7 +344,9 @@ async function scopeOf(conn, grantId) {
  * string decides nothing; it is kept from saying more than the gate gives.
  */
 async function scopeToSay(conn, g) {
-  const live = (await scopeOf(conn, g.id)).split(' ').filter(Boolean);
+  let live = (await scopeOf(conn, g.id)).split(' ').filter(Boolean);
+  // `write` is said only while the firm's switch is on (the gate's own test, resolveAccess).
+  if (live.includes(mcpLevels.WRITE) && !(mcpLevels.isShipped(mcpLevels.WRITE) && await writeEnabled(conn))) live = live.filter((l) => l !== mcpLevels.WRITE);
   if (!live.includes(mcpLevels.DEV)) return live.join(' ');
   const [[u]] = await conn.query(`SELECT user_auth, roles FROM users WHERE user = ?`, [g.user_id]);
   return live.filter((l) => l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u))).join(' ');
@@ -526,6 +528,8 @@ async function revokeByToken(db, { token, clientId }) {
  * it was not removed (scopeOf), and the person may hold it NOW
  * (lib/mcpLevels.mayHoldDev, on the row just read). devState() below says
  * which of them failed, for the refusal a tool gives.
+ * `write` is among them only while the level has shipped and the firm's
+ * switch mcp_write_enabled is on, read here on every request.
  */
 async function resolveAccess(db, p) {
   if (kindOfToken(p.token) !== 'access') return refuse('token_unknown');
@@ -567,7 +571,13 @@ async function resolveAccess(db, p) {
   const su = require('../lib/auth.superuser').rowIsSuperuser(u);   // lazy require (convention)
   if (p.mode === 'su' && !su) return refuse('mode_closed', out);
   const live = (await scopeOf(db, g.id)).split(' ');
-  const levels = LEVELS.filter((l) => live.includes(l) && (l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u))));
+  // `write` (P3) opens something only while the level has shipped AND the firm's switch (mcp_write_enabled) is
+  // exactly '1' — asked here on every request, never cached; a switch that cannot be read is off (writeEnabled
+  // never throws). A grant whose `write` is switched off keeps its other levels.
+  const writeOn = live.includes(mcpLevels.WRITE) && mcpLevels.isShipped(mcpLevels.WRITE) && await writeEnabled(db) === true;
+  const levels = LEVELS.filter((l) => live.includes(l)
+    && (l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u)))
+    && (l !== mcpLevels.WRITE || writeOn));
   return {
     ok: true,
     grant: { id: g.id, clientId: g.mcp_client_id, clientUrl: g.client_url, clientName: g.client_name || null, levels },
@@ -599,6 +609,23 @@ async function devState(db, { grantId, userId }) {
   if (!l) return 'not_held';
   if (l.removed_at) return 'removed';
   return Number(l.live) ? 'live' : 'lapsed';
+}
+
+/**
+ * Why `write` is, or is not, open on this grant NOW — for the refusal its
+ * tool gives and the log row. The DECISION is resolveAccess's; this only
+ * names it. → 'not_shipped' | 'not_held' | 'off' | 'live'
+ *   not_held  the grant has no live row of the level (never ticked, or removed)
+ *   off       it holds the level, and the firm's switch is off or unreadable
+ */
+async function writeState(db, { grantId }) {
+  if (!mcpLevels.isShipped(mcpLevels.WRITE)) return 'not_shipped';
+  const [[l]] = await db.query(
+    `SELECT id FROM mcp_grant_levels WHERE grant_id = ? AND level = 'write' AND removed_at IS NULL AND ${LEVEL_LIVE_SQL}`,
+    [grantId]
+  );
+  if (!l) return 'not_held';
+  return (await writeEnabled(db)) === true ? 'live' : 'off';
 }
 
 /**
@@ -916,7 +943,7 @@ module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion, grantIsLive, HAS_KEY_SQL,
-  devState, ownGrant, tickDev, removeLevel,
+  devState, writeState, ownGrant, tickDev, removeLevel,
   DEV_WARN_DAYS, DEV_WARN_BATCH, devExpiring, claimDevWarning, releaseDevWarning,
   exchangeCode, refresh, revokeByToken, resolveAccess, revokeGrant, revokeUserGrants, replacePassword, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,
 };

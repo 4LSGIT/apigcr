@@ -33,13 +33,13 @@ const code = (rel) => read(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:
 describe('lib/mcpLevels.js — the one list', () => {
   const levels = require('../lib/mcpLevels');
 
-  test('dev IS shipped: the list is exactly [read, dev], frozen — and no level whose tools are not built is on it', () => {
-    expect(levels.LEVELS_SHIPPED).toEqual(['read', 'dev']);
+  test('dev IS shipped: the list is exactly [read, write, dev], frozen — and no level whose tools are not built is on it', () => {
+    expect(levels.LEVELS_SHIPPED).toEqual(['read', 'write', 'dev']);   // write since P3 (tests/mcpWriteAllow.test.js)
     expect(Object.isFrozen(levels.LEVELS_SHIPPED)).toBe(true);
     expect(levels.DEV).toBe('dev');
     expect(levels.isShipped('dev')).toBe(true);
     expect(levels.isShipped('read')).toBe(true);
-    for (const l of ['write', 'send', 'su', 'root']) expect([l, levels.isShipped(l)]).toEqual([l, false]);
+    for (const l of ['send', 'su', 'root']) expect([l, levels.isShipped(l)]).toEqual([l, false]);
   });
 
   test('isShipped answers only an exact name in text', () => {
@@ -49,15 +49,15 @@ describe('lib/mcpLevels.js — the one list', () => {
   });
 
   test('nothing but the source decides: no setting, no environment, no setter, nothing mutable exported', () => {
-    expect(Object.keys(levels).sort()).toEqual(['DEV', 'LEVELS_SHIPPED', 'isShipped', 'mayHoldDev']);
+    expect(Object.keys(levels).sort()).toEqual(['DEV', 'LEVELS_SHIPPED', 'WRITE', 'isShipped', 'mayHoldDev']);
     const src = code('lib/mcpLevels.js');
     expect(src).not.toMatch(/process\.env/);
     expect(src).not.toMatch(/app_settings|firmConfig|settings/i);
     expect(src).not.toMatch(/\blet\b|\.push\(|\.splice\(/);
     expect(src.match(/require\(/g)).toEqual(['require(']);                       // auth.superuser, lazily — nothing else
-    expect(src).toContain("const LEVELS_SHIPPED = Object.freeze(['read', 'dev']);");
-    expect(() => { 'use strict'; levels.LEVELS_SHIPPED.push('write'); }).toThrow(TypeError);
-    expect(levels.isShipped('write')).toBe(false);
+    expect(src).toContain("const LEVELS_SHIPPED = Object.freeze(['read', 'write', 'dev']);");
+    expect(() => { 'use strict'; levels.LEVELS_SHIPPED.push('send'); }).toThrow(TypeError);
+    expect(levels.isShipped('send')).toBe(false);
   });
 
   test('mayHoldDev: the superuser role on an authorized row — and only a row', () => {
@@ -88,10 +88,10 @@ describe('lib/mcpLevels.js — the one list', () => {
 describe('the readers ask the module, each time', () => {
   // [file, how many times it asks isShipped]
   const READERS = [
-    ['services/mcpOauthTokens.js', 6],          // resolveAccess, devState, tickDev; the list's levels, the week-before warning, the scope a token answer states
-    ['services/mcp/grantTools.js', 3],          // offered, the listing's note, whoami's note
-    ['routes/api.mcpOauthConsent.js', 2],       // consent-dev; what the consent pane is told (devLater)
-    ['routes/api.mcpOauthConnections.js', 2],   // the narrowing route; what the page is told (me.mayHoldDev)
+    ['services/mcpOauthTokens.js', 9],          // resolveAccess, devState, tickDev; the list's levels, the week-before warning, the scope a token answer states — and, of `write` (P3): resolveAccess, the stated scope, writeState
+    ['services/mcp/grantTools.js', 4],          // offered, the listing's note, whoami's note — and the write note (P3)
+    ['routes/api.mcpOauthConsent.js', 4],       // consent-dev; what the consent pane is told (devLater) — and, of `write` (P3): the pane's levels, the consent itself
+    ['routes/api.mcpOauthConnections.js', 3],   // the narrowing route; what the page is told (me.mayHoldDev) — and writeEnabled (P3)
   ];
   test.each(READERS)('%s asks mcpLevels.isShipped( %i time(s), and keeps no copy of the function', (file, n) => {
     const src = code(file);
@@ -110,7 +110,10 @@ describe('the readers ask the module, each time', () => {
   test('plain consent leaves dev out whatever the list says; the gate asks all three of the level on every request', () => {
     expect(code('routes/api.mcpOauthConsent.js')).toContain('const CONSENT_LEVELS = Object.freeze(LEVELS_SHIPPED.filter((l) => l !== mcpLevels.DEV));');
     expect(code('services/mcpOauthTokens.js')).toContain(
-      'const levels = LEVELS.filter((l) => live.includes(l) && (l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u))));');
+      '&& (l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u)))');
+    // and of `write` (P3): shipped, and the firm's switch read on that request
+    expect(code('services/mcpOauthTokens.js')).toContain('const writeOn = live.includes(mcpLevels.WRITE) && mcpLevels.isShipped(mcpLevels.WRITE) && await writeEnabled(db) === true;');
+    expect(code('services/mcpOauthTokens.js')).toContain('&& (l !== mcpLevels.WRITE || writeOn));');
   });
 
   test('the developer calls are handed to a request only when the gate found the level live, and the tier is written there', () => {

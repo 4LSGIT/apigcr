@@ -124,6 +124,23 @@ module.exports = {
         : `T${row.tier} read closed to automatic calls (${row.tierReason || 'policy'})`;
       throw new ToolError('NOT_AUTO_GET', `refused: ${row.method} ${row.path} — ${why}`, { route: row.path, auth: row.authClass, tier: `T${row.tier}` });
     }
+    return callRoute(ctx, row, 'GET', p, input);
+  },
+  // Shared with api_write (S3b): the same path rules and query building for a card's steps.
+  cleanPath, queryString,
+  // Shared with a connection's api_write (services/mcp/grantTools.js): the one loopback send.
+  callRoute,
+};
+
+/**
+ * ONE request to a route of this app over loopback, as the caller in ctx.headers.authorization, and its JSON
+ * answer through lib/caseyRedact → { route, status, redacted?, body }. `row` is the catalog row the caller
+ * already judged for `method` and `p`; `input.query` is the query object; `body` (a JSON text) is sent only
+ * when given, with its content type.
+ * Everything this file's header says of the GET holds for any method: the headers sent, no redirect followed,
+ * JSON only, the byte cap, the time limit. Throws a ToolError.
+ */
+async function callRoute(ctx, row, method, p, input, body) {
     const h = ctx.headers || {};
     if (!h.authorization) throw new ToolError('NO_AUTH', 'the caller has no Authorization header to act with');
     const headers = {
@@ -135,6 +152,7 @@ module.exports = {
     };
     const xff = h['x-forwarded-for'] || ctx.ip;
     if (xff) headers['x-forwarded-for'] = String(xff);
+    if (body !== undefined && body !== null) headers['content-type'] = 'application/json';
     Object.assign(headers, loopbackTenant.headersFor(ctx.tenant));   // T8c: whose call this is — nothing when ctx names no registry tenant
     const url = `http://127.0.0.1:${ctx.port}${p}${queryString(input.query)}`;
     const ac = new AbortController();
@@ -143,7 +161,7 @@ module.exports = {
     let res, text;
     try {
       try {
-        res = await (ctx.fetch || fetch)(url, { method: 'GET', headers, redirect: 'manual', signal: ac.signal });
+        res = await (ctx.fetch || fetch)(url, { method, headers, redirect: 'manual', signal: ac.signal, ...(body !== undefined && body !== null ? { body } : {}) });
       } catch (e) {
         throw new ToolError(ac.signal.aborted ? 'TIMEOUT' : 'FETCH_FAILED', ac.signal.aborted ? `no response within ${timeoutMs} ms` : String(e && e.message || e), { route: row.path });
       }
@@ -165,11 +183,8 @@ module.exports = {
     } finally {
       clearTimeout(timer);
     }
-    let body;
-    try { body = JSON.parse(text); } catch (_) { throw new ToolError('BAD_JSON', `the route answered ${res.status} with unparseable JSON`, { route: row.path, status: res.status }); }
-    const r = redact(body);   // S3b-2: no bearer reaches the model
+    let answer;
+    try { answer = JSON.parse(text); } catch (_) { throw new ToolError('BAD_JSON', `the route answered ${res.status} with unparseable JSON`, { route: row.path, status: res.status }); }
+    const r = redact(answer);   // S3b-2: no bearer reaches the model
     return { route: row.path, status: res.status, ...(r.count ? { redacted: r.count } : {}), body: r.value };   // `redacted` before the body: the envelope's 60 KB cut must not drop it
-  },
-  // Shared with api_write (S3b): the same path rules and query building for a card's steps.
-  cleanPath, queryString,
-};
+}

@@ -39,11 +39,70 @@ A connection looks things up: cases, contacts, appointments, tasks, the manual. 
 
 The AI app is told to do these only when you ask it to. That is an instruction to the AI, not something YisraCase can enforce: YisraCase cannot see what you asked. What it does enforce is everything else above — who may be written to, the hourly limits, your name on each one — and it logs every call under your name.
 
-A connection changes no record directly: no case, contact or appointment, and it cannot email a client or anyone else outside the firm unless a superuser has listed that address for it. What it does do is recorded like anything else. A task it makes is an ordinary task. An email it sends is in the sent-mail log; and one sent to a firm address that YisraCase reads is logged like any firm email, can be filed to a case its subject names, and is handled by the inbound email rules like any other message.
+Unless you let it change records (next section), a connection changes no record directly: no case, contact or appointment. And it cannot email a client or anyone else outside the firm unless a superuser has listed that address for it. What it does do is recorded like anything else. A task it makes is an ordinary task. An email it sends is in the sent-mail log; and one sent to a firm address that YisraCase reads is logged like any firm email, can be filed to a case its subject names, and is handled by the inbound email rules like any other message.
 
 **Setting up the email (superusers).** Two settings, changed in the DB console: `mcp_email_from` is the sending address, which must already be one of the firm's sending addresses (Email credentials) and not a bulk one; `mcp_email_extra_recipients` is a comma-separated list of further addresses a connection may write to. While `mcp_email_from` is empty, no connection can send email.
 
 **Switching on filed code (superusers).** The setting `mcp_snippets_enabled`, changed in the DB console: filing and the link's page work only while it is exactly `1`. `casey_snippet_review` (Config → System, the Casey section) turns Casey's reading of filed code off when set to `0`.
+
+---
+
+## Letting an app change records
+
+By default an AI app only looks things up and does the things listed above. If the firm has switched it on, you can also let an app **change records** inside YisraCase.
+
+### What it can change, and what it cannot
+
+With **Change records** on, the AI app can make ordinary changes on a fixed list of records, directly, as you:
+
+- notes in the log, and tasks;
+- a contact's addresses, relations and roles; a case's docket; marking an appointment attended or a calendar event done;
+- linking a document to a case or a contact, and filling in a form;
+- your own lists and marks — read and unread mail and texts, saved mail views, follow-ups, votes.
+
+Tasks it makes are from you, and it can give a task only to active staff. It can complete or reopen a task and hand one to someone else, but not delete one or change who it is from, and it cannot change a task that is from or for someone who is no longer active staff.
+
+It **cannot** delete anything, send a message to anyone, start, stop, test or save an automation, run a report, or change a setting, a user, a key or a stored login. It also cannot change anything that needs an admin (calendar types, role types), a contact's or a case's main details, a document's own details, or an appointment's time. For any of those, the AI app writes a short piece of code for you to read and run yourself, as described above.
+
+Three things to know before you tick it:
+
+- **Nobody in YisraCase is asked before each change.** The AI app's own "allow" button is the only check, and some AI modes do not show one. The AI is told to change something only when you ask it to, but YisraCase cannot see what you asked.
+- **It acts as you.** It can change what you can change and no more, and every change is recorded under your name, as if you had made it. Anything that normally follows a change — the email to whoever is handed a task, for example — follows this one too.
+- **Anyone who uses that AI account can do the same.**
+
+There is a limit of 60 changes an hour and 300 a day for each person, across all of that person's connections.
+
+### Turning it on
+
+1. Start connecting the AI app from the app's own side, as usual. YisraCase shows the approval screen.
+2. Tick **Change records**. The box is there only if the firm has switched this on, and it is never ticked for you. **Look things up** must stay ticked too.
+3. Type your YisraCase password in the box that appears, and click **Approve**.
+
+You and IT are emailed, as for any new connection; the email says the app may change records.
+
+A connection you already have cannot be given this afterwards. Connect the app again and tick the box then. (You can end the old connection on this page.)
+
+### Seeing it and turning it off
+
+On the AI connections page, a connection that may change records lists **Change records** beside what it may do. On your own connection the page also says one of:
+
+- **Changing records: on** — it works.
+- **Changing records: ticked, but switched off for the firm** — the firm's switch is off, so the app changes nothing for now. If the firm switches it on again, it works again without your doing anything. If you do not want that, take it off.
+
+**Stop it changing records** takes it off at once — no password, no second click. The rest of the connection goes on working.
+
+### If it says no
+
+| You see | What it means |
+|---|---|
+| No **Change records** box on the approval screen | The firm has not switched it on. A superuser can (below). |
+| Changing records through an AI app is not switched on for this firm | It was switched off while you were on the approval screen. Untick the box, or ask a superuser. |
+| An app that may change records must also be allowed to look things up | Tick **Look things up** as well. |
+| Enter your current password to let this app change records | The password box was empty. |
+| That is not your current password | Type it again. After ten tries in fifteen minutes the page says **Too many tries**: wait fifteen minutes. The same count covers developer tools and changing your password, staff email and recovery address. |
+| The AI app says a change "is not open to a connection" | That record is not on the list above. Ask the app to write the change as code for you to run. |
+
+**Switching it on for the firm (superusers).** The setting `mcp_write_enabled`, changed in the DB console: apps can change records only while it is exactly `1`. Setting it to anything else stops every connection changing records at once, whoever ticked the box; it ends no connection. The AI connections page has no control for it.
 
 ---
 

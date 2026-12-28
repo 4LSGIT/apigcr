@@ -36,6 +36,7 @@ const oneLine = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u
 // Everything the developer level opens, named in the mail about a tick (the tools: services/mcp/grantTools.js).
 const DEV_OPENS = 'dev (developer tools, for 30 days: read-only SQL over the whole database, the sensitive tables included — audit logs, AI call records, everyone\'s Casey chats; '
   + 'reading the settings; and scratch notes in any namespace — read, write and delete)';
+const WRITE_OPENS = 'write (it may change records inside YisraCase without asking each time: no sending, no deleting, no settings)';
 
 /** The message body, shared by both recipients. Pure. `g.widened`: an existing connection was given more (the developer level), not a new one made. */
 function bodyOf(g) {
@@ -47,7 +48,7 @@ function bodyOf(g) {
     `Sends the person back to: ${oneLine(g.redirectUri, 500)}`,
     `App's address:            ${oneLine(g.clientId, 500)}`,
     `App's own name (unverified): ${oneLine(g.clientName, 128) || '(none given)'}`,
-    `${g.widened ? 'What was added' : 'What it may do'}: ${g.levels.map((l) => (l === 'dev' ? DEV_OPENS : oneLine(l, 16))).join(', ')}`,
+    `${g.widened ? 'What was added' : 'What it may do'}: ${g.levels.map((l) => (l === 'dev' ? DEV_OPENS : l === 'write' ? WRITE_OPENS : oneLine(l, 16))).join(', ')}`,
     `YisraCase address: ${oneLine(g.host, 255)}`,
     `Connection number: ${g.grantId}`,
     '',

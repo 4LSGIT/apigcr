@@ -22,7 +22,14 @@
     - it acts only when the shell is the top window (not framed by another
       site), and drops the request id from the address once it has read it;
     - the only navigation it performs is to the address the server returns
-      after the person's answer, and only to https or a loopback address.
+      after the person's answer, and only to https or a loopback address;
+    - a level the server marks `password` (changing records) takes the
+      person's current password with the answer: the question is a real form
+      with its own hidden username input (CLAUDE.md, the password rule;
+      tests/passwordAutofill.test.js), cloned into the page from the template
+      below only while such a level is ticked and removed when it is not. The
+      password goes in that one request and the field is emptied as it is
+      made.
 -->
 <style>
   body { margin: 0; padding: 16px; background: var(--page-bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; }
@@ -40,6 +47,9 @@
   .row button { min-height: var(--ctl-h-lg, 40px); padding: 0 18px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 15px; cursor: pointer; }
   .row button.go { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
   .row button:disabled { opacity: .55; cursor: not-allowed; }
+  .pwAsk { border: 1px solid var(--warn); border-radius: 6px; padding: 10px 12px; margin: 10px 0 0; }
+  .pwLabel { display: block; font-size: 13px; font-weight: 600; }
+  .pwLabel input { display: block; width: 100%; max-width: 320px; box-sizing: border-box; min-height: var(--ctl-h-lg, 40px); margin: 4px 0 0; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--page-bg); color: var(--text); font-size: 15px; font-weight: 400; }
   .status { min-height: 20px; margin-top: 12px; font-size: 14px; }
   .status.err { color: var(--danger); }
   [hidden] { display: none !important; }
@@ -71,6 +81,7 @@
 
     <h2>What it may do</h2>
     <div id="levels"></div>
+    <div id="pwSlot"></div>
     <p class="muted" id="devLater" hidden>This app also asked for developer tools. They are not turned on here: after connecting, add them on the “AI connections” page.</p>
     <p class="muted" id="sharedNote">Anyone who uses this AI account will act as you: whatever it does in YisraCase is recorded under your name.</p>
 
@@ -92,6 +103,18 @@
   <div class="status" id="status" role="status" aria-live="polite"></div>
 </div>
 
+<!-- The password question of a level that needs one. Not in the document until such a level is ticked (syncPassword). -->
+<template id="pwAskTpl">
+  <form class="pwAsk" novalidate>
+    <input type="text" class="pwUser" autocomplete="username" hidden>
+    <label class="pwLabel">Your YisraCase password
+      <!-- new-password on purpose, though it asks for the current one: the browser must not fill it in. The person types it, which is the point of asking; the form and its own username input keep the password manager off the rest of the page (CLAUDE.md, password fields). -->
+      <input type="password" class="pwField" autocomplete="new-password" maxlength="1024">
+    </label>
+    <p class="muted">Asked because this app would be able to change records as you. It is checked once, now, and not kept.</p>
+  </form>
+</template>
+
 <script>
   const P = window.parent;
   const TOP = window.top;
@@ -99,6 +122,7 @@
   let requestId = null;      // the pending request this page is asking about
   let needsAck = false;      // the password-reset acknowledgement is required
   let busy = false;
+  let username = '';         // the signed-in person's, for the password form's own username input
   // Approve wakes up a moment after the page is drawn or comes back into view: a click that was
   // already on its way when this page appeared (a pop-up opened between two clicks) lands on nothing.
   const ARM_MS = 1500;
@@ -130,16 +154,37 @@
     refreshButtons();
   }
 
+  const pwField = () => document.querySelector('#pwSlot .pwField');
+
+  // The password form is in the page exactly while a ticked level needs it.
+  function syncPassword() {
+    const wanted = Array.from(document.querySelectorAll('#levels input:checked')).some(function (c) { return c.dataset.password === '1'; });
+    const slot = E('pwSlot');
+    const there = slot.querySelector('.pwAsk');
+    if (wanted && !there) {
+      const ask = E('pwAskTpl').content.firstElementChild.cloneNode(true);
+      ask.querySelector('.pwUser').value = username;
+      ask.addEventListener('submit', function (ev) { ev.preventDefault(); if (!E('btnApprove').disabled) answer(true); });   // Enter is the Approve button, and no more
+      ask.querySelector('.pwField').addEventListener('input', refreshButtons);
+      slot.appendChild(ask);
+    } else if (!wanted && there) {
+      there.querySelector('.pwField').value = '';
+      there.remove();
+    }
+  }
+
   function refreshButtons() {
     const picked = Array.from(document.querySelectorAll('#levels input:checked')).length > 0;
     const stopped = !E('resetStop').hidden;
-    E('btnApprove').disabled = busy || stopped || !picked || (needsAck && !E('resetAck').checked) || Date.now() < armedAt;
+    const pw = pwField();
+    E('btnApprove').disabled = busy || stopped || !picked || (needsAck && !E('resetAck').checked) || (!!pw && !pw.value) || Date.now() < armedAt;
     E('btnDecline').disabled = busy;
   }
 
   function render(d) {
     const r = d.request;
     E('who').textContent = d.user.username || 'your account';
+    username = d.user.username == null ? '' : String(d.user.username);
     E('redirect').textContent = r.redirectUri;
     E('clientHost').textContent = r.clientHost ? r.clientHost + '  (' + r.clientId + ')' : r.clientId;
     E('clientName').textContent = r.clientName || 'no name given';
@@ -154,7 +199,8 @@
       cb.type = 'checkbox';
       cb.value = l.id;
       cb.checked = i === 0;            // `read` starts ticked; anything else starts unticked
-      cb.addEventListener('change', refreshButtons);
+      if (l.password === true) cb.dataset.password = '1';   // the server's word: this level takes the password
+      cb.addEventListener('change', function () { syncPassword(); refreshButtons(); });
       const span = document.createElement('span');
       const b = document.createElement('b');
       b.textContent = l.label;
@@ -165,6 +211,7 @@
       box.appendChild(label);
     });
 
+    syncPassword();
     E('devLater').hidden = d.devLater !== true;     // the server's word: the app asked, and this person may hold them
 
     needsAck = !!d.reset.inside && !d.reset.refused;
@@ -190,6 +237,8 @@
       if (approve) {
         body.levels = Array.from(document.querySelectorAll('#levels input:checked')).map(function (c) { return c.value; });
         body.resetRiskAck = needsAck && E('resetAck').checked === true;
+        const pw = pwField();
+        if (pw) { body.password = pw.value; pw.value = ''; }   // in this one request, and nowhere after it
       }
       const out = await P.apiSend('/api/mcp-oauth/consent', 'POST', body);
       if (!out || !mayGoTo(out.redirectUrl)) { showIdle('Answered, but the app gave no address to return to. You can close this page.', 'err'); return; }

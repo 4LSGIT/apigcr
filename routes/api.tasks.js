@@ -115,13 +115,56 @@ router.get('/api/tasks/:id(\\d+)/history', jwtOrApiKey, async (req, res) => {
 // A sealed code run (lib/codeRunGate.js sets req.codeRun) is not asked before these routes, on the ground that a
 // task's notice goes to staff. The service takes any `users` row, a disabled one included, so for a run the route
 // holds that ground itself: every person the request names is active staff, or the request is refused.
-async function runNamesOnlyStaff(req, ids) {
-  if (!req.codeRun) return;
+// A connected AI app's request (req.auth.mcpGrant, set by the staff gate from the token's claim) changes tasks
+// without being asked either, so it is held to the same ground — and it gives a task as the person who
+// connected it, nobody else: a `task_from` that names another user is refused. A person's own request
+// carries neither mark and is not looked at.
+async function runNamesOnlyStaff(req, ids, from) {
+  const grant = !!(req.auth && req.auth.mcpGrant);
+  if (!req.codeRun && !grant) return;
+  const digits = (v) => (typeof v === 'number' || typeof v === 'string') && /^\d{1,10}$/.test(String(v));
+  if (grant && from !== undefined && !(digits(from) && Number(from) === Number(req.auth.userId))) {
+    throw Object.assign(new Error('A connected app gives a task as the person who connected it: it cannot name another sender.'), { status: 400 });
+  }
   for (const v of ids) {
     if (v === undefined) continue;
-    const ok = (typeof v === 'number' || typeof v === 'string') && /^\d{1,10}$/.test(String(v))
-      && await taskService.findAssignableStaff(req.db, Number(v));
-    if (!ok) throw Object.assign(new Error('Code that is running can give a task only to an active staff member.'), { status: 400 });
+    const ok = digits(v) && await taskService.findAssignableStaff(req.db, Number(v));
+    if (!ok) throw Object.assign(new Error(req.codeRun ? 'Code that is running can give a task only to an active staff member.' : 'A connected app can give a task only to an active staff member.'), { status: 400 });
+  }
+}
+
+// The same two callers, and the people ALREADY on the task. A change, a completion or a reopening can mail
+// the task's sender or its holder (the completion notice, the due and start reminders) words the caller
+// wrote, so for a run and for a connection both must be active staff as well, whoever the request names.
+// User 0 is the app itself (a task made by an automation) and is let through. A task that does not exist
+// is not answered here: the service says so, as it does for anyone. The two columns are read as stored
+// (NOT NULL numbers): getTask's joined ids are empty for user 0 and for a user row that is gone alike.
+async function runTaskPeopleAreStaff(req, taskId) {
+  if (!req.codeRun && !(req.auth && req.auth.mcpGrant)) return;
+  const [[row]] = await req.db.query('SELECT task_from, task_to FROM tasks WHERE task_id = ? LIMIT 1', [taskId]);
+  if (!row) return;
+  for (const v of [row.task_to, row.task_from]) {
+    if (v === 0) continue;
+    const ok = Number.isSafeInteger(v) && v > 0 && await taskService.findAssignableStaff(req.db, v);
+    if (!ok) throw Object.assign(new Error(req.codeRun ? 'Code that is running can change a task only when the people it is from and for are active staff members.' : 'A connected app can change a task only when the people it is from and for are active staff members.'), { status: 400 });
+  }
+}
+
+// A connected AI app sets no status, holder or sender through the generic change. A status written there
+// skips what completing, reopening and deleting do (the reminders, the history row, the notice), and
+// 'Deleted' is a delete; a holder written there skips what a transfer does (its history row, the notice to
+// the new holder); and who a task is from is not a connection's to change.
+const GRANT_CHANGE_REFUSES = Object.freeze([
+  ['task_status', 'A connected app cannot set a task\'s status in a change: complete the task or reopen it.'],
+  ['task_to', 'A connected app cannot give a task to someone in a change: use transfer.'],
+  ['task_from', 'A connected app does not change who a task is from.'],
+]);
+function grantChangesNoStatusOrPeople(req) {
+  if (!(req.auth && req.auth.mcpGrant)) return;
+  if (!req.body || typeof req.body !== 'object') return;
+  const keys = Object.keys(req.body).map((k) => String(k).trim().toLowerCase());
+  for (const [field, message] of GRANT_CHANGE_REFUSES) {
+    if (keys.includes(field)) throw Object.assign(new Error(message), { status: 400 });
   }
 }
 
@@ -134,7 +177,7 @@ router.post('/api/tasks', jwtOrApiKey, async (req, res) => {
 
   try {
     await assertEmailLinkReadable(req, req.body.link_type, req.body.link_id);
-    await runNamesOnlyStaff(req, [req.body.to]);
+    await runNamesOnlyStaff(req, [req.body.to], req.body.from);
     // Optional `Idempotency-Key` header: a repeat of the same key replays the
     // first create's result instead of making a second task. A caller that
     // sends no key is unaffected (lib/requestIdempotency.js).
@@ -172,13 +215,15 @@ router.post('/api/tasks', jwtOrApiKey, async (req, res) => {
 // ─── UPDATE (generic patch) ───────────────────────────────────────────────────
 router.patch('/api/tasks/:id(\\d+)', jwtOrApiKey, async (req, res) => {
   try {
+    grantChangesNoStatusOrPeople(req);
     if (req.body && req.body.task_link_type === 'email') await assertEmailLinkReadable(req, 'email', req.body.task_link_id);
     // …and a new id alone on a task that is ALREADY an email link (the stored type decides) — else a link could be repointed past the gate
     if (req.body && req.body.task_link_id !== undefined && req.body.task_link_type === undefined) {
       const cur = await taskService.getTask(req.db, req.params.id);
       if (cur && cur.link && cur.link.type === 'email') await assertEmailLinkReadable(req, 'email', req.body.task_link_id);
     }
-    await runNamesOnlyStaff(req, [req.body && req.body.task_to, req.body && req.body.task_from]);
+    await runNamesOnlyStaff(req, [req.body && req.body.task_to, req.body && req.body.task_from], req.body ? req.body.task_from : undefined);
+    await runTaskPeopleAreStaff(req, req.params.id);
     const task = await taskService.updateTask(req.db, req.params.id, req.body, req.auth?.userId);
     res.json({ status: 'success', title: 'Updated', message: 'Task updated', data: task });
   } catch (err) {
@@ -197,13 +242,15 @@ router.patch('/api/tasks/:id(\\d+)/complete', jwtOrApiKey, async (req, res) => {
     // In-app counterpart to taskActions.js's { via: 'email_link' }.
     // Optional `note` rides in the log payload (and the completion email).
     const note = cleanNote(req.body?.note);
+    await runTaskPeopleAreStaff(req, req.params.id);
     const task = await taskService.completeTask(
       req.db, req.params.id, req.auth?.userId, { via: 'app', ...(note && { note }) }
     );
     res.json({ status: 'success', title: 'Done!', message: 'Task marked as completed.', data: task });
   } catch (err) {
-    console.error('PATCH /api/tasks/:id/complete error:', err);
-    const status = err.message.includes('not found') ? 404
+    if (!(Number.isInteger(err.status) && err.status < 500)) console.error('PATCH /api/tasks/:id/complete error:', err);
+    const status = Number.isInteger(err.status) && err.status < 500 ? err.status
+                 : err.message.includes('not found') ? 404
                  : err.message.includes('already') ? 400
                  : 500;
     res.status(status).json({ status: 'error', message: err.message });
@@ -231,11 +278,13 @@ router.patch('/api/tasks/:id(\\d+)/delete', jwtOrApiKey, async (req, res) => {
 // ─── REOPEN ───────────────────────────────────────────────────────────────────
 router.patch('/api/tasks/:id(\\d+)/reopen', jwtOrApiKey, async (req, res) => {
   try {
+    await runTaskPeopleAreStaff(req, req.params.id);
     const task = await taskService.reopenTask(req.db, req.params.id, req.auth?.userId);
     res.json({ status: 'success', title: 'Reopened', message: 'Task reopened.', data: task });
   } catch (err) {
-    console.error('PATCH /api/tasks/:id/reopen error:', err);
-    const status = err.message.includes('not found') ? 404
+    if (!(Number.isInteger(err.status) && err.status < 500)) console.error('PATCH /api/tasks/:id/reopen error:', err);
+    const status = Number.isInteger(err.status) && err.status < 500 ? err.status
+                 : err.message.includes('not found') ? 404
                  : err.message.includes('already active') ? 400
                  : 500;
     res.status(status).json({ status: 'error', message: err.message });

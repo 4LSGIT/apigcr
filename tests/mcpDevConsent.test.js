@@ -56,7 +56,7 @@ const EXPIRES = '2031-03-05T00:00:00.000Z';
 // A made-up password and its hash at the lowest cost (a fixture, no account's).
 const PW = 'not-a-real-password-fixture';   // secret-scan: allow
 const PW_HASH = require('bcrypt').hashSync(PW, 4);
-const NOT_SHIPPED = { status: 'error', code: 'bad_request', message: 'levels must be one or more of: read' };
+const NOT_SHIPPED = { status: 'error', code: 'bad_request', message: 'levels must be one or more of: read, write' };
 
 describe('the developer level\'s routes', () => {
   let server; let base; let db; let tokens; let notice; let levelsMod;
@@ -124,7 +124,7 @@ describe('the developer level\'s routes', () => {
   afterEach(async () => { jest.restoreAllMocks(); delete process.env.SU_STEPUP; await new Promise((r) => server.close(r)); });
 
   // The level is shipped in the source: nothing is replaced, and the test would say so if that line changed.
-  const ship = () => { expect([levelsMod.isShipped('dev'), levelsMod.LEVELS_SHIPPED.slice()]).toEqual([true, ['read', 'dev']]); };
+  const ship = () => { expect([levelsMod.isShipped('dev'), levelsMod.LEVELS_SHIPPED.slice()]).toEqual([true, ['read', 'write', 'dev']]); };
   const unship = () => jest.spyOn(levelsMod, 'isShipped').mockImplementation((l) => l === 'read');
 
   async function call(method, p, body, { host = APP, token = login(), headers = {}, raw } = {}) {
@@ -195,9 +195,9 @@ describe('the developer level\'s routes', () => {
     const pane = (token) => call('GET', `/api/mcp-oauth/request/${'Rq'.repeat(11)}`, undefined, { token });
 
     test('the one list holds dev; the metadata reads that list; the consent pane offers read alone', async () => {
-      expect(levelsMod.LEVELS_SHIPPED).toEqual(['read', 'dev']);
+      expect(levelsMod.LEVELS_SHIPPED).toEqual(['read', 'write', 'dev']);
       expect(require('../routes/mcpOauth').LEVELS_SHIPPED).toBe(levelsMod.LEVELS_SHIPPED);
-      expect(require('../routes/api.mcpOauthConsent')._test.CONSENT_LEVELS).toEqual(['read']);
+      expect(require('../routes/api.mcpOauthConsent')._test.CONSENT_LEVELS).toEqual(['read', 'write']);   // write: P3, offered only while the firm's switch is on (tests/mcpWriteConsent.test.js)
       const r = await pane(login(6));
       expect([r.json.levels.map((l) => l.id), r.json.devLater]).toEqual([['read'], false]);   // the app did not ask for it
     });
@@ -269,7 +269,7 @@ describe('the developer level\'s routes', () => {
           });
           return { status: r.status, json: await r.json() };
         };
-        for (const levels of [['dev'], ['read', 'dev']]) expect([levels, await post(levels)]).toEqual([levels, { status: 400, json: NOT_SHIPPED }]);
+        for (const levels of [['dev'], ['read', 'dev']]) expect([levels, await post(levels)]).toEqual([levels, { status: 400, json: { ...NOT_SHIPPED, message: 'levels must be one or more of: read' } }]);
         expect(approve).not.toHaveBeenCalled();
         expect((await post(['read'])).status).toBe(200);
         expect(approve.mock.calls[0][1].levels).toEqual(['read']);
@@ -478,7 +478,7 @@ describe('the developer level\'s routes', () => {
       // and the route's source has no password check or limiter of its own
       const src = fs.readFileSync(path.join(__dirname, '../routes/api.mcpOauthConsent.js'), 'utf8');
       expect(src).not.toMatch(/bcrypt/);
-      expect(src.split('verifyOwnPassword(').length - 1).toBe(1);
+      expect(src.split('verifyOwnPassword(').length - 1).toBe(2);   // consent-dev's, and /consent's for the write level (tests/mcpWriteConsent.test.js)
     });
 
     test('the password is in no audit row, no mail, no argument of the service, no answer, no log line — and the request log would record it as a secret', async () => {
@@ -542,11 +542,11 @@ describe('the developer level\'s routes', () => {
       expect(db.audits).toHaveLength(1);
     });
 
-    test('not one\'s own, no such connection, a level that is not the developer one, an id that is not a number: 404', async () => {
+    test('not one\'s own, no such connection, a level that cannot be taken off here, an id that is not a number: 404', async () => {
       tokens.removeLevel.mockResolvedValue({ ok: false, reason: 'not_found' });
       expect((await untick(42)).status).toBe(404);
       tokens.removeLevel.mockClear();
-      for (const [id, level] of [[41, 'read'], [41, 'write'], [41, 'DEV'], ['41x', 'dev'], ['0', 'dev'], ['-1', 'dev'], ['1e3', 'dev']]) {
+      for (const [id, level] of [[41, 'read'], [41, 'send'], [41, 'WRITE'], [41, 'DEV'], ['41x', 'dev'], ['0', 'dev'], ['-1', 'dev'], ['1e3', 'dev']]) {
         const r = await untick(id, level);
         expect([id, level, r.status]).toEqual([id, level, 404]);
       }

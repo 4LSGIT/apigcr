@@ -192,7 +192,7 @@ describe('metadata', () => {
     for (const p of PATHS.slice(0, 2)) {
       const r = await get(p);
       expect(r.headers.get('cache-control')).toBe('no-store');
-      expect(JSON.parse(r.text)).toEqual({ resource: RESOURCE, authorization_servers: [`https://${APP}`], scopes_supported: ['read', 'dev'], bearer_methods_supported: ['header'] });
+      expect(JSON.parse(r.text)).toEqual({ resource: RESOURCE, authorization_servers: [`https://${APP}`], scopes_supported: ['read', 'write', 'dev'], bearer_methods_supported: ['header'] });
     }
   });
 
@@ -210,7 +210,7 @@ describe('metadata', () => {
       revocation_endpoint_auth_methods_supported: ['none'],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
-      scopes_supported: ['read', 'dev', 'offline_access'],
+      scopes_supported: ['read', 'write', 'dev', 'offline_access'],
     });
     expect('registration_endpoint' in m).toBe(false);
   });

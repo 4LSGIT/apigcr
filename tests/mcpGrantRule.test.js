@@ -104,13 +104,17 @@ describe('the rule, over every real route', () => {
     expect(open.length).toBeGreaterThan(100);              // it opens something: the reads
   });
 
-  test('with every level ticked it opens exactly the reads Casey may run by itself — and no write at all', () => {
+  test('with every level ticked it opens exactly the reads Casey may run by itself — and, of the writes, exactly the lines of WRITE_ALLOW (P3)', () => {
     for (const x of verdicts) {
-      const want = x.r.method === 'GET' && !rule.GRANT_NEVER_GET.includes(x.r.path) && x.r.autoGet === true && x.r.tier === 0 && x.r.proposable === true && !x.r.multipart
+      const read = x.r.method === 'GET' && !rule.GRANT_NEVER_GET.includes(x.r.path) && x.r.autoGet === true && x.r.tier === 0 && x.r.proposable === true && !x.r.multipart
         && (x.r.authClass === 'staff' || x.r.authClass === 'staff:can') && !rule.OWN_ROUTES.some((re) => re.test(x.p));
-      expect([at(x.r), x.v.ok]).toEqual([at(x.r), want]);
+      const write = x.r.method !== 'GET' && rule.WRITE_ALLOW.includes(at(x.r));
+      expect([at(x.r), x.v.ok]).toEqual([at(x.r), read || write]);
     }
-    expect(open.every((x) => x.r.method === 'GET')).toBe(true);
+    // every line of the list is a real route this sweep reached, and nothing else that is not a GET is open
+    expect(open.filter((x) => x.r.method !== 'GET').map((x) => at(x.r)).sort()).toEqual([...rule.WRITE_ALLOW].sort());
+    // without the write level every one of them is closed (the list itself is swept in tests/mcpWriteAllow.test.js)
+    for (const x of verdicts.filter((v) => v.r.method !== 'GET')) expect([at(x.r), grantMayCall(['read', 'send', 'dev'], x.r.method, x.p, cat).ok]).toEqual([at(x.r), false]);
     // closed to a connection though Casey may read it: each is a real, otherwise-open route
     expect(rule.GRANT_NEVER_GET).toEqual(['/api/documents/:id/view', '/api/comms-eval/items/:id/transcript']);
     for (const p of rule.GRANT_NEVER_GET) {
@@ -121,7 +125,7 @@ describe('the rule, over every real route', () => {
       const r = rows.find((row) => at(row) === k);
       expect([k, !!r && grantMayCall(ALL, 'GET', concrete(r), cat).ok]).toEqual([k, false]);
     }
-    expect(rule.WRITE_ALLOW).toEqual([]);
+    expect(rule.WRITE_ALLOW).toHaveLength(43);
     expect(Object.isFrozen(rule.WRITE_ALLOW)).toBe(true);
   });
 
@@ -174,7 +178,7 @@ describe('the rule, over every real route', () => {
     }
     // a write: tier 1, on no allow-list
     const w = { rows: [{ seq: 1, method: 'POST', path: '/x', authClass: 'staff', tier: 1, proposable: true, autoGet: null, multipart: false, matches: (p) => p === '/x' }] };
-    expect(grantMayCall(ALL, 'POST', '/x', w)).toMatchObject({ ok: false, reason: 'changes are not open to connections yet' });
+    expect(grantMayCall(ALL, 'POST', '/x', w)).toMatchObject({ ok: false, reason: 'this change is not open to a connection' });
     for (const m of ['PUT', 'PATCH', 'DELETE']) expect(grantMayCall(ALL, m, '/x', { rows: [{ ...w.rows[0], method: m }] }).ok).toBe(false);
   });
 });
@@ -243,7 +247,7 @@ describe('the staff gates ask the rule — a real request to every staff and sup
     expect((await hit('POST', '/zz-grant-test/plain', plain)).json).toEqual({ wrote: true });
     const w = await hit('POST', '/zz-grant-test/plain', grantToken(ALL));
     expect([w.status, w.json.code]).toEqual([403, 'mcp_grant_refused']);
-    expect(w.json.error).toBe('This connection may not do that: changes are not open to connections yet.');
+    expect(w.json.error).toBe('This connection may not do that: this change is not open to a connection.');
     // the query changes nothing
     const q = await hit('GET', '/zz-grant-test/plain?x=1', grantToken(['read']));
     expect(q.status).toBe(200);

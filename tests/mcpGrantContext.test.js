@@ -16,6 +16,8 @@
  *   3. every read a grant can reach, on the real routes: with an ordinary
  *      superuser token the row check runs on a couple of dozen of them (the
  *      control); with the same person's grant token it never runs, on any.
+ *   4. the same for every change a grant holding `write` can reach (P3,
+ *      WRITE_ALLOW), each sent with an empty body.
  *
  * The users row here is the stub's; tokens are signed by the test.
  */
@@ -97,13 +99,13 @@ afterAll(() => new Promise((r) => server.close(r)));
 beforeEach(() => { for (const m of ['log', 'warn', 'error']) jest.spyOn(console, m).mockImplementation(() => {}); });
 afterEach(() => jest.restoreAllMocks());
 
-function hit(urlPath, bearer, wait = 3000) {
+function hit(urlPath, bearer, wait = 3000, method = 'GET') {
   return new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: urlPath, headers: { authorization: `Bearer ${bearer}` } },
+    const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, agent: false, headers: { authorization: `Bearer ${bearer}`, ...(method === 'GET' ? {} : { 'content-type': 'application/json' }) } },
       (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => { let json = null; try { json = JSON.parse(b); } catch (_) { /* not JSON */ } resolve({ status: res.statusCode, json }); }); });
     req.setTimeout(wait, () => { req.destroy(); resolve({ status: 0, json: null }); });
     req.on('error', () => resolve({ status: 0, json: null }));
-    req.end();
+    req.end(method === 'GET' ? undefined : '{}');
   });
 }
 const concrete = (row) => {
@@ -223,6 +225,45 @@ describe('every read a grant can reach, on the real routes', () => {
       expect([k, asked.person.includes(k)]).toEqual([k, true]);
     }
   }, 180000);
+
+  // P3: the changes a connection holding `write` may make (lib/mcpGrantRule.js WRITE_ALLOW), each sent with an
+  // empty body. The property is the same one: whatever the handler goes on to answer, it ran under the grant
+  // and the superuser row was never read for the connection.
+  test('every change a grant can reach: as the superuser the row check runs on some; as the same person\'s connection holding write, on none', async () => {
+    const WRITER = { id: 41, levels: ['read', 'write'] };
+    const WRITE_TOKEN = sign({ mcp_grant: WRITER });
+    const { WRITE_ALLOW } = require('../lib/mcpGrantRule');
+    const writes = WRITE_ALLOW.map((line) => { const at = line.indexOf(' '); const method = line.slice(0, at); const r = cat.rows.find((x) => x.method === method && x.path === line.slice(at + 1)); return { line, method, r, p: r ? concrete(r) : null }; });
+    expect(writes.length).toBeGreaterThan(30);
+    for (const x of writes) expect([x.line, !!x.p && catalog.findRoute(cat, x.method, x.p) === x.r, grantMayCall(WRITER.levels, x.method, x.p, cat).ok]).toEqual([x.line, true, true]);
+    const asked = { person: [], connection: [] };
+    const notEntered = { person: [], connection: [] };
+    const wrongContext = [];
+    for (const [who, token] of [['person', SU_TOKEN], ['connection', WRITE_TOKEN]]) {
+      for (const x of writes) {
+        seen.length = 0; entered.clear();
+        const res = await hit(x.p, token, 1500, x.method);
+        expect([who, x.line, res.status === 0, res.status === 401, !!(res.json && res.json.code === 'mcp_grant_refused')]).toEqual([who, x.line, false, false, false]);
+        if (seen.includes(SU_ROW_SQL)) asked[who].push(x.line);
+        if (!entered.has(x.line)) notEntered[who].push(x.line);
+        else if (JSON.stringify(entered.get(x.line)) !== JSON.stringify(who === 'connection' ? WRITER : null)) wrongContext.push(`${who} ${x.line}`);
+      }
+    }
+    expect(wrongContext).toEqual([]);
+    expect(notEntered).toEqual({ person: [], connection: [] });
+    expect(asked.connection).toEqual([]);
+    // the control: the changes whose handlers decide by the users row
+    expect(asked.person.length).toBeGreaterThanOrEqual(4);
+    for (const k of ['POST /api/comms-archive/media/:id/restrict', 'PUT /api/comms-eval/items/:id/review/:stage', 'POST /api/phone-lines/:id/read', 'POST /api/phone-lines/all/read']) {
+      expect([k, asked.person.includes(k)]).toEqual([k, true]);
+    }
+    // a read-only connection is refused every one of them by the gate, before any handler
+    for (const x of writes) {
+      entered.clear();
+      const res = await hit(x.p, GRANT_TOKEN, 1500, x.method);
+      expect([x.line, res.status, res.json && res.json.code, entered.has(x.line)]).toEqual([x.line, 403, 'mcp_grant_refused', false]);
+    }
+  }, 120000);
 
   test('no other place reads the superuser role from the users row: the files that do are these', () => {
     const files = ['lib', 'routes', 'services'].flatMap((d) => fs.readdirSync(path.join(__dirname, '..', d), { recursive: true }).filter((n) => String(n).endsWith('.js')).map((n) => `${d}/${n}`))

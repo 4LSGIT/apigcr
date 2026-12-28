@@ -28,6 +28,20 @@
 //     a superuser is REFUSED until their address is an outside one (R7);
 //   - `approve` and `resetRiskAck` are real booleans.
 //
+// THE WRITE LEVEL (`write`, P3) is ticked on /consent, under three rules of
+// its own, each tested by name (tests/mcpWriteConsent.test.js):
+//   - the FIRM's switch (the setting mcp_write_enabled) is on, read in this
+//     request; off or unreadable, the pane is not offered the level and a
+//     body that names it is a 400 (`write_off`);
+//   - it is ticked WITH `read`, never alone (its tool is used with the reads);
+//   - THE PASSWORD, IN THIS REQUEST: `password` in the body, the person's
+//     current one, checked exactly as consent-dev checks it (lib/ownPassword.js,
+//     the same budget of tries) after every other refusal, so nobody types a
+//     password to be told no. It stands in place of the superuser's step-up
+//     for that approval: the password version handed to approveRequest is the
+//     one read with the hash it was checked against. A body without `write`
+//     is judged exactly as before, and a `password` it sends is not read.
+//
 // THE DEVELOPER LEVEL never comes through /consent: its tick is consent-dev's
 // alone, whatever lib/mcpLevels.js lists (CONSENT_LEVELS leaves it out), so
 // the level being shipped does not open it to a plain consent. An app that
@@ -103,7 +117,12 @@ const consentLimited = makeLimiter(60 * 1000, 30);
 // What each level means, in the words the pane shows (§5).
 const LEVEL_TEXT = Object.freeze({
   read: { label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm\'s own addresses and its YisraCase mailboxes, each under your name.' },
+  write: { label: 'Change records', text: 'Change records inside YisraCase (cases, contacts, tasks, notes…). No sending, no deleting, no settings. It does this as you, without asking you each time; every change is recorded under your name. Needs your password.' },
 });
+// The levels that take the person's password in the consent request itself.
+const PASSWORD_LEVELS = Object.freeze([mcpLevels.WRITE]);
+/** Has the firm switched changes on? Anything that cannot be read is off (the reader never throws). */
+const writeOn = (db) => svc.writeEnabled(db);
 
 // Said for `read` ONLY while filing is switched on (the setting mcp_snippets_enabled, read per request): the
 // snippet tools ride the read level (services/mcp/snippetTools.js SNIPPET_LEVEL). Off, the text above is whole.
@@ -123,6 +142,9 @@ const DEV_RESET_FIX = 'Your forgotten-password link is emailed to an address Yis
   + 'Add a recovery address under My Settings → Password recovery, then try again.';
 const NO_CONNECTION = 'No such connection.';
 const DEV_PASSWORD_MAX = 1024;   // characters; a bound on what is handed to the hash check, not a password rule
+const WRITE_OFF = 'Changing records through an AI app is not switched on for this firm. Untick it, or start again from your AI app.';
+const WRITE_NEEDS_READ = 'An app that may change records must also be allowed to look things up. Tick both, or untick the second.';
+const WRITE_PASSWORD_ASK = 'Enter your current password to let this app change records.';
 const DEV_PASSWORD_ASK = 'Enter your current password to turn on the developer level.';
 const DEV_LAPSED = 'This connection no longer works. Connect the AI app again, then turn the developer level on.';
 
@@ -192,6 +214,7 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
     try { clientHost = new URL(r.clientId).hostname; } catch (_) { /* shown as unknown */ }
     const loopback = (u) => /^http:\/\/(localhost|127\.0\.0\.1)(?=[:/])/.test(String(u));
     const filing = await filingOn(req.db);
+    const writing = mcpLevels.isShipped(mcpLevels.WRITE) && await writeOn(req.db) === true;
     return res.json({
       status: 'ok',
       request: {
@@ -204,9 +227,10 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
         appHost: r.host,
       },
       user: { username: gate.user.username, email: gate.user.email || null },
-      levels: CONSENT_LEVELS.map((id) => {
+      // `write` is offered only while the firm's switch is on, read now.
+      levels: CONSENT_LEVELS.filter((id) => id !== mcpLevels.WRITE || writing).map((id) => {
         const t = LEVEL_TEXT[id] || { label: id, text: '' };
-        return { id, label: t.label, text: t.text + (filing && id === 'read' ? READ_FILING : '') };
+        return { id, label: t.label, text: t.text + (filing && id === 'read' ? READ_FILING : ''), ...(PASSWORD_LEVELS.includes(id) ? { password: true } : {}) };
       }),
       // The app asked for the developer level. It is never ticked here; the pane says where it is added — to its holder only.
       devLater: String(r.scope || '').split(' ').includes(mcpLevels.DEV) && mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(gate.user),
@@ -228,6 +252,14 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
     if (b.approve && (!Array.isArray(levels) || !levels.length || levels.length > CONSENT_LEVELS.length
       || new Set(levels).size !== levels.length || !levels.every((l) => typeof l === 'string' && CONSENT_LEVELS.includes(l)))) {
       return fail(res, 400, 'bad_request', NOT_SHIPPED);
+    }
+    // The write level: its own rules, each judged for what the value is before anything is compared.
+    const wantsWrite = b.approve === true && levels.includes(mcpLevels.WRITE);
+    if (wantsWrite) {
+      if (!(mcpLevels.isShipped(mcpLevels.WRITE) && await writeOn(req.db) === true)) return fail(res, 400, 'write_off', WRITE_OFF);
+      if (!levels.includes('read')) return fail(res, 400, 'bad_request', WRITE_NEEDS_READ);
+      if (typeof b.password !== 'string' || !b.password) return fail(res, 400, 'password_required', WRITE_PASSWORD_ASK);
+      if (b.password.length > DEV_PASSWORD_MAX) return fail(res, 400, 'bad_request', 'password is too long');
     }
     // What is being answered, read before it is spent: for the host check
     // here (the service repeats it under its lock), the audit row, the email.
@@ -275,13 +307,30 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
     // make a new connection. A superuser's is the step-up's (a stale one is
     // answered like a missing one, so the dialog asks again); anyone else's
     // is the sign-in's. The service has the last word, under its lock.
-    const needsStepup = rowIsSuperuser(user) && stepupEnabled();
-    const elevated = elevatedVersion(req, userId, needsStepup);
-    if (needsStepup && (elevated === null || elevated !== (Number(user.password_version) || 0))) {
-      await audit(req, 'consent_refused', { reason: elevated === null ? 'no_elevation' : 'stale_elevation', host });
-      return res.status(401).json({ error: 'Confirm your password to connect an AI app.', code: 'elevation_required' });
+    //
+    // With `write` ticked the password is in THIS request, whoever the person is (consent-dev's check, on its
+    // budget): the row and the hash are read together and that row's version is what the service is handed.
+    // It is the stronger proof, so the step-up is not asked for as well.
+    let passwordVersion;
+    if (wantsWrite) {
+      const fresh = await personWithHash(req.db, { user: userId }, ['user', 'username', 'user_auth', 'password_version']);
+      if (!fresh || !String(fresh.user_auth || '').startsWith('authorized')) return fail(res, 403, 'not_authorized', 'Your account may not connect an AI app.');
+      const pw = await verifyOwnPassword(req, fresh, b.password);
+      if (pw === 'limited') return fail(res, 429, 'slow_down', 'Too many tries. Wait 15 minutes.');
+      if (pw !== 'ok') {
+        await audit(req, 'consent_refused', { reason: 'bad_password', host });
+        return fail(res, 403, 'bad_password', 'That is not your current password.');
+      }
+      passwordVersion = Number(fresh.password_version) || 0;
+    } else {
+      const needsStepup = rowIsSuperuser(user) && stepupEnabled();
+      const elevated = elevatedVersion(req, userId, needsStepup);
+      if (needsStepup && (elevated === null || elevated !== (Number(user.password_version) || 0))) {
+        await audit(req, 'consent_refused', { reason: elevated === null ? 'no_elevation' : 'stale_elevation', host });
+        return res.status(401).json({ error: 'Confirm your password to connect an AI app.', code: 'elevation_required' });
+      }
+      passwordVersion = needsStepup ? elevated : (Number.isInteger(req.auth.passwordVersion) ? req.auth.passwordVersion : 0);
     }
-    const passwordVersion = needsStepup ? elevated : (Number.isInteger(req.auth.passwordVersion) ? req.auth.passwordVersion : 0);
 
     const out = await tokens.approveRequest(req.db, { requestId: b.request, userId, host, levels, resetRiskAck: inside, passwordVersion });
     if (!out.ok) return refused(out);
@@ -369,4 +418,4 @@ router.post('/api/mcp-oauth/consent-dev', staff, async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports._test = { READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED };
+module.exports._test = { READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED, WRITE_OFF, WRITE_NEEDS_READ, WRITE_PASSWORD_ASK, PASSWORD_LEVELS };

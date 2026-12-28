@@ -182,7 +182,7 @@ describe('the consent routes', () => {
   test('the mobile survey draws the pane with the words the route sends: its fixture holds the read level word for word', () => {
     const fixture = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../scripts/mobile-survey/fixtures/api/mcp-oauth/request/SurveyRequestId0000001.json'), 'utf8'));
     const { LEVEL_TEXT } = require('../routes/api.mcpOauthConsent')._test;
-    expect(fixture.levels).toEqual([{ id: 'read', ...LEVEL_TEXT.read }]);
+    expect(fixture.levels).toEqual([{ id: 'read', ...LEVEL_TEXT.read }, { id: 'write', ...LEVEL_TEXT.write, password: true }]);   // the write level too (P3): the survey ticks it
     expect(LEVEL_TEXT.read.text.length).toBeGreaterThan(200);
   });
 
@@ -271,7 +271,7 @@ describe('the consent routes', () => {
     ['no levels', { levels: undefined }],
     ['levels empty', { levels: [] }],
     ['levels a string', { levels: 'read' }],
-    ['a level not shipped', { levels: ['read', 'write'] }],
+    ['a level not shipped', { levels: ['read', 'send'] }],
     ['dev', { levels: ['dev'] }],
     ['a level twice', { levels: ['read', 'read'] }],
     ['a level that is not a string', { levels: [['read']] }],
@@ -366,7 +366,7 @@ describe('the consent routes', () => {
     });
 
     test('a bad request is told so BEFORE a password is asked for', async () => {
-      const r = await answer({ levels: ['write'] }, root());
+      const r = await answer({ levels: ['send'] }, root());
       expect([r.status, r.json.code]).toEqual([400, 'bad_request']);
     });
 

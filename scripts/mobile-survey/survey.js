@@ -1171,6 +1171,11 @@ async function walk(page, W, record) {
         && document.getElementById('redirect').textContent.startsWith('http://localhost:53124/callback/'));
       if (!drawn) throw new Error('mcpConnectDiv: the consent pane did not draw the fixture request');
       await record('panel:mcpConnectDiv:request', await measure(page, fr), await shot('panel_mcp_connect_request'));
+      // The write level (P3): the fixture offers it; ticking it puts the password form in the pane.
+      const asked = await fr.evaluate(() => { const cb = document.querySelector('#levels input[value="write"]'); if (!cb) return false; cb.click(); return !!document.querySelector('#pwSlot .pwAsk .pwField'); });
+      if (!asked) throw new Error('mcpConnectDiv: ticking the write level did not show the password form');
+      await sleep(300);
+      await record('panel:mcpConnectDiv:write', await measure(page, fr), await shot('panel_mcp_connect_write'));
     }
     // AI connections (the connector's connections page, P1a-4b). In no layout either: opened by
     // its deep link. fixtures/api/mcp-oauth/connections.json — a superuser looking at everyone's:
@@ -1187,14 +1192,14 @@ async function walk(page, W, record) {
         && document.getElementById('redirects').value.split('\n').length === 3);
       if (!drawn) throw new Error('mcpConnectionsDiv: the connections page did not draw the fixture');
       await record('panel:mcpConnectionsDiv:list', await measure(page, fr), await shot('panel_mcp_connections_list'));
-      const devDrawn = await fr.evaluate(() => document.querySelectorAll('#list .dev').length === 1 && document.querySelectorAll('#list .dev .row button').length >= 2);
+      const devDrawn = await fr.evaluate(() => document.querySelectorAll('#list .dev:not(.wr)').length === 1 && document.querySelectorAll('#list .dev:not(.wr) .row button').length >= 2 && document.querySelectorAll('#list .dev.wr button').length === 1);
       if (!devDrawn) throw new Error('mcpConnectionsDiv: the developer tools of the viewer\'s own connection were not drawn');
-      await fr.evaluate(() => { document.querySelector('#list .dev .row button').click(); });
+      await fr.evaluate(() => { document.querySelector('#list .dev:not(.wr) .row button').click(); });
       await sleep(400);
-      const devAsked = await fr.evaluate(() => { const a = document.querySelector('#list .dev .devAsk'); return !!a && !a.hidden && [...a.querySelectorAll('button')].some((b) => b.textContent === 'Yes, renew'); });
+      const devAsked = await fr.evaluate(() => { const a = document.querySelector('#list .dev:not(.wr) .devAsk'); return !!a && !a.hidden && [...a.querySelectorAll('button')].some((b) => b.textContent === 'Yes, renew'); });
       if (!devAsked) throw new Error('mcpConnectionsDiv: the Renew button did not show what developer tools open');
       await record('panel:mcpConnectionsDiv:devask', await measure(page, fr), await shot('panel_mcp_connections_devask'));
-      await fr.evaluate(() => { [...document.querySelectorAll('#list .dev .devAsk button')].find((b) => b.textContent === 'Not now').click(); });
+      await fr.evaluate(() => { [...document.querySelectorAll('#list .dev:not(.wr) .devAsk button')].find((b) => b.textContent === 'Not now').click(); });
       await sleep(200);
       await fr.evaluate(() => { document.querySelector('#list .conn button.end').click(); });
       await sleep(400);

@@ -161,6 +161,8 @@ describe('exchangeCode / refresh — checks and writes (scripted connection)', (
         if (f.startsWith('SELECT spent_at FROM mcp_tokens WHERE rotated_from = ? FOR UPDATE')) return one(st.successor);
         if (f.startsWith('SELECT level FROM mcp_grant_levels')) return [st.levels.map((level) => ({ level })), []];
         if (f === 'SELECT user_auth, roles FROM users WHERE user = ?') { expect(params).toEqual([st.grant.user_id]); return one({ user_auth: st.user.user_auth, roles: st.roles }); }
+        // P3: the firm's switch for the write level, read when a grant holds the level — scripted only when a test says so
+        if ('writeSetting' in st && f === 'SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)') { expect(params).toEqual([['mcp_write_enabled']]); if (st.writeSetting instanceof Error) throw st.writeSetting; return [st.writeSetting == null ? [] : [{ key: 'mcp_write_enabled', value: st.writeSetting }], []]; }
         if (/^(UPDATE|INSERT)/.test(f)) { log.writes.push({ sql: f, params }); return [{ insertId: 77, affectedRows: 1 }, []]; }
         throw new Error('unscripted SQL: ' + f.slice(0, 90));
       },
@@ -174,6 +176,22 @@ describe('exchangeCode / refresh — checks and writes (scripted connection)', (
   const kinds = (log) => log.writes.map((w) => (/SET revoked_at/.test(w.sql) ? 'REVOKE' : /^INSERT INTO mcp_tokens .*'access'/.test(w.sql) ? 'ACCESS' : /^INSERT INTO mcp_tokens .*'refresh'/.test(w.sql) ? 'REFRESH'
     : /SET spent_at = UTC_TIMESTAMP\(\) WHERE id/.test(w.sql) ? 'SPEND' : /SET spent_at = UTC_TIMESTAMP\(\), successor_enc = \?/.test(w.sql) ? 'SPEND+SEAL' : /SET successor_enc = NULL/.test(w.sql) ? 'CLEAR' : /SET last_used_at/.test(w.sql) ? 'USED' : 'OTHER'));
 
+
+  test('the scope a token answer states holds `write` only while the firm\'s switch is on (P3): off, absent, another word or unreadable, it is left out — code and refresh alike', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [writeSetting, scope] of [['1', 'read write'], ['0', 'read'], [null, 'read'], ['true', 'read'], [new Error('settings table unreadable'), 'read']]) {
+      for (const go of [ex, rf]) {
+        const r = await go(scripted({ levels: ['read', 'write'], writeSetting }));
+        expect([String(writeSetting), r.ok, r.body.scope]).toEqual([String(writeSetting), true, scope]);
+      }
+    }
+    // a grant without the level: the switch is not read (the script would throw on it) and changes nothing
+    expect((await ex(scripted({ levels: ['read'] }))).body.scope).toBe('read');
+    // with developer tools beside it, each is judged on its own
+    expect((await ex(scripted({ levels: ['read', 'write', 'dev'], roles: 'staff,su', writeSetting: '0' }))).body.scope).toBe('read dev');
+    expect((await ex(scripted({ levels: ['read', 'write', 'dev'], roles: 'staff', writeSetting: '1' }))).body.scope).toBe('read write');
+    console.error.mockRestore();
+  });
   test('a good code: spent, then an access and a refresh token, committed', async () => {
     const s = scripted();
     const r = await ex(s);

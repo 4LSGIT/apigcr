@@ -12,13 +12,15 @@
  *                                              lists (stepped-up superuser)
  *   POST /api/mcp-oauth/connections/:id/levels/:level/remove
  *                                              narrow one's OWN connection by a
- *                                              level (`dev` only; 404 for any
- *                                              other, and were `dev` not a
- *                                              shipped level). No
+ *                                              level (`dev` or `write`; 404 for
+ *                                              any other, and were the level not
+ *                                              a shipped one). No
  *                                              password: taking access away is
- *                                              always safe. Turning it back on
- *                                              is consent-dev's, with the
- *                                              step-up (routes/api.mcpOauthConsent.js).
+ *                                              always safe. Turning `dev` back on
+ *                                              is consent-dev's, with the password
+ *                                              (routes/api.mcpOauthConsent.js);
+ *                                              `write` comes back only by connecting
+ *                                              the app again and ticking it.
  *
  * WHO: a real staff login only. The gate takes no machine key
  * (requireAuth staff, no allowApiKey); pageGate refuses View-as and re-reads
@@ -58,7 +60,7 @@ const { appHostOf } = require('./mcpOauth');
 const mcpLevels = require('../lib/mcpLevels');   // asked through the module object, never copied (its header says why)
 
 // The levels a person may take off a connection here. `read` is not one: a connection with no level is ended, not narrowed.
-const NARROWABLE = Object.freeze([mcpLevels.DEV]);
+const NARROWABLE = Object.freeze([mcpLevels.DEV, mcpLevels.WRITE]);
 
 const staff = requireAuth({ audience: 'staff' });
 
@@ -126,6 +128,9 @@ router.get('/api/mcp-oauth/connections', staff, async (req, res, next) => {
       endedDays: tokens.LIST_ENDED_DAYS,
       idleDays: tokens.REFRESH_IDLE_DAYS,
       devDays: tokens.DEV_DAYS,
+      // Is the firm's switch for the `write` level on NOW? The page says so beside a connection that holds the
+      // level — so the setting is read only when a listed connection does.
+      writeEnabled: mcpLevels.isShipped(mcpLevels.WRITE) && connections.some((c) => c.levels.some((l) => l.level === mcpLevels.WRITE)) && await svc.writeEnabled(req.db) === true,
     };
     if (gate.superuser) {
       out.settings = {

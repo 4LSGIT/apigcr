@@ -670,7 +670,7 @@ describe('/mcp for a connected AI app', () => {
       const by = Object.fromEntries(rows.map((x) => [`${x.method} ${x.path}`, x.connection]));
       expect(by['GET /api/zz-staff/:id']).toEqual({ allowed: true, reason: 'open to this connection' });
       expect(by['GET /api/zz-su']).toEqual({ allowed: false, reason: 'superuser routes are closed to a connection' });
-      expect(by['POST /api/zz-post']).toEqual({ allowed: false, reason: 'api_get calls GET routes only' });
+      expect(by['POST /api/zz-post']).toEqual({ allowed: false, reason: 'this change is not open to a connection' });   // a write is judged by the same rule (P3): on no list
       // open to connections, but the PERSON must hold the capability too: an it/admin person does, plain staff does not
       expect(by['GET /api/zz-cap']).toEqual({ allowed: true, reason: 'open to this connection' });
       const asStaff = dataOf(await call('lookup_routes', { q: '/api/zz-cap' }, { bearer: TOK.staff })).rows;
@@ -714,8 +714,9 @@ describe('/mcp for a connected AI app', () => {
       expect(said).toMatch(/It reads; it changes only what its task, alert and email tools name\./);
       expect(said).not.toMatch(/reads only/);
       expect(said.length).toBeLessThan(2500);
-      // a connection that can write is not told to hand code over
-      expect(grantTools.instructionsFor({ username: 'a', userId: 7, mcpGrant: { id: 1, levels: ['read', 'write'] } })).not.toContain('apiSend');
+      // a connection that can write is told what api_write opens AND still how to hand over the rest (tests/mcpWriteTool.test.js)
+      const writer = grantTools.instructionsFor({ username: 'a', userId: 7, mcpGrant: { id: 1, levels: ['read', 'write'] } });
+      expect([writer.includes(grantTools.WRITE_NOTE), writer.includes('apiSend')]).toEqual([true, true]);
       expect(grantTools.instructionsFor({ username: 'a', userId: 7, mcpGrant: { id: 1, levels: ['read'] } })).toContain(grantTools.HANDOFF_NOTE);
       const key = await send(INIT, { key: KEY });
       expect([key.status, 'instructions' in key.json.result]).toEqual([200, false]);

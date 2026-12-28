@@ -214,7 +214,7 @@ d('the developer level of a connection on real MySQL', () => {
   afterEach(() => { jest.restoreAllMocks(); });
 
   // The level is shipped in the source: nothing is replaced, and the test would say so if that line changed.
-  const ship = () => { expect([levels.isShipped('dev'), levels.LEVELS_SHIPPED.slice()]).toEqual([true, ['read', 'dev']]); };
+  const ship = () => { expect([levels.isShipped('dev'), levels.LEVELS_SHIPPED.slice()]).toEqual([true, ['read', 'write', 'dev']]); };
   const unship = () => jest.spyOn(levels, 'isShipped').mockImplementation((l) => l === 'read');
 
   /** A real connection of `userId` holding `read`: consent → code → the token pair. */

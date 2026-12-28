@@ -283,3 +283,120 @@ describe('developer tools are never ticked here', () => {
     expect(HTML.match(/developer tools/gi)).toHaveLength(1);
   });
 });
+
+// P3 — the `write` level: a tick box the server offers (only while the firm has it switched on — the route's
+// test is tests/mcpWriteConsent.test.js) and marks as taking the password.
+describe('a level that takes the password (changing records)', () => {
+  const TYPED = 'typed-into-the-form';
+  const WRITE = { id: 'write', label: 'Change records', text: 'Change records inside YisraCase. Needs your password.', password: true };
+  const both = (over = {}) => shown({ levels: [{ id: 'read', label: 'Look things up', text: 'Cases, contacts.' }, WRITE], ...over });
+  const box = (p, v) => p.d.querySelector(`#levels input[value="${v}"]`);
+  const fields = (p) => [...p.d.querySelectorAll('input[type="password"]')];
+  const type = (p, text) => { const f = fields(p)[0]; f.value = text; f.dispatchEvent(new p.w.Event('input', { bubbles: true })); };
+
+  test('offered by the server: drawn as text, NOT ticked, and no password field is in the document until it is', async () => {
+    const p = await pane({ get: both() });
+    expect([...p.d.querySelectorAll('#levels input')].map((b) => [b.value, b.checked])).toEqual([['read', true], ['write', false]]);
+    expect(box(p, 'write').closest('label').textContent).toBe('Change records' + WRITE.text);
+    expect(p.d.querySelectorAll('input[type="password"], #pwSlot form, #ask form').length).toBe(0);
+    expect(p.E('btnApprove').disabled).toBe(false);
+    // approving without it sends read alone, and no password
+    await p.click('btnApprove');
+    expect(p.calls[1].body).toEqual({ request: REQ, approve: true, levels: ['read'], resetRiskAck: false });
+  });
+
+  test('not offered (the firm has it off): there is no box for it and nothing of a password', async () => {
+    const p = await pane();
+    expect([...p.d.querySelectorAll('#levels input')].map((b) => b.value)).toEqual(['read']);
+    expect(p.d.querySelectorAll('input[type="password"], form').length).toBe(0);
+    expect(SCRIPT).not.toMatch(/['"]write['"]/);              // the page spells no level of its own
+  });
+
+  test('ticked: one contained password form appears — its own username input, new-password — and Approve waits for the password', async () => {
+    const p = await pane({ get: both({ user: { username: 'staff.person' } }) });
+    p.tick(box(p, 'write'), true);
+    p.tick(box(p, 'write'), true);                             // a second change makes no second form
+    expect(fields(p)).toHaveLength(1);
+    const form = fields(p)[0].closest('form');
+    expect(form.className).toBe('pwAsk');
+    expect(form.parentElement.id).toBe('pwSlot');
+    const user = form.querySelector('input[autocomplete="username"]');
+    expect([user.type, user.hidden, user.value, fields(p)[0].getAttribute('autocomplete'), fields(p)[0].value]).toEqual(['text', true, 'staff.person', 'new-password', '']);
+    expect(form.textContent).toMatch(/Your YisraCase password/);
+    expect(p.E('btnApprove').disabled).toBe(true);
+    expect(p.E('btnDecline').disabled).toBe(false);
+    type(p, TYPED);
+    expect(p.E('btnApprove').disabled).toBe(false);
+    type(p, '');
+    expect(p.E('btnApprove').disabled).toBe(true);
+    // unticked: the form and what was typed are gone, and Approve is as it was
+    type(p, TYPED);
+    p.tick(box(p, 'write'), false);
+    expect(p.d.querySelectorAll('input[type="password"], form').length).toBe(0);
+    expect(p.E('btnApprove').disabled).toBe(false);
+    p.tick(box(p, 'write'), true);
+    expect(fields(p)[0].value).toBe('');                       // a fresh form, empty
+  });
+
+  test('approving sends both levels and the password as typed, once, and the field is emptied as the request is made', async () => {
+    let seenField = null;
+    const p = await pane({ get: both() });
+    p.tick(box(p, 'write'), true);
+    type(p, TYPED);
+    const real = p.w.__parent.apiSend;
+    p.w.__parent.apiSend = async (...a) => { seenField = fields(p)[0].value; return real(...a); };
+    await p.click('btnApprove');
+    expect(p.calls[1]).toEqual({ p: '/api/mcp-oauth/consent', method: 'POST', body: { request: REQ, approve: true, levels: ['read', 'write'], resetRiskAck: false, password: TYPED } });
+    expect(seenField).toBe('');
+    expect(p.went).toEqual([BACK]);
+    expect(p.calls).toHaveLength(2);
+  });
+
+  test('Enter in the password field answers like the Approve button; with the field empty it sends nothing', async () => {
+    const p = await pane({ get: both() });
+    p.tick(box(p, 'write'), true);
+    const form = fields(p)[0].closest('form');
+    const submit = async () => { const ev = new p.w.Event('submit', { bubbles: true, cancelable: true }); form.dispatchEvent(ev); await settle(); return ev.defaultPrevented; };
+    expect(await submit()).toBe(true);                         // the page never navigates on the form
+    expect(p.calls).toHaveLength(1);
+    type(p, TYPED);
+    expect(await submit()).toBe(true);
+    expect(p.calls[1].body).toEqual({ request: REQ, approve: true, levels: ['read', 'write'], resetRiskAck: false, password: TYPED });
+  });
+
+  test('a refusal (the wrong password) is said in words, the pane stays, and the field is empty for another try', async () => {
+    const e = new Error('That is not your current password.');
+    const p = await pane({ get: both(), post: e });
+    p.tick(box(p, 'write'), true);
+    type(p, TYPED);
+    await p.click('btnApprove');
+    expect(p.E('status').textContent).toBe('Not connected: That is not your current password.');
+    expect([p.E('ask').hidden, fields(p).length, fields(p)[0].value, p.E('btnApprove').disabled, p.went.length]).toEqual([false, 1, '', true, 0]);
+    expect(p.d.body.textContent).not.toContain(TYPED);
+  });
+
+  test('declining sends no password and no levels, whatever was typed', async () => {
+    const p = await pane({ get: both() });
+    p.tick(box(p, 'write'), true);
+    type(p, TYPED);
+    await p.click('btnDecline');
+    expect(p.calls[1].body).toEqual({ request: REQ, approve: false });
+  });
+
+  test('only the server\'s own `true` marks a level: any other word draws an ordinary box, and stored text is text', async () => {
+    const evil = '<img src=x onerror="window.__pwned=1">';
+    for (const password of [undefined, false, 1, 'true', 'yes', {}]) {
+      const p = await pane({ get: both({ levels: [{ id: 'read', label: 'Look things up', text: 'x' }, { id: 'write', label: evil, text: evil, ...(password === undefined ? {} : { password }) }] }) });
+      p.tick(box(p, 'write'), true);
+      expect([String(password), fields(p).length, p.d.querySelectorAll('#levels img').length, p.w.__pwned]).toEqual([String(password), 0, 0, undefined]);
+    }
+  });
+
+  test('the source: the password question is a template outside the document, a real form with its own username input', () => {
+    const tpl = /<template id="pwAskTpl">([\s\S]*?)<\/template>/.exec(HTML)[1];
+    expect(tpl).toMatch(/<form class="pwAsk" novalidate>\s*<input type="text" class="pwUser" autocomplete="username" hidden>/);
+    expect((HTML.match(/type="password"/g) || []).length).toBe(1);
+    expect(tpl).toMatch(/type="password" class="pwField" autocomplete="new-password" maxlength="1024"/);
+    expect(HTML).not.toMatch(/<form[^>]*style=|pwAsk[^>]*style=/);
+  });
+});

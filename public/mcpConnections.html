@@ -34,6 +34,11 @@
       is CONTAINED (CLAUDE.md, the password rule;
       tests/passwordAutofill.test.js): a real form with its own hidden
       username input. Removing asks nothing. Both repaint from the answer.
+    - changing records (the `write` level, §5): on one's own working
+      connection that holds it, a line saying so — and saying it does nothing
+      while the firm has it switched off (the server's word, writeEnabled) —
+      with a button that takes it off. Removing asks nothing; it is put back
+      only by connecting the app again and ticking it there, with the password.
     - who else may open the code one's AI connections file (snippet box S4,
       ref/MCP_OAUTH_DESIGN.md §13.6; routes/api.codeBox.js): a card of its
       own, asked for in a request of its own and drawn only when the SERVER
@@ -170,7 +175,7 @@
     refresh_reuse: 'ended for safety: an old key was used again',
     jwt_version: 'ended when everyone was signed out',
   };
-  const LEVEL_WORDS = { read: 'Look things up', write: 'Make changes', send: 'Send messages', dev: 'Developer tools' };
+  const LEVEL_WORDS = { read: 'Look things up', write: 'Change records', send: 'Send messages', dev: 'Developer tools' };
 
   // What the developer tools open — the consent wording of ref/MCP_OAUTH_DESIGN.md §5, word for word
   // (tests/mcpConnectionsPane.test.js holds the two together).
@@ -256,6 +261,7 @@
     box.appendChild(facts);
 
     if (state.me.mayHoldDev === true && c.userId === state.me.userId && !off) box.appendChild(drawDevTools(c));
+    if (c.userId === state.me.userId && !off && c.levels.some((l) => l.level === 'write')) box.appendChild(drawWrite(c));
 
     if (!c.endedAt) {
       const row = el('div', 'row');
@@ -275,6 +281,22 @@
       row.appendChild(end); row.appendChild(keep); row.appendChild(sure);
       box.appendChild(row);
     }
+    return box;
+  }
+
+  // Changing records, on one's own working connection that holds the level: what it means now, and the way to take it off.
+  function drawWrite(c) {
+    const on = state.writeEnabled === true;
+    const box = el('div', 'dev wr');   // .dev's look; `wr` only names the box
+    box.appendChild(el('div', on ? 'state' : 'state off',
+      on ? 'Changing records: on. This app can change records inside YisraCase as you, without asking each time — no sending, no deleting, no settings.'
+        : 'Changing records: ticked, but switched off for the firm — this app changes nothing now.'));
+    const row = el('div', 'row');
+    const remove = el('button', '', 'Stop it changing records');
+    remove.type = 'button';
+    remove.addEventListener('click', () => removeWrite(c.id, remove));
+    row.appendChild(remove);
+    box.appendChild(row);
     return box;
   }
 
@@ -435,6 +457,26 @@
       const gone = e && e.status === 404;
       if (gone) await load(state.everyone);
       say('status', gone ? 'Developer tools were not on for this connection.' : (e && e.message) || 'They could not be removed. Try again.', true);
+    } finally { busy = false; }
+  }
+
+  // Take the write level off: no password, and nothing else of the connection changes.
+  async function removeWrite(id, btn) {
+    if (busy) return;
+    busy = true; btn.disabled = true;
+    say('status', 'Removing…');
+    try {
+      const r = await P.apiSend('/api/mcp-oauth/connections/' + id + '/levels/write/remove', 'POST', {});
+      if (!r || r.status !== 'ok' || r.id !== id || r.level !== 'write') throw new Error('It could not be removed.');
+      const c = mine(id);
+      c.levels = c.levels.filter((l) => l.level !== 'write');
+      draw();
+      say('status', 'This app can no longer change records. The rest of the connection still works. To allow it again, connect the app again.');
+    } catch (e) {
+      btn.disabled = false;
+      const gone = e && e.status === 404;
+      if (gone) await load(state.everyone);
+      say('status', gone ? 'Changing records was not on for this connection.' : (e && e.message) || 'It could not be removed. Try again.', true);
     } finally { busy = false; }
   }
 

@@ -291,20 +291,21 @@ describe('developer tools (P1c-3b)', () => {
     // scripts/mobile-survey/survey.js, state panel:mcpConnectionsDiv:devask — the survey is not run by jest; its selectors are, here.
     const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../scripts/mobile-survey/fixtures/api/mcp-oauth/connections.json'), 'utf8'));
     const survey = fs.readFileSync(path.join(__dirname, '../scripts/mobile-survey/survey.js'), 'utf8');
-    for (const sel of ["document.querySelector('#list .dev .row button').click()", "document.querySelector('#list .dev .devAsk')", "b.textContent === 'Yes, renew'", "b.textContent === 'Not now'", "'panel:mcpConnectionsDiv:devask'"]) expect([sel, survey.split(sel).length - 1]).toEqual([sel, 1]);
+    for (const sel of ["document.querySelector('#list .dev:not(.wr) .row button').click()", "document.querySelector('#list .dev:not(.wr) .devAsk')", "b.textContent === 'Yes, renew'", "b.textContent === 'Not now'", "'panel:mcpConnectionsDiv:devask'"]) expect([sel, survey.split(sel).length - 1]).toEqual([sel, 1]);
     const p = await page({ get: fixture });
     expect(p.boxes()).toHaveLength(4);
-    expect(p.d.querySelectorAll('#list .dev')).toHaveLength(1);
-    const first = p.d.querySelector('#list .dev .row button');
+    expect(p.d.querySelectorAll('#list .dev:not(.wr)')).toHaveLength(1);
+    expect(p.d.querySelectorAll('#list .dev.wr button')).toHaveLength(1);   // the write box of the same connection (P3), measured in the list state
+    const first = p.d.querySelector('#list .dev:not(.wr) .row button');
     expect(first.textContent).toBe('Renew for 30 days');
-    expect(p.d.querySelectorAll('#list .dev .row button').length).toBeGreaterThanOrEqual(2);   // the step's own check before its click
-    expect(p.d.querySelector('#list .dev .devAsk')).toBeNull();                               // not in the document until asked for
+    expect(p.d.querySelectorAll('#list .dev:not(.wr) .row button').length).toBeGreaterThanOrEqual(2);   // the step's own check before its click
+    expect(p.d.querySelector('#list .dev:not(.wr) .devAsk')).toBeNull();                               // not in the document until asked for
     await p.click(first);
-    const ask = p.d.querySelector('#list .dev .devAsk');
+    const ask = p.d.querySelector('#list .dev:not(.wr) .devAsk');
     expect(ask.hidden).toBe(false);
     expect([...ask.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Yes, renew', 'Not now']);
     await p.click([...ask.querySelectorAll('button')].find((b) => b.textContent === 'Not now'));
-    expect(p.d.querySelector('#list .dev .devAsk')).toBeNull();
+    expect(p.d.querySelector('#list .dev:not(.wr) .devAsk')).toBeNull();
     // and the step after it still finds its End button
     expect(p.d.querySelector('#list .conn button.end')).not.toBeNull();
     expect(p.calls.filter((c) => c.method !== 'GET')).toEqual([]);
@@ -767,5 +768,97 @@ describe('the people one names to open filed code', () => {
     const card = HTML.slice(HTML.indexOf('<div class="card" id="openers" hidden>'), HTML.indexOf('<div class="card" id="settings" hidden>'));
     expect(card.length).toBeGreaterThan(300);
     expect(card).not.toMatch(/style=|type="password"|<input/);          // labels and hints by class; the tick-boxes are made by the script
+  });
+});
+
+// P3 — the `write` level on the Connections page: shown, and removable by its holder.
+describe('changing records (the write level)', () => {
+  const W = [{ level: 'read', expiresAt: null }, { level: 'write', expiresAt: null }];
+  const wconn = (over = {}) => conn({ levels: W.map((l) => ({ ...l })), ...over });
+  const wrBox = (p, i = 0) => p.boxes()[i].querySelector('.wr');
+  const btn = (p, text, i = 0) => [...p.boxes()[i].querySelectorAll('button')].find((b) => b.textContent === text && !b.hidden && !b.closest('[hidden]'));
+  const shownButtons = (p, i = 0) => [...p.boxes()[i].querySelectorAll('button')].filter((b) => !b.hidden && !b.closest('[hidden]')).map((b) => b.textContent);
+  const ON = 'Changing records: on. This app can change records inside YisraCase as you, without asking each time — no sending, no deleting, no settings.';
+  const OFF = 'Changing records: ticked, but switched off for the firm — this app changes nothing now.';
+
+  test('the level is named in the facts of every connection that holds it, one\'s own or not', async () => {
+    const p = await page({ get: asRoot({ everyone: true, writeEnabled: true, connections: [wconn({ userId: 7 }), conn()] }) });
+    expect(p.boxes()[0].textContent).toContain('May: Look things up, Change records');
+    expect(p.boxes()[1].textContent).not.toContain('Change records');
+    expect(p.d.querySelectorAll('.wr').length).toBe(0);          // someone else's: said, with no control
+    expect(shownButtons(p)).toEqual(['End this connection']);
+  });
+
+  test('one\'s own working connection that holds it: what it means now by the firm\'s switch, and one button; none on a connection without it, an ended one or a lapsed one', async () => {
+    for (const [writeEnabled, words, cls] of [[true, ON, 'state'], [false, OFF, 'state off'], [undefined, OFF, 'state off'], ['1', OFF, 'state off'], [1, OFF, 'state off']]) {
+      const p = await page({ get: answer({ ...(writeEnabled === undefined ? {} : { writeEnabled }), connections: [wconn(), conn({ id: 40 }), wconn({ id: 39, endedAt: '2026-12-21T09:00:00.000Z', live: false }), wconn({ id: 38, lapsed: true }), wconn({ id: 37, live: false })] }) });
+      expect([String(writeEnabled), wrBox(p).querySelector('.state').textContent, wrBox(p).querySelector('.state').className]).toEqual([String(writeEnabled), words, cls]);
+      expect(shownButtons(p)).toEqual(['Stop it changing records', 'End this connection']);
+      expect([1, 2, 3, 4].map((i) => !!wrBox(p, i))).toEqual([false, false, false, false]);
+      expect(p.d.querySelectorAll('.wr')).toHaveLength(1);
+      expect(p.d.querySelectorAll('input[type="password"], form').length).toBe(0);   // nothing here asks for a password
+      expect(p.calls).toHaveLength(1);                           // drawing asks nothing
+    }
+  });
+
+  test('with developer tools on the same connection: both boxes, the developer one first', async () => {
+    const p = await page({ get: answer({ me: { userId: 7, superuser: true, mayHoldDev: true }, devDays: 30, writeEnabled: true, connections: [wconn()] }) });
+    const boxes = [...p.boxes()[0].querySelectorAll('.dev')];
+    expect(boxes.map((b) => b.classList.contains('wr'))).toEqual([false, true]);
+    expect(shownButtons(p)).toEqual(['Add developer tools', 'Stop it changing records', 'End this connection']);
+  });
+
+  test('removing: one click, no question, no password — posts to that connection\'s own route and repaints from the answer', async () => {
+    const p = await page({ get: answer({ writeEnabled: true, connections: [wconn(), wconn({ id: 40 })] }), send: (path) => ({ status: 'ok', id: Number(/connections\/(\d+)\//.exec(path)[1]), level: 'write', already: false }) });
+    await p.click(btn(p, 'Stop it changing records'));
+    expect(p.calls.slice(1)).toEqual([{ p: '/api/mcp-oauth/connections/41/levels/write/remove', method: 'POST', body: {} }]);   // and no second read of the list
+    expect([!!wrBox(p), shownButtons(p)]).toEqual([false, ['End this connection']]);
+    expect(p.boxes()[0].textContent).toContain('May: Look things up');
+    expect(p.boxes()[0].textContent).not.toContain('Change records');
+    expect([p.E('status').textContent, p.E('status').className]).toEqual(['This app can no longer change records. The rest of the connection still works. To allow it again, connect the app again.', 'status']);
+    expect([!!wrBox(p, 1), shownButtons(p, 1)]).toEqual([true, ['Stop it changing records', 'End this connection']]);   // the other connection is untouched
+    expect(p.d.querySelectorAll('input[type="password"], form').length).toBe(0);
+  });
+
+  test.each([
+    ['another connection\'s id', { status: 'ok', id: 40, level: 'write' }],
+    ['another level', { status: 'ok', id: 41, level: 'dev' }],
+    ['no ok', { status: 'error', id: 41, level: 'write' }],
+    ['nothing', null],
+  ])('an answer that is not this removal (%s) changes nothing on the page and says so', async (_n, send) => {
+    const p = await page({ get: answer({ writeEnabled: true, connections: [wconn()] }), send });
+    await p.click(btn(p, 'Stop it changing records'));
+    expect([!!wrBox(p), p.E('status').textContent, p.E('status').className]).toEqual([true, 'It could not be removed.', 'status err']);
+    expect(btn(p, 'Stop it changing records').disabled).toBe(false);
+    expect(p.boxes()[0].textContent).toContain('Change records');
+  });
+
+  test('a 404 (it was already off): the list is read again and the page says so; any other failure keeps the button for another try', async () => {
+    const gone = Object.assign(new Error('No such connection or level.'), { status: 404 });
+    const p = await page({ get: answer({ writeEnabled: true, connections: [wconn()] }), send: gone });
+    p.state.get = answer({ connections: [conn()] });             // what the server has now
+    await p.click(btn(p, 'Stop it changing records'));
+    expect(p.calls.map((c) => c.method)).toEqual(['GET', 'POST', 'GET']);
+    expect([!!wrBox(p), p.E('status').textContent]).toEqual([false, 'Changing records was not on for this connection.']);
+    const q = await page({ get: answer({ writeEnabled: true, connections: [wconn()] }), send: Object.assign(new Error('Too many tries. Wait a minute.'), { status: 429 }) });
+    await q.click(btn(q, 'Stop it changing records'));
+    expect(q.calls.map((c) => c.method)).toEqual(['GET', 'POST']);
+    expect([!!wrBox(q), q.E('status').textContent, btn(q, 'Stop it changing records').disabled]).toEqual([true, 'Too many tries. Wait a minute.', false]);
+  });
+
+  test('a second click while the first is on its way sends one request', async () => {
+    let release;
+    const p = await page({ get: answer({ writeEnabled: true, connections: [wconn()] }), apiSend: () => new Promise((r) => { release = () => r({ status: 'ok', id: 41, level: 'write', already: false }); }) });
+    const b = btn(p, 'Stop it changing records');
+    await p.click(b); await p.click(b);
+    expect(p.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    expect(b.disabled).toBe(true);
+    release(); await settle();
+    expect(!!wrBox(p)).toBe(false);
+  });
+
+  test('the page has no control that adds the level or switches it on for the firm', () => {
+    expect(SCRIPT).not.toMatch(/mcp_write_enabled|levels\/write\/add|consent-write/);
+    expect(SCRIPT.match(/levels\/write\/remove/g)).toHaveLength(1);
   });
 });

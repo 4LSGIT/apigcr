@@ -180,7 +180,7 @@ describe('the developer level\'s tools, through /mcp', () => {
 
   /** Hold the level shipped — in jest's registry only. */
   // The level is shipped in the source: nothing is replaced, and the test would say so if that line changed.
-  const ship = () => { expect([levelsMod.isShipped('dev'), levelsMod.LEVELS_SHIPPED.slice()]).toEqual([true, ['read', 'dev']]); };
+  const ship = () => { expect([levelsMod.isShipped('dev'), levelsMod.LEVELS_SHIPPED.slice()]).toEqual([true, ['read', 'write', 'dev']]); };
   const unship = () => jest.spyOn(levelsMod, 'isShipped').mockImplementation((l) => l === 'read');
 
   function send(body, { bearer = TOK.su } = {}) {

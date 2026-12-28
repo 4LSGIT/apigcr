@@ -772,4 +772,77 @@ d('P1d: tasks, the IT alert and email for a read connection, on real MySQL', () 
       expect(textOf(await send())).toMatch(/^RATE_LIMIT: 20 emails/);
     });
   });
+
+  // P3: a connection's api_write counts a rolling DAY and, inside it, a rolling hour (withBudget's `hours`, and
+  // the `in_hour` each counted row carries). The statement is run here by the engine, with api_write's own
+  // options (services/mcp/grantTools.js: pool api_write, 24 hours, 300 a day, 60 an hour); the tool itself,
+  // over loopback, is tests/mcpWriteTool.test.js.
+  describe('a budget over a rolling day, with an hour inside it (P3: api_write\'s)', () => {
+    const DAY = `RATE_LIMIT: ${G.WRITE_DAY_LIMIT} changes per person per rolling day, across all of their AI connections. Nothing was done. Fold what is left into one, or wait.`;
+    const HOUR = 'RATE_LIMIT: hour. Nothing was done.';
+    let seen;
+    const spend = async (c = me()) => {
+      const callId = await G.logStart(c, { tool: 'api_write', args: {} });
+      seen = null; let ran = false;
+      const over = (rows) => { seen = rows; return rows.filter((r) => Number(r.in_hour) === 1).length >= G.WRITE_HOUR_LIMIT ? 'hour.' : null; };
+      const out = await bounded(A.withBudget({ ...c, callId }, { pool: 'api_write', tools: ['api_write'], hours: 24, limit: G.WRITE_DAY_LIMIT, what: 'changes', over, failed: 'x' }, async () => { ran = true; return { status: 200, result: { content: [{ type: 'text', text: 'done' }] } }; }), 20000, 'the budget');
+      await G.logFinish(c, callId, { outcome: ran ? 'ok' : 'error', error: ran ? null : textOf(out.result), durationMs: 1, httpStatus: out.status });
+      return { ran, text: textOf(out.result), status: out.status };
+    };
+    beforeEach(async () => { await q('DELETE FROM mcp_call_log'); });
+
+    test('the engine runs the day statement: rows of the last 24 hours, each saying 1 or 0 for the last hour', async () => {
+      expect([G.WRITE_HOUR_LIMIT, G.WRITE_DAY_LIMIT]).toEqual([60, 300]);
+      await logged(7, GRANT.dana1, 'api_write', 2, { minutesAgo: 5 });
+      await logged(7, GRANT.dana1, 'api_write', 3, { minutesAgo: 61 });
+      await logged(7, GRANT.dana1, 'api_write', 4, { minutesAgo: 23 * 60 + 50 });
+      await logged(7, GRANT.dana1, 'api_write', 5, { minutesAgo: 24 * 60 + 5 });         // older than a day: not read
+      await logged(7, GRANT.dana1, 'api_get', 6, { minutesAgo: 5 });                     // another tool
+      await logged(6, GRANT.root, 'api_write', 7, { minutesAgo: 5 });                    // another person
+      await logged(7, GRANT.dana1, 'api_write', 8, { minutesAgo: 5, outcome: 'refused' });
+      await logged(7, GRANT.dana2, 'api_write', 1, { minutesAgo: 5, outcome: 'error', error: 'ACTION_UNCERTAIN: The change could not be completed' });   // uncertain, on the other connection: counted
+      const r = await spend();
+      expect(r).toEqual({ ran: true, text: 'done', status: 200 });
+      expect(seen).toHaveLength(10);
+      expect(seen.map((x) => x.in_hour).sort()).toEqual([0, 0, 0, 0, 0, 0, 0, 1, 1, 1]);   // numbers, as mysql2 hands a boolean expression
+      expect(Object.keys(seen[0]).sort()).toEqual(['args', 'id', 'in_hour', 'tool']);
+    });
+
+    test('60 in the last hour is the hourly limit; a row 61 minutes old is outside it', async () => {
+      await logged(7, GRANT.dana1, 'api_write', 59, { minutesAgo: 2 });
+      await logged(7, GRANT.dana1, 'api_write', 40, { minutesAgo: 61 });
+      expect((await spend()).ran).toBe(true);                                             // the 60th of this hour
+      const over = await spend(ctxOf(7, GRANT.dana2, 'dana'));                           // the 61st, on the person's other connection
+      expect(over).toEqual({ ran: false, text: HOUR, status: 429 });
+      expect((await spend(ctxOf(6, GRANT.root, 'root.person'))).ran).toBe(true);        // another person's hour is their own
+      await q("UPDATE mcp_call_log SET created_at = NOW() - INTERVAL 61 MINUTE WHERE user_id = 7 AND tool = 'api_write' AND outcome = 'ok' AND created_at > NOW() - INTERVAL 10 MINUTE ORDER BY id LIMIT 1");
+      expect((await spend()).ran).toBe(true);                                             // one aged out of the hour: one more fits
+    });
+
+    test('300 in the last day is the daily limit, though the hour is empty; a row older than a day is outside it', async () => {
+      await logged(7, GRANT.dana1, 'api_write', 299, { minutesAgo: 120 });
+      await logged(7, GRANT.dana1, 'api_write', 50, { minutesAgo: 24 * 60 + 1 });
+      expect((await spend()).ran).toBe(true);                                             // the 300th of this day
+      const over = await spend();
+      expect(over).toEqual({ ran: false, text: DAY, status: 429 });
+      await q("UPDATE mcp_call_log SET created_at = NOW() - INTERVAL 1441 MINUTE WHERE user_id = 7 AND tool = 'api_write' AND outcome = 'ok' ORDER BY id LIMIT 1");
+      expect((await spend()).ran).toBe(true);                                             // one aged out of the day
+    });
+
+    test('two at once at the hourly limit: exactly one runs', async () => {
+      await logged(7, GRANT.dana1, 'api_write', 59, { minutesAgo: 2 });
+      const pair = await Promise.all([spend(), spend(ctxOf(7, GRANT.dana2, 'dana'))].map((p) => p.catch((e) => ({ ran: false, text: String(e.message) }))));
+      expect(pair.map((r) => r.ran).sort()).toEqual([false, true]);
+    });
+
+    test('a one-hour budget is still the statement it was: no in_hour column', async () => {
+      await logged(7, GRANT.dana1, 'api_write', 2, { minutesAgo: 5 });
+      await logged(7, GRANT.dana1, 'api_write', 3, { minutesAgo: 61 });
+      const c = me(); const callId = await G.logStart(c, { tool: 'api_write', args: {} });
+      let rows = null;
+      await A.withBudget({ ...c, callId }, { pool: 'api_write', tools: ['api_write'], limit: 100, what: 'changes', over: (r) => { rows = r; return null; }, failed: 'x' }, async () => ({ result: { content: [{ type: 'text', text: 'done' }] } }));
+      expect(rows.map((r) => Object.keys(r).sort())).toEqual([['args', 'id', 'tool'], ['args', 'id', 'tool']]);
+      for (const hours of [0, 25, 1.5, '24', null]) await expect(A.withBudget({ ...c, callId }, { pool: 'api_write', tools: ['api_write'], limit: 1, what: 'x', failed: 'x', hours }, async () => ({}))).rejects.toThrow('a budget\'s window is 1 to 24 whole hours');
+    });
+  });
 });

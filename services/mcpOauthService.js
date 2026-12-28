@@ -18,6 +18,9 @@ const clients = require('../lib/mcpOauthClients');
 const MODE_SETTING = 'mcp_oauth_enabled';
 const REDIRECTS_SETTING = 'mcp_oauth_redirect_uris';
 const HOSTS_SETTING = 'mcp_oauth_client_hosts';
+// P3: may a connection holding the `write` level change records at all, in this firm? On only while the row is
+// exactly '1'; absent, '0' and every other value are OFF. Read on every request, no cache (writeEnabled).
+const WRITE_SETTING = 'mcp_write_enabled';
 
 const CLIENT_FRESH_MINUTES = 60;   // a fetched document is believed this long
 const CLIENT_USABLE_MINUTES = 24 * 60;   // …and this long when the fetch cap is spent (resolveClient)
@@ -111,6 +114,20 @@ async function writeSetting(db, key, value, by) {
   } catch (err) {
     if (!err || err.code !== 'ER_DUP_ENTRY') throw err;   // two first writes of a missing row: the loser UPDATEs
     return span();
+  }
+}
+
+/**
+ * Has the firm switched a connection's changes on (the `write` level)? Only the text '1' is yes. Never throws:
+ * a setting that cannot be read is OFF, so every caller fails closed without a try of its own.
+ */
+async function writeEnabled(db) {
+  try {
+    const s = await getSettings(db, [WRITE_SETTING]);
+    return s[WRITE_SETTING] === '1';
+  } catch (err) {
+    console.error('[mcpOauth] the write switch could not be read — treated as off:', err && err.message);
+    return false;
   }
 }
 
@@ -227,6 +244,8 @@ module.exports = {
   MODE_SETTING,
   REDIRECTS_SETTING,
   HOSTS_SETTING,
+  WRITE_SETTING,
+  writeEnabled,
   LIMITS,
   CHALLENGE_RE,
   CLIENT_FRESH_MINUTES,

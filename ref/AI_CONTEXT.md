@@ -1510,6 +1510,29 @@ passed; "not good" inside it means spent, and nothing is sent again. The server 
 token proves an untagged request of their session asked. What is not asked
 about, and the limit in full: `ref/MCP_OAUTH_DESIGN.md` §13.4.
 
+**A connection's own writes (MCP OAuth P3):** `api_write`
+(`services/mcp/grantTools.js`) sends ONE POST, PUT or PATCH as the person, on
+the routes of `WRITE_ALLOW` (`lib/mcpGrantRule.js` — a literal list; a route
+is opened only by adding its line, and `tests/mcpWriteAllow.test.js`
+recomputes it from `lib/codeRunOrdinary.js`, the catalog and its table of
+lines ruled out by name). Invariants: the
+DELETE method is never open, and no listed route deletes by another method
+(the task and document deletes are off the list; under a connection
+`PATCH /api/tasks/:id` takes no `task_status`, `task_to` or `task_from`); no listed route takes `firm.settings`,
+`automations.manage` or `system.settings`, reads or previews by POST, or
+tests, runs or stops an automation; under a connection the task routes take
+only active staff and the connecting person as sender, and — as for a sealed
+run — change, complete or reopen a task only when its current sender and
+holder are active staff (`routes/api.tasks.js`);
+the level `write` is in a grant's levels only while
+`mcp_write_enabled` is exactly `1`, read by the `/mcp` gate on every request
+(`mcpOauthTokens.resolveAccess`) — nothing else decides it, and unreadable is
+off; the level is ticked on the consent pane with the person's password and
+with `read`; the log row is written before the request and holds the names
+of the body's fields, never a value; the budget (60 an hour, 300 a day, a
+person) is counted in `mcp_call_log`. A new non-GET route is closed to a
+connection until its line is written. `ref/MCP_OAUTH_DESIGN.md` §12 P3.
+
 **Filed snippets (snippet box S2a):** a connected AI app files code for its
 person with `snippet_save` / `snippet_list` / `snippet_withdraw`
 (`services/mcp/snippetTools.js` over `services/mcpSnippets.js`, table

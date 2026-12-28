@@ -29,6 +29,10 @@
           "expiresAt": null
         },
         {
+          "level": "write",
+          "expiresAt": null
+        },
+        {
           "level": "dev",
           "expiresAt": "2027-01-20T10:00:00.000Z"
         }
@@ -134,5 +138,6 @@
       "unreadable": false
     }
   },
-  "capped": true
+  "capped": true,
+  "writeEnabled": true
 }

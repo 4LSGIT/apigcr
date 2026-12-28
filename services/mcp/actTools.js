@@ -32,7 +32,8 @@
  *     email's text) holds no control character and no invisible one
  *     (plainText below): what the person reads is what was sent.
  *   - BUDGETS are counted in the database, per person, over a rolling hour
- *     (withBudget below): they hold across Cloud Run's instances, and no
+ *     (withBudget below; a connection's api_write, services/mcp/grantTools.js,
+ *     counts a rolling day as well): they hold across Cloud Run's instances, and no
  *     module here keeps a counter. Every change a task tool makes is on one:
  *     a new task and a task handed to someone share 20 an hour (each emails
  *     the assignee, and texts them when they allow it), every other task
@@ -314,9 +315,15 @@ async function lockFor(ctx, lock) {
  * failed before its action began, is none of the three and spends nothing.
  *
  * `over(rows)` may refuse on what the counted calls hold (their logged arguments), → a message or null.
+ * `hours` is the window `limit` is counted over: 1 unless a budget says otherwise (24 = a rolling day; a whole
+ * number of hours, never from a request). Over a longer window each counted row says whether it also lies in
+ * the last hour (`in_hour`), so such a budget can hold an hourly limit as well, in its `over`; the one-hour
+ * statement is what it always was.
  * → fn()'s answer, or { result: err(…) } when over budget, busy, or the action threw.
  */
-async function withBudget(ctx, { pool, tools, counts = null, limit, what, over = null, failed }, fn) {
+async function withBudget(ctx, { pool, tools, counts = null, limit, what, over = null, failed, hours = 1 }, fn) {
+  if (!Number.isInteger(hours) || hours < 1 || hours > 24) throw new Error('a budget\'s window is 1 to 24 whole hours');
+  const span = hours === 1 ? 'hour' : hours === 24 ? 'day' : `${hours} hours`;
   const { userId } = callerOf(ctx);
   const callId = ctx.callId;
   if (!Number.isSafeInteger(callId) || callId < 1) throw new Error('the call\'s log row was not handed to its tool, so its budget cannot be counted');
@@ -325,15 +332,15 @@ async function withBudget(ctx, { pool, tools, counts = null, limit, what, over =
   if (!conn) return { status: 503, result: err(`BUSY: other ${what} for this person are still running. Nothing was done; try again in a moment.`) };
   try {
     const [all] = await conn.query(
-      `SELECT id, tool, args FROM mcp_call_log
-        WHERE user_id = ? AND created_at > NOW() - INTERVAL 1 HOUR AND tool IN (?) AND id <> ?
+      `SELECT id, tool, args${hours === 1 ? '' : ', (created_at > NOW() - INTERVAL 1 HOUR) AS in_hour'} FROM mcp_call_log
+        WHERE user_id = ? AND created_at > NOW() - INTERVAL ${hours} HOUR AND tool IN (?) AND id <> ?
           AND (outcome = 'ok' OR (outcome = 'started' AND id < ?) OR (outcome = 'error' AND LEFT(error, ${UNCERTAIN.length}) = ?))
         ORDER BY id DESC LIMIT ${COUNT_PAGE}`, [userId, tools, callId, callId, UNCERTAIN]);
     // A full page is a cut one: what lies beyond it was not counted, so the count is not known to be under
     // the limit. Closed. (Every budget here is far below the page: only something broken fills it.)
-    if (all.length >= COUNT_PAGE) return { status: 429, result: err(`RATE_LIMIT: more ${what} this hour than can be counted. Nothing was done. Wait, and tell the person.`) };
+    if (all.length >= COUNT_PAGE) return { status: 429, result: err(`RATE_LIMIT: more ${what} this ${span} than can be counted. Nothing was done. Wait, and tell the person.`) };
     const rows = counts ? all.filter(counts) : all;
-    if (rows.length >= limit) return { status: 429, result: err(`RATE_LIMIT: ${limit} ${what} per person per rolling hour, across all of their AI connections. Nothing was done. Fold what is left into one, or wait.`) };
+    if (rows.length >= limit) return { status: 429, result: err(`RATE_LIMIT: ${limit} ${what} per person per rolling ${span}, across all of their AI connections. Nothing was done. Fold what is left into one, or wait.`) };
     const more = over ? over(rows) : null;
     if (more) return { status: 429, result: err(`RATE_LIMIT: ${more} Nothing was done.`) };
     try {

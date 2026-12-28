@@ -2554,6 +2554,9 @@ tests/mcpOauthTokens.test.js
 tests/mcpServer.test.js
 tests/mcpSnippetTools.mysql.test.js
 tests/mcpSnippetTools.test.js
+tests/mcpWriteAllow.test.js
+tests/mcpWriteConsent.test.js
+tests/mcpWriteTool.test.js
 tests/mobileSurveyRetry.test.js
 tests/moduleLoad.smoke.test.js
 tests/multipartBody.test.js
@@ -2777,6 +2780,7 @@ tests/taskQueue.accel.test.js
 tests/taskService.status.test.js
 tests/taskService.test.js
 tests/tasksCodeRunStaffOnly.test.js
+tests/tasksConnectionGuards.test.js
 tests/tasksEmailLink.mysql.test.js
 tests/tasksEmailLink.test.js
 tests/tasksUi.boot.test.js

@@ -145,7 +145,7 @@ describe('the connections routes', () => {
   test('one\'s own list; the settings are not in a staff answer, even asked for', async () => {
     const r = await list();
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ status: 'ok', me: { userId: 7, superuser: false, mayHoldDev: false }, everyone: false, connections: [ROW], capped: false, endedDays: 30, idleDays: 30, devDays: 30 });
+    expect(r.json).toEqual({ status: 'ok', me: { userId: 7, superuser: false, mayHoldDev: false }, everyone: false, connections: [ROW], capped: false, endedDays: 30, idleDays: 30, devDays: 30, writeEnabled: false });
     expect(tokens.listGrants.mock.calls).toEqual([[db, 7]]);
     const all = await list(undefined, '?all=1');
     expect([all.status, all.json.code]).toEqual([403, 'superuser_only']);

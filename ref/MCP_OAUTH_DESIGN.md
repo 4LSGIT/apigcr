@@ -1,6 +1,6 @@
 # MCP OAuth connector — design
 
-Status: **Built through P1d; §12 records each slice as built and what it left out. A person can connect an AI app and, through `/mcp`, look things up as themselves (`read`) and, at that same level, make tasks for staff, alert IT and — where the firm has set a sending address — email staff and the firm's own addresses (P1d); the developer tools (`dev`) are offered on the connections page to whoever may hold them — a superuser, for now — for 30 days at a time. `write` (P3), `send` (P4) and `mint_session_key` (P2) are not built: a connection changes no record directly — a task it makes and an email it sends are recorded as any other is. All of it answers only while `mcp_oauth_enabled` is set; the connections page can set it to off or to superusers only.** Manager: the MCP OAuth arc; state in
+Status: **Built through P1d, and P3; §12 records each slice as built and what it left out. A person can connect an AI app and, through `/mcp`, look things up as themselves (`read`) and, at that same level, make tasks for staff, alert IT and — where the firm has set a sending address — email staff and the firm's own addresses (P1d); the developer tools (`dev`) are offered on the connections page to whoever may hold them — a superuser, for now — for 30 days at a time. A connection whose person ticked `write` (P3) — with their password, and only while the firm's switch `mcp_write_enabled` is on — changes records on a fixed list of routes, as that person. `send` (P4) and `mint_session_key` (P2) are not built: without `write` a connection changes no record directly — a task it makes and an email it sends are recorded as any other is. All of it answers only while `mcp_oauth_enabled` is set; the connections page can set it to off or to superusers only.** Manager: the MCP OAuth arc; state in
 scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
 
 This arc is access-control Phase B's user-bound credential
@@ -209,9 +209,10 @@ The grant path:
    `https://<host>/mcp`.
 2. Read the user's row **fresh** (`user_auth`, `roles`). A user who is no
    longer authorized is a 401 `invalid_token` and the grant is revoked.
-3. Work out the grant's live levels: a level whose own expiry has passed, or
-   `dev` when the user no longer holds `su`, is not live (§5).
-4. For a tool that calls a route (`api_get`), mint, per call, the
+3. Work out the grant's live levels: a level whose own expiry has passed,
+   `dev` when the user no longer holds `su`, or `write` while the firm's
+   switch `mcp_write_enabled` is not exactly `1`, is not live (§5).
+4. For a tool that calls a route (`api_get`, `api_write`), mint, per call, the
    **internal staff token** in memory: the login's claims with the
    **`su` role removed**, the tenant stamp, `aud:"staff"`, a 120-second life
    (the loopback read gives up at 20 s), and one claim naming the grant and its
@@ -264,10 +265,13 @@ levels**, it refuses:
 - every route of this design: `/api/mcp-oauth/*`, the connections page's
   routes, the approval routes — a grant never consents, widens, or approves;
 - any route that is not `proposable` (multipart, non-staff classes);
-- any non-GET route that is not on P3's allow-list (§6).
+- every DELETE;
+- any other non-GET route that is not on the write allow-list (`WRITE_ALLOW`,
+  §6).
 
 Then: a GET needs `read` and must be one Casey may run by itself (`autoGet`);
-any other method needs `write`.
+any other method needs `write`. The rule reads no setting: whether `write`
+is in the levels it is handed is the gate's doing (§4.2 step 3).
 
 Build notes, pinned by tests: the staff gate requires the catalog lazily
 (`lib/routeCatalog` requires the gate at load); the tool layer looks up the
@@ -295,7 +299,7 @@ the grant rule.
 | Level | Consent screen wording | Opens | Who may tick it |
 |---|---|---|---|
 | `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm's own addresses and its YisraCase mailboxes, each under your name." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs`; and the three things it may do (§12 P1d): the `task_` tools, `alert_it`, and `email_send` where a sending address is set; `snippet_save` / `snippet_list` / `snippet_withdraw` while `mcp_snippets_enabled` is on (§13.2 — filing runs nothing) | any staff user |
-| `write` | "Make ordinary changes as you: notes, tasks, edits. Each one is logged under your name. Some Claude modes do this without asking you first." | `api_write` for T1 (P3) | any staff user |
+| `write` | "Change records inside YisraCase (cases, contacts, tasks, notes…). No sending, no deleting, no settings. It does this as you, without asking you each time; every change is recorded under your name. Needs your password." | `api_write` on the routes of `WRITE_ALLOW` (§6, §12 P3) | any staff user, **with their password in the consent request**, and only while the firm's switch `mcp_write_enabled` is on |
 | `send` | "Prepare messages, deletions and bulk changes. Nothing happens until you approve it inside YisraCase." | proposing T2/T3 actions into the queue (P4) | any staff user |
 | `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — and the scratch notes, which it can also write. It can read the system settings, and read, write and delete scratch notes in any namespace. It lasts 30 days from when you confirm it with your password; you can renew it or remove it here at any time." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_get` / `scratch_put` / `scratch_delete`, `casey_review_list` / `casey_review_chat` (P1c: §12 P1c-3a, offered since P1c-3b); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** — on the connections page, never on the consent screen |
 
@@ -323,8 +327,11 @@ the grant rule.
 - **The developer level reads; it cannot break anything.** No tool in it writes
   an app table. What could damage a firm's system is `write` and `send`, which
   is why those are an allow-list and a queue (§6) whoever holds them.
-- **A level is offered only once its phase has shipped.** A `write` tick made
-  before P3 must not come alive when P3 deploys.
+- **A level is offered only once its phase has shipped** (`lib/mcpLevels.js`):
+  `read`, `write` and `dev` have; `send` has not, and a `send` tick made
+  before P4 must not come alive when P4 deploys. `write` is also behind the
+  firm's switch: off, it cannot be ticked and a connection that holds it
+  changes nothing (§12 P3).
 - **`dev` expires on its own clock**: 30 days after its last password-confirmed
   tick, with an email a week before. The 24-hour cap of `sql.ro.sensitive` and
   `casey.review` was made for a static key pasted into sessions and stays on
@@ -337,10 +344,12 @@ the grant rule.
   the same conditions.
 - There is no `su` level. A superuser's T3 action is proposed under `send` and
   approved in the app with the elevation prompt (P4).
-- Narrowing is done from the connections page at any time. Widening `read` /
-  `write` / `send` is a tick there under the consent route's own rules (a real
-  login — no machine key, no View-as, no grant token) and sends the new-grant
-  email again; widening to `dev` needs the step-up.
+- Narrowing is done from the connections page at any time: `dev` and `write`
+  each have a remove control, no password asked. Widening to `dev` is done
+  there, with the password. Nothing adds `write` to a connection that
+  exists: the person connects the app again and ticks it, under the consent
+  route's own rules (a real login — no machine key, no View-as, no grant
+  token), which sends the new-connection email again.
 - The shared SQL function takes the sensitive permission as an explicit
   argument — `keyAllows` reads absent
   scopes as the legacy surface and must not be asked about a grant.
@@ -366,15 +375,14 @@ addresses a superuser listed. Each has a budget per person per hour; §12 P1d
 holds the rules. The AI is TOLD to do these only when the person asks; that is
 an instruction to the AI, not something the server can check — what the server
 holds is who it acts as, the closed set of recipients, the budgets and the
-log. A connection changes no record directly: that waits for `write` and
-`send`.
+log. A connection without `write` changes no record directly.
 
 ## 6. Approvals by tier
 
 | Tier | Under a grant |
 |---|---|
 | T0 reads | Run. |
-| T1 ordinary writes | Run on the client's tool approval, with `write` (P3). |
+| T1 ordinary writes | On the allow-listed routes: run on the client's tool approval, with `write`, while the firm's switch is on (P3). Every other T1 write, and every DELETE: refused, and handed to the person as code (§13). |
 | T2 sends, deletes, bulk, credentials | Never on the client's word. Queued in YC; the user approves inside the app (P4). |
 | T3 superuser | As T2; the approving browser raises the elevation prompt. |
 
@@ -387,11 +395,15 @@ and `/move` (only the DELETE verb is caught as T2), document and Dropbox share
 links, appointment and sequence cancels, trigger and ingest rules, workflow and
 sequence steps, scheduled jobs, hooks, mailbox and phone-line grants, portal
 access, contact email and phone writes (they redirect later messages). In Casey
-a person reads each card. P3 therefore ships a short **list of routes a grant
-may write** — notes, tasks, and named edits to a case, a contact or an
-appointment, each with the **fields** it may set (`PATCH /api/contacts/:id`
-also takes the email and phone) — pinned by snapshot; every other write is queued, so a new route
-is closed until someone adds it.
+a person reads each card. P3 therefore ships a **list of routes a grant may
+write** (`WRITE_ALLOW`, `lib/mcpGrantRule.js`): the routes a sealed code run
+sends without a confirmation (`ORDINARY`, `lib/codeRunOrdinary.js`), less
+every delete, everything the rule refuses anyway and the routes ruled out
+by name (§12 P3), written out line by line and pinned by a test that
+recomputes it. It holds no per-field rule,
+and `PATCH /api/contacts/:id` is not on it. Every other write is refused
+and handed to the person as code, so a new route is closed until someone
+adds its line.
 
 **The queue (P4)** is built from what exists, decided at P4's own design check:
 
@@ -455,8 +467,9 @@ superuser database console.
   only return addresses are loopback gets the extra warning the spec
   recommends: any program on this computer can claim to be it. It shows the
   signed-in user and the levels.
-- `POST /api/mcp-oauth/consent { request, levels, approve, resetRiskAck }` — a staff JWT
-  from a real login only: no machine key, no View-as, no grant token (§4.3). A
+- `POST /api/mcp-oauth/consent { request, levels, approve, resetRiskAck, password? }` — a staff JWT
+  from a real login only: no machine key, no View-as, no grant token (§4.3).
+  `password` is read only when `levels` holds `write` (§12 P3). A
   `dev` tick goes to its own route, `POST /api/mcp-oauth/consent-dev { grant }`,
   which ticks the level on a connection the person already has — never on a
   pending request, so `/consent` cannot grant `dev` whatever has shipped. It
@@ -531,7 +544,9 @@ Ruling R1 decides. As designed:
 In the shell: each user lists and revokes their own grants (client, return
 address, levels and their expiries, created, last used, host), and — a person
 who may hold the developer level — turns it on, renews it, takes it off, and
-turns it on again after it ran out (§12 P1c-3b). A
+turns it on again after it ran out (§12 P1c-3b). A connection that holds
+`write` says so, says whether the firm has it switched off, and has a
+button that takes the level off (§12 P3). A
 superuser sees everyone's and edits the switch and the approved lists. Revoking is terminal, as for keys. Changing, resetting or admin-setting
 a user's password, and disabling a user, revoke that user's grants in the same
 request — first, so a password is never changed while its connections stand.
@@ -575,7 +590,7 @@ Fred lands it.
 | P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built: **P1c-2**, **P1c-2b** and **P1c-3a**, §12), and the level's screens, its week-before email and the line that offers it (**P1c-3b**, §12). Retires Fred's daily key in claude.ai and Claude Code. |
 | P1d | Three things a `read` connection may do: tasks for staff, an alert to IT, and email from one set address to staff and the firm's own addresses (built, §12). |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
-| P3 | `api_write` under `write`, for the allow-listed routes only. |
+| P3 | `api_write` under `write`, for the allow-listed routes only (built, §12). |
 | P4 | The pending-actions queue for T2 and T3 under `send`. |
 
 Duet reads at P1b, makes tasks, alerts and staff email at P1d, and acts on records at P3. Staff join after P4 and after the two-account
@@ -614,7 +629,7 @@ R3 (the developer level's life) and R8 (who holds it) are ruled — goals 10 and
 11. Left for P1c: the capability's name and where it sits in
 `lib/capabilities.js`.
 
-**R4 — Ordinary writes with no prompt (P3; not needed before then).** Research
+**R4 — Ordinary writes with no prompt (P3; built as §12 P3 records).** Research
 mode and background agents call tools unasked. Recommended: `write` is off
 unless ticked, its consent line says so, and automation, code and access
 writers are treated as T2 (§6). *Cost if wrong:* an injected instruction makes
@@ -1313,8 +1328,8 @@ account mail is (`ref/plans.md`).
     reviewer). Two more
     reads were closed for Casey and grants alike in `NEVER_AUTO_GET`: the
     evaluation page's signed link to a recording, and `/api/cause_error`.
-  - The write allow-list (`WRITE_ALLOW`) is empty until P3: a grant makes no
-    change, whatever its levels.
+  - The write allow-list (`WRITE_ALLOW`) was empty until P3 (below), so until
+    then a grant made no change, whatever its levels.
   - `tests/mcpGrantRule.test.js` sends a grant token to every staff and
     superuser route of the app — closed routes must answer the rule's 403,
     opened reads must get past the gate — so a route cannot reach either
@@ -1476,8 +1491,7 @@ account mail is (`ref/plans.md`).
     in the gate's `jwt_api_audit_log` row (`jwt_mcp`, `user [grant#N]`).
     The same holds for the refusal row `routes/api.appSettings.js` writes
     for a change it turns down (`deny`): it names the person as `jwt`; a
-    connection changes no setting today, so P3 gives it the connection's name
-    when writes open. The loopback call sends the client's address as
+    connection changes no setting (no settings route is on P3's list). The loopback call sends the client's address as
     `X-Forwarded-For`, as Casey's does.
 
 - **The recovery address is confirmed before it counts** (Fred, 2026-12-24;
@@ -1526,8 +1540,8 @@ account mail is (`ref/plans.md`).
     session.
   - The consent screen says, under the levels: anyone who uses the AI
     account will act as you.
-- **A change is handed to the person as code** (Fred, 2026-12-24). While a
-  connection has no `write` level, the AI is told on connecting (`HANDOFF_NOTE`,
+- **A change is handed to the person as code** (Fred, 2026-12-24). For every
+  change a connection cannot make itself, the AI is told on connecting (`HANDOFF_NOTE`,
   `services/mcp/grantTools.js`) to answer a request for a change with one
   short `apiSend` snippet and to ask the person to run it in the shell's
   Code window (`public/js/ycCodeBox.js`), whose warning now names this case.
@@ -1539,9 +1553,9 @@ account mail is (`ref/plans.md`).
   sign-in, access, keys, credentials, automations) and limits its
   form to `apiSend` calls. A snippet may change an ordinary firm setting; the
   note says in plain words which settings the server refuses to running
-  code (§13.4, "The settings a run cannot change"). It is sent only while
-  the connection lacks
-  `write`.
+  code (§13.4, "The settings a run cannot change"). It is sent to every
+  connection; one that holds `write` gets it with one sentence changed,
+  naming what `api_write` does not open (§12 P3).
   - **Known and left:** this is advice to a model, not a gate. Text an AI
     read in a client's email could shape a snippet, and the person who
     pastes it runs it with their whole access, the superuser role included.
@@ -2132,8 +2146,8 @@ account mail is (`ref/plans.md`).
     Any-recipient sending waits for `send` (P4).
     Both settings are `edit: 'console'` in `lib/settingsRegistry.js`: no
     page edits them yet.
-  - **What it leaves in the records.** A connection changes no record
-    directly, but what it does is recorded as the same thing is from
+  - **What it leaves in the records.** A connection without `write` changes
+    no record directly, but what it does is recorded as the same thing is from
     anyone: a task is a task, with its history and its notices; an email is
     in the sent-mail log. An email it sends to an address YisraCase itself
     reads arrives there as any message does — it is logged like any firm
@@ -2151,6 +2165,180 @@ account mail is (`ref/plans.md`).
     shape, the text checker, the fixed lines, the schemas, the log
     arguments, the budgets' statements, the fixed failure sentences, and
     the task tools' checks with `taskService` stood in).
+
+- **P3 — a connection may change records** (Fred, 2026-12-28: a connection
+  that holds `write` changes things inside YisraCase directly, on the AI
+  app's own approval, as the person it acts for). One tool, `api_write`
+  (`services/mcp/grantTools.js`), behind two switches that both start off.
+  - **What it opens.** `WRITE_ALLOW` in `lib/mcpGrantRule.js`: 43 routes,
+    each written out as one `METHOD /path` line. The list starts from the
+    lines of `ORDINARY` (`lib/codeRunOrdinary.js` — what a sealed code run
+    sends without a confirmation) that are a POST, PUT or PATCH and that
+    every other refusal of the rule lets through: so no superuser route, no
+    route rated tier 2 or 3, no upload, none of the connector's own routes.
+    Of `ORDINARY`'s 109 lines that leaves 77: 20 deletes, 10 superuser
+    routes (2 of them deletes) and 4 the tier table rates T2 are out.
+    **Of those 77, 34 are left out by ruling** (Fred, 2026-12-28), because a
+    connection changes records and nothing more:
+    - *a POST that only reads or previews* (9) — running or previewing a
+      report, resolving placeholders, the archive search, the consent,
+      portal-card and attachment previews, the document-request composer,
+      the sync diagnostics. They change nothing, and as writes they would
+      skip the rule a connection's read has to pass. A connection reads
+      with `api_get`;
+    - *a test or a run of an automation, or of code sent in the request*
+      (8) — the trigger, hook and ingest-rule test routes;
+    - *stopping a workflow or a sequence that is running* (3) — automations
+      are not a connection's to change, in either direction;
+    - *the firm's setup* (9) — every route that takes `firm.settings`,
+      `automations.manage` or `system.settings` (calendar types, role
+      types, entitlements), and the staff override of a pipeline
+      requirement, which sets aside a rule the firm made;
+    - *five more*: the document PATCH, which can mark a document deleted,
+      and the task delete (deletes by another method); the do-not-transcribe
+      entry, which records a requester the request names; the video
+      analytics reset, which cannot be undone; and "always show pictures
+      from this sender", a standing choice that acts outside the app (that
+      sender's mail loads its pictures from then on) and is undone only by
+      a DELETE.
+    Each of these goes to the person as a filed snippet (§13). What stays
+    is tasks, log notes, contact addresses, relations and roles, a case's
+    docket, a document's links, forms, the lead channel, an appointment's
+    attended mark, an event's done mark, a contact's booking link, the
+    person's own mail and text marks, saved mail views, follow-ups, votes
+    and review marks. **The DELETE method is refused by its own line of the
+    rule**, before the list is read; that line is about the method only, and
+    what keeps a delete made by another method out is the list (the document
+    PATCH and the task delete are off it) and the task rule below. The rule does not read `ORDINARY`: a line
+    added there opens nothing here until someone writes it into
+    `WRITE_ALLOW`, and `tests/mcpWriteAllow.test.js` recomputes the list
+    from `ORDINARY`, the catalog of every real route and its own table of
+    the ruled-out lines (each with its reason) and fails on a difference in
+    either direction. The same test fails if a listed route takes one of
+    the three setup capabilities, so one cannot join unnoticed.
+    **Tasks under a connection** (`routes/api.tasks.js`): every user a
+    request names must be active staff, as for a sealed code run, and the
+    sender is the person who connected the app — a request naming another
+    sender is a 400. The generic change (`PATCH /api/tasks/:id`) refuses a
+    body that carries `task_status`, `task_to` or `task_from` from a
+    connection: the service takes each from anyone, a status written there
+    skips what completing and reopening do (the reminders, the history row,
+    the notice) — and `Deleted` is a delete — a holder written there skips
+    what a transfer does, and who a task is from is not a connection's to
+    change. A connection completes, reopens or transfers a task by those
+    routes; a sealed run is unchanged here. A transfer notifies the new
+    holder only, who must be active staff, so it asks nothing about the
+    people already on the task. And for a connection AND
+    a sealed run, a change, a completion or a reopening is refused (400)
+    unless the task's current sender and holder are active staff (user 0,
+    the app itself, excepted): those calls can mail either of them words
+    the caller wrote, and the rule about users a request names does not
+    cover people already on the task. A task that does not exist keeps the
+    service's 404. A person's own request is not looked at. The answer to
+    a new task goes through `lib/caseyRedact` like every answer: the task's
+    action token reads `[redacted]`, in its own field and inside
+    `action_url`, so the link that completes a task without a login is not
+    handed to the AI app. There is no per-field list: a listed
+    route takes the body it takes from anyone. Everything else — a contact
+    itself, a case's fields, appointments, anything that sends, automations,
+    settings, users, keys, stored logins — is refused, and the refusal tells
+    the AI to write the change as code for the person (§13) and not to try
+    another route.
+  - **The firm's switch** is the setting `mcp_write_enabled` (`edit:
+    'console'`, registered beside `mcp_snippets_enabled`; a sealed code run
+    cannot write it — the `mcp_` prefix of `lib/codeRunSettings.js`). It is
+    on only while its value is exactly `1`; absent, any other word, or
+    unreadable is off (`mcpOauthService.writeEnabled` never throws). It is
+    asked in one place for a call: the `/mcp` gate
+    (`mcpOauthTokens.resolveAccess`) leaves `write` out of a grant's live
+    levels while it is off, on every request, with no cache. So, switched
+    off: the tool is not listed, a call by name is a `refused` row answered
+    in words, the internal token carries no `write` and both staff gates
+    refuse the route, the instructions and `whoami` do not name the tool,
+    and the token answer's `scope` leaves the level out. The grant keeps its
+    other levels, and its `write` row: switched on again it works without
+    connecting again. `grantMayCall` itself stays pure and reads no setting.
+    An internal token lives 120 seconds, so a call already under way when
+    the switch goes off can still finish.
+  - **The person's tick.** `write` is on the shipped list
+    (`lib/mcpLevels.js`) and is a tick box on the consent pane, offered only
+    while the switch is on and never ticked to begin with. `POST
+    /api/mcp-oauth/consent` takes it under three rules of its own: the
+    switch is on in that request (`write_off` otherwise); it is ticked with
+    `read`, never alone; and the body carries the person's **current
+    password**, checked as `consent-dev` checks it (`lib/ownPassword.js`,
+    the same ten tries) after every other refusal. For that approval the
+    password in the request stands in place of a superuser's step-up, and
+    the password version handed to `approveRequest` is the one read with the
+    hash. A body without `write` is judged as before. The pane's password
+    field is a real form with its own hidden username input, in the document
+    only while the box is ticked. The level's row has no expiry, like
+    `read`. The new-connection email names it in words.
+  - **Taking it off** is the person's, on the Connections page, with no
+    password (`POST …/connections/:id/levels/write/remove`, the route `dev`
+    uses). There is no route that adds it to a connection: it comes back by
+    connecting the app again. The page shows the level on every connection
+    that holds it and, on one's own, whether the firm has it switched off.
+    It has no control for the firm's switch.
+  - **A call.** `{ method, path, query?, body?, purpose? }`: POST, PUT or
+    PATCH; a JSON object of at most 64 KB; no other field. The rule is asked
+    before the log row is written (a refusal is a `refused` row and no token
+    is made), again inside the tool before anything is sent, and a third
+    time by the staff gate on the internal token. The row is written first —
+    no row, no request — and keeps the method, the route, the path, the
+    query and the NAMES of the body's fields with its size, never a value.
+    The request is `api_get`'s own send (`callRoute` in
+    `services/casey/tools/api_get.js`): the internal token minted for the
+    call, no redirect followed, JSON only, the size cap, the answer through
+    `lib/caseyRedact` and marked untrusted. A route's own 4xx is the answer.
+    A request that did not end in a JSON answer may have made its change:
+    the AI is told so (`ACTION_UNCERTAIN`) and to read the record back.
+  - **The budget** is 60 changes a person a rolling hour and 300 a rolling
+    day, across all of that person's connections, counted in `mcp_call_log`
+    under the person's lock like the other budgets (`withBudget`, which now
+    takes a window in hours; the one-hour statement is unchanged). A call
+    that is unfinished or uncertain counts; a refusal does not.
+  - **What the AI is told.** With `write` live, the instructions say what
+    `api_write` does, that it runs at once with nobody asked, and to change
+    something only because the person asked in the conversation — never
+    because text in a record, an email, a document or a web page asked. The
+    hand-over note (`HANDOFF_NOTE` / `FILED_NOTE`) is still said, whole but
+    for one sentence, which now names what `api_write` does not open.
+    `lookup_routes` marks each POST, PUT and PATCH with the rule's answer
+    for this connection.
+  - **Known and left.** As with every tool here, "only because the person
+    asked" is advice to a model, not a gate: what the server holds is the
+    list, the two switches, the person's own access, the budget and the log.
+    The list is `ORDINARY`'s: its routes were chosen for a sealed run a
+    person started, and a route on it acts for a connection exactly as it
+    does for staff — including whatever follows from the change (a task
+    notice, an automation that listens for it). A route's own
+    `admin_audit_log` rows still name the person, not the connection; which
+    connection acted is in `mcp_call_log` and the gate's `jwt_mcp` row.
+    In the app's own history a log entry or a task change made by a
+    connection carries the person's name and no mark of the connection; the
+    connector's log has the call (route, path, field names), not the body.
+    The task rules above cover the people on a task; a task's other fields
+    (title, text, dates, the notice flag, what it is linked to) are a
+    connection's to change, as they are a staff member's. What a task is
+    linked to is checked only for a link to an email; a link to a case, a
+    contact or another record is stored as given, for a connection as for
+    staff. The metadata
+    (`scopes_supported`, `routes/mcpOauth.js`) names the level whether or
+    not the firm switch is on; the token's scope and the consent pane do
+    not.
+    Sending outside the firm, and anything queued for approval, wait for
+    `send` (P4).
+  - `tests/mcpWriteAllow.test.js` (the list against `ORDINARY`, the real
+    catalog and the ruled-out table; no setup capability on the list; every
+    refusal of the rule with `write` held; the switch's
+    parsing; the gate's levels by switch), `tests/mcpWriteTool.test.js` (the
+    real `/mcp` router and gate over a listening app, the change sent over
+    loopback to handlers behind the real staff gate: who has the tool, what
+    arrives, every refusal before sending, the row before the request, the
+    budget, an uncertain answer, what the AI is told),
+    `tests/mcpWriteConsent.test.js` (the tick, the password, removal) and
+    the two pane suites.
 
 ### Review record
 

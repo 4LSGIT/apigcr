@@ -446,9 +446,11 @@ describe('what the connecting AI app is told', () => {
     // everything else said at connect time is the same in both
     const cut = (s, note) => s.replace(note, '<NOTE>');
     expect(cut(said, G.FILED_NOTE)).toBe(cut(G.instructionsFor(auth), G.HANDOFF_NOTE));
-    // a connection that can write is told neither
+    // a connection that can write (P3) is told the same rule, for what api_write does not open: the note is kept, whole but for one sentence
     const w = G.instructionsFor({ ...auth, mcpGrant: { ...auth.mcpGrant, levels: ['read', 'write'] } }, { filing: true });
-    expect(w).not.toMatch(/apiSend|snippet_save/);
+    expect(w).toContain(G.FILED_NOTE.replace(G.CHANGE_ELSE, G.CHANGE_ELSE_WRITE));
+    expect(w).toMatch(/File it with snippet_save and give the person the link it returns\./);
+    expect(w).not.toContain(G.HANDOFF_NOTE.replace(G.CHANGE_ELSE, G.CHANGE_ELSE_WRITE));
   });
 
   test('routes/mcp.js asks the tool list, only for the message that carries the instructions, and passes the answer in', () => {
