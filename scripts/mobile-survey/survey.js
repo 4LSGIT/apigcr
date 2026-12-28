@@ -979,6 +979,24 @@ async function walk(page, W, record) {
           : [{ sel: `#f-brand (${picked === null ? 'the editor did not open' : 'holds "' + picked + '", not the view\'s brand'})`, missing: true }];
         await record('panel:bookingDiv:editor', m, await shot('panel_booking_editor'));
         await fr.evaluate(() => closeEditor());
+        // → the Sources dialog of the same view (leads L3b, fixtures/api/booking-views/stats.json: ten tags, one of
+        // 30 characters and one whose visits are not known apart, 64-character utm values, a 253-character host).
+        // The list's count cells are in the panel's own shot. A dialog that did not open, or that did not draw the
+        // host, is a FAILURE.
+        const drawn = await fr.evaluate(async () => {
+          const b = document.querySelector('tr[data-id="1"] td.stats-cell button[data-action=sources]');
+          if (!b) return null;
+          b.click();
+          await new Promise((res) => setTimeout(res, 300));
+          if (!document.getElementById('st-backdrop').classList.contains('open')) return null;
+          return Math.max(0, ...[...document.querySelectorAll('#st-body td.st-value')].map((td) => td.textContent.length));
+        });
+        await sleep(300);
+        const ms = await measure(page, fr);
+        ms.boxes = drawn === 253 ? [await fr.evaluate(measureBox, '#st-backdrop .modal')]
+          : [{ sel: `#st-backdrop (${drawn === null ? 'the Sources dialog did not open' : 'its longest value is ' + drawn + ' characters, not the 253-character host'})`, missing: true }];
+        await record('panel:bookingDiv:sources', ms, await shot('panel_booking_sources'));
+        await fr.evaluate(() => closeSources());
       }
       // Landing Pages → editor (the hook row: create-hook button / role sentence, B3), fixtures/api/pages*
       if (id === 'landingPagesDiv' && fr) {

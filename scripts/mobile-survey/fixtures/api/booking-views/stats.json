@@ -1,0 +1,296 @@
+{
+  "status": "success",
+  "days": 30,
+  "zone": "America/Detroit",
+  "since": "2026-11-29T05:00:00.000Z",
+  "first_day": "2026-11-29",
+  "counting_since": "2026-12-28",
+  "views": [
+    {
+      "id": 1,
+      "slug": "mediate",
+      "visits": 4820,
+      "visitor_days": 3977,
+      "bookings": 96,
+      "sources": {
+        "none": {
+          "visits": 1420,
+          "bookings": 19
+        },
+        "rows": [
+          {
+            "src": "ditchurdebt",
+            "visits": 1210,
+            "bookings": 31
+          },
+          {
+            "src": "a23456789-b23456789_c234567890",
+            "visits": 640,
+            "bookings": 12
+          },
+          {
+            "src": "mibankruptcy-blog",
+            "visits": 402,
+            "bookings": 9
+          },
+          {
+            "src": "google-business-profile",
+            "visits": 377,
+            "bookings": 8
+          },
+          {
+            "src": "facebook-page",
+            "visits": 260,
+            "bookings": 4
+          },
+          {
+            "src": "newsletter-2026-12",
+            "visits": 118,
+            "bookings": 3
+          },
+          {
+            "src": "partner-site-detroit",
+            "visits": 97,
+            "bookings": 2
+          },
+          {
+            "src": "flyer",
+            "visits": null,
+            "bookings": 2
+          },
+          {
+            "src": "qr-office-door",
+            "visits": 44,
+            "bookings": 1
+          },
+          {
+            "src": "yelp",
+            "visits": 31,
+            "bookings": 0
+          }
+        ],
+        "other": {
+          "visits": 221,
+          "bookings": 5
+        }
+      },
+      "utm_source": {
+        "none": 3037,
+        "top": [
+          {
+            "value": "google",
+            "visits": 900
+          },
+          {
+            "value": "facebook",
+            "visits": 420
+          },
+          {
+            "value": "newsletter",
+            "visits": 180
+          },
+          {
+            "value": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+            "visits": 96
+          },
+          {
+            "value": "bing",
+            "visits": 60
+          },
+          {
+            "value": "instagram",
+            "visits": 44
+          },
+          {
+            "value": "linkedin",
+            "visits": 30
+          },
+          {
+            "value": "nextdoor",
+            "visits": 22
+          },
+          {
+            "value": "yelp",
+            "visits": 15
+          },
+          {
+            "value": "partner.site+spring_2027",
+            "visits": 9
+          }
+        ],
+        "other": 7
+      },
+      "utm_medium": {
+        "none": 3090,
+        "top": [
+          {
+            "value": "cpc",
+            "visits": 1100
+          },
+          {
+            "value": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+            "visits": 300
+          },
+          {
+            "value": "email",
+            "visits": 180
+          },
+          {
+            "value": "social",
+            "visits": 150
+          }
+        ],
+        "other": 0
+      },
+      "utm_campaign": {
+        "none": 3915,
+        "top": [
+          {
+            "value": "spring 2027 - chapter 7 - southeast michigan - search - broad",
+            "visits": 640
+          },
+          {
+            "value": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "visits": 210
+          },
+          {
+            "value": "holiday",
+            "visits": 55
+          }
+        ],
+        "other": 0
+      },
+      "ref_host": {
+        "none": 2339,
+        "top": [
+          {
+            "value": "www.google.com",
+            "visits": 1500
+          },
+          {
+            "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddd.example",
+            "visits": 340
+          },
+          {
+            "value": "l.facebook.com",
+            "visits": 300
+          },
+          {
+            "value": "www.ditchurdebt.example",
+            "visits": 280
+          },
+          {
+            "value": "duckduckgo.com",
+            "visits": 61
+          }
+        ],
+        "other": 0
+      },
+      "ad": {
+        "none": 3410,
+        "top": [
+          {
+            "value": "google",
+            "visits": 1100
+          },
+          {
+            "value": "facebook",
+            "visits": 310
+          }
+        ],
+        "other": 0
+      }
+    },
+    {
+      "id": 2,
+      "slug": "consult",
+      "visits": 3,
+      "visitor_days": 3,
+      "bookings": 7,
+      "sources": {
+        "none": {
+          "visits": 3,
+          "bookings": 7
+        },
+        "rows": [],
+        "other": {
+          "visits": 0,
+          "bookings": 0
+        }
+      },
+      "utm_source": {
+        "none": 3,
+        "top": [],
+        "other": 0
+      },
+      "utm_medium": {
+        "none": 3,
+        "top": [],
+        "other": 0
+      },
+      "utm_campaign": {
+        "none": 3,
+        "top": [],
+        "other": 0
+      },
+      "ref_host": {
+        "none": 2,
+        "top": [
+          {
+            "value": "www.4lsg.example",
+            "visits": 1
+          }
+        ],
+        "other": 0
+      },
+      "ad": {
+        "none": 3,
+        "top": [],
+        "other": 0
+      }
+    },
+    {
+      "id": 3,
+      "slug": "old",
+      "visits": 0,
+      "visitor_days": 0,
+      "bookings": 0,
+      "sources": {
+        "none": {
+          "visits": 0,
+          "bookings": 0
+        },
+        "rows": [],
+        "other": {
+          "visits": 0,
+          "bookings": 0
+        }
+      },
+      "utm_source": {
+        "none": 0,
+        "top": [],
+        "other": 0
+      },
+      "utm_medium": {
+        "none": 0,
+        "top": [],
+        "other": 0
+      },
+      "utm_campaign": {
+        "none": 0,
+        "top": [],
+        "other": 0
+      },
+      "ref_host": {
+        "none": 0,
+        "top": [],
+        "other": 0
+      },
+      "ad": {
+        "none": 0,
+        "top": [],
+        "other": 0
+      }
+    }
+  ]
+}

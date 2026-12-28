@@ -169,6 +169,12 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
   staff persona, `…:readonly:brands-editor`) and the Booking Manager's view editor (`panel:bookingDiv:editor`, open on
   the branded view with its picker in view). An editor that does not open, a Save shown read-only, or a picker that
   does not hold the view's brand is a failure.
+- `GET /api/booking-views/stats` (leads L3b): `fixtures/api/booking-views/stats.json` — the counts of the three
+  booking views (the mock ignores `?days=`): one with ten source tags (one of 30 characters, one whose visits are
+  not known apart), ten utm_source values, 64-character utm values and a 253-character referring host; one with more
+  bookings than visits (a share over 100%); one with nothing. They feed the Booking Manager's count cells (in the
+  panel's own shot) and its Sources dialog (`panel:bookingDiv:sources`, open on the first view). A dialog that does not
+  open, or that does not draw the host, is a failure.
 - `POST /__mock/persona { persona }` — who the mock answers as: `su` (the
   default, the fixture user) or `staff`, a staff-only user: `GET
   /api/ui-config` says neither gate, the settings API serves no system /

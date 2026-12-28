@@ -1,8 +1,8 @@
 // services/pageVisitService.js
 //
 // One visit to a public page, counted (leads L3a). Written by
-// POST /api/book/:slug/visit (routes/booking.js) and by nothing else; nothing
-// reads the two tables yet (the staff view is leads L3b).
+// POST /api/book/:slug/visit (routes/booking.js) and by nothing else. Read by
+// the staff view of the counts (leads L3b, services/bookingStatsService.js).
 //
 // WHAT A ROW HOLDS: which page (kind + target_id), the host name it was served
 // on, when (UTC), and where the visitor came from as the page's own address

@@ -1238,6 +1238,7 @@ scripts/mobile-survey/fixtures/api/appts.json
 scripts/mobile-survey/fixtures/api/auth/recovery-email.json
 scripts/mobile-survey/fixtures/api/booking-views.json
 scripts/mobile-survey/fixtures/api/booking-views/providers.json
+scripts/mobile-survey/fixtures/api/booking-views/stats.json
 scripts/mobile-survey/fixtures/api/brands.json
 scripts/mobile-survey/fixtures/api/calendar-feed.json
 scripts/mobile-survey/fixtures/api/calendar-range.json
@@ -1432,6 +1433,7 @@ services/assetService.js
 services/availabilityService.js
 services/bookingConsentService.js
 services/bookingFieldService.js
+services/bookingStatsService.js
 services/brandService.js
 services/calendarService.js
 services/calendarTypeAdminService.js
@@ -2485,6 +2487,9 @@ tests/leadsL3a.migrate.test.js
 tests/leadsL3a.mysql.test.js
 tests/leadsL3a.pages.test.js
 tests/leadsL3a.visit.test.js
+tests/leadsL3b.mysql.test.js
+tests/leadsL3b.pages.test.js
+tests/leadsL3b.stats.test.js
 tests/leadsService.mysql.test.js
 tests/leadsService.test.js
 tests/leadsUi.test.js

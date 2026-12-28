@@ -228,20 +228,11 @@ const SLUG_RE  = /^[a-zA-Z0-9_-]{1,100}$/;
 // appt_source alone (and the view hook's `source`, which reads the row):
 // never the redirect, the branding or the thank-you — a tag is not a redirect.
 // The tag's shape lives in lib/bookingSrc.js (shared with the default tag on
-// a pinned booking address, services/hostRouteService.js).
-const { normalizeSrcTag } = require('../lib/bookingSrc');
+// a pinned booking address, services/hostRouteService.js), and so does
+// composeApptSource: untagged → exactly the view's source_tag || null;
+// tagged → "<base>:<tag>" within the column's 60.
+const { normalizeSrcTag, composeApptSource } = require('../lib/bookingSrc');
 const { workingName } = require('../lib/staffName');
-// appts.appt_source is varchar(60) under the relaxed sql_mode (silent
-// truncation); SLUG_RE allows 100, so the BASE is cut to keep the whole tag.
-const APPT_SOURCE_MAX = 60;
-
-/** The appt_source for a booking on `view`: untagged → exactly the view's
- *  source_tag || null (today's value); tagged → "<base>:<tag>" within 60. */
-function composeApptSource(view, tag) {
-  if (!tag) return view.source_tag || null;
-  const base = String(view.source_tag || view.slug || '');
-  return base.slice(0, APPT_SOURCE_MAX - 1 - tag.length) + ':' + tag;
-}
 const DATE_RE  = /^\d{4}-\d{2}-\d{2}$/;
 const START_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 // contact_token format gate. Shared class (lib/token): accepts legacy 32-hex

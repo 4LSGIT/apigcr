@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-28T21:44:22.921Z_  
-_929 routes total — DELETE: 73, GET: 386, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_
+_Generated 2026-12-29T00:09:05.137Z_  
+_930 routes total — DELETE: 73, GET: 387, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -115,6 +115,7 @@ _929 routes total — DELETE: 73, GET: 386, PATCH: 61, POST: 362, PUT: 45, _ALL:
 | GET | `/api/booking-views/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/booking-views/:id` | `jwtOrApiKey` | — |
 | GET | `/api/booking-views/providers` | `jwtOrApiKey` | — |
+| GET | `/api/booking-views/stats` | `jwtOrApiKey` | — |
 | GET | `/api/brands` | `staffAuth` | — |
 | POST | `/api/brands` | `staffAuth` | — |
 | GET | `/api/brands/:id` | `staffAuth` | — |
@@ -1194,4 +1195,4 @@ _929 routes total — DELETE: 73, GET: 386, PATCH: 61, POST: 362, PUT: 45, _ALL:
 
 ---
 
-_929 routes total — DELETE: 73, GET: 386, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_
+_930 routes total — DELETE: 73, GET: 387, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_

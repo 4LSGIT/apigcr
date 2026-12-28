@@ -159,10 +159,33 @@ body. Governing migrations in `ref/migrations/`.*
   (`PUBLIC_ROUTE_PATHS`) — a visit route for another kind of page needs a prefix that is
   routed there too; (7) a failed write is ONE `page_visit_write_failed` warning a day
   (`dedup_key`). Not counted: link previews and robots that run no script, the dead-link
-  state; the shell GET counts nothing. Nothing reads the tables yet and `appt_id` is
-  unwritten. Migration `scripts/leadsL3aMigrate.js` (two CREATE TABLEs, `--database` per
+  state; the shell GET counts nothing. `appt_id` is unwritten. Migration
+  `scripts/leadsL3aMigrate.js` (two CREATE TABLEs, `--database` per
   tenant schema) runs BEFORE the backend; deployed first, the page books and visits go
   uncounted. Left: `ref/plans.md` "From the leads arc — L3".
+- **The counts of a booking page, for staff (12-28; leads L3b — manual 06 chapter 4
+  "Reading the numbers" / "The counts"):** `GET /api/booking-views/stats?days=7|30|90`
+  (`routes/api.bookingViews.js`, the list's gate, declared before `/:id`) →
+  `services/bookingStatsService.js`, read-only, no migration; Booking Manager shows
+  visits → booked per view and a Sources dialog. Invariants: (1) **visits and bookings are
+  two counts, not a funnel** — nothing links a row of `page_visits` to an appointment until
+  L3c, so the share can pass 100% and the page says so; never present it as a conversion
+  rate; (2) a booking is `appt_view_id` + `rescheduled_from_appt_id IS NULL` +
+  `appt_create_date` in the window, EVERY status — a canceled booking happened, a
+  reschedule successor is not a new one; (3) `visitor_days` = `COUNT(DISTINCT
+  visitor_day_hash)` + one per NULL hash — per UTC day, never people; (4) the window starts
+  at the firm's midnight, worked out ONCE by the database (`CONVERT_TZ` with the zone bound
+  from `firmTz()`, named zones required) and handed on as a UTC instant — both compared
+  columns are UTC (`visited_at`, and `appt_create_date` = `NOW()` on a UTC session); a NULL
+  boundary is refused (`BOOKING_STATS_NO_WINDOW`), never read as "no rows"; (5) **every
+  visitor-typed value is cut by the engine** (`ROW_NUMBER()` per view: 50 tags, 10 of each
+  utm value / referring host / ad), with `none` and `other` so each list sums to the view's
+  total — a new breakdown follows that shape; (6) a booking's tag comes from
+  `lib/bookingSrc.js` `apptSourceTag` (the inverse of `composeApptSource`, which lives there
+  too now), never from string functions in SQL; (7) the page reads the counts APART from
+  the list (a failure is a dash in each cell) and writes every value with `textContent` —
+  `src`, utm values and `ref_host` are a visitor's own text. Landing pages are not counted
+  (L3d). Left: `ref/plans.md` "From the leads arc — L3".
 - **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
   proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
   like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`
@@ -346,7 +369,7 @@ body. Governing migrations in `ref/migrations/`.*
   landings have no section yet — manual 06-Client-Facing/04 is authoritative):**
   `GET /b/<slug>?src=<tag>` (a QUERY parameter — `book.html` takes the slug as
   the last path segment) → the widget sends `src` in the `POST /api/book/:slug`
-  body → `routes/booking.js` `normalizeSrcTag` (trim, lower-case,
+  body → `lib/bookingSrc.js` `normalizeSrcTag` (trim, lower-case,
   `^[a-z0-9][a-z0-9_-]{0,29}$`, anything else IGNORED — never a 400) +
   `composeApptSource`: untagged → exactly `view.source_tag || null`; tagged →
   `"<view.source_tag || view.slug>:<tag>"`, the BASE cut to fit

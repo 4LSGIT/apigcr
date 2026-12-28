@@ -9,6 +9,9 @@
  *
  *   GET    /api/booking-views            — list all views (incl. inactive)
  *   GET    /api/booking-views/providers  — users with does_appts=1 (reference data)
+ *   GET    /api/booking-views/stats      — visits and bookings per view over the
+ *                                          firm's last 7, 30 or 90 days (leads L3b,
+ *                                          services/bookingStatsService.js)
  *   GET    /api/booking-views/:id        — single view
  *   POST   /api/booking-views            — create
  *   PATCH  /api/booking-views/:id        — partial update (merged-row validation)
@@ -76,6 +79,8 @@ const bookingQuestions = require('../lib/bookingQuestions');
 const bookingConsent = require('../lib/bookingConsent');
 const bookingFields = require('../services/bookingFieldService');
 const { workingName } = require('../lib/staffName');
+const bookingStats = require('../services/bookingStatsService');
+const { firmTz } = require('../lib/firmTime');
 
 const SLUG_RE = /^[a-zA-Z0-9_-]{1,100}$/;
 
@@ -484,6 +489,28 @@ router.get('/api/booking-views/providers', jwtOrApiKey, async (req, res) => {
     res.json({ status: 'success', providers });
   } catch (err) {
     console.error('GET /api/booking-views/providers error:', err);
+    res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// Counts — visits and bookings per view (leads L3b; declared before /:id)
+// ─────────────────────────────────────────────────────────────
+//
+// ?days= 7, 30 or 90 (absent → 30). Anything else is a 400, judged as TEXT
+// first: ?days[]=30 arrives as an array. What each number means, and what it
+// does not, is the header of services/bookingStatsService.js. The same gate
+// as the list below; it reads only.
+router.get('/api/booking-views/stats', jwtOrApiKey, async (req, res) => {
+  const days = bookingStats.parseDays(req.query ? req.query.days : undefined);
+  if (days === null) {
+    return res.status(400).json({ status: 'error', message: 'days must be 7, 30 or 90.' });
+  }
+  try {
+    const out = await bookingStats.stats(req.db, { days, zone: firmTz() });
+    res.json({ status: 'success', ...out });
+  } catch (err) {
+    console.error('GET /api/booking-views/stats error:', err);
     res.status(500).json({ status: 'error', message: err.message });
   }
 });

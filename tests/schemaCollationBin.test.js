@@ -69,6 +69,9 @@ const BIN_COLUMNS = [
   // and the provider's content hash.
   ['court_doc_files',   'inbox_external_id'],
   ['court_doc_files',   'content_hash'],
+  // Page visits (leads L3a, scripts/leadsL3aMigrate.js): the token a public page
+  // holds for its visit, generateToken's case-sensitive base62.
+  ['page_visits',       'token'],
 ];
 
 /**

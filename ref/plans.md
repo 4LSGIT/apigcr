@@ -4775,14 +4775,32 @@ hook's `answers`, the staff block on the appointment form. The rest:
 
 L3a landed the count itself: `book.html` reports one visit per page load, stored in
 `page_visits` with its traffic source and nothing of the visitor (manual 06 chapter 4,
-"Counting visits to a booking page"). Nothing reads the table yet. The rest:
+"Counting visits to a booking page"). L3b landed the staff view: Booking Manager shows
+visits and bookings per booking page over the firm's last 7, 30 or 90 days, with a Sources
+list per page (`GET /api/booking-views/stats`, manual 06 chapter 4 "Reading the numbers").
+The rest:
 
-- **L3b — the staff view.** Visits per booking page, per day (the firm's day:
-  `CONVERT_TZ(visited_at, '+00:00', ?)` with the firm's zone bound, which needs the
-  server's named zones), by `src` / `utm_source` / `ref_host` / `ad`, visitors per day
-  (`COUNT(DISTINCT visitor_day_hash)` is per UTC day — a firm-day total of it counts a
-  visitor twice across UTC midnight; say so on the screen or count by UTC day), and bookings
-  beside them (`appts.appt_view_id`). Index `(kind, target_id, visited_at)` is there for it.
+- **Left out of L3b.**
+  - **A count per day.** L3b shows totals over a window. A day-by-day series (the firm's
+    day: `CONVERT_TZ(visited_at, '+00:00', ?)` with the zone bound) is a chart or a table
+    of its own; visitors per firm day would count a visitor twice across UTC midnight
+    (`visitor_day_hash` is per UTC day) — say so on the screen or count by UTC day.
+  - **Landing pages.** Page Manager has no counts: a landing page's visits are not
+    recorded until L3d. When they are, the same service shape (`kind`, `target_id`) reads
+    them; a booking made after a landing page is L3c's link, not a second count.
+  - **The share is a comparison, not a conversion rate.** Bookings and visits are counted
+    apart, so it can pass 100% (bookings from before visits were counted, a blocked
+    report, a visit before the window). L3c's link makes an exact "visits that booked"
+    possible; the page's wording changes with it.
+  - **Bookings from before a view's `source_tag` was edited.** A booking's tag is read out
+    of `appt_source` (`lib/bookingSrc.js` `apptSourceTag`); a view whose own tag held a `:`
+    when the booking was made and is another value now reads that booking as tagged with
+    what followed the `:`. Storing the tag in a column of its own (L3c may) ends it.
+  - **An index for the bookings.** `appts` has none on `appt_view_id` or
+    `appt_create_date`; the window read is a full scan (2,307 rows on 2026-12-28, 12 of
+    them on a view). Add `(appt_view_id, appt_create_date)` when the table is large enough
+    for it to show.
+  - **The counts in reports and for Casey.** Not in `lib/reportSchema/manifest.js` (L3e).
 - **L3c — which visit booked.** The page already holds the visit's token
   (`visitToken`); it sends it with the booking POST, the server looks the row up by
   `token` (a string of the token's shape, `utf8mb4_bin`, the same view, not older than the
@@ -4798,9 +4816,6 @@ L3a landed the count itself: `book.html` reports one visit per page load, stored
   deletes: a purge by age (decide the age with Fred), run from a scheduled job.
   Then the two tables' place in `lib/reportSchema/manifest.js` (`page_visits` yes,
   `page_visit_salts` never) with the `yc_report` regrant that goes with a manifest change.
-- **After the migration has run:** `['page_visits', 'token']` joins `BIN_COLUMNS` in
-  `tests/schemaCollationBin.test.js` — it cannot be listed before `ref/database.sql` holds
-  the table (the test requires the column to be in the dump).
 - **Fred's ruling on the visitor code is open.** L3a ships the reviewed default (an HMAC of
   address + browser under a random key per UTC day, kept two days). The whole rule is
   `services/pageVisitService.js` `visitorDayHash`; "store no visitor code at all" is that

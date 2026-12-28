@@ -10,7 +10,8 @@
  * The database name must end in _test (never point it at 3306 — on a dev
  * machine that IS production). The suite creates the database when it is
  * absent, DROPs and creates only its own two tables (page_visits,
- * page_visit_salts — no other suite makes either) and drops them when done.
+ * page_visit_salts; tests/leadsL3b.mysql.test.js makes page_visits too, from
+ * ref/database.sql, so each drops it before building) and drops them when done.
  * It needs no named time zones: every day here is a UTC day.
  *
  * WHAT ONLY AN ENGINE CAN SHOW

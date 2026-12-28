@@ -52,6 +52,39 @@
   .empty-row td { color: var(--text-muted); padding: 16px; text-align: center; font-style: italic; }
 
   .slug-cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent-2); }
+
+  /* ── Visits and bookings (leads L3b) ───────────────────────── */
+  .stats-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+    margin-bottom: 8px; font-size: 12px; color: var(--text-muted);
+  }
+  .stats-bar select {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 4px 8px; font-size: 12px; max-width: 100%;
+  }
+  .stats-bar select:focus { outline: none; border-color: var(--accent); }
+  .stats-hint { font-size: 11px; color: var(--text-muted); margin-top: 8px; overflow-wrap: anywhere; }
+  table.list .stats-cell { white-space: nowrap; }
+  table.list .stats-cell .st-rate { color: var(--text-muted); margin-left: 5px; }
+  table.list .stats-cell button {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer; margin-left: 8px;
+  }
+  table.list .stats-cell button:hover { border-color: var(--accent); }
+  /* The Sources dialog. Every value in it is a visitor's own text and may be
+     one unbroken run (a 253-character host name): fixed columns, and the text
+     breaks anywhere instead of widening the dialog. */
+  .st-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+  .st-table th, .st-table td {
+    border-bottom: 1px solid var(--border); padding: 5px 6px; text-align: left;
+    vertical-align: top; overflow-wrap: anywhere; word-break: break-word;
+  }
+  .st-table th { color: var(--text-muted); font-size: 10.5px; font-weight: 600; }
+  .st-table .n { width: 62px; text-align: right; }
+  .st-table td.st-fixed { color: var(--text-muted); font-style: italic; }
+  .st-summary, .st-empty { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+  .st-empty { font-style: italic; }
+  @media (max-width: 480px) { .st-table .n { width: 50px; } }
   .muted { color: var(--text-muted); }
 
   /* ── Buttons / badges ──────────────────────────────────────── */
@@ -525,6 +558,19 @@
   </div>
 </div>
 
+<!-- Sources modal (leads L3b): where one view's visitors came from. Filled by
+     openSources() with DOM nodes and textContent only. -->
+<div class="modal-backdrop" id="st-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="st-title">
+    <h3 id="st-title">Where visitors came from</h3>
+    <div class="st-summary" id="st-summary"></div>
+    <div id="st-body"></div>
+    <div class="modal-actions">
+      <button class="btn" id="st-close" type="button">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -537,7 +583,10 @@ let api = null;
 // ── State ───────────────────────────────────────────────────
 const state = { views: [], providers: [], hooks: [], calendarTypes: [], editingId: null, prevTypeKey: '',
   brands: [], brandsFailed: false, addresses: null,
-  fieldDefs: null };   // leads L2c: { contact: [defs], case: [defs] }, or null when they could not be read
+  fieldDefs: null,     // leads L2c: { contact: [defs], case: [defs] }, or null when they could not be read
+  // leads L3b: the counts. stats = { days, first_day, counting_since, byId: Map(view id → counts) } once
+  // they are read; null while they load, and null with statsFailed when they could not be read.
+  statsDays: 30, stats: null, statsFailed: false, statsSeq: 0 };
 
 // New-view defaults (existing views always show their own stored values).
 // Lifted from the test-consult view: confirmation SMS on with a templated
@@ -926,7 +975,7 @@ function renderList() {
   const region = E('list-region');
   const rows = state.views;
   const body = rows.length === 0
-    ? `<tr class="empty-row"><td colspan="7">No booking views yet — click "+ New View" to add one.</td></tr>`
+    ? `<tr class="empty-row"><td colspan="8">No booking views yet — click "+ New View" to add one.</td></tr>`
     : rows.map(listRow).join('');
 
   region.innerHTML = `
@@ -937,6 +986,14 @@ function renderList() {
         <button class="btn primary" id="new-btn">+ New View</button>
       </div>
     </div>
+    <div class="stats-bar">
+      <label for="stats-days">Visits and bookings for</label>
+      <select id="stats-days">
+        <option value="7">the last 7 days</option>
+        <option value="30">the last 30 days</option>
+        <option value="90">the last 90 days</option>
+      </select>
+    </div>
     <table class="list">
       <thead>
         <tr>
@@ -945,16 +1002,25 @@ function renderList() {
           <th>Type / Length</th>
           <th>Providers</th>
           <th>Status</th>
+          <th title="Times the public page was opened, bookings made on it, and bookings as a share of visits. The two are counted apart: the share is not exact, and can pass 100%.">Visits &rarr; booked</th>
           <th>Created</th>
           <th>Actions</th>
         </tr>
       </thead>
       <tbody>${body}</tbody>
     </table>
+    <div class="stats-hint" id="stats-hint"></div>
   `;
 
   E('new-btn').addEventListener('click', () => openEditor(null));
   E('eh-btn').addEventListener('click', openEmbedHelp);
+  E('stats-days').addEventListener('change', (e) => {
+    const n = Number(e.target.value);
+    if (!STATS_DAYS.includes(n)) return;
+    state.statsDays = n;
+    loadStats();
+  });
+  paintStats();
 
   region.querySelectorAll('tr[data-id]').forEach(tr => {
     const id = Number(tr.dataset.id);
@@ -994,6 +1060,7 @@ function listRow(v) {
       <td>${esc(v.appt_type)}${v.type_key ? ` <span class="muted">(${esc(v.type_key)})</span>` : ''} <span class="muted">· ${v.appt_length}m</span></td>
       <td title="${esc(providerNames(v))}">${esc(mode)} <span class="muted">(${(v.provider_ids || []).length})</span></td>
       <td>${statusBadge(v)}</td>
+      <td class="stats-cell" data-stats-for="${Number(v.id)}"></td>
       <td class="muted">${fmtDate(v.created_at)}</td>
       <td class="actions-cell">
         <button data-action="embed" title="Copy iframe embed snippet">Embed</button>
@@ -1003,6 +1070,173 @@ function listRow(v) {
       </td>
     </tr>
   `;
+}
+
+// ── Visits and bookings (leads L3b) ─────────────────────────
+// GET /api/booking-views/stats?days=N — what each number is, and is not, is
+// the header of services/bookingStatsService.js. Read APART from the list and
+// never in its way: until it answers a cell reads "…", and when it fails "—".
+// A tag, a utm value and a referring host are a VISITOR'S OWN TEXT: every
+// value from this answer is written with textContent, into nodes made here —
+// never into markup.
+const STATS_DAYS = [7, 30, 90];
+const STATS_VALUES = [
+  ['utm_source', 'utm_source'], ['utm_medium', 'utm_medium'], ['utm_campaign', 'utm_campaign'],
+  ['ref_host', 'Came from (the site that linked or embeds the page)'],
+  ['ad', 'Ad click (google: the address carried a gclid; facebook: an fbclid)'],
+];
+const DASH = '\u2014';
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function node(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = String(text);
+  return n;
+}
+/** A count as text; anything that is not a count (null = not known apart) is a dash. */
+function countText(n) {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n.toLocaleString('en-US') : DASH;
+}
+/** Bookings as a share of visits. No visits (or none known) → a dash, never a division by zero. */
+function rateText(bookings, visits) {
+  if (!(typeof visits === 'number' && visits > 0) || !(typeof bookings === 'number' && bookings >= 0)) return DASH;
+  const pct = (bookings / visits) * 100;
+  return (pct < 10 && pct > 0 ? pct.toFixed(1) : String(Math.round(pct))) + '%';
+}
+function statsOf(id) {
+  const s = state.stats && state.stats.byId.get(Number(id));
+  // a view the answer does not list had nothing
+  return s || { visits: 0, visitor_days: 0, bookings: 0, sources: { none: { visits: 0, bookings: 0 }, rows: [], other: { visits: 0, bookings: 0 } } };
+}
+
+async function loadStats() {
+  const seq = ++state.statsSeq;           // a slower answer for another window is dropped
+  state.stats = null;
+  state.statsFailed = false;
+  paintStats();
+  try {
+    const data = await api('/api/booking-views/stats?days=' + state.statsDays, 'GET');
+    if (seq !== state.statsSeq) return;
+    if (!data || !Array.isArray(data.views)) throw new Error('no counts in the answer');
+    state.stats = {
+      days: STATS_DAYS.includes(data.days) ? data.days : state.statsDays,
+      first_day: DAY_RE.test(data.first_day) ? data.first_day : '',
+      counting_since: DAY_RE.test(data.counting_since) ? data.counting_since : '',
+      byId: new Map(data.views.filter(v => v && typeof v === 'object').map(v => [Number(v.id), v])),
+    };
+  } catch (_) {
+    if (seq !== state.statsSeq) return;
+    state.stats = null;
+    state.statsFailed = true;             // the list stays as it is
+  }
+  paintStats();
+}
+
+function statsHintText() {
+  if (state.statsFailed) return 'Visits and bookings could not be loaded. The list is complete without them.';
+  if (!state.stats) return 'Loading visits and bookings' + '\u2026';
+  const s = state.stats;
+  return 'Visits ' + '\u2192' + ' booked: how often the public page was opened and how many bookings were made on it' +
+    ' in the last ' + s.days + ' days' + (s.first_day ? ' (from ' + s.first_day + ', by the firm\'s days)' : '') +
+    ', then bookings as a share of visits. ' +
+    (s.counting_since ? 'Visits are counted from ' + s.counting_since : 'No visit has been counted yet') +
+    '; a page that runs no script (a link preview, most robots) is not counted.' +
+    ' The two are counted apart, so the share is not exact and can pass 100%: a booking counts even when its visit' +
+    ' was not counted or came before these days. Visitor-days (under Sources) are not people: one visitor on two days is two.';
+}
+
+/** Fill the count cells, the selector and the hint from state. Safe at any time. */
+function paintStats() {
+  const region = E('list-region');
+  region.querySelectorAll('td.stats-cell').forEach(td => {
+    const id = Number(td.dataset.statsFor);
+    td.textContent = '';
+    if (!state.stats) {
+      td.appendChild(node('span', 'muted', state.statsFailed ? DASH : '\u2026'));
+      return;
+    }
+    const s = statsOf(id);
+    td.appendChild(node('span', 'st-visits', countText(s.visits)));
+    td.appendChild(document.createTextNode(' \u2192 '));
+    td.appendChild(node('span', 'st-bookings', countText(s.bookings)));
+    td.appendChild(node('span', 'st-rate', rateText(s.bookings, s.visits)));
+    const b = node('button', '', 'Sources');
+    b.type = 'button';
+    b.dataset.action = 'sources';
+    b.title = 'Where the visitors came from';
+    b.addEventListener('click', e => { e.stopPropagation(); openSources(id); });
+    td.appendChild(b);
+  });
+  const sel = E('stats-days');
+  if (sel) sel.value = String(state.statsDays);
+  const hint = E('stats-hint');
+  if (hint) hint.textContent = statsHintText();
+}
+
+function statsTable(heads) {
+  const t = node('table', 'st-table');
+  const tr = t.appendChild(node('thead')).appendChild(node('tr'));
+  heads.forEach((h, i) => tr.appendChild(node('th', i ? 'n' : '', h)));
+  t.appendChild(node('tbody'));
+  return t;
+}
+/** One row: the name (a visitor's text unless `fixed`), then cells of text. */
+function statsRow(table, name, cells, fixed) {
+  const tr = table.tBodies[0].appendChild(node('tr'));
+  tr.appendChild(node('td', fixed ? 'st-fixed' : 'st-value', name));
+  cells.forEach(c => tr.appendChild(node('td', 'n', c)));
+  return tr;
+}
+const pair = (o) => (o && typeof o === 'object' ? o : {});
+
+function sourcesTable(s) {
+  const src = pair(s.sources);
+  const none = pair(src.none);
+  const other = pair(src.other);
+  const t = statsTable(['Source tag (?src=)', 'Visits', 'Booked', 'Share']);
+  const line = (name, o, fixed) => statsRow(t, name, [countText(o.visits), countText(o.bookings), rateText(o.bookings, o.visits)], fixed);
+  (Array.isArray(src.rows) ? src.rows : []).forEach(r => { if (r && typeof r === 'object') line(r.src, r, false); });
+  line('(no tag)', none, true);
+  if (other.visits > 0 || other.bookings > 0) line('Other tags', other, true);
+  return t;
+}
+function valuesBlock(label, d, frag) {
+  const v = pair(d);
+  const top = (Array.isArray(v.top) ? v.top : []).filter(r => r && typeof r === 'object');
+  frag.appendChild(node('h4', '', label));
+  if (!top.length && !(v.other > 0)) {
+    frag.appendChild(node('div', 'st-empty', 'None on any visit.'));
+    return;
+  }
+  const t = statsTable(['Value', 'Visits']);
+  top.forEach(r => statsRow(t, r.value, [countText(r.visits)], false));
+  if (v.other > 0) statsRow(t, 'Other values', [countText(v.other)], true);
+  statsRow(t, '(none)', [countText(v.none)], true);
+  frag.appendChild(t);
+}
+
+function openSources(id) {
+  const v = state.views.find(x => x.id === id);
+  if (!v || !state.stats) return;
+  const s = statsOf(id);
+  const share = rateText(s.bookings, s.visits);
+  E('st-title').textContent = 'Where visitors came from: ' + v.slug;
+  E('st-summary').textContent = 'The last ' + state.stats.days + ' days: ' + countText(s.visits) + ' visits on ' +
+    countText(s.visitor_days) + ' visitor-days, ' + countText(s.bookings) + ' bookings' +
+    (share === DASH ? '' : ' (' + share + ' of visits)') + '.' +
+    ' A booking is counted by the day it was made, canceled ones too; a rescheduled appointment once.';
+  const body = E('st-body');
+  body.textContent = '';
+  const frag = document.createDocumentFragment();
+  frag.appendChild(node('h4', '', 'By source tag'));
+  frag.appendChild(sourcesTable(s));
+  STATS_VALUES.forEach(([key, label]) => valuesBlock(label, s[key], frag));
+  body.appendChild(frag);
+  E('st-backdrop').classList.add('open');
+}
+function closeSources() {
+  E('st-backdrop').classList.remove('open');
 }
 
 async function toggleActive(v) {
@@ -1714,7 +1948,12 @@ function init() {
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && E('modal-backdrop').classList.contains('open')) closeEditor();
     if (e.key === 'Escape' && E('eh-backdrop').classList.contains('open')) closeEmbedHelp();
+    if (e.key === 'Escape' && E('st-backdrop').classList.contains('open')) closeSources();
   });
+  E('st-backdrop').addEventListener('click', e => {
+    if (e.target === E('st-backdrop')) closeSources();
+  });
+  E('st-close').addEventListener('click', closeSources);
   E('eh-backdrop').addEventListener('click', e => {
     if (e.target === E('eh-backdrop')) closeEmbedHelp();
   });
@@ -1729,6 +1968,7 @@ function init() {
   Promise.all([loadProviders(), loadHooks(), loadCalendarTypes(), loadBrands(), loadAddresses(), loadFieldDefs()])
     .catch(() => {}) // reference data failures shouldn't block the list
     .then(loadViews);
+  loadStats();       // apart from the list: it neither waits for it nor holds it up
 }
 
 (function waitForParent() {

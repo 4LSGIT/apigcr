@@ -408,9 +408,50 @@ day, and nothing connects one day to the next.
 Reloading the page is a new visit. The page never waits for the report, shows
 nothing about it, and stores nothing in the visitor's browser.
 
-The count is collected from the day this was installed. A screen that shows it
-to staff is not built yet (`ref/plans.md`, "From the leads arc — L3"); until
-then the visits are in the table `page_visits`, one row each.
+The count is collected from the day this was installed; nothing before that
+day can be recovered.
+
+### Reading the numbers
+
+**Booking Manager** shows the count in its list, one cell per booking page:
+**Visits → booked**, for the last 7, 30 or 90 days (the selector above the
+list; 30 to begin with). The days are the firm's own: "the last 7 days" is
+today and the six days before it, from midnight in the firm's time zone.
+
+| What you see | What it is |
+|---|---|
+| **Visits** | How many times the page was opened and reported it (the section above). Reloading counts again. |
+| **Booked** | Appointments made on that page in those days, counted by the day each was **made**, not the day it is for. A canceled or missed appointment still counts: the booking happened. An appointment the client later moved counts once, on the day it was first made. |
+| The percentage | Booked ÷ visits. |
+| **Sources** | Opens a list for that page: the same two numbers for each `?src=` tag, then the visits by `utm_source`, `utm_medium`, `utm_campaign`, by the site the visitor came from, and by ad click (Google or Facebook). Each list shows its ten biggest values and puts the rest on one line. |
+
+**What the numbers are not:**
+
+- **The percentage is not exact, and it can be over 100%.** Visits and bookings
+  are counted separately and are not matched one to one. A booking counts even
+  when its visit did not: it was made before visits were counted, the
+  visitor's browser blocked the report, the visitor opened the page on an
+  earlier day than the window covers, or booked twice from one open page.
+  Read it as a comparison between pages and between sources, not as a
+  measurement.
+- **Visitor-days are not people.** The Sources list says, for example, "120
+  visits on 95 visitor-days". The same visitor on the same day is one
+  visitor-day however often they open the page; the same visitor on two days
+  is two, because nothing connects one day to the next. "Day" here is the UTC
+  day, not the firm's. A visit with no address to tell it apart by is counted
+  as its own visitor-day.
+- **A source with bookings and no visits** is a tag that was booked with but
+  whose visits were not counted (the same reasons as above). A dash in place
+  of a visit number means the page had more tags than are read (50) and this
+  one's visits are inside "Other tags".
+- **Tags and utm values are whatever the visitor's address said.** Anyone can
+  open a booking page with an invented tag. Sources with bookings are listed
+  first for that reason: a booking cannot be invented by the thousand.
+- **Only booking pages.** Visits to landing pages are not counted yet
+  (`ref/plans.md`, "From the leads arc — L3").
+
+If the counts cannot be loaded, the cells show a dash and the rest of Booking
+Manager works as usual.
 
 ### Two ways a visitor is identified
 
@@ -986,7 +1027,7 @@ last path segment, and the `/b/` matcher would break on a path tag). The
 widget reads `src` from its own query string and sends it as `src` in the
 `POST /api/book/:slug` body, beside a prefill `c`; an old widget sends none,
 and an old server ignores the unknown field (the POST reads its body fields by
-name). `routes/booking.js` `normalizeSrcTag` trims and lower-cases it and
+name). `lib/bookingSrc.js` `normalizeSrcTag` trims and lower-cases it and
 requires `^[a-z0-9][a-z0-9_-]{0,29}$`; anything else — including a non-string
 — is ignored and the booking proceeds untagged (attribution never 400s).
 `composeApptSource` then writes `appt_source`: untagged → exactly
@@ -1067,6 +1108,46 @@ nothing of a person. `page_visit_salts` is in the sensitive tier
 (`lib/sqlGuard.js`): with a day's key, a known address and browser could be
 tested against that day's visits. `page_visits.appt_id` exists and is written
 by nothing yet.
+
+**The counts.** `GET /api/booking-views/stats?days=7|30|90` (staff sign-in or
+API key, the gate of the views list; absent → 30, anything else → `400`,
+judged as text first) → `services/bookingStatsService.js`. One entry per
+booking view:
+
+| Field | Definition |
+|---|---|
+| `visits` | `page_visits` rows, `kind = 'booking'`, `target_id` = the view, `visited_at >= since` |
+| `visitor_days` | `COUNT(DISTINCT visitor_day_hash)` + one for each row whose hash is NULL |
+| `bookings` | `appts` rows with `appt_view_id` = the view, `rescheduled_from_appt_id IS NULL`, `appt_create_date >= since`; every `appt_status` |
+| `sources` | `none` (no tag), `rows` (at most 10 tags: `src`, `visits`, `bookings`; ordered by bookings, then visits, then name), `other` — so `none + rows + other` is the view's total. `visits` is `null` for a booked tag outside the 50 tags read |
+| `utm_source`, `utm_medium`, `utm_campaign`, `ref_host`, `ad` | `none` (NULL), `top` (at most 10 `{ value, visits }`), `other` |
+
+`since` is the UTC instant of the firm's midnight `days − 1` days ago, worked
+out by the database in one statement from its own clock:
+`CONVERT_TZ(TIMESTAMP(DATE(CONVERT_TZ(<now>, '+00:00', ?)) - INTERVAL ? DAY), ?, '+00:00')`,
+the zone bound from `firmTz()`. Both columns it is compared with are UTC
+(`visited_at` is `UTC_TIMESTAMP()`; `appt_create_date` is `NOW()` on a session
+whose zone is UTC). It needs the server's named time zones; where they are
+missing the answer is NULL and the route answers `500`
+(`BOOKING_STATS_NO_WINDOW`) rather than counting nothing. The response also
+carries `since`, `first_day` (the firm's first day of the window) and
+`counting_since` (the firm's day of the first visit ever stored, or null).
+
+A booking's tag is read out of `appts.appt_source` by `lib/bookingSrc.js`
+`apptSourceTag`, the inverse of `composeApptSource`: what follows the last `:`
+when it is a tag in normal form, unless the whole text is the view's own
+`source_tag` (which may itself hold a `:`). It never checks the base, so a
+view renamed since keeps its bookings' tags. Two cases the stored text cannot
+settle are in that function's header.
+
+Every list is cut by the database (`ROW_NUMBER()` per view), never by reading
+all of a visitor-typed value: 50 tags and 10 of each other value per view,
+2000 (view, `appt_source`) groups in all. No index was added: `appts` is read
+whole for the window (a few thousand rows; EXPLAIN on a real engine is a full
+scan with a filter), `page_visits` through `idx_page_visits_target`.
+
+The page (`public/bookingviewsmanager.html`) reads the counts apart from the
+list and writes every value of the answer with `textContent`.
 
 On a public host the path is allowed by `routes/pageLanding.js`
 `API_BOOK_VISIT_RE` (POST only), and on a brand's host on someone else's site
