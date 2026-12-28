@@ -236,3 +236,8 @@ describe('a brand\'s case', () => {
     expect(r.sms).toContain('to docs@brand.test or use our secure document upload portal at https://app.firm.test/docReq?case=BRANDCAS . Thanks!');
   });
 });
+
+test('a case id with a quote stays inside the link of the mail', async () => {
+  const out = await post({ docs: ['X'], send_docs_to: 'portal', case_id: 'a" onclick="x&y' });
+  expect(out.email_html).toContain('docReq?case=a&quot; onclick=&quot;x&amp;y">secure document upload portal</a>');
+});

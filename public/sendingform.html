@@ -370,7 +370,7 @@ async function initSendingForm() {
   } catch (err) {
     console.error('Sending form init error:', err);
     document.getElementById('sendingForm').innerHTML =
-      `<p style="color:var(--danger);padding:20px;">Failed to load: ${err.message}</p>`;
+      `<p style="color:var(--danger);padding:20px;">Failed to load: ${escHtml(err.message)}</p>`;
   }
 }
 
@@ -378,6 +378,13 @@ async function initSendingForm() {
 // ═══════════════════════════════════════════════════════════════════════════
 // RENDER
 // ═══════════════════════════════════════════════════════════════════════════
+
+// The one way a stored value or an error text reaches this page's markup: element text
+// and quoted attributes both. tests/sendingFormSinks.sweep.test.js holds the page to it.
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 function renderContactCards() {
   const container = document.getElementById('contactCards');
@@ -387,9 +394,9 @@ function renderContactCards() {
     const pc = primaryContact;
     html += `<div class="sf-contact-card">
       <h4>Primary Contact</h4>
-      <div class="sf-name">${pc.contact_name || ''}</div>
-      <div class="sf-edit-row"><span>📱</span><input type="text" id="pcPhone" value="${formatPhone(pc.contact_phone) || ''}" data-yc-mask="phone"></div>
-      <div class="sf-edit-row"><span>📧</span><input type="email" id="pcEmail" value="${pc.contact_email || ''}"></div>
+      <div class="sf-name">${escHtml(pc.contact_name)}</div>
+      <div class="sf-edit-row"><span>📱</span><input type="text" id="pcPhone" value="${escHtml(formatPhone(pc.contact_phone))}" data-yc-mask="phone"></div>
+      <div class="sf-edit-row"><span>📧</span><input type="email" id="pcEmail" value="${escHtml(pc.contact_email)}"></div>
     </div>`;
   }
 
@@ -397,9 +404,9 @@ function renderContactCards() {
     const sc = secondaryContact;
     html += `<div class="sf-contact-card">
       <h4>Secondary Contact (Co-Debtor)</h4>
-      <div class="sf-name">${sc.contact_name || ''}</div>
-      <div class="sf-edit-row"><span>📱</span><input type="text" id="scPhone" value="${formatPhone(sc.contact_phone) || ''}" data-yc-mask="phone"></div>
-      <div class="sf-edit-row"><span>📧</span><input type="email" id="scEmail" value="${sc.contact_email || ''}"></div>
+      <div class="sf-name">${escHtml(sc.contact_name)}</div>
+      <div class="sf-edit-row"><span>📱</span><input type="text" id="scPhone" value="${escHtml(formatPhone(sc.contact_phone))}" data-yc-mask="phone"></div>
+      <div class="sf-edit-row"><span>📧</span><input type="email" id="scEmail" value="${escHtml(sc.contact_email)}"></div>
     </div>`;
     document.getElementById('sendToSecondaryLabel').style.display = '';
   }
@@ -739,9 +746,9 @@ async function send() {
 
   Swal.close();
   if (errors.length === 0) {
-    Swal.fire({ icon: 'success', title: 'Sent!', html: successes.map(s => `✅ ${s}`).join('<br>'), timer: 5000, timerProgressBar: true });
+    Swal.fire({ icon: 'success', title: 'Sent!', html: successes.map(s => `✅ ${escHtml(s)}`).join('<br>'), timer: 5000, timerProgressBar: true });
   } else {
-    Swal.fire({ icon: 'warning', title: 'Sent with errors', html: successes.map(s => `✅ ${s}`).join('<br>') + '<br><br>' + errors.map(e => `❌ ${e}`).join('<br>') });
+    Swal.fire({ icon: 'warning', title: 'Sent with errors', html: successes.map(s => `✅ ${escHtml(s)}`).join('<br>') + '<br><br>' + errors.map(e => `❌ ${escHtml(e)}`).join('<br>') });
   }
 }
 

@@ -42,10 +42,17 @@
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
+  // Safe in element text and in a quoted attribute. A no-break space is spelled out so it
+  // is still seen in HTML Code.
   function esc(s) {
-    const d = document.createElement('div');
-    d.textContent = String(s == null ? '' : s);
-    return d.innerHTML;
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\u00a0/g, '&nbsp;');
+  }
+
+  // A stored poster or GIF address is used only when it is a web address; anything else
+  // counts as none stored.
+  function webUrl(u) {
+    return typeof u === 'string' && /^\s*https?:\/\//i.test(u) ? u : '';
   }
 
   function getSwal() {
@@ -216,8 +223,9 @@
     }
 
     const renderRow = (v) => {
-      const thumb = v.gcs_poster_url
-        ? '<img src="' + esc(v.gcs_poster_url) + '" alt=""'
+      const poster = webUrl(v.gcs_poster_url);
+      const thumb = poster
+        ? '<img src="' + esc(poster) + '" alt=""'
           + ' style="width:60px;height:34px;object-fit:cover;border-radius:3px;background:var(--surface-2);flex-shrink:0;">'
         : '<div style="width:60px;height:34px;display:flex;align-items:center;justify-content:center;'
           + 'background:var(--surface-2);border-radius:3px;color:var(--text-muted);flex-shrink:0;font-size:18px;">▶</div>';
@@ -312,8 +320,8 @@
    * Returns an array of { key, label, hint } objects.
    */
   function buildVariants(video, context, mmsCapable) {
-    const hasPoster = !!video.gcs_poster_url;
-    const hasGif    = !!video.gcs_gif_url;
+    const hasPoster = !!webUrl(video.gcs_poster_url);
+    const hasGif    = !!webUrl(video.gcs_gif_url);
     const variants  = [];
 
     if (context === 'email') {
@@ -380,20 +388,25 @@
   function buildResult(variantKey, video, contactToken, caseId) {
     const url = buildUrl(video.slug, contactToken, caseId);
     const title = video.title || 'Watch the video';
+    const poster = webUrl(video.gcs_poster_url), gif = webUrl(video.gcs_gif_url);
+    // finishPick is exported, so a variant can arrive that the picker would not have offered.
+    if ((/poster$/.test(variantKey) && !poster) || (/gif$/.test(variantKey) && !gif)) {
+      variantKey = /^email/.test(variantKey) ? 'email-text' : 'sms-plain';
+    }
 
     switch (variantKey) {
       case 'email-poster':
-        return { kind: 'html', html: buildEmailImageSnippet(url, video.gcs_poster_url, title) };
+        return { kind: 'html', html: buildEmailImageSnippet(url, poster, title) };
       case 'email-gif':
-        return { kind: 'html', html: buildEmailImageSnippet(url, video.gcs_gif_url, title) };
+        return { kind: 'html', html: buildEmailImageSnippet(url, gif, title) };
       case 'email-text':
         return { kind: 'html', html: buildEmailTextLinkSnippet(url, title) };
       case 'sms-plain':
         return { kind: 'sms-text', text: url };
       case 'mms-poster':
-        return { kind: 'mms', text: url, attachmentUrl: video.gcs_poster_url, mediaKind: 'poster' };
+        return { kind: 'mms', text: url, attachmentUrl: poster, mediaKind: 'poster' };
       case 'mms-gif':
-        return { kind: 'mms', text: url, attachmentUrl: video.gcs_gif_url, mediaKind: 'gif' };
+        return { kind: 'mms', text: url, attachmentUrl: gif, mediaKind: 'gif' };
       default:
         return null;
     }

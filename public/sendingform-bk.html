@@ -573,7 +573,7 @@ async function initSendingForm() {
   } catch (err) {
     console.error('Sending form init error:', err);
     document.getElementById('sendingForm').innerHTML =
-      `<p style="color:var(--danger);padding:20px;">Failed to load: ${err.message}</p>`;
+      `<p style="color:var(--danger);padding:20px;">Failed to load: ${escHtml(err.message)}</p>`;
   }
 }
 
@@ -581,6 +581,13 @@ async function initSendingForm() {
 // ═══════════════════════════════════════════════════════════════════════════
 // RENDER
 // ═══════════════════════════════════════════════════════════════════════════
+
+// The one way a stored value or an error text reaches this page's markup: element text
+// and quoted attributes both. tests/sendingFormSinks.sweep.test.js holds the page to it.
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 function renderContactCards() {
   const container = document.getElementById('contactCards');
@@ -590,9 +597,9 @@ function renderContactCards() {
     const pc = primaryContact;
     html += `<div class="sf-contact-card">
       <h4>Primary Contact</h4>
-      <div class="sf-name">${pc.contact_name || ''}</div>
-      <div class="sf-edit-row"><span>📱</span><input type="text" id="pcPhone" value="${formatPhone(pc.contact_phone) || ''}" data-yc-mask="phone"></div>
-      <div class="sf-edit-row"><span>📧</span><input type="email" id="pcEmail" value="${pc.contact_email || ''}"></div>
+      <div class="sf-name">${escHtml(pc.contact_name)}</div>
+      <div class="sf-edit-row"><span>📱</span><input type="text" id="pcPhone" value="${escHtml(formatPhone(pc.contact_phone))}" data-yc-mask="phone"></div>
+      <div class="sf-edit-row"><span>📧</span><input type="email" id="pcEmail" value="${escHtml(pc.contact_email)}"></div>
     </div>`;
   }
 
@@ -600,9 +607,9 @@ function renderContactCards() {
     const sc = secondaryContact;
     html += `<div class="sf-contact-card">
       <h4>Secondary Contact (Co-Debtor)</h4>
-      <div class="sf-name">${sc.contact_name || ''}</div>
-      <div class="sf-edit-row"><span>📱</span><input type="text" id="scPhone" value="${formatPhone(sc.contact_phone) || ''}" data-yc-mask="phone"></div>
-      <div class="sf-edit-row"><span>📧</span><input type="email" id="scEmail" value="${sc.contact_email || ''}"></div>
+      <div class="sf-name">${escHtml(sc.contact_name)}</div>
+      <div class="sf-edit-row"><span>📱</span><input type="text" id="scPhone" value="${escHtml(formatPhone(sc.contact_phone))}" data-yc-mask="phone"></div>
+      <div class="sf-edit-row"><span>📧</span><input type="email" id="scEmail" value="${escHtml(sc.contact_email)}"></div>
     </div>`;
     document.getElementById('sendToSecondaryLabel').style.display = '';
   }
@@ -804,11 +811,6 @@ function setupToggles() {
 // ═══════════════════════════════════════════════════════════════════════════
 // CONTRACTS (e-sign)
 // ═══════════════════════════════════════════════════════════════════════════
-
-function escHtml(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
 
 async function loadContractTemplates() {
   const list = document.getElementById('contractsList');
@@ -1302,10 +1304,10 @@ async function send() {
         from: emailFrom, to: r.email,
         subject: 'Instructions for Setting Up Your IRS.GOV / ID.ME Account',
         text: `Hi ${r.fname},\n\nPlease see the attached PDF for instructions on setting up your IRS.GOV account through ID.ME and downloading your transcripts.\n\nVideo walkthrough: ${irsVideo}`,
-        html: `<p>Hi ${r.fname},</p>`
+        html: `<p>Hi ${escHtml(r.fname)},</p>`
             + `<p>Please see the attached PDF for instructions on setting up your IRS.GOV account through ID.ME and downloading your transcripts.</p>`
             + `<p>Or click below to watch the video walkthrough:</p>`
-            + `<a href="${irsVideo}"><img src="${irsGif}" alt="Watch: Setting up IRS.gov / ID.me and downloading your transcripts" width="600" style="display:block; max-width:100%; height:auto; border:0;"></a>`,
+            + `<a href="${escHtml(irsVideo)}"><img src="${irsGif}" alt="Watch: Setting up IRS.gov / ID.me and downloading your transcripts" width="600" style="display:block; max-width:100%; height:auto; border:0;"></a>`,
         attachment_urls: { url: irsPdf, name: 'IRS ID.ME Instructions.pdf' },
       }));
       successes.push(`IRS/ID.ME Email → ${r.name}`);
@@ -1322,7 +1324,7 @@ async function send() {
           Swal.close();
           const warnResult = await Swal.fire({
             icon: 'warning', title: 'Incomplete selections',
-            html: composed.warnings.map(w => `⚠️ ${w}`).join('<br>') + '<br><br>These items will be skipped. Continue anyway?',
+            html: composed.warnings.map(w => `⚠️ ${escHtml(w)}`).join('<br>') + '<br><br>These items will be skipped. Continue anyway?',
             showCancelButton: true, confirmButtonText: 'Send anyway', cancelButtonText: 'Go back',
           });
           if (!warnResult.isConfirmed) return;
@@ -1544,9 +1546,9 @@ async function send() {
 
   Swal.close();
   if (errors.length === 0) {
-    Swal.fire({ icon: 'success', title: 'Sent!', html: successes.map(s => `✅ ${s}`).join('<br>'), timer: 5000, timerProgressBar: true });
+    Swal.fire({ icon: 'success', title: 'Sent!', html: successes.map(s => `✅ ${escHtml(s)}`).join('<br>'), timer: 5000, timerProgressBar: true });
   } else {
-    Swal.fire({ icon: 'warning', title: 'Sent with errors', html: successes.map(s => `✅ ${s}`).join('<br>') + '<br><br>' + errors.map(e => `❌ ${e}`).join('<br>') });
+    Swal.fire({ icon: 'warning', title: 'Sent with errors', html: successes.map(s => `✅ ${escHtml(s)}`).join('<br>') + '<br><br>' + errors.map(e => `❌ ${escHtml(e)}`).join('<br>') });
   }
 }
 
@@ -1579,13 +1581,6 @@ function splitSms(text, maxLen) {
   }
   if (remaining) chunks.push(remaining);
   return chunks;
-}
-
-function escHtml(str) {
-  if (!str) return '';
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
 }
 
 

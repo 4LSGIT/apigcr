@@ -3293,14 +3293,26 @@ byte (placeholders resolve at send; marketing adds its footer and tracking), so
 `campaign.html` never gives one to a node in the page: Dup and HTML Code → Rich Text go
 through `setRichText` (Quill's `clipboard.convert`, then `setContents`), or the body stays
 in HTML Code — on failure, when nothing of it would show, and for Dup whenever Rich Text
-would drop a tag, an attribute or a comment. `convert` parses in an inert document, with one
+would drop a tag, an attribute or a comment. A copy that opens in Rich Text looks the same but
+is not byte for byte the stored body: Quill writes a style's declarations and an image's
+attributes in its own order. The check counts parts, not where they stand, so a body can move
+one and pass (`ref/plans.md`). `convert` parses in an inert document, with one
 exception in 2.0.2: for a Word document (`<html xmlns:w=…>`) it builds list items with
 `innerHTML` on nodes of the live one, so `setRichText` refuses such a body before `convert`
 sees it. Re-check both on any Quill upgrade. Quill fires no `text-change` when the editor was
 empty and still is: code that fills it writes `#html-editor`, which is what is sent, itself.
 Preview is a `sandbox=""` frame. A new place that shows a
 body uses one of those; `quill.root.innerHTML = …` fails `tests/campaignBody.pane.test.js`.
-SweetAlert's `title` is markup too: escape an error text that can quote the body.
+**Any stored text reaches markup only through the page's escape helper** (`escHtml` /
+`esc`: & < > " ', so it holds in a quoted attribute too) or as `textContent` / `.value`:
+a contact's name and email can come from outside a staff login (public booking, website
+intake). SweetAlert's `title` is markup as much as `html` is, and so is the second argument
+of `Swal.fire(title, text)`; only `text:` is not. The same holds for the HTML of a message that is sent. A page has ONE such helper: a second
+function of the same name silently wins. The sending forms, `js/videoInsert.js` (which also
+uses a stored poster or GIF address only when it is http(s)) and the dialog titles of
+`campaign.html` are held to this by `tests/sendingFormSinks.sweep.test.js`. The sending
+forms load Quill 1.3.7, whose paste writes to a node in the page before it reads it: hand it
+only markup this code built.
 **Class (YisraMail C1, ref/YISRAMAIL_DESIGN.md §6.1 / §6.4 "As built (C1)"):**
 `campaigns.class` operational (default) | marketing, enforced in
 `createCampaign` (API keys reach it). Operational: email asks NO consent

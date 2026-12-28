@@ -2664,6 +2664,8 @@ tests/senderOwnership.mysql.test.js
 tests/senderOwnership.routes.test.js
 tests/sendingDocsEmail.test.js
 tests/sendingDocsLink.test.js
+tests/sendingFormSinks.pane.test.js
+tests/sendingFormSinks.sweep.test.js
 tests/sendingform.feedback.test.js
 tests/sendingformBk.dbkqLink.test.js
 tests/sendingformBk.firstPaymentDates.test.js

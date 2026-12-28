@@ -174,7 +174,7 @@ router.post('/api/compose-docs-message', jwtOrApiKey, async (req, res) => {
       }
     } else if (send_docs_to === 'portal') {
       const linkHtml = portalLink
-        ? `<a href="${portalLink}">secure document upload portal</a>`
+        ? `<a href="${escapeHtml(portalLink)}">secure document upload portal</a>`
         : 'secure document upload portal';
       if (docsEmail) {
         sendDocsText = `\n\nPlease send the requested documents to ${docsEmail} or use our secure document upload portal at ${portalText} . Thanks!`;

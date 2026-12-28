@@ -4571,3 +4571,16 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   seen in a mail client: test one first. `quill.getSemanticHTML()` writes real `<ul>`
   lists and is the likely fix; the body then differs from the editor's own markup, so
   the HTML Code → Rich Text comparison and Dup (`setRichText`) must be looked at with it.
+
+## Campaign editor and sending forms, left by SIG2 / SIG3 (2026-12-28)
+
+- **What Dup counts can balance out.** `richTextLoses` (`public/campaign.html`) counts tags,
+  attributes and comments, not where they stand, so `<p>a<br>b</p><p></p>` and
+  `<blockquote><p>q</p></blockquote>loose` pass and open in Rich Text with the breaks moved.
+  Spacing only: no words are lost. Comparing the sequence instead would close it.
+- **Dup of a designed campaign, with another design open and unsaved.** `duplicateCampaign`
+  ignores the `false` that `openDesignById` returns when the user answers "Keep editing", so
+  the form holds the copied campaign's subject with the design that was open before.
+- **Quill 1.3.7 on the sending forms** (`sendingform.html`, `sendingform-bk.html`, from a CDN)
+  is end of life, and its paste writes to a node in the page before it reads it. Upgrade both
+  to the 2.x the campaign page uses, and re-check the image blot and the video insert with it.

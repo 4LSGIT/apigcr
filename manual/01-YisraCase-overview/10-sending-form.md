@@ -46,7 +46,14 @@ Each is a checkbox section. Checking it enables that action on send. Multiple ca
 | Detailed BK Questionnaire | Link to questionnaire | Link to questionnaire |
 | Client Feedback Survey | Greeting + link to the feedback form, tied to this case | Same, link inside an anchor |
 | Other Message | Free text textarea | Subject + Quill rich text editor |
-| Contract | Placeholder — not yet wired | — |
+| Contracts (E-Sign) | Optional heads-up text, once at least one contract went out | Zoho Sign emails the signing link itself; the form sends no email of its own |
+
+### Contracts (E-Sign)
+On the bankruptcy form (`sendingform-bk.html`) only; the general form shows the section greyed out as "Coming Soon". Checking it lists the active signature templates of kind **contract**. Checking one shows its fill-in values, resolved from the case and editable for this send (a list value is one choice per line); a required value that is still empty is outlined in red.
+
+- Signers are the contacts ticked under **Send to**, at the emails in the contact cards. With two, they sign in order: the second is emailed after the first has signed. The Primary must be included when the case has both, and every signer needs a valid email; otherwise no contract is sent and the summary says why.
+- Zoho Sign emails the link whatever the **Method** boxes say. **Also text a heads-up** adds an SMS, and needs SMS ticked.
+- Each contract is sent on its own, so one that fails does not stop the others.
 
 ### Documents Needed Sub-Checklist
 The largest section. Each doc item is a checkbox. Some have sub-selectors that expand directly beneath them when checked:
@@ -149,9 +156,10 @@ Migration: `migrations/sending_form_setup.sql`
 3. **IRS/ID.ME** → MMS via `/internal/mms/send` (video attached, PDF link in text) + email with both files attached
 4. **Documents Needed** → compose via `/api/compose-docs-message` → checklist upsert via `/checklists/upsert-items` → SMS (split into 600-char chunks) + email (HTML formatted)
 5. **Allan Anchill** → SMS + email with canned message
-6. **Questionnaire** → SMS + email with link; optionally enrolls in reminder sequence via `/internal/sequence/enroll`
+6. **Questionnaire** → SMS + email with link; optionally enrolls in reminder sequence via `POST /sequences/enroll`
 7. **Other** → SMS from textarea + email from Quill editor
 8. **Client Feedback Survey** (both sending forms) → SMS + email per recipient, greeting by first name, with the link `<landing host>/p/form?f=feedback&case_id=<case>` — the YisraForm `feedback` ([Client Feedback Survey](../06-Client-Facing/08-feedback-survey.md)). The `case_id` is what links the answers to the case; nothing is enrolled or scheduled
+9. **Contracts** (bankruptcy form) → `POST /api/esign/send-from-template` once per checked contract, linked to the case, with the edited values and the signers; then the optional heads-up SMS
 
 SMS sends are logged automatically by the SMS service. Emails are logged by the email service. The Documents Needed checklist upsert creates trackable items that appear on the public `docReq.html` page at `/api/public/docs/:caseId` — clients can check off items as they upload docs.
 
@@ -174,7 +182,7 @@ The infrastructure is fully reusable: contact cards, send settings, from dropdow
 
 ## Deferred / Future Items
 
-- **Contract section** — placeholder in the UI, not yet wired
+- **Contracts on the general form** — `sendingform.html` still shows them as "Coming Soon"; only the bankruptcy form sends them
 - **Questionnaire reminder sequence** — the enrollment call is wired but the sequence template needs to be built
 - **Template system** — the compose endpoint could evolve into a template system where doc lists are stored in the database rather than hardcoded in HTML, enabling non-developers to modify the checklist
 - **SMS character counting** — could add a live character counter showing how many SMS chunks the message will split into

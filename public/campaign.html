@@ -453,7 +453,8 @@
 const P = window.parent;
 const Swal = P.Swal;
 const Toast = Swal.mixin({ toast: true, position: 'top-end', timer: 2500, showConfirmButton: false });
-const esc = s => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
+// Safe in element text and in a quoted attribute.
+const esc = s => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;'); };
 
 // ─── STATE ────────────────────────────────────────────────────
 let selectedContacts = [];   // array of { contact_id, contact_name, ... }
@@ -835,7 +836,7 @@ async function searchContacts() {
     const res = await P.apiSend(`/api/campaigns/contacts?${params}`, 'GET');
     renderContacts(res);
   } catch (err) {
-    Toast.fire({ icon: 'error', title: err.message || 'Search failed' });
+    Toast.fire({ icon: 'error', title: esc(err.message || 'Search failed') });
   }
 }
 
@@ -1035,7 +1036,7 @@ function ycSegApply() {
     const want = [...typeSel.options].find(o =>
       (o.dataset.type || '') === f.case_type && (o.dataset.subtype || '') === (f.case_subtype || ''));
     if (want) want.selected = true;
-    else Toast.fire({ icon: 'warning', title: `Case type "${f.case_type}${f.case_subtype ? ' / ' + f.case_subtype : ''}" no longer exists — searching without it` });
+    else Toast.fire({ icon: 'warning', title: `Case type "${esc(f.case_type)}${f.case_subtype ? ' / ' + esc(f.case_subtype) : ''}" no longer exists — searching without it` });
   }
   document.getElementById('f-case-stage').value = Array.isArray(f.case_stage) && f.case_stage.length ? f.case_stage[0] : '';
   document.getElementById('f-open-after').value = f.case_open_after || '';
@@ -1066,9 +1067,9 @@ async function ycSegSave() {
       saved = await P.apiSend('/api/campaigns/segments', 'POST', body);
     }
     await ycSegLoad(saved.id);
-    Toast.fire({ icon: 'success', title: `Segment "${name}" saved` });
+    Toast.fire({ icon: 'success', title: `Segment "${esc(name)}" saved` });
   } catch (err) {
-    Toast.fire({ icon: 'error', title: err.message || 'Save failed' });
+    Toast.fire({ icon: 'error', title: esc(err.message || 'Save failed') });
   }
 }
 
@@ -1076,7 +1077,7 @@ async function ycSegArchive() {
   const picked = ycSegPicked();
   if (!picked) return;
   const r = await Swal.fire({
-    title: `Archive "${picked.name}"?`,
+    title: `Archive "${esc(picked.name)}"?`,
     text: 'It leaves this list; nothing else changes.',
     icon: 'question', showCancelButton: true, confirmButtonText: 'Archive'
   });
@@ -1087,7 +1088,7 @@ async function ycSegArchive() {
     await ycSegLoad();
     Toast.fire({ icon: 'success', title: 'Segment archived' });
   } catch (err) {
-    Toast.fire({ icon: 'error', title: err.message || 'Archive failed' });
+    Toast.fire({ icon: 'error', title: esc(err.message || 'Archive failed') });
   }
 }
 
@@ -1261,7 +1262,7 @@ function toggleEditorMode() {
     designerWrap.classList.remove('hidden');
     syncCampaignSig();
     ensureDesigner().catch(err => {
-      Swal.fire('Designer unavailable', err.message || 'The designer could not load.', 'error');
+      Swal.fire('Designer unavailable', esc(err.message || 'The designer could not load.'), 'error');
       designerWrap.classList.add('hidden');
       document.getElementById('c-editor-mode').value = from === 'designer' ? 'richtext' : from;
       toggleEditorMode();
@@ -1556,7 +1557,7 @@ async function previewCampaign() {
   if (!selectedContacts.length) return Toast.fire({ icon: 'warning', title: 'No contacts selected' });
 
   let body;
-  try { body = await getBody(); } catch (err) { return Toast.fire({ icon: 'warning', title: err.message || 'The designer is not ready' }); }
+  try { body = await getBody(); } catch (err) { return Toast.fire({ icon: 'warning', title: esc(err.message || 'The designer is not ready') }); }
   const channel = document.getElementById('f-channel').value;
   const subject = channel === 'email' ? document.getElementById('c-subject').value.trim() : null;
   const bodyEmpty = channel === 'sms' ? !body.trim() : !body.replace(/<[^>]*>/g, '').trim() && !/<img\b/i.test(body);
@@ -1618,7 +1619,7 @@ async function sendMarketingTest() {
   const sender = document.getElementById('c-sender').value;
   const subject = document.getElementById('c-subject').value.trim();
   let body;
-  try { body = await getBody(); } catch (err) { return Toast.fire({ icon: 'warning', title: err.message || 'The designer is not ready' }); }
+  try { body = await getBody(); } catch (err) { return Toast.fire({ icon: 'warning', title: esc(err.message || 'The designer is not ready') }); }
   if (!sender) return Toast.fire({ icon: 'warning', title: 'Select a sender' });
   if (!campaignTopic()) return Toast.fire({ icon: 'warning', title: 'Choose a topic for a marketing campaign' });
   if (!subject) return Toast.fire({ icon: 'warning', title: 'Subject is required for email' });
@@ -1628,7 +1629,7 @@ async function sendMarketingTest() {
     if (campaignBrand() != null) payload.brand_id = campaignBrand();
     if (emailAttachmentUrl) payload.attachmentUrl = emailAttachmentUrl;
     const r = await P.apiSend('/api/campaigns/test-send', 'POST', payload);
-    Toast.fire({ icon: 'success', title: `Test sent to ${r && r.to ? r.to : 'you'}` });
+    Toast.fire({ icon: 'success', title: `Test sent to ${esc(r && r.to ? r.to : 'you')}` });
   } catch (err) {
     Toast.fire({ icon: 'error', title: esc(err.message || 'Test send failed') });
   }
@@ -1697,7 +1698,7 @@ async function createCampaign() {
   let designOut = null;
   try {
     if (designerBody) { designOut = await designerExport(); body = designOut.html; } else body = await getBody();
-  } catch (err) { return Toast.fire({ icon: 'warning', title: err.message || 'The designer is not ready' }); }
+  } catch (err) { return Toast.fire({ icon: 'warning', title: esc(err.message || 'The designer is not ready') }); }
   const sendNow = document.getElementById('c-send-now').checked;
   const schedule = document.getElementById('c-schedule').value;
 
@@ -1716,7 +1717,7 @@ async function createCampaign() {
   let designId = null;
   if (designerBody) {
     const problems = YcDesigner.checkExport(designOut);
-    if (problems.length) return Swal.fire('Design problem', problems.join(' '), 'error');
+    if (problems.length) return Swal.fire('Design problem', esc(problems.join(' ')), 'error');
     designId = await designIdForCreate(designOut.html);
     if (designId === undefined) return;   // backed out
   }
@@ -1766,7 +1767,7 @@ async function createCampaign() {
     removeEmailAttachment();
     showTab('tab-view');
   } catch (err) {
-    Swal.fire('Error', err.message || 'Failed to create campaign', 'error');
+    Swal.fire('Error', esc(err.message || 'Failed to create campaign'), 'error');
   }
 }
 
@@ -1830,7 +1831,7 @@ function ensureDesigner() {
       win: window,
       placeholders: YcDesigner.placeholdersFrom(document.getElementById('c-placeholder-email')),
       pickImage: designerPickImage,
-      notify: (title, icon) => Toast.fire({ icon: icon || 'info', title }),
+      notify: (title, icon) => Toast.fire({ icon: icon || 'info', title: esc(title) }),
     }).then((ed) => {
       designer.editor = ed;
       markDesignerClean();
@@ -1925,7 +1926,7 @@ async function startNewDesign() {
  */
 async function saveCurrentDesign(asNew) {
   let ed;
-  try { ed = await ensureDesigner(); } catch (err) { Swal.fire('Designer unavailable', err.message, 'error'); return false; }
+  try { ed = await ensureDesigner(); } catch (err) { Swal.fire('Designer unavailable', esc(err.message), 'error'); return false; }
   let name = document.getElementById('d-name').value.trim();
   if (!name) {
     const r = await Swal.fire({ title: 'Name this design', input: 'text', inputAttributes: { maxlength: '190', 'aria-label': 'Design name' }, showCancelButton: true, confirmButtonText: 'Save', inputValidator: (v) => (String(v || '').trim() ? undefined : 'A name is required') });
@@ -1935,7 +1936,7 @@ async function saveCurrentDesign(asNew) {
   }
   const out = await YcDesigner.exportDesign(ed);
   const problems = YcDesigner.checkExport(out);
-  if (problems.length) { Swal.fire('Design problem', problems.join(' '), 'error'); return false; }
+  if (problems.length) { Swal.fire('Design problem', esc(problems.join(' ')), 'error'); return false; }
   const id = asNew ? null : designer.id;
   try {
     const res = await YcDesigner.saveDesign(P.apiSend, id, YcDesigner.designPayload(name, out));
@@ -1945,12 +1946,12 @@ async function saveCurrentDesign(asNew) {
     designer.cleanJson = JSON.stringify(out.design_json);
     designer.dirty = isDesignerDirty();
     setDesignerStatus(designerStatusText());
-    if (res && res.warning) Swal.fire('Saved — with a warning', String(res.warning), 'warning');
+    if (res && res.warning) Swal.fire('Saved — with a warning', esc(res.warning), 'warning');
     else Toast.fire({ icon: 'success', title: `Design #${designer.id} saved` });
     return true;
   } catch (err) {
     const m = YcDesigner.rejectionMessage(err);
-    Swal.fire(m.title, m.text, 'error');
+    Swal.fire(esc(m.title), esc(m.text), 'error');
     return false;
   }
 }
@@ -1996,7 +1997,7 @@ async function openDesignById(id, asCopy) {
  * inline; no page CSS reaches it.
  */
 async function openDesignsPicker() {
-  try { await ensureDesigner(); } catch (err) { return Swal.fire('Designer unavailable', err.message, 'error'); }
+  try { await ensureDesigner(); } catch (err) { return Swal.fire('Designer unavailable', esc(err.message), 'error'); }
   const IN = 'width:100%;box-sizing:border-box;padding:6px 8px;font-size:13px;';
   const BTN = 'padding:3px 8px;font-size:12px;margin-left:4px;cursor:pointer;border-radius:3px;';
   let picked = null;
@@ -2062,7 +2063,7 @@ async function openDesignsPicker() {
   try {
     await openDesignById(picked.id, picked.asCopy);
   } catch (err) {
-    Swal.fire('Could not open the design', err.message || '', 'error');
+    Swal.fire('Could not open the design', esc(err.message), 'error');
   }
 }
 
@@ -2334,7 +2335,7 @@ async function cancelCampaign(id) {
     Toast.fire({ icon: 'success', title: `Canceled — ${res.jobsRemoved} pending sends removed` });
     loadCampaigns();
   } catch (err) {
-    Toast.fire({ icon: 'error', title: err.message || 'Cancel failed' });
+    Toast.fire({ icon: 'error', title: esc(err.message || 'Cancel failed') });
   }
 }
 
@@ -2346,7 +2347,7 @@ async function pauseCampaignRow(id) {
     Toast.fire({ icon: 'success', title: `Campaign #${id} paused` });
     loadCampaigns();
   } catch (err) {
-    Toast.fire({ icon: 'error', title: err.message || 'Pause failed' });
+    Toast.fire({ icon: 'error', title: esc(err.message || 'Pause failed') });
   }
 }
 
@@ -2356,7 +2357,7 @@ async function resumeCampaignRow(id) {
     Toast.fire({ icon: 'success', title: `Campaign #${id} resumed` });
     loadCampaigns();
   } catch (err) {
-    Toast.fire({ icon: 'error', title: err.message || 'Resume failed' });
+    Toast.fire({ icon: 'error', title: esc(err.message || 'Resume failed') });
   }
 }
 

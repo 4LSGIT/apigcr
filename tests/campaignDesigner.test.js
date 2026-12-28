@@ -463,7 +463,8 @@ describe('campaign.html — save, rejection, create', () => {
     withEditor(b);
     b.$('d-name').value = 'x';
     expect(await b.w.__t.saveCurrentDesign(false)).toBe(false);
-    expect(b.dialogs.pop()).toEqual(['The server refused this design', 'Rule 4 (attribute): attribute "onerror" on img', 'error']);
+    // The text argument is markup to SweetAlert: quotes arrive as entities and read as quotes.
+    expect(b.dialogs.pop()).toEqual(['The server refused this design', 'Rule 4 (attribute): attribute &quot;onerror&quot; on img', 'error']);
     expect(b.w.__t.designer.id).toBe(null);
   });
 

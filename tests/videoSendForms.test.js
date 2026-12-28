@@ -55,6 +55,7 @@ async function runBlock(file, marker, from, to, { action, apiSend, mmsCapable = 
     document: { getElementById: () => ({ selectedOptions: [{ dataset: { mmsCapable: mmsCapable ? '1' : '0' } }] }) },
     YisraVideoInsert: loadInsert(apiSend),
     encodeURIComponent,
+    escHtml: vm.runInNewContext(`${src.match(/^function escHtml\([\s\S]*?^\}/m)[0]}; escHtml`),
     console: { warn() {} },
   });
   await new vm.Script(`(async () => {\n${src.slice(start, end)}\n})()`).runInContext(ctx);
