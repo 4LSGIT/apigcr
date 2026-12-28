@@ -535,6 +535,8 @@ Placeholders work inside URL strings: `["{{contacts.contact_doc_url}}"]` resolve
 - `name` is optional: the filed file's name is used.
 - It can be combined with `attachment_urls`; the documents are added after the URLs.
 
+**A staff link to the same file.** For a notice to staff, `https://<your YisraCase address>/?document={{pdf.document_id}}` is a permanent link: it asks for a login, then offers the document, fetching a fresh download address at that click. It goes by the document's number, so it survives the file being moved or renamed. Clients have no staff login — they get the file attached.
+
 **Provider behavior at the `emailService` layer** — both routes are wired:
 - **SMTP** and **Gmail**: the server fetches each address itself before the message is built (60 seconds each; Gmail within its 25 MB message limit, SMTP 25 MB of attachments in all) and attaches the bytes. A private or internal address is refused and the send fails.
 - **Pabbly**: `attachment_urls` and `attachment_names` are flattened to comma-separated strings on the outbound payload.
@@ -1288,15 +1290,16 @@ Chromium renders are serialized on the container — treat this as a heavyweight
                             {{submission_id}}/pdf/file, credential 1
                             (YisraCase Internal), set_vars {"pdf": "{{this}}"}
                                                               [error_policy: ignore]
-4  Notify office          send_email  attachment_urls:
-                            [{ "url": "{{pdf.temp_link}}", "name": "{{pdf.file_name}}" }]
+4  Notify office          send_email  attachment_documents:
+                            [{ "id": "{{pdf.document_id}}", "name": "{{pdf.file_name}}",
+                               "optional": true }]
 ```
 
 **Why step 3 is a webhook to our own URL rather than this function in-process** (2026-08-14): workflow steps run **detached, after the HTTP response is sent**, and under Cloud Run's default billing setting an instance only gets CPU while it is processing a request. Chromium cannot start on the sliver left over. Measured on identical code: the Form Inbox PDF button (in-request) always worked, while a form submission on an idle instance failed — first on a 30 s browser-launch timeout, then on a 15 s navigation timeout, the moving failure point being the signature of starvation rather than a broken browser. Calling the app's own route turns the render back into a real request, which Cloud Run serves with a full vCPU; because CPU is allocated per *instance*, the background step awaiting the response speeds up alongside it. The alternative — instance-based billing (`--no-cpu-throttling`), which would fix every background step — priced out at ~$47/month for this service's 1 vCPU / 1 GiB, since the 5-minute scheduler ping keeps an instance alive 24/7. Rejected: the only thing actually *broken* was chromium; everything else is merely slower.
 
 Note the placeholder is `{{this}}`, **not** `{{this.output}}` — for a webhook step, `this` is the parsed response body (see 06 — Variables & Templating). Because the route returns the same verdict object the function does, step 4 needs no change.
 
-The `ignore` policy is deliberate: a PDF failure must never cost the office its notification. When no PDF was rendered, `{{pdf.temp_link}}` resolves to `''` and the mail adapters drop a url-less attachment silently, so the email sends unchanged — **that is the empty fallback, and it needs no filter syntax** (there is none in the workflow resolver; see 06 — Variables & Templating). The gmail adapter fetches the URL into the MIME body server-side, so recipients get real bytes and the ~4-hour link expiry never reaches a mailbox.
+The `ignore` policy is deliberate: a PDF failure must never cost the office its notification. When no PDF was rendered, `{{pdf.document_id}}` resolves to `''`, and because the entry says `"optional": true` it is dropped and the email sends without a file — **that is the empty fallback, and it needs no filter syntax** (there is none in the workflow resolver; see 06 — Variables & Templating). Without `optional` an entry with no number fails the email, which is what the client's Notice of Filing (wf 47) wants. The link is made from the document number as the email goes and the gmail adapter fetches it into the MIME body server-side, so recipients get real bytes and no link expiry reaches a mailbox.
 
 Staff can also render on demand, outside any workflow: `GET /api/forms/submissions/:id/pdf` (bytes, no filing) and `POST /api/forms/submissions/:id/pdf/file` (files on the same ladder), wired to the **PDF** and **File** buttons in the Form Inbox and on each case's Form Submissions tab.
 

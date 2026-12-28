@@ -1263,6 +1263,8 @@ async function walk(page, W, record) {
       ['new-event', 'newEventDialog({ linkPick: true })'],
       ['reschedule', "apptUpdate(7000, 'Reschedule', '2026-10-07T10:00')"],
       ['show-appt', 'showAppt(7000)'],
+      // a staff link to one document (/?document=<id>): fixtures/api/documents/9001(.json, /view.json), a long name and path to wrap
+      ['document-link', 'showDocument(9001)'],
       // the Calendar list's deadline quick actions (scripts.js, U9b-P2)
       ['deadline-complete', 'eventCompleteDeadline(8000)'],
       ['deadline-cancel', 'eventCancelDeadline(8000)'],

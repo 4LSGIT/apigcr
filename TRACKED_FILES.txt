@@ -1271,6 +1271,8 @@ scripts/mobile-survey/fixtures/api/cta.json
 scripts/mobile-survey/fixtures/api/cta/10/executions.json
 scripts/mobile-survey/fixtures/api/cta/2/executions.json
 scripts/mobile-survey/fixtures/api/documents.json
+scripts/mobile-survey/fixtures/api/documents/9001.json
+scripts/mobile-survey/fixtures/api/documents/9001/view.json
 scripts/mobile-survey/fixtures/api/email-credentials.json
 scripts/mobile-survey/fixtures/api/email-credentials/1.json
 scripts/mobile-survey/fixtures/api/email-credentials/2/verify-aliases.json
@@ -2021,6 +2023,7 @@ tests/documentAttachments.test.js
 tests/documentGenerateFn.test.js
 tests/documentGenerateService.test.js
 tests/documentIngest.s4.test.js
+tests/documentLink.test.js
 tests/documentRelink.test.js
 tests/documentService.test.js
 tests/documentSourceService.test.js

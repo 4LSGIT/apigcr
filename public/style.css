@@ -765,3 +765,10 @@ html[data-theme="dark"] hr {
   border: none;
   border-top: 1px solid var(--border);
 }
+
+/* The dialog a staff document link opens (/?document=<id>, index.html showDocument).
+   Scoped through the dialog's container so no global rule ties it. */
+.swal2-html-container .doc-link-box { text-align: center; }
+.swal2-html-container .doc-link-box .doc-link-name { margin: 0 0 14px; font-weight: 600; overflow-wrap: anywhere; }
+.swal2-html-container .doc-link-box a.doc-link-open { display: inline-block; font-size: 16px; text-decoration: underline; }
+.swal2-html-container .doc-link-box .doc-link-path { margin: 14px 0 0; font-size: 12px; opacity: .75; overflow-wrap: anywhere; }

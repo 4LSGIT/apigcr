@@ -2414,7 +2414,11 @@ hand-down until Casey v2 S6d-1 (2026-11-30); the URL is now their only producer.
 switch; take once AFTER the content deciding which choices are visible;
 restore by clicking / calling its own switch; never throw on a token. Server:
 `lib/shellLinks.js` builds staff deep links by exact id; legacy `?case=` /
-`?contact=` (a limit=1 search) is accepted forever. Gate:
+`?contact=` (a limit=1 search) is accepted forever. One-shot dialogs ride plain
+params, digits only: `?appt=`, `?event=`, and `?document=<documents.id>`
+(`documentLink` → the shell's `showDocument`, which asks
+`GET /api/documents/:id/view` at that click — a permanent staff link to a file,
+by id, nothing in it expires). Gate:
 `scripts/mobile-survey/wsurl.js` (heavy-gate `browser`) + `tests/wsurlS*.test.js`.
 Detail: index.html's WORKSPACE URL comment; deferred levels: plans.md.
 

@@ -6108,6 +6108,56 @@
       });
     }
 
+    /**
+     * Open ONE document from a staff link (`/?document=<id>`, lib/shellLinks
+     * documentLink). The link carries only the id; the address of the file is
+     * asked for now (GET /api/documents/:id/view, made per click and gone in a
+     * few hours) and offered as a link the person clicks — a window.open after
+     * an await is what popup blockers stop.
+     */
+    async function showDocument(documentID) {
+      // documents.id: digits only (the same rule as showAppt / showEvent), and no longer than the
+      // route's own parseInt holds exactly — a longer number would round to another document's.
+      if (!/^[1-9]\d{0,14}$/.test(String(documentID))) {
+        console.warn("[showDocument] refused: not a document id");
+        return;
+      }
+      const id = String(documentID);
+      const box = document.createElement("div");
+      box.className = "doc-link-box";
+      try {
+        const info = await apiSend(`/api/documents/${id}`);
+        // A removed file keeps its row (status deleted / missing) and the route still answers 200.
+        const status = info && info.document && info.document.status;
+        if (status === "deleted" || status === "missing") throw Object.assign(new Error("gone"), { status: 410 });
+        const view = await apiSend(`/api/documents/${id}/view`);
+        const url = view && typeof view.url === "string" && /^https:\/\//i.test(view.url) ? view.url : "";
+        if (!url) throw new Error("No link was returned for this document");
+        const doc = (info && info.document) || {};
+        const name = document.createElement("p");
+        name.className = "doc-link-name";
+        name.textContent = doc.name || `Document ${id}`;
+        const open = document.createElement("a");
+        open.className = "doc-link-open";
+        open.href = url;
+        open.target = "_blank";
+        open.rel = "noopener";
+        open.textContent = "Open document";
+        box.append(name, open);
+        if (doc.path) {
+          const where = document.createElement("p");
+          where.className = "doc-link-path";
+          where.textContent = doc.path;
+          box.append(where);
+        }
+        Swal.fire({ titleText: "Document", html: box, showConfirmButton: false, showCloseButton: true });
+      } catch (err) {
+        const gone = err && (err.status === 404 || err.status === 410);
+        Swal.fire({ icon: "error", titleText: gone ? "This document is no longer available" : "The document could not be opened",
+          text: gone ? "It may have been deleted or moved out of the firm's storage." : String((err && err.message) || err) });
+      }
+    }
+
     function tabApptsTimeChange(time) {
       if (time == "All") {
         E("tabApptsDate1").style.display = "none";
@@ -8881,6 +8931,11 @@ async function initAuth() {
       // the "Linked to" link in a deadline task's emails). Digits only.
       if (params.event && /^\d+$/.test(params.event)) {
         showEvent(params.event);
+      }
+      // ?document=<id>: one filed document, by id (lib/shellLinks documentLink —
+      // a staff notice's link to the file). Digits only.
+      if (params.document && /^[1-9]\d{0,14}$/.test(params.document)) {
+        showDocument(params.document);
       }
       // Populate all user-list selects in the parent shell.
       // A select can opt into filtering by adding data-userlist-filter="<column>",
