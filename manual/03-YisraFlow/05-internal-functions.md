@@ -490,6 +490,7 @@ Send a single email via the configured provider (smtp or pabbly).
 | `topic` | string | with promotional | — | The marketing topic (`comm_topics` key, e.g. `newsletter`). |
 | `marketing_sender` | string | optional | — | Promotional only: the marketing transport's address. Blank = the firm's only marketing transport (refused if the firm has several or none; a brand's is never the default). Naming a brand's marketing sender sends the email AS that brand — its name, address, footer lines and reply address ([Brands](../05-Subsystems/18-brands.md)). |
 | `attachment_urls` | array | optional | — | JSON array. Either URL strings or `{url, name}` objects. Single `{url, name}` also accepted at runtime but rejected by the workflow editor (must be wrapped in an array there — see pitfall #7). |
+| `attachment_documents` | array | optional | — | Documents a filing step of **this run** produced, by document number: `[{"id": "{{pdf.document_id}}", "name": "{{pdf.file_name}}"}]`. The link is made as the email goes, so it cannot expire while the run waits. See *Attaching a filed document* below. |
 | `attachment_names` | array | optional | — | Parallel array of display names. Usually unnecessary — names are inferred from URL or the `{name}` field. |
 | `when_closed` | enum | optional | — | What to do while the firm is closed or keeps a quiet day: blank (below), `reopen`, `next_day`, `quiet`, `skip`, `send`. |
 
@@ -518,6 +519,21 @@ the stored value is kept either way.
 ```
 
 Placeholders work inside URL strings: `["{{contacts.contact_doc_url}}"]` resolves at send time. Files are fetched at send time — they must be publicly reachable (Pabbly fetches the URL itself; for SMTP and Gmail the server fetches it).
+
+**Attaching a filed document** — `attachment_documents` names a document by its number (`document_id` in the output of `render_submission_pdf`, `document_generate_from_template` or the `/pdf/file` route) instead of by a link:
+
+```json
+[{"id": "{{notice.document_id}}", "name": "{{notice.file_name}}"}]
+[{"id": "{{pdf.document_id}}", "name": "{{pdf.file_name}}", "optional": true}]
+```
+
+- The download link is made at the moment the email is sent — after any wait, and after a hold while the firm is closed — and handed to the mailer like any `attachment_urls` entry. An email held while the firm is closed is stored with the number, not a link. The file is found by its number, so it may have been moved or renamed meanwhile.
+- **Only a document filed by a successful filing step of the same workflow run is accepted.** A number from anywhere else — a variable, a form answer — is refused, and so is any use outside a workflow run (a sequence, a trigger or hook action, a scheduled job, a test of the step alone) and on a promotional send: workflow variables also hold what an outsider typed, and a bare number would attach any file the firm has.
+- **The email fails, and nothing is sent, when** an entry has no number (the filing step stored the file but could not register it — see its `warnings` — or never ran), the document was not filed by this run, its record is gone or it was deleted in the app, or the storage cannot give the file. The step's error policy then decides; a held email that fails this way is tried again as usual.
+- `"optional": true` on an entry sends the email **without** that file when the entry has no number — for a staff notice that must go even if its PDF step failed. It covers nothing else: a number that is given and cannot be attached still fails the email.
+- Write each entry as `{"id": …}`. A bare `"{{pdf.document_id}}"` is accepted too, but when the number is empty it reads as "no attachment asked for" and the email goes without the file.
+- `name` is optional: the filed file's name is used.
+- It can be combined with `attachment_urls`; the documents are added after the URLs.
 
 **Provider behavior at the `emailService` layer** — both routes are wired:
 - **SMTP** and **Gmail**: the server fetches each address itself before the message is built (60 seconds each; Gmail within its 25 MB message limit, SMTP 25 MB of attachments in all) and attaches the bytes. A private or internal address is refused and the send fails.
@@ -1260,7 +1276,7 @@ Render one **submitted** form submission (`form_submissions.id`) to an archival 
 
 **Output** (same step: `{{this.output.…}}`; later steps: `output_var`): `path` (the path **Dropbox returned** — autorename-authoritative), `file_name`, `placement` (`case`|`unsorted`), `placement_note`, `temp_link`, `temp_link_expires_note`, `warnings`, `document_id`, `submission_id`, `form_key`, `link_type`, `link_id`.
 
-`temp_link` is a Dropbox **temporary download link (~4h expiry, no permanent ACL)** for `send_email`'s `attachment_urls` — and it is **best-effort**: the filing never fails over the link, so it may be `null` with a warning explaining why. Guard email steps accordingly. When the run waits before the email (a delay, the firm closed, the night), a link older than 3 hours is replaced as the email goes, by a new link to the same file, even if the file was moved or renamed meanwhile (when the output has a `document_id`; without one the file is looked for at its first path). The step's history still shows the old link. Only `send_email`'s `attachment_urls` in the same workflow run gets this, for a file made by this function, `document_generate_from_template` or the `/pdf/file` route. A file that was deleted fails the step.
+To attach the file in a later email, give `send_email` the `document_id` in `attachment_documents` (above): that link is made as the email goes and cannot expire. `temp_link` is a Dropbox **temporary download link (~4h expiry, no permanent ACL)** for `send_email`'s `attachment_urls` — and it is **best-effort**: the filing never fails over the link, so it may be `null` with a warning explaining why. Guard email steps accordingly. When the run waits before the email (a delay, the firm closed, the night), a link older than 3 hours is replaced as the email goes, by a new link to the same file, even if the file was moved or renamed meanwhile (when the output has a `document_id`; without one the file is looked for at its first path). The step's history still shows the old link. Only `send_email`'s `attachment_urls` in the same workflow run gets this, for a file made by this function, `document_generate_from_template` or the `/pdf/file` route. A file that was deleted fails the step.
 
 Chromium renders are serialized on the container — treat this as a heavyweight step, not a loop body. Workflow-only (`__meta.workflowOnly`); the filename date is the submission's **created_at** in firm time (adopt bumps `updated_at`, so it stops meaning "submitted").
 
@@ -1297,7 +1313,7 @@ Staff can also render on demand, outside any workflow: `GET /api/forms/submissio
   "params": {
     "to": "…", "subject": "New intake form",
     "body": "Attached. Filed to {{intake_pdf.path}}",
-    "attachment_urls": [{ "url": "{{intake_pdf.temp_link}}", "name": "{{intake_pdf.file_name}}" }]
+    "attachment_documents": [{ "id": "{{intake_pdf.document_id}}", "name": "{{intake_pdf.file_name}}" }]
   }
 }
 ```
@@ -1658,7 +1674,7 @@ Generate a PDF from a contract template for a case or contact and file it to Dro
 | `values` | object | optional | Prefill values for keys not covered by resolvers: {"fee": "1500"}. Placeholders resolve inside. |
 | `document_name` | string | optional (placeholderAllowed) | Override the document name (default: template name + debtor surname). The filename is "{YYYY-MM-DD} {document name}.pdf". |
 | `on_missing` | enum | optional | 'fail' (default): throw if required prefill values are empty. 'task': raise a staff task linked to the case, skip the generation, and report success with generated:false. |
-| `output_var` | string | optional (placeholderAllowed) | Also copy the output object into this named workflow variable for later steps. Attach it in a later send_email via attachment_urls: [{"url": "{{notice.temp_link}}", "name": "{{notice.file_name}}"}]. |
+| `output_var` | string | optional (placeholderAllowed) | Also copy the output object into this named workflow variable for later steps. Attach it in a later send_email via attachment_documents: [{"id": "{{notice.document_id}}", "name": "{{notice.file_name}}"}]. |
 
 Example:
 ```json

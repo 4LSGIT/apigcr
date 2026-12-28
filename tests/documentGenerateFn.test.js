@@ -107,8 +107,10 @@ describe('registration', () => {
 
   test('the description tells an author how to attach the result to an email', () => {
     const outputVar = fn.__meta.params.find((p) => p.name === 'output_var');
-    expect(outputVar.description).toContain('attachment_urls');
-    expect(outputVar.description).toContain('temp_link');
+    // By document number: a link made as the email goes cannot expire while the run waits (lib/documentAttachments.js).
+    expect(outputVar.description).toContain('attachment_documents');
+    expect(outputVar.description).toContain('document_id');
+    expect(outputVar.description).not.toContain('temp_link');
   });
 });
 

@@ -217,6 +217,70 @@ maybe('across a closed stretch, on the real engines', () => {
       expect(mockOut).toEqual([`email s + ${sent}`]);
     }
   });
+  test('an email held over Shabbos attaches the document its run filed, by number, with a link made as it goes; a number the run did not file, or none, sends nothing', async () => {
+    await q("DELETE FROM documents WHERE id IN (5, 6)");
+    await q("INSERT INTO documents (id, source, external_id, name) VALUES (5, 'dropbox', 'id:AbC', 'q.pdf'), (6, 'dropbox', 'id:OtherClient', 'theirs.pdf')");
+    await q("INSERT INTO workflows (id, name, active, current_version) VALUES (8, 'w', 1, 1)");
+    await q("INSERT INTO workflow_steps (id, workflow_id, version, step_number, type, config) VALUES (81, 8, 1, 1, 'webhook', '{}'), (82, 8, 1, 2, 'internal_function', ?)",
+      [JSON.stringify({ function_name: 'send_email', params: { from: 'office@firm.example', to: 'client@home.example', subject: 's', text: 't', attachment_documents: [{ id: '{{doc}}', name: 'q.pdf' }] } })]);
+    const start = async (doc, ago) => {
+      mockOut.length = 0; await q('DELETE FROM scheduled_jobs');
+      const { insertId: ex } = await q("INSERT INTO workflow_executions (workflow_id, status, init_data, variables, current_step_number, steps_executed_count, workflow_version) VALUES (8, 'active', '{}', ?, 2, 1, 1)", [JSON.stringify({ doc })]);
+      // The filing step's own record: the route of ours that files a submission's PDF, no link in it at all.
+      await q("INSERT INTO workflow_execution_steps (workflow_execution_id, step_number, step_id, status, resolved_config, output_data, executed_at) VALUES (?, 1, 81, 'success', ?, ?, NOW() - INTERVAL ? HOUR)",
+        [ex, JSON.stringify({ url: 'https://app.4lsg.com/api/forms/submissions/1/pdf/file' }), JSON.stringify({ temp_link: null, path: '/a/q.pdf', document_id: 5, credential_id: '7' }), ago]);
+      return ex;
+    };
+    const failed = (ex) => q("SELECT status s, error_message e FROM workflow_execution_steps WHERE workflow_execution_id = ? AND step_number = 2", [ex]);
+
+    // Filed 26 hours ago or one hour ago: held while closed, and the link is the one made at release.
+    for (const ago of [26, 1]) {
+      setClock(SHABBOS_NOON);
+      const ex = await start(5, ago);
+      await engine.advanceWorkflow(ex, pool);
+      expect(mockOut).toEqual([]);
+      const [job] = await pending();
+      // What waits is the number, never a link.
+      const [stored] = await q('SELECT data FROM scheduled_jobs WHERE id = ?', [job.id]);
+      expect(JSON.stringify(stored.data)).not.toMatch(/https?:/);
+      setClock('2026-12-26T18:23'); await run(job.id);
+      expect(mockOut).toEqual(['email s + https://new.example/id:AbC']);
+      // run again by hand while closed: the stored call carries the number and the run it belongs to
+      mockOut.length = 0; setClock(SHABBOS_NOON); await q('DELETE FROM scheduled_jobs');
+      await engine.executeSingleStep(ex, 2, pool);
+      const [again] = await pending(); expect([again.type, mockOut]).toEqual(['one_time', []]);
+      setClock('2026-12-26T18:30'); await run(again.id);
+      expect(mockOut).toEqual(['email s + https://new.example/id:AbC']);
+    }
+
+    // The firm is open. A document that exists but that this run did not file: refused, nothing sent.
+    setClock('2026-12-28T11:00');
+    const other = await start(6, 1);
+    // …even though ANOTHER run filed it, and a FAILED step of this run names it.
+    const { insertId: theirs } = await q("INSERT INTO workflow_executions (workflow_id, status, init_data, variables, current_step_number, steps_executed_count, workflow_version) VALUES (8, 'completed', '{}', '{}', 2, 1, 1)");
+    for (const [ex, status] of [[theirs, 'success'], [other, 'failed']]) {
+      await q("INSERT INTO workflow_execution_steps (workflow_execution_id, step_number, step_id, status, resolved_config, output_data, executed_at) VALUES (?, 1, 81, ?, ?, ?, NOW())",
+        [ex, status, JSON.stringify({ url: 'https://app.4lsg.com/api/forms/submissions/2/pdf/file' }), JSON.stringify({ temp_link: null, path: '/b/theirs.pdf', document_id: 6, credential_id: '7' })]);
+    }
+    await engine.advanceWorkflow(other, pool);
+    expect(mockOut).toEqual([]);
+    expect(await failed(other)).toMatchObject([{ s: 'failed', e: expect.stringMatching(/document 6 was not filed by a step of this run/) }]);
+
+    // The filing step registered no document, so the number is empty: refused, nothing sent, nothing left waiting.
+    const none = await start('', 1);
+    await engine.advanceWorkflow(none, pool);
+    expect(mockOut).toEqual([]);
+    expect(await failed(none)).toMatchObject([{ s: 'failed', e: expect.stringMatching(/has no document number/) }]);
+    expect(await pending()).toEqual([]);
+    // The same while closed: the engine holds the step first, and the email is refused when its turn comes.
+    setClock(SHABBOS_NOON);
+    const late = await start('', 1);
+    await engine.advanceWorkflow(late, pool);
+    const [waiting] = await pending();
+    setClock('2026-12-26T18:23'); await run(waiting.id);
+    expect(mockOut).toEqual([]);
+    expect(await failed(late)).toMatchObject([{ s: 'failed', e: expect.stringMatching(/has no document number/) }]);
+  });
   test('when_closed skip: the step is recorded as skipped and the run goes on', async () => {
     await q("INSERT INTO workflows (id, name, active, current_version) VALUES (8, 'w', 1, 1)");
     await q("INSERT INTO workflow_steps (workflow_id, version, step_number, type, config) VALUES (8, 1, 1, 'internal_function', ?)", [sms('left out', { when_closed: 'skip' })]);
