@@ -37,6 +37,8 @@ const SENDERS = [
   { email: 'blocked@firm.test', from_name: 'Blocked', signature_html: '', signature_blocked: true },
 ];
 
+const distinct = (n) => Array.from({ length: n }, (_, i) => `<b lang=${i}>`).join('');
+
 function lift(src, from, until) {
   const a = src.indexOf(from);
   expect([from, a > -1, src.indexOf(from, a + 1)]).toEqual([from, true, -1]);
@@ -119,6 +121,9 @@ describe.each([['communicate.html', communicate], ['campaign.html', campaign]])(
     const [a, b, c] = t.block.querySelectorAll('a');
     expect([a, b, c].map((e) => [e.getAttribute('target'), e.getAttribute('rel')])).toEqual([[null, null], [null, null], ['_blank', 'noopener noreferrer']]);
     expect([a, b].map((e) => [e.style.getPropertyValue('-webkit-user-modify'), e.style.getPropertyValue('all'), e.style.color])).toEqual([['', '', 'red'], ['', '', 'red']]);
+    // Nothing in the block can keep the click from it.
+    b.firstChild.addEventListener('click', (e) => e.stopPropagation());
+    b.firstChild.addEventListener('auxclick', (e) => e.stopImmediatePropagation());
     for (const type of ['click', 'auxclick']) {
       const went = [a, b.firstChild, c].map((e) => e.dispatchEvent(new t.w.MouseEvent(type, { bubbles: true, cancelable: true })));
       expect([type, went]).toEqual([type, [false, false, false]]);
@@ -127,22 +132,73 @@ describe.each([['communicate.html', communicate], ['campaign.html', campaign]])(
   });
   test('one that would make too many elements, or is too long, is not shown, and never reaches the cleaner', () => {
     const t = boot();
-    const distinct = Array.from({ length: 120 }, (_x, i) => `<b lang=${i}>`).join('');
     const seen = [];
     const real = t.w.DOMPurify;
     t.w.DOMPurify = (...a) => { seen.push(1); return real(...a); };
-    for (const html of [`<p>${distinct}${'<p>x'.repeat(500)}`, 'x'.repeat(65536)]) {
+    for (const html of [`<p>${distinct(120)}${'<p>x'.repeat(500)}`, 'x'.repeat(65536)]) {
       expect(t.w.YCSignature.paint(t.block, html)).toBe(false);
+      expect(t.w.YCSignature.tooBig).toBe(true);
       expect(t.block.childNodes.length).toBe(0);
     }
     expect(seen).toEqual([]);
-    // The one that makes 1.9 million is not even parsed.
+    // What would make very many is not even parsed. Each is short enough that the length is not what refuses it.
     const parse = jest.spyOn(t.w.DOMParser.prototype, 'parseFromString').mockImplementation(() => { throw new Error('parsed'); });
-    expect(t.w.YCSignature.paint(t.block, `<p>${distinct}${'<p>x'.repeat(16000)}`)).toBe(false);
+    const tail = '<p>x'.repeat(3000);
+    const many = `<p>${distinct(120)}${tail}`;
+    const each = (tag) => `<p>${Array.from({ length: 120 }, (_, i) => tag(i)).join('')}${tail}`;
+    const closed = (k) => `${'<b>'.repeat(k)}${Array.from({ length: 190 }, (_, i) => `<i lang=${i}>`).join('')}${'</b>x'.repeat(k)}`;
+    const bits = (i) => [...'abcdefgh'].map((c, k) => ((i >> k) & 1 ? c.toUpperCase() : c)).join('');
+    for (const [name, html] of [
+      ['to the cap', `<p>${distinct(120)}${'<p>x'.repeat(16000)}`],
+      ['upper case', many.toUpperCase()],
+      ['a slash after the name', many.replace(/<b /g, '<b/')],
+      ['a line break after the name', many.replace(/<b /g, '<b\n')],
+      ['a tag the server refuses', many.replace(/<b/g, '<nobr')],
+      // These fooled a check that followed the tags as the parser would.
+      ['many alike, closed one at a time', closed(1000)],
+      ['many alike, to the cap', closed(7800)],
+      ['many alike, few', closed(100)],
+      ['a no-break space in the end tag', each((i) => `<b lang=${i}></b\u00a0>`)],
+      ['a vertical tab in the end tag', each((i) => `<b lang=${i}></b\v>`)],
+      ['a quote in an attribute name', each((i) => `<b lang=${i} "="></b>">`)],
+      ['a quote in a bare value', each((i) => `<b lang=${i} a=b='x c="'></b>">`)],
+      ['values that differ in case only', each((i) => `<b title=${bits(i)}>`)],
+    ]) {
+      expect([name, html.length <= 65535, t.w.YCSignature.paint(t.block, html), t.w.YCSignature.tooBig]).toEqual([name, true, false, true]);
+      expect(t.block.childNodes.length).toBe(0);
+    }
     expect(parse).not.toHaveBeenCalled();
+    // One that failed some other way is not called too big because the last one was.
+    expect([t.w.YCSignature.paint(t.block, '<p>x</p>'), t.w.YCSignature.tooBig]).toEqual([false, false]);
     parse.mockRestore();
-    expect(t.w.YCSignature.paint(t.block, '<a href="https://a.test/">x</a> '.repeat(220))).toBe(true);
     expect(t.w.YCSignature.paint(t.block, '<br>'.repeat(MAX_ELEMENTS))).toBe(true);
+    expect(t.w.YCSignature.paint(t.block, '<a href="https://a.test/">x</a> '.repeat(220))).toBe(true);
+    expect(t.w.YCSignature.tooBig).toBe(false);
+  });
+  test('one too complex to show: the note says so and where to simplify it, not to reload', () => {
+    const t = boot();
+    SENDERS.push({ email: 'big@firm.test', from_name: 'Big', signature_html: `<p>${distinct(120)}${'<p>x'.repeat(500)}` });
+    try {
+      const u = boot();
+      u.pick('big@firm.test');
+      expect([u.chk.disabled, u.chk.checked, u.block.childNodes.length]).toEqual([true, false, 0]);
+      expect(u.note()).toMatch(/too complex to show here.*Settings → Email Signature, or Admin → Channels → Senders/);
+      expect(u.note()).not.toContain('Reload');
+      u.pick('good@firm.test');
+      expect(u.note()).toBe('');
+    } finally { SENDERS.pop(); }
+    expect(t.w.YCSignature.tooBig).toBe(false);
+  });
+  test('interactivity is taken off (jsdom has no such property: its style object is made to)', () => {
+    const t = boot();
+    const style = Object.getPrototypeOf(t.block.style);
+    const real = style.getPropertyValue;
+    const get = jest.spyOn(style, 'getPropertyValue').mockImplementation(function (p) { return p === 'interactivity' ? 'inert' : real.call(this, p); });
+    const off = jest.spyOn(style, 'removeProperty');
+    try {
+      expect(t.w.YCSignature.paint(t.block, '<div style="interactivity:inert">x</div>')).toBe(true);
+      expect(off).toHaveBeenCalledWith('interactivity');
+    } finally { get.mockRestore(); off.mockRestore(); }
   });
   test('a cleaner that says it cannot work here is not used', () => {
     const t = boot();

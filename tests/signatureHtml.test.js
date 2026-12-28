@@ -130,6 +130,7 @@ const ATTACKS = [
     'background:u\\72l(data:text/html,x)', 'background:url(//evil.test/x)', 'background:url(&quot;data:image/svg+xml,x&quot;)', '@import url(https://evil.test)', 'behavior:url(https://evil.test/x.htc)', '-ms-behavior: none',
     '-moz-binding:none', 'background:image-set("https://a.test/x" 1x)', 'position:fixed;inset:0', 'POSITION : Absolute', 'color:red;position:sticky', 'position:var(--x)', 'pos\\69tion:fixed', 'position:relative;position:fixed', '}position:fixed',
     '-webkit-user-modify:read-only', '-WEBKIT-USER-MODIFY : read-only', 'user-modify:read-only', '-moz-user-modify:read-only', '-webkit-user-modify:read-write-plaintext-only', '-webkit-user-mod\\69 fy:read-only',
+    'interactivity:inert', 'color:red;INTERACTIVITY : auto', 'interact\\69vity:inert',
     'all:initial', 'color:red; ALL : unset', '\\61ll:initial', 'all:inherit',
     'background:url(https:/api/x)', 'background:url("https:/api/x")', 'background:url(https:x)', 'background:url("https://a.test)', "background:url('https://a.test/x)", 'background:url(https://a.test', 'background:url("ht tps://a.test/x")',
     `background:url("ht${ZW}tps://a.test/x")`, 'background:url(https://a.test/1),url(http:/api/x)', 'background:u\\72l(https://a.test/x)',

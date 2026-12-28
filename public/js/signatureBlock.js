@@ -17,8 +17,8 @@
  * attribute's value goes, and so does the empty <p> a stray </p> makes.
  *
  * A link in the block is there to be edited, so a click never follows it. A browser
- * sees to that while the link IS editable, which CSS can undo (user-modify; `all` goes
- * with it, though Chromium leaves user-modify out of `all`), so those go, and the block
+ * sees to that while the link IS editable, which CSS can undo (user-modify, interactivity;
+ * `all` goes with them, though Chromium leaves user-modify out of `all`), so those go, and the block
  * also stops the click itself.
  *
  * The lists are lib/signatureHtml.js's (tests/signatureBlock.pane.test.js holds them equal).
@@ -43,7 +43,7 @@
     if (node.hasAttribute('target') && !/^_blank$/i.test(node.getAttribute('target'))) node.removeAttribute('target');
     if (node.hasAttribute('rel') && /(?:^|\s)opener(?:\s|$)/i.test(node.getAttribute('rel'))) node.removeAttribute('rel');
     // Nothing in it may stop being editable (a link would work), or be laid over the page.
-    if (node.style) ['all', 'user-modify', '-webkit-user-modify', '-moz-user-modify'].forEach(function (p) {
+    if (node.style) ['all', 'interactivity', 'user-modify', '-webkit-user-modify', '-moz-user-modify'].forEach(function (p) {
       if (node.style.getPropertyValue(p)) node.style.removeProperty(p);
     });
     if (node.style && !/^(?:static|relative|)$/.test(node.style.position)) node.style.removeProperty('position');
@@ -57,6 +57,9 @@
    * A short text can make millions of elements: a new tag opens the formatting elements
    * before it again. Tags times formatting tags is refused first, because past that even
    * the browser's own parse takes seconds; what is left is parsed (inert) and counted.
+   * The product is crude on purpose, and refuses dense markup that would make no copies
+   * (a table of 30 rows with six formatting tags in each, 230 links). To tell the two
+   * apart takes the parser's own rules, and a model of those was fooled four ways in review.
    */
   function tooBig(html) {
     var count = function (re) { return (html.match(re) || []).length; };
@@ -68,14 +71,18 @@
   /**
    * Fill `block` with the signature. → false, and an empty block, when it could not
    * be cleaned (DOMPurify did not load, or it is too big): never the HTML as it came.
+   * YCSignature.tooBig then says which of the two it was.
    */
   function paint(block, html) {
     block.replaceChildren();
+    api.tooBig = false;
     // The same function each time, so a block has it once.
+    // On the way down (true), so that nothing inside can keep the click from it.
     block.addEventListener('click', stopLink, true);
     block.addEventListener('auxclick', stopLink, true);
     try {
-      if (tooBig(String(html))) return false;
+      api.tooBig = tooBig(String(html));
+      if (api.tooBig) return false;
       var purify = root.DOMPurify(root);   // an instance of our own: the hook stays here
       if (!purify.isSupported) return false;
       purify.addHook('afterSanitizeAttributes', checkNode);
@@ -91,5 +98,6 @@
     }
   }
 
-  root.YCSignature = { paint: paint, TAGS: TAGS, ATTRS: ATTRS, MAX_ELEMENTS: MAX_ELEMENTS };
+  var api = { paint: paint, tooBig: false, TAGS: TAGS, ATTRS: ATTRS, MAX_ELEMENTS: MAX_ELEMENTS };
+  root.YCSignature = api;
 })(window);

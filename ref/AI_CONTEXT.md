@@ -759,11 +759,13 @@ body. Governing migrations in `ref/migrations/`.*
     ones come out of it identical; some other allowed input is tidied (space around an
     attribute's value, the empty `<p>` of a stray `</p>`). A link in the block must stay
     dead: `target` other than `_blank`, `rel=opener` and the CSS that switches editing off
-    (`user-modify`, `all`) are refused, and the block stops the click itself. A signature
+    (`user-modify`, `interactivity`, `all`) are refused, and the block stops the click itself. A signature
     may make 2,000 elements, the parser's own copies included (`parseGuarded`'s
-    `maxElements`): 3,300 characters can make 60,000. Whoever sends hears of a blocked one:
-    `sendEmail` returns `signature_blocked: true`, the hub's identities carry it, the
-    sending forms name it. `id` and `class` are refused because they would answer to our
+    `maxElements`): 3,300 characters can make 60,000. A blocked one is
+    said where a person sends: the hub's identities carry `signature_blocked`, the sending
+    forms and the two pages name it. `sendEmail` returns `signature_blocked: true` for a
+    message it sent; not for one the send gate holds, and a campaign does not record it
+    (`ref/plans.md`). `id` and `class` are refused because they would answer to our
     pages' own fields and CSS. A new writer or reader of the column calls the module; a
     new place that shows a signature uses `paint` or a sandboxed frame
     (`tests/signatureSinks.sweep.test.js` fails otherwise).

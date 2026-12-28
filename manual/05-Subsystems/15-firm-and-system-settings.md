@@ -48,7 +48,7 @@ version, with a preview, and a plain-text one. The HTML may hold:
 - images with a web address (`https://…`). An image pasted into the HTML itself is
   refused, because many mail programs do not show one;
 - `style="…"` on any of these, except what moves it over the page, stops it being edited
-  (`user-modify`, `all`), or loads something that is not a full web address.
+  (`user-modify`, `interactivity`, `all`), or loads something that is not a full web address.
 
 Everything else is refused when you save: scripts, forms, embedded pages, comments
 (`<!-- … -->`), `<style>` blocks, and the attributes `class`, `id` and anything starting

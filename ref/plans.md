@@ -3013,6 +3013,21 @@ Active surfaces with known next steps.
 
 ## Security cleanups (mostly blocked on legacy frontend retirement)
 
+- **A blocked signature left off in silence, two places.** `sendEmail` answers
+  `signature_blocked: true` for a message it sent, but (1) one the send gate holds
+  (`sendGate.holdMessage`) comes back as the held object before the signature is
+  looked at, and its later release only writes a console warning; (2)
+  `campaignService`'s `executeSend` drops the flag, so a campaign with "include
+  signature" goes out without one and no result row says so. Both need a sender whose
+  stored signature fails `lib/signatureHtml.js`, which no writer can store any more.
+
+- **The page refuses some dense signatures the server accepts.** `tooBig`
+  (`public/js/signatureBlock.js`) refuses when tags times formatting tags pass 100,000:
+  about 30 table rows with six formatting tags in each, or more than about 220 links.
+  The sending pages then say it is too complex to show, and it is not added. The live
+  signatures score 174 at most. A real fix is to parse off the main thread with a time
+  limit, not a hand-written model of the parser: one was written and fooled four ways.
+
 - **The Designer's CSS check can be blinded by `/*` inside a quoted string.**
   `cssNormalize` (`lib/emailDesignRules.js`) removes comments before it knows about
   strings, so in `content:"/*";background:url(data:x)` everything after the `/*` goes

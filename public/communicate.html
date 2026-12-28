@@ -504,7 +504,8 @@ async function init() {
     if (!shown) {
       sigChk.checked = false;
       sigChk.disabled = true;
-      E('email-sig-note').textContent = has ? 'The signature could not be shown, so it will not be added. Reload the page.'
+      E('email-sig-note').textContent = has && window.YCSignature && YCSignature.tooBig ? 'This signature is too complex to show here, so it will not be added. Simplify it in Settings → Email Signature, or Admin → Channels → Senders.'
+        : has ? 'The signature could not be shown, so it will not be added. Reload the page.'
         : em && em.signature_blocked ? 'This sender\'s signature holds HTML that is not allowed, so it is not added.'
         : em ? 'No signature configured for this sender — add one in Admin → Channels → Senders.'
         : '';
