@@ -179,6 +179,8 @@ describe('POST /api/book/:slug — body.src reaches createAppt as the composed a
           const v = VIEWS[params[0]]; return [v ? [{ ...v }] : []];
         }
         if (/^SELECT contact_id FROM contacts WHERE contact_token = \?/i.test(f)) return [[{ contact_id: 77 }]];
+        // leads L2b: after a booking, the contact's number is read to see whether texts are turned off (none here)
+        if (/^SELECT contact_phone FROM contacts WHERE contact_id = \? LIMIT 1$/i.test(f)) return [[{ contact_phone: '' }]];
         unmatched.push(f); return [[]];
       },
       getConnection: async () => conn,
@@ -316,6 +318,9 @@ describe('public/book.html — src from the page\'s own query string reaches the
     // cfg has none, so the payload is the one it was.
     vm.runInContext(fnSrc(SRC, 'pageQuestions'), ctx);
     vm.runInContext(fnSrc(SRC, 'collectAnswers'), ctx);
+    // …and whether the view's consent box is ticked (leads L2b); this cfg shows none.
+    vm.runInContext(fnSrc(SRC, 'pageConsent'), ctx);
+    vm.runInContext(fnSrc(SRC, 'consentMissing'), ctx);
     vm.runInContext(fnSrc(SRC, 'submit'), ctx);
     ctx.submit();
     return posted;

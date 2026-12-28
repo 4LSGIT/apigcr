@@ -45,6 +45,11 @@
  *     page asks (lib/bookingQuestions.js normalizeQuestions: ids unique,
  *     wording ≤ 200, four types, a choice with 2–12 options of ≤ 80). Refused
  *     with the reason, never cut. Keys the module does not know are dropped.
+ *   - sms_consent_mode / sms_consent_text (leads L2b) the text-message
+ *     consent the public page shows: mode null (off), 'notice' or 'required';
+ *     the wording is plain text, at most 600 characters, and required with a
+ *     mode (lib/bookingConsent.js normalize). Refused with the reason, never
+ *     cut. No wording is supplied by the code: the firm's attorney approves it.
  *
  * mysql2 JSON gotcha: provider_ids, page_windows and questions are json
  * columns — must JSON.stringify before binding to a `?` placeholder on write;
@@ -62,6 +67,7 @@ const brandService = require('../services/brandService');
 const caseTypeVocab = require('../lib/caseTypeVocab');
 const shareImageUrl = require('../lib/shareImageUrl');
 const bookingQuestions = require('../lib/bookingQuestions');
+const bookingConsent = require('../lib/bookingConsent');
 const { workingName } = require('../lib/staffName');
 
 const SLUG_RE = /^[a-zA-Z0-9_-]{1,100}$/;
@@ -81,6 +87,7 @@ const FIELDS = [
   'footer_html', 'redirect_url', 'brand_id',
   'create_case_type', 'share_image_url',
   'questions',
+  'sms_consent_mode', 'sms_consent_text',
 ];
 
 // ─────────────────────────────────────────────────────────────
@@ -397,6 +404,13 @@ async function validateView(db, v, { isCreate = false, stored = null } = {}) {
   const asked = bookingQuestions.normalizeQuestions(v.questions);
   if (!asked.ok) return { error: asked.reason };
   out.questions = asked.value;
+
+  // sms_consent_mode / sms_consent_text (leads L2b) — the text-message
+  // consent the public page shows above its Book button.
+  const consent = bookingConsent.normalize(v.sms_consent_mode, v.sms_consent_text);
+  if (!consent.ok) return { error: consent.reason };
+  out.sms_consent_mode = consent.mode;
+  out.sms_consent_text = consent.text;
 
   // brand_id (Brands BR1) — null = the firm, or an existing brands.id. The
   // booking widget stamps it onto every appt it creates (ref/BRANDS_DESIGN.md).

@@ -693,6 +693,15 @@ function renderIntake() {
       item('Phone typed on the booking page',
         formatPhone(snap.typed_phone) + ' \u2014 differs from the number on file; the contact\u2019s number was not changed');
     }
+    // The view's text-message consent as shown (leads L2b): how it was shown,
+    // then the wording itself — the firm's text, written as text like the rest.
+    const c = snap.consent;
+    if (c && typeof c === 'object' && !Array.isArray(c) && typeof c.text === 'string' && (c.mode === 'notice' || c.mode === 'required')) {
+      const how = c.mode === 'required'
+        ? (c.ticked === true ? 'Text message consent \u2014 the visitor ticked the checkbox under this wording' : 'Text message consent \u2014 the checkbox under this wording was NOT ticked')
+        : 'Text message consent \u2014 this wording was shown on the booking page (a notice, no checkbox)';
+      item(how, c.text);
+    }
   }
   section.style.display = list.childNodes.length ? 'block' : 'none';
 }

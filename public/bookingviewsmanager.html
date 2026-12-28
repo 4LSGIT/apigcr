@@ -427,6 +427,22 @@
       <div class="hint" id="f-questions-hint"></div>
     </div>
 
+    <h4>Text message consent (optional)</h4>
+    <div class="field">
+      <label for="f-sms-consent-mode">On the booking page</label>
+      <select id="f-sms-consent-mode">
+        <option value="">Off — nothing is shown</option>
+        <option value="notice">Show a notice — the wording, no checkbox</option>
+        <option value="required">Require a checkbox — the visitor must tick it to book</option>
+      </select>
+      <div class="hint">The wording is shown directly above the Book button. What was shown (and the tick, when one is required) is kept on the appointment, and an opt-in is written to the consent record for the contact's own number. A number that has opted out of text messages stays opted out: the booking is still made, the visitor is told that texting START turns reminders back on, and staff get an alert.</div>
+    </div>
+    <div class="field">
+      <label for="f-sms-consent-text">Consent wording</label>
+      <textarea id="f-sms-consent-text" rows="4" maxlength="600" placeholder="The wording your attorney has approved for text messages. It is shown exactly as written, as plain text."></textarea>
+      <div class="hint"><span id="f-sms-consent-count">0</span> / 600 characters. Plain text only: nothing in it is read as formatting or as a link. Required when a notice or a checkbox is chosen; your attorney approves the wording — none is supplied.</div>
+    </div>
+
     <h4>Confirmation &amp; hook</h4>
     <div class="field">
       <label for="f-confirm-template">Confirmation template (optional)</label>
@@ -1193,6 +1209,26 @@ function collectQuestions() {
   });
 }
 
+// ── Text message consent (leads L2b) ────────────────────────
+// booking_views.sms_consent_mode: null (off) | 'notice' | 'required';
+// sms_consent_text: the wording, plain text, at most 600 characters, required
+// with a mode (lib/bookingConsent.js is the rule; this mirrors it so a mistake
+// is caught before the save). The wording is a value in a textarea — it is
+// never written into markup, here or on the public page.
+const SMS_CONSENT_MODES = ['notice', 'required'];
+const SMS_CONSENT_MAX = 600;
+
+function syncConsentCount() {
+  E('f-sms-consent-count').textContent = String(E('f-sms-consent-text').value.length);
+}
+
+function renderConsent(v) {
+  const mode = v && typeof v.sms_consent_mode === 'string' && SMS_CONSENT_MODES.includes(v.sms_consent_mode) ? v.sms_consent_mode : '';
+  E('f-sms-consent-mode').value = mode;
+  E('f-sms-consent-text').value = v && typeof v.sms_consent_text === 'string' ? v.sms_consent_text : '';
+  syncConsentCount();
+}
+
 function openEditor(id) {
   state.editingId = id;
   const v = id ? state.views.find(x => x.id === id) : null;
@@ -1236,6 +1272,7 @@ function openEditor(id) {
   E('f-collect-note').checked   = v ? !!v.collect_note : false;
   renderCaseTypeSelect(v ? v.create_case_type : null);
   renderQuestions(v ? v.questions : null);
+  renderConsent(v);
   E('f-confirm-template').value = v ? (v.confirm_template || '') : DEFAULT_CONFIRM_TEMPLATE;
   E('f-confirm-sms').checked    = v ? !!v.confirm_sms : true;
   E('f-confirm-email').checked  = v ? !!v.confirm_email : false;
@@ -1297,6 +1334,8 @@ function collectPayload() {
     collect_note:     E('f-collect-note').checked ? 1 : 0,
     create_case_type: E('f-case-type').value || null,
     questions:        collectQuestions(),
+    sms_consent_mode: E('f-sms-consent-mode').value || null,
+    sms_consent_text: E('f-sms-consent-text').value.trim() || null,
     confirm_template: E('f-confirm-template').value.trim() || null,
     confirm_sms:      E('f-confirm-sms').checked ? 1 : 0,
     confirm_email:    E('f-confirm-email').checked ? 1 : 0,
@@ -1359,6 +1398,11 @@ function clientValidate(p) {
       if (new Set(q.options).size !== q.options.length) return `Question ${i + 1}: an option is listed twice.`;
     }
   }
+  if (p.sms_consent_mode != null) {
+    if (!SMS_CONSENT_MODES.includes(p.sms_consent_mode)) return 'Text message consent: choose Off, a notice or a checkbox.';
+    if (!p.sms_consent_text) return 'Text message consent: write the wording the page shows (your attorney approves it), or choose Off.';
+  }
+  if (typeof p.sms_consent_text === 'string' && p.sms_consent_text.length > SMS_CONSENT_MAX) return `Text message consent: the wording is longer than ${SMS_CONSENT_MAX} characters.`; // mirrors server cap
   if (!p.provider_ids.length) return 'Check at least one provider.';
   if (p.provider_mode === 'fixed_one' && p.provider_ids.length !== 1) {
     return 'fixed_one mode requires exactly one provider checked.';
@@ -1504,6 +1548,7 @@ function init() {
       row.querySelector('.win-end').value = '';
     }
   });
+  E('f-sms-consent-text').addEventListener('input', syncConsentCount);
   E('f-questions-add').addEventListener('click', addQuestionRow);
   E('f-questions').addEventListener('click', e => {
     const btn = e.target.closest('.q-btn');

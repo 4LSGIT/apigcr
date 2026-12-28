@@ -41,6 +41,7 @@ lib/auth.requireAuth.js
 lib/auth.superuser.js
 lib/blankDateToNull.js
 lib/bookShell.js
+lib/bookingConsent.js
 lib/bookingQuestions.js
 lib/bookingSrc.js
 lib/brandedPage.js
@@ -882,6 +883,7 @@ ref/migrations/2026-12-28_hosts_table_comment_writer.sql
 ref/migrations/2026-12-28_leads_l1b_columns.sql
 ref/migrations/2026-12-28_leads_l1c_cases_brand_id_comment.sql
 ref/migrations/2026-12-28_leads_l2a_columns.sql
+ref/migrations/2026-12-28_leads_l2b_sms_consent.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1205,6 +1207,7 @@ scripts/leadListPtTableDrop.js
 scripts/leadsL1bMigrate.js
 scripts/leadsL1cCaseBrandComment.js
 scripts/leadsL2aMigrate.js
+scripts/leadsL2bMigrate.js
 scripts/loginLinkPasswordScrub.js
 scripts/mailboxIngestStateComment.js
 scripts/mailboxRepairShellRows.js
@@ -1413,6 +1416,7 @@ services/aiService.js
 services/apptService.js
 services/assetService.js
 services/availabilityService.js
+services/bookingConsentService.js
 services/brandService.js
 services/calendarService.js
 services/calendarTypeAdminService.js
@@ -2434,6 +2438,13 @@ tests/leadsL2a.migrate.test.js
 tests/leadsL2a.mysql.test.js
 tests/leadsL2a.pages.test.js
 tests/leadsL2a.questions.test.js
+tests/leadsL2b.appt.test.js
+tests/leadsL2b.booking.test.js
+tests/leadsL2b.consent.test.js
+tests/leadsL2b.migrate.test.js
+tests/leadsL2b.mysql.test.js
+tests/leadsL2b.pages.test.js
+tests/leadsL2b.views.test.js
 tests/leadsService.mysql.test.js
 tests/leadsService.test.js
 tests/leadsUi.test.js

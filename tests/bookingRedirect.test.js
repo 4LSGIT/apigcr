@@ -175,7 +175,14 @@ describe('routes/booking.js — the one success shape', () => {
     // links of the REQUEST's start (bookedCalendar: the view and the start
     // alone, no appointment), so the two answers still cannot be told apart.
     expect(fnSrc(src, 'fakeSuccess')).toContain('res.json(successBody(view, await bookedCalendar(req.db, view, (req.body || {}).start)))');
-    expect(src).toContain('return res.json(successBody(view, await bookedCalendar(req.db, view, start)));');
+    expect(src).toContain('...successBody(view, await bookedCalendar(req.db, view, start)),');
+    // leads L2b: ONE difference, and only after a booking that was really made
+    // — a booker whose number has text messages turned off is told so
+    // (tests/leadsL2b.booking.test.js). The shared shape and the fake success
+    // never carry it.
+    expect(src).toContain('...(consented.textsOff ? { texts_off: true, texts_off_line: consented.line } : {}),');
+    expect(src.match(/\{ texts_off: true/g)).toHaveLength(1);
+    expect(fnSrc(src, 'fakeSuccess') + fnSrc(src, 'successBody')).not.toMatch(/texts_off|consented/);
     expect(src.match(/successBody\(/g)).toHaveLength(3);   // the definition and those two
     // no second thank-you response literal that could drift from it
     expect(src.match(/thankyou_html: view\.thankyou_html \|\| DEFAULT_THANKYOU_HTML/g)).toHaveLength(1);
@@ -268,7 +275,7 @@ describe('public/book.html — afterBooked', () => {
   test('success shows the thank-you BEFORE redirecting', () => {
     const body = fnSrc(SRC, 'handleBookResponse');
     const shown = body.indexOf("show('thankyou')");
-    const after = body.indexOf('afterBooked(r.body.redirect_url)');
+    const after = body.indexOf('afterBooked(r.body.redirect_url, textsOff)');   // textsOff: leads L2b (tests/leadsL2b.pages.test.js)
     expect(shown).toBeGreaterThan(-1);
     expect(after).toBeGreaterThan(shown);
   });
@@ -387,7 +394,7 @@ describe('public/book.html — the resize message', () => {
     expect(fnSrc(SRC, 'showUnavailable')).toContain('scheduleResize(true);');
     const hb = fnSrc(SRC, 'handleBookResponse');
     expect(hb.indexOf('scheduleResize(true);')).toBeGreaterThan(hb.indexOf("show('thankyou')"));
-    expect(hb.indexOf('scheduleResize(true);')).toBeLessThan(hb.indexOf('afterBooked(r.body.redirect_url)'));
+    expect(hb.indexOf('scheduleResize(true);')).toBeLessThan(hb.indexOf('afterBooked(r.body.redirect_url, textsOff)'));
     const wire = fnSrc(SRC, 'wireResize');
     expect(wire).toContain("new ResizeObserver(function () { scheduleResize(false); }).observe(wrap)");
     expect(wire).toMatch(/^function wireResize\(\) \{\n\s*if \(!framed\) return;/);

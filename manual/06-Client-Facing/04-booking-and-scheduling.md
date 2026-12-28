@@ -91,7 +91,9 @@ the view's logo (its own, else its brand's). Then:
 - **On the booking page itself** (a link to `4lsg.com/b/<slug>`) — if the view
   has a **Redirect after booking** (Thank-you section of the editor, `https://`
   only), the visitor goes there after a short pause; otherwise they stay on the
-  thank-you message.
+  thank-you message. One exception: a visitor who is being told that text
+  messages to their number are turned off (below) gets a **Continue** link to
+  that page in place of the automatic move.
 - **Embedded on a website** — the website's embed code (from **Embed help**)
   sends the visitor to the page in its `THANK_YOU` line. Left empty, the view's
   **Redirect after booking** applies. A website without the embed code's script
@@ -163,6 +165,60 @@ with that address and the contact's phone number is left alone. The number
 they typed is shown with the answers — "Phone typed on the booking page … the
 contact's number was not changed" — and in the log entry, so staff can decide
 whether to add it to the contact.
+
+### Text message consent on a booking page
+
+A view can show the visitor the firm's wording about text messages, directly
+above the Book button. Set it in the Booking Manager, under **Text message
+consent (optional)** in the view's editor:
+
+- **Off** — nothing is shown. This is every view until someone changes it.
+- **Show a notice** — the wording is shown; there is no box to tick.
+- **Require a checkbox** — the wording is shown beside a checkbox, and the
+  visitor cannot book until it is ticked. The page tells them so.
+
+**Consent wording** is the text the visitor reads: up to 600 characters, plain
+text (a new line is kept; nothing in it becomes a link or formatting). It is
+required for a notice or a checkbox. The firm's attorney approves the wording;
+YisraCase supplies none. There is no "optional" checkbox: the wording either
+informs, or must be agreed to.
+
+**What is kept.** Every booking on a view with a notice or a checkbox keeps
+the wording exactly as it was shown, with the tick, the time, the web address
+the page was served from, and the visitor's network address and browser:
+
+- on the **appointment's form**, in **Intake answers** — "Text message
+  consent — the visitor ticked the checkbox under this wording", then the
+  wording;
+- in the appointment's **log entry** ("Created"), one line, *Text consent*;
+- in the **consent record** of the phone number, as an opt-in whose source is
+  the booking page (on the contact's page, the number's **history**).
+
+Changing the wording later does not change what an earlier appointment holds.
+
+The consent record gains its entry only for **the contact's own number**. A
+visitor matched to a contact by email who typed a different number (above)
+gets no entry for either number; the wording shown is still kept on the
+appointment.
+
+**A number that has opted out stays opted out.** If the number has stopped
+text messages — the person texted STOP, or staff ticked its opt-out — a
+booking does not turn them back on, whatever the page showed or the visitor
+ticked. Only the person, by texting START, or staff can. What happens instead:
+
+- the appointment is booked as usual;
+- the booked screen tells the visitor that text messages to their number are
+  turned off and that texting START to the firm's (or the brand's) text number
+  turns reminders back on; the confirmation email, when the view sends one,
+  says the same. On a page with a **Redirect after booking** the visitor is
+  shown a **Continue** link in place of being moved on, so the line can be
+  read;
+- staff get one alert naming the contact — no confirmation or reminder text
+  will reach that number, so reach them another way.
+
+That line is shown for any view, with or without consent wording, and only
+after an appointment was really booked. Nothing on the page before that —
+the form, the times offered, an error — differs for an opted-out number.
 
 ### A booking that creates a case
 
@@ -340,6 +396,9 @@ routes/api.availability.js           GET /api/availability — the internal slot
 routes/availabilityAdmin.js          user_availability, availability_blocks CRUD; firm_blocks read
 routes/api.closedDays.js             The firm's closed days, hours and holiday calendars
 services/availabilityService.js      getSlots() — the definition of "free"
+lib/bookingQuestions.js              The questions' rules, and the snapshot kept on the appointment
+lib/bookingConsent.js                The text-consent rules: modes, wording, the evidence block
+services/bookingConsentService.js    After a booking: the consent ledger write, the texts-off answer
 public/book.html                     The widget
 public/bookingviewsmanager.html      Booking Manager
 public/availabilitymanager.html      Availability Manager
@@ -460,13 +519,15 @@ own transaction:
 - stores it in `appts.appt_intake` with one `UPDATE` after the `INSERT` (the
   `INSERT`'s bound values are read by position elsewhere and are unchanged):
   `{ v: 1, view_id, view_slug, questions: [{ id, label, type, required,
-  options?, answer }], typed_phone? }`. The questions are the ones shown at
-  that moment. `answer` is text or `null`. A view that asks questions stores
-  a snapshot even when every answer is blank; a booking with nothing to record
-  (the view asks nothing, no typed number to keep) stores none, and the column
-  stays NULL;
+  options?, answer }], typed_phone?, consent? }`. The questions are the ones
+  shown at that moment. `answer` is text or `null`. A view that asks questions
+  stores a snapshot even when every answer is blank, and so does a view with a
+  consent mode (`consent`, next section); a booking with nothing to record
+  (the view asks nothing and shows no consent wording, no typed number to
+  keep) stores none, and the column stays NULL;
 - adds its lines to the creation log entry (`Intake N: <label>` → the answer,
-  `Phone typed`), numbered so two questions with one wording stay two lines;
+  `Phone typed`, `Text consent`), numbered so two questions with one wording
+  stay two lines;
 - hands the view hook `answers: [{ id, label, type, answer }]` on `created`,
   only when something was asked.
 
@@ -496,6 +557,86 @@ Migration: `scripts/leadsL2aMigrate.js` adds the two nullable `json` columns
 a booking on a view that asks questions writes `appt_intake`, and the views
 API writes `questions` by name.
 
+### Text message consent
+
+`lib/bookingConsent.js` is the one place the pair is judged
+(`booking_views.sms_consent_mode`: NULL, `notice`, `required`;
+`sms_consent_text`: plain text, at most 600 characters, required with a mode,
+kept when the mode is NULL). The views API uses it on save (a refused pair is
+a 400 with the reason; the wording is never cut). `loadView` uses it on read
+(`view._consent`): a stored pair that fails shows nothing and raises a
+`booking_view_consent_invalid` alert; the view stays up.
+
+`GET /api/book/:slug/config` sends `sms_consent`: `null`, or `{ mode, text }`
+and nothing else. The page builds it with `textContent` in `#sms-consent`,
+directly above `#book-btn`; for `required` it is a real checkbox
+(`#f-sms-consent`) inside the label that carries the wording.
+
+The POST carries `sms_consent: true` when the view requires the tick. It is
+judged after the fake-success drops and the answers, **before the contact is
+looked up or created**: a value that is sent and is not a boolean is `400
+invalid_consent` in every mode; `required` without the literal `true` is `400
+consent_required`. A code only.
+
+The evidence is the snapshot's `consent` block, stored with the appointment in
+its own transaction: `{ mode, text, ticked? (required only), view_id, host,
+ip, user_agent, at }` — the wording as shown, the host the page was served on
+(`frontDoor.hostOf`), the client address (`getClientIp`), the browser's
+`User-Agent` cut to 300 characters, the server's time in ISO. The log line
+(`Text consent`) says how it was shown and never carries the address.
+
+After `createAppt` has committed, `bookingConsentService.afterBooking` runs —
+awaited, and it never throws:
+
+- **The ledger write.** One opt-in through `optoutService.recordConsent`:
+  channel `sms`, scope `all`, source `web_form`, `provider_event_id`
+  `booking:appt:<appt id>` (the ledger's unique key, so a second run for the
+  same appointment writes nothing), `occurred_at` = the evidence's `at`, the
+  contact, the locked row, and the evidence (the wording included). Scope
+  `all` because SMS has no topic and a topic is marketing by definition;
+  appointment texts are operational, and `all` is the scope they are gated
+  on — an `opted_in` row there is what a START leaves. It is written only
+  when the number consented for is the contact's own — the typed number when
+  the visitor was matched by phone or just created, `contacts.contact_phone`
+  for a saved-details link, **none when matched by email** — and that
+  number's ACTIVE `contact_phones` row, locked first (`phone_active_uniq …
+  FOR UPDATE`, the consent lock order), belongs to this contact.
+- **Never over an opt-out.** Under that lock the state (`scopeState`, a plain
+  read) and the row's `sms_optout` are read; either one opted out → nothing is
+  written. A public form never undoes a STOP.
+- **After the commit, in its own transaction** (`withTransaction` retries 1,
+  one more try on a deadlock — the pattern of `phoneConsentService`). Inside
+  the appointment's transaction the consent locks would be held across
+  everything `createAppt` writes, and a failed ledger write would roll the
+  booking back. Here a failure is caught: the appointment stands, its
+  `appt_intake` holds the wording, and a `booking_consent_ledger_failed`
+  alert (error) says the ledger event is missing.
+- **Texts turned off.** For any view: when the contact's number (or the
+  number consented for) is opted out (`findOptedOut`, the read sends make),
+  the result is `textsOff` with a sentence naming the brand's or the firm's
+  text number (`brandService.sendersFor`; "our office number" when none
+  resolves). The route adds `texts_off: true` and `texts_off_line` to the
+  success body, appends the sentence to the confirmation email's text, and
+  one `booking_texts_off` alert (warning, `group_key`
+  `booking_texts_off:<contact id>`) is raised.
+
+**No opt-out oracle.** `texts_off` exists only in the response to a booking
+that was really made. The config, the slots, every validation error and the
+fake-success body (`successBody`, used by the honeypot, too-fast and
+rate-limit drops) are built without reading consent state, so nothing before
+a completed booking differs for an opted-out number.
+`tests/leadsL2b.booking.test.js` compares them.
+
+Staff's Consent history shows the event through `redactEvidence`'s allow-list,
+which does not pass the `wording` key: the wording is read on the appointment
+(`ref/plans.md`).
+
+Migration: `scripts/leadsL2bMigrate.js` adds the two nullable columns and
+restates the comment of `appts.appt_intake` (three statements,
+`ALGORITHM=INSTANT`). It runs **before** the backend deploys: the views API
+writes both columns by name, so any save of a view answers 500 without them.
+The public page reads the row whole and books as before.
+
 ### `booking_views`
 
 | Column | Purpose |
@@ -514,6 +655,7 @@ API writes `questions` by name.
 | `create_case_type` | NULL = no case. A case type name = every booking belongs to a case (below). Checked on save against the `fe-case_types` setting (`lib/caseTypeVocab.js`) and stored in the firm's spelling; a value already on the row is kept when the firm has since removed the type |
 | `brand_id` | The [brand](../05-Subsystems/18-brands.md) this page books for; NULL = the firm. Stamped onto `appts.brand_id` at booking and carried to a reschedule successor, so editing the view later does not re-brand a booking |
 | `questions` | NULL, or up to five questions the page asks (above). `json`; app-validated, not DB-enforced |
+| `sms_consent_mode`, `sms_consent_text` | Text message consent on the page (above): NULL / `notice` / `required`, and the wording (plain text, 600). App-validated (`lib/bookingConsent.js`), not DB-enforced |
 | `redirect_url` | Optional `https://` page after the thank-you: the booking page's own target, and an embed's when its `THANK_YOU` is empty (NULL = stay) |
 
 Appointments booked through a view carry `appt_view_id`, which is how you tell
@@ -737,7 +879,7 @@ implementation of the same contract.
 | `/api/book/:slug/config` | GET | Public config + the `{ts, sig}` pair |
 | `/api/book/:slug/slots` | GET | Open slots |
 | `/api/book/:slug/contact` | GET | Prefill lookup by contact token |
-| `/api/book/:slug` | POST | Book it (`answers` when the view asks questions) |
+| `/api/book/:slug` | POST | Book it (`answers` when the view asks questions, `sms_consent: true` when it requires the tick) |
 | `/api/book/:slug/calendar.ics` | GET | The calendar file for `?start=` on this view |
 
 **Staff** (`jwtOrApiKey`, not admin-gated):

@@ -183,6 +183,7 @@ function booked(cfg, body) {
     afterBooked: (u) => calls.push(['afterBooked', u]),
     finishSubmit: () => calls.push(['finishSubmit']),
     bookedExtras: () => calls.push(['bookedExtras']),   // leads L1: the local time + "Add to calendar" (tests/leadsL1.page.test.js)
+    textsOffNote: () => false,                           // leads L2b: the texts-turned-off line (tests/leadsL2b.pages.test.js)
   };
   vm.createContext(ctx);
   vm.runInContext(fnSrc(SRC, 'handleBookResponse') + '\nhandleBookResponse(r);', Object.assign(ctx, { r: { ok: true, body: { success: true, ...body } } }));

@@ -68,14 +68,14 @@ body. Governing migrations in `ref/migrations/`.*
   typed is echoed; (3) `/config` sends the keys `forPage` NAMES (`id, label, type,
   required, options`), never the stored object — a key added to a stored question later
   (L2c's `field_key`) does not reach the public page by itself; (4) `createAppt`'s `intake`
-  argument is the snapshot `{v, view_id, view_slug, questions:[{…, answer}], typed_phone?}`:
+  argument is the snapshot `{v, view_id, view_slug, questions:[{…, answer}], typed_phone?, consent?}`:
   stored in `appts.appt_intake` by its OWN `UPDATE` on the transaction connection right
   after the `INSERT` (the INSERT's binds are read by position in tests and do not move),
   its lines added to the creation log entry (`Intake N: <label>`), its answers handed to
   the view hook as `answers` (`created` only, only when something was asked); never
   appended to `appt_note`; `appt.created`'s `data` is the re-read row, so it carries
   `appt_intake`; (5) `snapshot` is NULL when there is nothing to record (the view asks
-  nothing and no typed number is kept), so an ordinary booking never names `appt_intake`;
+  nothing, shows no consent wording and no typed number is kept), so an ordinary booking never names `appt_intake`;
   a view that asks questions stores one even when every answer is blank; every other
   caller of `createAppt` — staff, a reschedule or rebook successor — stores NULL; (6) it is a visitor's TEXT: `book.html`, `apptform2.html`'s
   "Intake answers" block and the log table write it with `textContent` / `escText` — a
@@ -86,9 +86,34 @@ body. Governing migrations in `ref/migrations/`.*
   is NOT changed. Migration `scripts/leadsL2aMigrate.js` (two nullable json columns,
   `ALGORITHM=INSTANT`) runs BEFORE the backend: a booking on a view that asks questions
   (or with a typed number to keep) writes `appt_intake` and would 500 without it, as would
-  any save of a view. Neither column is in `lib/reportSchema/manifest.js`. SMS
-  consent on the page (L2b) and filling custom fields from an answer (L2c) are not built:
-  `ref/plans.md` "From the leads arc — L2".
+  any save of a view. Neither column is in `lib/reportSchema/manifest.js`. Filling
+  custom fields from an answer (L2c) is not built: `ref/plans.md` "From the leads arc — L2".
+- **Text message consent on a booking view (12-28; leads L2b — manual 06 chapter 4 "Text
+  message consent"; the ledger side is §38):** `booking_views.sms_consent_mode` (NULL |
+  `notice` | `required`) + `sms_consent_text` (plain text, 600, required with a mode);
+  `lib/bookingConsent.js` is the ONE judge (views API on save, `loadView` → `view._consent`,
+  the POST's tick); no wording ships in code. Invariants: (1) **a public form never undoes
+  an opt-out** — the booking's opt-in is written only when neither the state (SMS `all`)
+  nor the row flag says opted out, read under the row lock; (2) **no opt-out oracle** —
+  `texts_off` / `texts_off_line` exist only in the response to a booking that was really
+  made; `/config`, slots, every 400 and `successBody` (the fake-success drops) read no
+  consent state; (3) **the ledger write is for the contact's OWN number only** —
+  `matchedBy` phone / created → the typed number, token → `contacts.contact_phone`, email
+  → NONE; and its ACTIVE `contact_phones` row must belong to that contact; (4) the tick is
+  proven a boolean before it is read (`400 invalid_consent`), `required` needs the literal
+  `true` (`400 consent_required`), both before any contact is looked up; (5) the evidence
+  is the snapshot's `consent` block, written in the appointment's transaction, so a mode
+  always stores a snapshot; the ledger write (`services/bookingConsentService.js`
+  `afterBooking`) is AFTER the commit in its own transaction, awaited, never throws — a
+  failure leaves the appointment and raises `booking_consent_ledger_failed`; (6) `/config`
+  sends `sms_consent: {mode, text}` or null, nothing else; the wording is TEXT on
+  `book.html`, the editor and `apptform2.html`; (7) a stored pair that fails the rule shows
+  nothing with a `booking_view_consent_invalid` alert. An opted-out booker: the appointment
+  is made, the booked screen and the confirmation email say START turns reminders back on
+  (a full page with a redirect shows a Continue link in place of leaving), one
+  `booking_texts_off` warning per contact (`group_key`). Migration
+  `scripts/leadsL2bMigrate.js` (two nullable varchar columns + the `appt_intake` comment,
+  `ALGORITHM=INSTANT`) runs BEFORE the backend: any save of a view names both columns.
 - **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
   proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
   like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`
@@ -5317,6 +5342,21 @@ evidence through the `redactEvidence` allow-list); `routes/api.consent.js`
 holds the history / export / preview routes and the SU suppression import,
 which writes only via `recordConsent`, one transaction per destination.
 Manual: 01-YisraCase-overview/02-contacts.md.
+**Booking-page consent (leads L2b, 12-28):** `services/bookingConsentService.js`
+is a direct caller of `recordConsent` — the first writer of source `web_form`:
+SMS scope `all`, `opt_in`, key `booking:appt:<appt id>`, occurred_at = the time
+the wording was shown, evidence `{via:'booking_page', appt_id, view_id,
+view_slug, mode, wording, ticked?, host, ip, user_agent}`. It holds the lock
+order (the number's ACTIVE row through `phone_active_uniq`, passed on as
+`rowId`; then a PLAIN `scopeState` read) in its own post-commit `consentTx`,
+and writes NOTHING when the state or the row flag says opted out, when the
+row is not the booking contact's, or when the visitor was matched by email.
+An unauthenticated opt-in is allowed here and nowhere else, because it can
+only add evidence to a number that is not opted out: it never changes what
+may be sent. `redactEvidence` does not pass `wording`; the appointment's
+`appt_intake.consent` is where staff read it. Residual: the state orders by
+`occurred_at`, so a STOP with an earlier provider time that is processed
+after the booking loses to it (`ref/plans.md`, leads L2).
 
 ## ═══════════════════════════════════════════════════════════════
 ## 39. FOLLOW-UPS — WHO IS WAITING ON THE FIRM (follow-ups arc, Dec 2026)

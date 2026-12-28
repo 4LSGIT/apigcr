@@ -1345,7 +1345,8 @@ async function createAppt(db, {
   docket          = null,
   // Leads L2a — the snapshot of what a booking view asked and was answered
   // (lib/bookingQuestions.js snapshot; routes/booking.js is the one caller
-  // that passes it). An object → stored in appts.appt_intake inside the
+  // that passes it; since leads L2b it may also carry `consent`, the view's
+  // text-message consent as shown). An object → stored in appts.appt_intake inside the
   // transaction below, its lines added to the creation log entry as text, its
   // answers handed to the view hook. NULL (a booking with nothing to record,
   // and every other caller, a reschedule successor included) → none of the

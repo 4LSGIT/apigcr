@@ -170,6 +170,19 @@
     font-weight: 400; font-size: 15px; margin-bottom: 0; cursor: pointer;
   }
   .q-field select { max-width: 100%; }
+  /* The view's text-message consent (cfg.sms_consent), directly above the
+     Book button: a notice, or a checkbox with the wording as its label. The
+     wording is the firm's own text and may run to 600 characters — it wraps
+     (new lines kept), and the box never shrinks beside it. */
+  .consent { font-size: 13px; line-height: 1.45; color: var(--muted); margin: 12px 0 4px; }
+  .consent .consent-text { white-space: pre-line; overflow-wrap: anywhere; min-width: 0; }
+  .consent label.consent-row { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; color: var(--text); }
+  .consent label.consent-row input { flex: 0 0 auto; width: auto; margin: 3px 0 0; }
+  /* Booked screen: text messages are turned off for this number. */
+  .texts-off {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; font-size: 14px; margin: 0 0 12px; text-align: left; overflow-wrap: anywhere;
+  }
   .saved-note {
     background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
     padding: 10px 12px; font-size: 14px; color: var(--muted); margin-bottom: 12px;
@@ -357,6 +370,11 @@
 
       <div class="msg error" id="err-msg"></div>
       <div class="msg info" id="info-msg"></div>
+
+      <!-- The view's text-message consent (cfg.sms_consent), built by
+           renderConsent() as elements: the wording is set as text, never as
+           markup. Empty and hidden for a view that shows none. -->
+      <div class="consent hidden" id="sms-consent"></div>
 
       <button class="book-btn" id="book-btn" disabled>Select a time</button>
     </div>
@@ -817,6 +835,7 @@
     }
     if (cfg.collect_note) show('note-field');
     renderQuestions();
+    renderConsent();
 
     // Per-view footer — trusted admin content (booking_views.footer_html),
     // injected raw exactly like thankyou_html is on success.
@@ -930,6 +949,49 @@
       else if (q.required && missing === null) missing = q.label;
     });
     return { answers: answers, missing: missing };
+  }
+
+  // ── The view's text-message consent ─────────────────────────
+  // cfg.sms_consent: null, or { mode: 'notice' | 'required', text } (absent on
+  // an older backend → none). 'notice' shows the wording; 'required' shows a
+  // checkbox whose label is the wording, and Book is refused without the
+  // tick. The wording is the firm's — set with textContent, text all the same.
+  function pageConsent() {
+    var c = cfg && cfg.sms_consent;
+    if (!c || typeof c !== 'object' || typeof c.text !== 'string' || !c.text) return null;
+    if (c.mode !== 'notice' && c.mode !== 'required') return null;
+    return c;
+  }
+
+  function renderConsent() {
+    var box = E('sms-consent');
+    box.textContent = '';
+    var c = pageConsent();
+    if (!c) { hide('sms-consent'); return; }
+    var words = document.createElement('span');
+    words.className = 'consent-text';
+    words.textContent = c.text;
+    if (c.mode === 'required') {
+      var row = document.createElement('label');
+      row.className = 'consent-row';
+      row.htmlFor = 'f-sms-consent';
+      var tick = document.createElement('input');
+      tick.type = 'checkbox'; tick.id = 'f-sms-consent';
+      row.appendChild(tick);
+      row.appendChild(words);
+      box.appendChild(row);
+    } else {
+      box.appendChild(words);
+    }
+    show('sms-consent');
+  }
+
+  // true when the view requires the tick and the box is not ticked.
+  function consentMissing() {
+    var c = pageConsent();
+    if (!c || c.mode !== 'required') return false;
+    var tick = E('f-sms-consent');
+    return !(tick && tick.checked === true);
   }
 
   // Masked saved-details fetch — best-effort upgrade of the generic note.
@@ -1127,6 +1189,10 @@
       setErr('Please answer: ' + asked.missing);   // setErr writes text
       return;
     }
+    if (consentMissing()) {
+      setErr('Please tick the box above the Book button to continue.');
+      return;
+    }
     setErr(null); setInfo(null);
     submitting = true;
     var btn = E('book-btn');
@@ -1156,6 +1222,8 @@
       if (note) payload.note = note;
     }
     if (pageQuestions().length) payload.answers = asked.answers;
+    // Only a view that requires the tick sends it, and only as the boolean true.
+    if (pageConsent() && pageConsent().mode === 'required') payload.sms_consent = true;
 
     apiPost('/api/book/' + encodeURIComponent(slug), payload)
       .then(handleBookResponse)
@@ -1186,7 +1254,11 @@
   //     or embeds this one.
   // The target is https-only; redirect_url is also checked on save and in the
   // response.
-  function afterBooked(url) {
+  // `stay` (the booked screen is saying something the visitor must be able to
+  // read — text messages are turned off): the full page does not leave by
+  // itself; it shows a Continue link to the same address instead. A framed
+  // page tells its parent as always: where the parent goes is the parent's.
+  function afterBooked(url, stay) {
     var viewTarget = httpsUrl(url);
     var framed;
     try { framed = window.top !== window.self; } catch (e) { framed = true; }
@@ -1196,7 +1268,39 @@
       } catch (e) {}
       return;
     }
-    if (viewTarget) setTimeout(function () { window.location.assign(viewTarget); }, REDIRECT_BEAT_MS);
+    if (!viewTarget) return;
+    if (stay) {
+      var row = document.createElement('div');
+      row.className = 'cal-actions';
+      row.id = 'continue-row';
+      var go = document.createElement('a');
+      go.className = 'cal-btn';
+      go.textContent = 'Continue';
+      go.href = viewTarget;
+      row.appendChild(go);
+      E('thankyou').appendChild(row);
+      scheduleResize(true);
+      return;
+    }
+    setTimeout(function () { window.location.assign(viewTarget); }, REDIRECT_BEAT_MS);
+  }
+
+  // The booked screen's line for a visitor whose number has text messages
+  // turned off (body.texts_off === true — sent only after a booking that was
+  // really made). The sentence is the server's (texts_off_line) or this page's
+  // own; either way it is set as text. → true when the line was shown.
+  function textsOffNote(body) {
+    if (!body || body.texts_off !== true) return false;
+    var ty = E('thankyou');
+    if (!ty) return false;
+    var note = document.createElement('div');
+    note.className = 'texts-off';
+    note.id = 'texts-off';
+    note.textContent = typeof body.texts_off_line === 'string' && body.texts_off_line
+      ? body.texts_off_line
+      : 'Text messages to the phone number for this appointment are turned off, so you will not get reminders by text. To turn them back on, text START to our office number.';
+    ty.appendChild(note);
+    return true;
   }
 
   // An absolute https URL string, or null.
@@ -1262,12 +1366,13 @@
         tyLogo.src = cfg.logo_url;
         E('thankyou').insertBefore(tyLogo, E('thankyou').firstChild);
       }
+      var textsOff = textsOffNote(r.body);
       bookedExtras(r.body);
       hide('main');
       show('thankyou');
       try { window.scrollTo(0, 0); } catch (e) {}
       scheduleResize(true);
-      afterBooked(r.body.redirect_url);
+      afterBooked(r.body.redirect_url, textsOff);
       return;
     }
 
@@ -1305,12 +1410,17 @@
       return;
     }
 
+    // A page loaded before the view began requiring the tick has no box to tick.
+    if (code === 'consent_required' && consentMissing() === false && !E('f-sms-consent')) code = 'invalid_consent';
+
     var friendly = {
       invalid_phone:    'Please enter a valid 10-digit phone number.',
       missing_name:     'Please enter your first and last name.',
       invalid_email:    'Please enter a valid email address (or leave it blank).',
       missing_answer:   'Please answer every question marked with *.',
       invalid_answers:  'This form has changed \u2014 please reload the page and try again.',
+      consent_required: 'Please tick the box above the Book button to continue.',
+      invalid_consent:  'This form has changed \u2014 please reload the page and try again.',
       invalid_provider: 'Please choose who you\u2019d like to meet with.',
       outside_horizon:  'That date is no longer available — please pick another.',
       invalid_start:    'That time is no longer valid — please pick another.',

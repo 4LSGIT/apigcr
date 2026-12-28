@@ -4668,12 +4668,29 @@ L2 was cut in three. L2a landed the questions themselves: the editor, the page, 
 on the POST, the snapshot on the appointment (`appts.appt_intake`), the log lines, the
 hook's `answers`, the staff block on the appointment form. The rest:
 
-- **L2b — SMS consent on the booking page.** A consent line under the phone field with the
-  view's mode (off / a notice / a box the visitor ticks), the wording shown stored with the
-  booking, a row in the consent ledger (`comm_consent_events`) for the number, and the
-  opt-out line on the confirmation text. Needs Fred's choice of ledger channel and topic and
-  of what a booking without the box may still be sent. The snapshot has room for it
-  (`appt_intake.v` is 1; a `consent` key would be an addition).
+- **L2b — SMS consent on the booking page: landed.** A view's mode (off / a notice / a
+  required checkbox) and its wording, shown above the Book button; the wording as shown kept
+  on the appointment (`appt_intake.consent`); one `web_form` opt-in in the consent ledger for
+  the contact's own number, never over an opt-out; the booked screen and the confirmation
+  email tell an opted-out visitor about START (manual 06 chapter 4, "Text message consent").
+  What it left:
+  - **An optional checkbox.** Ruled out for now: with one, an unticked booking would have to
+    stop that appointment's texts, and nothing per appointment says "do not text" — the gate
+    is per number. It needs that flag and every appointment send reading it.
+  - **A visitor matched by email who typed another number** gets no ledger entry: the number
+    is not the contact's. It follows the "add the typed number to the contact" item below.
+  - **Consent history does not show the wording.** `optoutService.redactEvidence` passes an
+    allow-list of evidence keys and `wording` is not on it, so staff read the wording on the
+    appointment. Adding the key is a change to the consent service, with its owner.
+  - **A STOP that arrives late.** The ledger orders by `occurred_at`. A STOP whose provider
+    time is before the booking but which is processed after it loses to the booking's
+    opt-in. The window is the provider's delivery delay; closing it is the consent
+    service's (an opt-in that never outranks an opt-out it has not seen).
+  - **The confirmation TEXT carries no line** — an opted-out number is sent none. The opt-out
+    footer on confirmation texts in general ("Reply STOP…") is not part of L2b.
+  - **Neither new column is in the report manifest**, like `questions`.
+  - **No headless proof of the wording's wrap at 320px**: the six-width survey of the
+    bundle this lands in is the check (600 characters, a long unbroken word).
 - **L2c — an answer fills a custom field.** A question carries a `field_key`; the answer is
   written to that field of the contact or the booking's case, an answer that differs from a
   value already there raises an alert instead of overwriting it. `forPage` names the keys

@@ -84,6 +84,8 @@ function makeDb() {
       if (/^SELECT \* FROM booking_views WHERE slug = \? AND active = 1/i.test(f)) { const v = VIEWS[params[0]]; return [v ? [JSON.parse(JSON.stringify(v))] : []]; }
       if (/^SELECT contact_id FROM contacts WHERE contact_token = \?/i.test(f)) { log.push('token'); return [[{ contact_id: 77 }]]; }
       if (/^SELECT user, weekday,/i.test(f)) return [[]];                    // config's availability read
+      // leads L2b: after a booking, the contact's number is read to see whether texts are turned off (none here)
+      if (/^SELECT contact_phone FROM contacts WHERE contact_id = \? LIMIT 1$/i.test(f)) return [[{ contact_phone: '' }]];
       unmatched.push(f); return [[]];
     },
     getConnection: async () => conn,

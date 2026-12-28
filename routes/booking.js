@@ -60,6 +60,28 @@
  * to appt_note. A stored question list that no longer passes the rules asks
  * nothing and alerts; it never takes the page down.
  *
+ * ── Text-message consent (leads L2b) ─────────────────────────
+ * A view may show consent wording above its Book button
+ * (booking_views.sms_consent_mode 'notice' | 'required' + sms_consent_text;
+ * every rule in lib/bookingConsent.js). /config sends `sms_consent`: the mode
+ * and the wording, or null. With 'required' the POST must carry
+ * `sms_consent: true` — a literal boolean, judged with the answers, BEFORE any
+ * contact is looked up or made: 400 consent_required (absent or false) /
+ * invalid_consent (anything that is not a boolean, in any mode). The wording
+ * AS SHOWN, with the tick, the view, the host, address and browser of the
+ * request and the time, is stored in the appointment's snapshot
+ * (appts.appt_intake `consent`) in the appointment's own transaction — a view
+ * with a mode therefore always stores a snapshot. AFTER the appointment
+ * exists, services/bookingConsentService.js afterBooking writes ONE opt-in to
+ * the consent ledger (source web_form) — only for the contact's own number,
+ * never for a number that is opted out — and never fails the booking.
+ *
+ * NO OPT-OUT ORACLE. Whether a number has text messages turned off is read
+ * only AFTER a booking was really made, and is said only in that booking's
+ * success body (`texts_off: true` + `texts_off_line`, for any view). /config,
+ * /slots, every refusal and the fake success are made without reading consent
+ * state and never carry either key. A PUBLIC FORM NEVER UNDOES AN OPT-OUT.
+ *
  * ── Anti-abuse (all per-instance / in-memory, Cloud Run best-effort) ──
  *   - Rate limits: POSTs 5 / 10 min / IP; config+slots reads 30 / min / IP.
  *     Read overflow → 429. POST overflow → silent fake success (see below).
@@ -153,6 +175,8 @@ const { generateToken, PUBLIC_TOKEN_RE } = require('../lib/token');
 const apptIcs          = require('../lib/apptIcs');
 const shellMeta        = require('../lib/shellMeta');
 const bookingQuestions = require('../lib/bookingQuestions');
+const bookingConsent   = require('../lib/bookingConsent');
+const bookingConsentService = require('../services/bookingConsentService');
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -423,7 +447,32 @@ async function loadView(db, slug) {
     });
   }
 
+  // sms_consent_mode / sms_consent_text — the view's text-message consent
+  // (leads L2b). A stored pair that no longer passes (an unknown mode, a mode
+  // with no wording) shows NOTHING and records nothing — the page never
+  // claims a consent it did not show — and staff are told.
+  const consent = bookingConsent.normalize(view.sms_consent_mode, view.sms_consent_text);
+  if (consent.ok) {
+    view._consent = consent;
+  } else {
+    view._consent = { ok: true, mode: null, text: null };
+    alert(db, {
+      source: 'app', kind: 'booking_view_consent_invalid', severity: 'error',
+      group_key: `booking_view_consent:${view.slug}`,
+      title: `Booking view "${view.slug}" has an invalid text consent setting`,
+      message:
+        `booking_views.id=${view.id} sms_consent_mode / sms_consent_text failed validation (${consent.reason}). ` +
+        `The consent wording is NOT being shown and no consent is recorded ` +
+        `until the view is opened and saved in the Booking Manager.`,
+    });
+  }
+
   return view;
+}
+
+/** The host the page was served on, as the request says it; '' when it cannot be read. Evidence only. */
+function servedHost(req) {
+  try { return String(require('../lib/frontDoor').hostOf(req) || ''); } catch { return ''; }   // lazy require (convention)
 }
 
 /** Today (firm-local) as a Luxon DateTime at start of day. */
@@ -576,6 +625,9 @@ router.get('/api/book/:slug/config', async (req, res) => {
       // The view's intake questions: id, label, type, required, options — the
       // keys lib/bookingQuestions.js forPage names, never the stored object.
       questions:       bookingQuestions.forPage(view._questions),
+      // The view's text-message consent: { mode, text } or null — the two
+      // keys lib/bookingConsent.js forPage names. Nothing about any number.
+      sms_consent:     bookingConsent.forPage(view._consent),
       horizon_days:    view.horizon_days,
       bookable_dates,
       page_expired,
@@ -1196,8 +1248,14 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
  * view's hook. The template sees the same brand ({{firm.*}} merged,
  * {{brand.*}} raw): view.brand_id is what the appointment was just stamped
  * with. All fire-and-forget; failures alert but never affect the response.
+ *
+ * `textsOffLine` (leads L2b): the sentence for a booker whose number has text
+ * messages turned off (services/bookingConsentService.js), or null. When set,
+ * the confirmation EMAIL carries it as its last paragraph — text, like the
+ * rest of that email. The confirmation text is not sent to such a number at
+ * all (the skip below), so the email and the booked screen are where it is said.
  */
-function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
+function fireSideEffects(db, view, { apptId, contactId, providerId, start, textsOffLine = null }) {
   // ── Confirmation ──
   if (view.confirm_template && (view.confirm_sms || view.confirm_email)) {
     (async () => {
@@ -1245,7 +1303,7 @@ function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
           from:    senders.email_from,
           to:      contact.contact_email,
           subject: view.title || 'Appointment Confirmation',
-          text:    message,
+          text:    typeof textsOffLine === 'string' && textsOffLine ? `${message}\n\n${textsOffLine}` : message,
           sent_by: 0,
           purpose: 'reply',
         }).catch(err => alert(db, {
@@ -1322,6 +1380,14 @@ router.post('/api/book/:slug', async (req, res) => {
       return res.status(400).json({ status: 'error', code: answered.code });
     }
 
+    // ── 3c. The view's text-message consent (leads L2b) — judged here too,
+    //    before any contact: a missing tick creates nothing. The tick is a
+    //    BOOLEAN or it is refused. Nothing here reads any number's consent.
+    const tick = bookingConsent.readTick(view._consent.mode, body.sms_consent);
+    if (!tick.ok) {
+      return res.status(400).json({ status: 'error', code: tick.code });
+    }
+
     // ── 4. Identity ──
     const ident = await resolveBookingContact(req.db, body);
     if (ident.error) {
@@ -1340,8 +1406,14 @@ router.post('/api/book/:slug', async (req, res) => {
     // visitor matched to an existing contact by email, which is not that
     // contact's and is stored nowhere else. Null when there is neither: an
     // ordinary booking on a view that asks nothing records nothing.
+    // A view with a consent mode always records: the wording AS SHOWN, the
+    // tick, and where the request came from (evidence).
     const intake = bookingQuestions.snapshot(view, view._questions, answered.answers, {
       typedPhone: ident.matchedBy === 'email' ? ident.phoneTyped : null,
+      consent: bookingConsent.evidence(view._consent, {
+        ticked: tick.ticked, viewId: view.id, host: servedHost(req), ip,
+        userAgent: req.get('user-agent'), at: new Date(),
+      }),
     });
 
     // ── 5 + 6. Provider resolution + lock + re-verify + create ──
@@ -1384,14 +1456,30 @@ router.post('/api/book/:slug', async (req, res) => {
       return res.status(409).json({ status: 'error', code: 'slot_taken' });
     }
 
+    // ── 6b. Text-message consent, now that the appointment exists (leads
+    //    L2b): the ledger's opt-in (the contact's own number, never an
+    //    opted-out one) and whether the booker must be told texts are turned
+    //    off. Its own transaction, after createAppt's commit; never throws.
+    const consented = await bookingConsentService.afterBooking(req.db, {
+      view, intake, apptId: booked.apptId, contactId,
+      matchedBy: ident.matchedBy, phoneTyped: ident.phoneTyped || null,
+    });
+
     // ── 7. Post-create side effects (fire-and-forget) ──
     fireSideEffects(req.db, view, {
       apptId: booked.apptId, contactId, providerId, start,
+      textsOffLine: consented.textsOff ? consented.line : null,
     });
 
     // ── 8. Response: nothing but success + thank-you HTML + redirect +
-    //    the calendar links of the slot (never the appointment's id or token) ──
-    return res.json(successBody(view, await bookedCalendar(req.db, view, start)));
+    //    the calendar links of the slot (never the appointment's id or token)
+    //    — and, ONLY here, after a booking that was really made, whether text
+    //    messages to the booker's number are turned off. fakeSuccess never
+    //    carries those two keys. ──
+    return res.json({
+      ...successBody(view, await bookedCalendar(req.db, view, start)),
+      ...(consented.textsOff ? { texts_off: true, texts_off_line: consented.line } : {}),
+    });
   } catch (err) {
     console.error('POST /api/book/:slug error:', err);
     return res.status(500).json({ status: 'error', message: 'Internal error' });
@@ -1439,4 +1527,4 @@ router.post('/api/contacts/:id/booking-link', jwtOrApiKey, async (req, res) => {
 module.exports = router;
 // Test-only surface (tests/optout.mysql.test.js): the post-create side effects
 // (the confirmation's opted-out skip). Rides along on the router export.
-module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs, bookUnderLock, bookingCase, wantsCase, bookedEvent, bookedCalendar, resolveBookingContact, loadView };
+module.exports._test = { fireSideEffects, successBody, servedHost, normalizeSrcTag, composeApptSource, signTs, bookUnderLock, bookingCase, wantsCase, bookedEvent, bookedCalendar, resolveBookingContact, loadView };

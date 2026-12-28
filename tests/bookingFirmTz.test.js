@@ -124,7 +124,9 @@ describe('the answers, against the capture recorded on the base', () => {
     // `calendar` (leads L1, tests/leadsL1.calendar.test.js) joined the summary after the capture, as firm_tz did;
     // `questions` (leads L2a, tests/leadsL2a.booking.test.js) joined the config the same way.
     expect(config.body.questions).toEqual([]);
-    const now = { config: pairs(without(without(config.body, 'firm_tz'), 'questions')), summary: pairs(without(without(summary.body, 'firm_tz'), 'calendar')) };
+    // `sms_consent` (leads L2b, tests/leadsL2b.booking.test.js) too: null for a view with no consent mode.
+    expect(config.body.sms_consent).toBeNull();
+    const now = { config: pairs(without(without(without(config.body, 'firm_tz'), 'questions'), 'sms_consent')), summary: pairs(without(without(summary.body, 'firm_tz'), 'calendar')) };
     if (RECORD) {
       expect('firm_tz' in config.body || 'firm_tz' in summary.body).toBe(false);   // recorded BEFORE the routes change
       fs.writeFileSync(GOLDEN_FILE, JSON.stringify(now, null, 1) + '\n');
