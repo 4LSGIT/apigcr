@@ -153,6 +153,7 @@
   .group-row h3 { margin: 0; font-size: var(--fs); }
   .group-row .yc-hint { margin-top: 2px; }
   .used-by { overflow-wrap: anywhere; }
+  .sender-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .t-warn { color: var(--warn); }
   .t-bad { color: var(--danger); }
   .fld textarea.code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
@@ -303,7 +304,7 @@
           <th>Mailbox</th>
           <th class="col-wide">IMAP</th>
           <th class="col-wide">Secret</th>
-          <th class="col-wide">Sends via</th>
+          <th class="col-wide">Sender</th>
           <th class="col-wide">Ingest</th>
           <th class="num col-wide">Grants</th>
           <th>Status</th>
@@ -764,8 +765,16 @@ const state = {
   listFailed: false, // the last read of the list failed: rows is empty because nothing is known
   users: [],        // GET /api/users (user > 0)
   usersError: null, // … or why it could not be read
+  listLoad: 0,      // counts loadList() calls: only the last one draws
+  providerDue: false, // the next good read of the list is followed by the provider's
   creds: [],        // the senders a mailbox may send through (readSenders)
-  senderReads: 0,   // counts readSenders() calls: only the last one fills creds
+  allSenders: null, // every sender, as the last read left them; null = not known
+  sendersFailed: false, // … because that read failed
+  senderReads: 0,   // counts readSenders() calls: only the last one fills the three above
+  linking: new Set(), // mailbox ids whose "Link it" is on its way
+  rowSaid: new Map(), // mailbox id → what a press on its sender line came to, when it failed (sayOnRow)
+  sendersDue: false,  // the next good read of the list reads the senders again too
+  formOpening: false, // the mailbox editor waits for the senders and users
   refsLoaded: false,
   editing: null,    // null = create; else the row being edited
   loginBusy: false, // an own-login call is running (Save waits for it)
@@ -837,42 +846,65 @@ async function loadRefs() {
   state.users = (u.status === 'fulfilled' && Array.isArray(u.value && u.value.users) ? u.value.users : [])
     .filter((x) => Number(x.user) > 0);
   state.usersError = u.status === 'rejected' ? u.reason : null;
-  state.refsLoaded = u.status === 'fulfilled' && c.status === 'fulfilled';
+  state.refsLoaded = u.status === 'fulfilled' && c.status === 'fulfilled' && !!state.allSenders;
 }
 
-/** Every sender. What a mailbox may send through is taken from the same answer. */
+/** Every sender. What a mailbox may send through, and what its row says of its sender, is taken from the same answer. */
 async function readSenders() {
   const mine = ++state.senderReads;
-  const data = await api('/api/email-credentials', 'GET');
-  if (!Array.isArray(data && data.email_credentials)) throw new Error('the answer had no list of senders');
-  // A bulk_ok row (a marketing transport, YisraMail T1) is never a mailbox's
-  // send credential — the server refuses it (400); the picker never offers it.
-  if (mine === state.senderReads) state.creds = data.email_credentials.filter((x) => !Number(x.bulk_ok));
-  return data.email_credentials;
+  let all = null;
+  try {
+    const data = await api('/api/email-credentials', 'GET');
+    if (!Array.isArray(data && data.email_credentials)) throw new Error('the answer had no list of senders');
+    all = data.email_credentials;
+    return all;
+  } finally {
+    if (mine === state.senderReads) {
+      state.allSenders = all;
+      state.sendersFailed = !all;
+      // A bulk_ok row (a marketing transport, YisraMail T1) is never a mailbox's
+      // send credential — the server refuses it (400); the picker never offers it.
+      if (all) state.creds = all.filter((x) => !Number(x.bulk_ok));
+      if (state.rows.length) renderList();
+    }
+  }
+}
+
+/** With the list: what is not known yet, or the senders alone when they are due. An editor opened meanwhile has the last ones. */
+async function refreshRefs() {
+  const due = state.sendersDue;
+  state.sendersDue = false;
+  if (!due || !state.refsLoaded) return loadRefs();
+  try { await readSenders(); } catch (_) { state.refsLoaded = false; } // the row says so; the editor asks again
 }
 
 // ── List ────────────────────────────────────────────────────
 async function loadList({ silent = false } = {}) {
-  if (!silent) E('status').textContent = 'Loading…';
+  const mine = ++state.listLoad;
+  if (!silent) { E('status').textContent = 'Loading…'; state.providerDue = true; }
   E('list-error').innerHTML = '';
   try {
     const data = await api('/api/mailboxes', 'GET');
+    if (mine !== state.listLoad) return;
     state.su = !!(data && data.viewer && data.viewer.su);
     state.rows = Array.isArray(data && data.mailboxes) ? data.mailboxes : [];
     state.listFailed = false;
     E('gate').hidden = state.su;
     E('new-btn').hidden = !state.su;
-    if (state.su) await loadRefs();
-    renderList();
+    renderList(); // drawn again when the senders are read (readSenders)
+    const refs = state.su ? refreshRefs() : null;
     if (state.accessFor) {
       const fresh = state.rows.find((r) => r.id === state.accessFor.id);
       if (fresh && canManage(fresh)) { state.accessFor = fresh; state.access.rename({ title: fresh.address }); } else closeAccess();
     }
     // Not awaited: the list never waits for the provider. A quiet reload keeps the panel as it is.
-    if (!silent) loadProvider();
+    if (state.providerDue) { state.providerDue = false; loadProvider(); }
+    await refs;
   } catch (err) {
+    if (mine !== state.listLoad) return;
     state.rows = [];
     state.listFailed = true;
+    state.providerDue = false;
     renderList();
     E('list-error').innerHTML = `<div class="inline-error">Couldn't load mailboxes: ${esc(err.message)}</div>`;
   }
@@ -880,6 +912,123 @@ async function loadList({ silent = false } = {}) {
 
 /** Whether the viewer may open this box's Access. */
 function canManage(r) { return state.su || !!(r.access && r.access.can_manage); }
+
+// ── The sender on a mailbox's row ──
+/** What Comms sends through: mailboxSendService.whyNot. (A Google sender only for its own address: below.) */
+const mailboxSends = (x) => !Number(x.bulk_ok) && (x.provider === 'smtp' || x.provider === 'gmail');
+const senderKind = (x) => (Number(x.bulk_ok) ? 'marketing' : x.provider === 'pabbly' ? 'Pabbly' : x.provider);
+
+/**
+ * What the row says of its sender: { words, tone, works, instead, link, edit }, or null when the
+ * server did not tell this person. `sender` is the server's word on the link
+ * (mailboxService.takeSender); that the sender is a marketing one is only in the
+ * list of senders, so without that list the words claim the link and no more.
+ * link = the sender "Link it" sets, only one the mailbox could send through;
+ * instead = that replaces a link; edit = the sender "Edit sender" opens.
+ */
+function mailboxSender(r) {
+  const s = r.sender;
+  if (!s) return null;
+  const all = state.allSenders;
+  const find = (id) => all && all.find((x) => Number(x.id) === Number(id));
+  const linked = s.state === 'linked' || s.state === 'linked_other_address';
+  const unlinked = s.state === 'unlinked_same_address';
+  const own = s.state !== 'linked' && s.candidate_id != null; // a sender with its address, not the linked one
+  // What that sender is: the list says, or the row when it is the one the row names. Neither: it is not offered.
+  const candidate = own ? find(s.candidate_id) || (unlinked ? s : null) : null;
+  const usable = !!candidate && mailboxSends(candidate);
+  const several = own && (all || []).filter((x) => !Number(x.bulk_ok) && Array.isArray(x.mailboxes)
+    && x.mailboxes.some((m) => Number(m.id) === Number(r.id) && m.same_address)).length > 1;
+  const cannot = 'this mailbox cannot send from Comms';
+  const unread = 'The senders could not be read';
+  let tone = 't-warn';
+  let works = false; // it sends through the linked one, as far as is known here
+  let words;
+  if (s.state === 'none') {
+    words = 'No ordinary sender has this address: this mailbox cannot send';
+    tone = 'muted';
+  } else if (unlinked) {
+    words = several ? `Several senders have this address and none is linked: ${cannot}. Press Edit to choose one`
+      : usable ? `A sender has this address but is not linked: ${cannot}`
+        : `A ${senderKind(candidate)} sender has this address: a mailbox cannot send through it`;
+  } else if (s.state === 'missing') {
+    words = `The sender it was linked to no longer exists: ${cannot}`;
+  } else if (!linked) {
+    words = 'What it sends through is not known';
+  } else {
+    const row = find(s.id);
+    const to = `Linked to ${s.email}`;
+    if (!mailboxSends(s)) words = `${to}, a ${senderKind(s)} sender: ${cannot}`;
+    else if (s.provider === 'gmail' && s.state !== 'linked') words = `${to}, a Google sender for another address: ${cannot}`;
+    else if (row && Number(row.bulk_ok)) words = `${to}, a marketing sender${row.held_at ? ' (held)' : ''}: ${cannot}`;
+    else {
+      tone = '';
+      works = !!row;
+      if (row) words = (s.state === 'linked' ? 'Sends as itself' : `Sends through ${s.email}`) + (r.active ? '' : ' when active');
+      else if (all) words = `${to}, which is not in the list of senders`;
+      else words = to + (state.sendersFailed ? `. ${unread}, so whether it can send is not known` : '');
+    }
+  }
+  if (own && !unlinked) {
+    if (several) words += '. Several senders have its own address: press Edit to choose one';
+    else if (usable) words += '. The sender with its own address is not linked';
+    else if (candidate) words += `. A ${senderKind(candidate)} sender has its own address: a mailbox cannot send through it`;
+    else if (all) words += '. The sender with its own address is not in the list of senders';
+    else if (state.sendersFailed && !words.includes(unread)) words += `. ${unread}`;
+  }
+  return {
+    words, tone, works, instead: linked,
+    link: state.su && usable && !several ? s.candidate_id : null,
+    edit: state.su && linked ? s.id : null,
+  };
+}
+
+/** Say on the mailbox's row what a press came to. It stands while the row's sender is what it was then. */
+function sayOnRow(row, text) {
+  const now = state.rows.find((r) => String(r.id) === String(row.id)) || row;
+  state.rowSaid.set(String(row.id), { text, sender: JSON.stringify(now.sender) });
+  renderList();
+}
+
+function senderLine(r) {
+  const s = mailboxSender(r);
+  if (!s) return '';
+  const key = String(r.id);
+  const link = s.instead ? 'Link it instead' : 'Link it';
+  const acts = [
+    s.link == null ? '' : `<button class="btn small" type="button" data-act="link" aria-label="${link}: ${esc(r.address)}"${state.linking.has(key) ? ' disabled' : ''}>${link}</button>`,
+    s.edit == null ? '' : `<button class="btn small" type="button" data-act="sender" aria-label="Edit sender of ${esc(r.address)}">Edit sender</button>`,
+  ].join('');
+  let said = state.rowSaid.get(key);
+  if (said && said.sender !== JSON.stringify(r.sender)) { state.rowSaid.delete(key); said = null; }
+  return `<div${s.tone ? ` class="${s.tone}"` : ''}>${esc(s.words)}</div>${acts ? `<div class="sender-acts">${acts}</div>` : ''}${said ? `<div class="t-bad" role="alert">${esc(said.text)}</div>` : ''}`;
+}
+
+/** Link the mailbox to the sender with its address. A cancelled password prompt leaves the row as it was. */
+async function linkSender(row) {
+  const key = String(row.id);
+  const s = mailboxSender(row);
+  if (!s || s.link == null || state.linking.has(key)) return;
+  // The row may be drawn again meanwhile: senderLine reads state.linking too.
+  const lock = () => E('mb-tbody').querySelectorAll(`tr[data-id="${key}"] [data-act="link"]`).forEach((b) => { b.disabled = state.linking.has(key); });
+  state.linking.add(key);
+  lock();
+  try {
+    const data = await api(`/api/mailboxes/${encodeURIComponent(row.id)}`, 'PATCH', { send_credential_id: s.link });
+    state.linking.delete(key);
+    const now = data && data.mailbox;
+    if (now) state.rows = state.rows.map((r) => (String(r.id) === key ? now : r));
+    renderList();
+    const words = now ? mailboxSender(now).words : '';
+    toast(s.instead && words.startsWith('Sends as itself')
+      ? `Now sends as itself${words.slice('Sends as itself'.length)}; it was ${s.works ? 'sending through' : 'linked to'} ${row.sender.email}` : 'Sender linked');
+    sendersChanged();
+  } catch (err) {
+    state.linking.delete(key);
+    if (declined(err)) return lock();
+    sayOnRow(row, `Couldn't link it: ${err.message}`);
+  }
+}
 
 function renderList() {
   const q = E('f-q').value.trim().toLowerCase();
@@ -905,9 +1054,7 @@ function renderList() {
     const secret = !state.su || alias
       ? '<span class="muted">—</span>'
       : (r.has_secret ? '<span class="badge ok">set</span>' : '<span class="badge warn">missing</span>');
-    const sends = r.send_credential_id
-      ? esc(r.send_credential_email || ('credential ' + r.send_credential_id))
-      : '<span class="muted">read-only</span>';
+    const sender = senderLine(r);
     const noHistory = folders.filter((f) => r.ingest_folders[f] && r.ingest_folders[f].backfill === false);
     // S1-G emission override (set by PATCH from the console checklist, shown
     // read-only here — the form never sends emit_*).
@@ -930,10 +1077,10 @@ function renderList() {
       ? `<input type="color" class="swatch" data-act="color" value="${esc(r.color || NONE_SWATCH)}" aria-label="Colour for ${esc(r.address)}" title="${r.color ? 'Comms hub colour — click to change' : 'No colour yet — click to pick one'}">`
       : `<span class="mdot" data-color="${esc(r.color || '')}" title="Comms hub colour"></span>`;
     return `<tr data-id="${esc(r.id)}"${sel}>
-      <td class="name-cell"><span class="name-line">${swatch}<span class="addr">${esc(r.address)}</span></span>${r.display_name ? `<span class="sub">${esc(r.display_name)}</span>` : ''}${phoneBits.length ? `<span class="sub sub-phone">${esc(phoneBits.join(' · '))}</span>` : ''}</td>
+      <td class="name-cell"><span class="name-line">${swatch}<span class="addr">${esc(r.address)}</span></span>${r.display_name ? `<span class="sub">${esc(r.display_name)}</span>` : ''}${phoneBits.length ? `<span class="sub sub-phone">${esc(phoneBits.join(' · '))}</span>` : ''}${sender ? `<div class="sub sub-phone used-by">${sender}</div>` : ''}</td>
       <td class="col-wide">${imap}</td>
       <td class="col-wide">${secret}</td>
-      <td class="col-wide">${sends}</td>
+      <td class="col-wide used-by">${sender || '<span class="muted">—</span>'}</td>
       <td class="col-wide">${ingest}</td>
       <td class="num col-wide">${r.grant_count == null ? '—' : esc(r.grant_count + all)}</td>
       <td>${status}</td>
@@ -1312,7 +1459,13 @@ function syncTypeSections() {
 }
 
 async function openForm(row) {
-  if (!state.refsLoaded) await loadRefs();
+  if (state.formOpening || E('mb-backdrop').classList.contains('open')) return; // never refills an open one
+  if (!state.refsLoaded) {
+    state.formOpening = true;
+    try { await loadRefs(); } finally { state.formOpening = false; }
+    if (E('sec-mailboxes').hidden || document.querySelector('.modal-backdrop.open')) return; // the person moved on
+    row = row && (state.rows.find((r) => r.id === row.id) || row); // read again meanwhile, perhaps
+  }
   state.editing = row || null;
   showFormError('');
   E('mb-title').textContent = row ? `Edit ${row.address}` : 'New mailbox';
@@ -1590,6 +1743,7 @@ async function saveForm() {
   try {
     if (row) {
       await api(`/api/mailboxes/${encodeURIComponent(row.id)}`, 'PATCH', body);
+      state.rowSaid.delete(String(row.id));
       toast('Mailbox saved');
     } else {
       await api('/api/mailboxes', 'POST', body);
@@ -2046,7 +2200,7 @@ async function loadSenders() {
   else if (s.listError) senderError('');
 }
 
-/** A sender was saved or deleted: the mailboxes name theirs, and their editor offers them. */
+/** A sender was saved, deleted or linked: the mailboxes name theirs, and their editor offers them. */
 function sendersChanged() {
   loadSenders();
   loadList({ silent: true });
@@ -2130,8 +2284,11 @@ function senderFormError(msg) {
   if (msg) E('sd-msg').focus(); // the form is longer than the screen, and this is its top
 }
 
-/** id null = a new sender. The password is asked for here, by the first of these reads. */
-async function openSender(id) {
+/**
+ * id null = a new sender. The password is asked for here, by the first of these reads.
+ * `box` = the mailbox whose row it was pressed on: that tab stays until there is an editor to show.
+ */
+async function openSender(id, box = null) {
   const s = state.senders;
   if (s.opening || s.edit) return;
   s.opening = true;
@@ -2152,7 +2309,13 @@ async function openSender(id) {
     }
     const edit = { row, owners: !!owners, creds: null, credsError: '', busy: false, typed: false, hide: null };
     if (row && row.provider === 'gmail') await readSenderCreds(edit);
-    if (E('sec-senders').hidden) return; // left for another tab meanwhile: nothing opens over it
+    if (E(box ? 'sec-mailboxes' : 'sec-senders').hidden) return; // left for another tab meanwhile: nothing opens over it
+    if (box) {
+      if (document.querySelector('.modal-backdrop.open')) return; // nor over what was opened there
+      state.rowSaid.delete(String(box.id));
+      renderList();
+      showSection('senders');
+    }
     s.edit = edit;
     drawSender(owners);
     senderFormError(edit.credsError || (row && row.signature_blocked
@@ -2160,7 +2323,10 @@ async function openSender(id) {
     E('sd-backdrop').classList.add('open');
     E('email-from-name').focus();
   } catch (err) {
-    if (!declined(err)) senderError(`Couldn't open the sender: ${err.message}`);
+    if (declined(err)) return;
+    const said = `Couldn't open the sender: ${err.message}`;
+    if (!box) return senderError(said);
+    sayOnRow(box, said);
   } finally {
     s.opening = false;
   }
@@ -2236,7 +2402,7 @@ function drawSenderCreds(selected) {
   const options = fit.map((c) => option(c.id, `${c.name} (#${c.id})`));
   if (kept) {
     const known = creds.find((c) => Number(c.id) === Number(selected));
-    const listed = row && state.senders.rows.find((r) => Number(r.id) === Number(row.id));
+    const listed = row && (state.allSenders || []).find((r) => Number(r.id) === Number(row.id));
     const name = (known && known.name) || (listed && Number(listed.credential_id) === Number(selected) && listed.credential_name) || 'Credential';
     options.unshift(option(selected, `${name} (#${selected})${credsError ? '' : known ? ' — not connected' : ' — not in the list'}`));
   }
@@ -2610,7 +2776,11 @@ function init() {
   initPhones();
   initSenders();
   E('f-q').addEventListener('input', renderList);
-  E('refresh-btn').addEventListener('click', () => loadList());
+  E('refresh-btn').addEventListener('click', () => {
+    state.rowSaid.clear();
+    state.sendersDue = true;
+    loadList();
+  });
   E('new-btn').addEventListener('click', () => openForm(null));
 
   E('mb-tbody').addEventListener('click', (e) => {
@@ -2621,6 +2791,8 @@ function init() {
     if (!row) return;
     if (b.dataset.act === 'edit') openForm(row);
     else if (b.dataset.act === 'grants') openAccess(row);
+    else if (b.dataset.act === 'link') linkSender(row);
+    else if (b.dataset.act === 'sender') openSender(row.sender.id, row);
   });
 
   E('mb-tbody').addEventListener('change', (e) => {
@@ -2681,6 +2853,7 @@ function init() {
 // pingBecameVisible). Refresh quietly — never under the open form.
 window.ycBecameVisible = () => {
   if (E('mb-backdrop').classList.contains('open')) return;
+  if (E('sec-senders').hidden) state.sendersDue = true; // on their own tab they are read below
   loadList({ silent: true });
   if (state.access) state.access.reload();
   if (state.phone.line) return refreshLineCreds();

@@ -80,10 +80,14 @@ describe('when the button is there', () => {
     expect(p.shown('mb-own-login-btn')).toBe(true);
     expect(p.E('mb-own-login-btn').textContent).toBe('Give YisraCase its own login');
     expect(p.E('mb-own-login-state').textContent).toMatch(/the mailbox's own login.*at MailHost/);
-    for (const id of [2, 3]) { await p.edit(id); expect(p.shown('mb-own-login-btn')).toBe(false); }
-    await p.edit(1);
-    p.E('new-btn').click();
-    await p.tick();
+    const next = async (open, title) => { // an open editor is closed first: it is never refilled
+      p.E('mb-cancel').click();
+      await open();
+      expect([p.E('mb-backdrop').classList.contains('open'), p.E('mb-title').textContent]).toEqual([true, title]);
+    };
+    for (const id of [2, 3]) { await next(() => p.edit(id), `Edit ${box(id).address}`); expect(p.shown('mb-own-login-btn')).toBe(false); }
+    await next(() => p.edit(1), `Edit ${box(1).address}`);
+    await next(async () => { p.E('new-btn').click(); await p.tick(); }, 'New mailbox');
     expect(p.shown('mb-own-login-btn')).toBe(false);
     expect(p.writes()).toEqual([]);
   });

@@ -774,7 +774,14 @@ body. Governing migrations in `ref/migrations/`.*
     cannot place is shown under Other senders, never left out. The same answer
     fills the mailbox editor's send-credential picker (`readSenders`), and a
     sender saved or deleted reads the mailbox list again too. The editor reads
-    `/:id` and `/api/admin/users` first, both behind the step-up. The Phone Lines and Email Senders
+    `/:id` and `/api/admin/users` first, both behind the step-up. A mailbox's row says what
+    it sends through (`mailboxSender`): the link from `sender` on `GET /api/mailboxes`, and
+    that the linked sender is a marketing one only from the senders' list, so with that list
+    unread the row claims the link and no more; "cannot send from Comms" repeats
+    `mailboxSendService.whyNot`, so a new reason there needs its words here. "Link it" is the
+    PATCH of `send_credential_id` alone, offered only for a candidate known to be one Comms
+    sends through (`candidate_id` and the PATCH itself also take a Pabbly sender); "Edit sender" is the Senders tab's `openSender`
+    (`tests/channelsMailboxSender.pane.test.js`). The Phone Lines and Email Senders
     tabs of `connections.html` only open this page.
   - **A stored signature is HTML somebody else typed** (`email_credentials.signature_html`:
     its owner in Settings, a superuser in Senders), and firm-data takes it into every

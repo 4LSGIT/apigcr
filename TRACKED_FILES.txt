@@ -1836,6 +1836,7 @@ tests/channelAccess.pane.test.js
 tests/channelEveryone.mysql.test.js
 tests/channelEveryone.pane.test.js
 tests/channelEveryoneComment.mysql.test.js
+tests/channelsMailboxSender.pane.test.js
 tests/channelsPhone.pane.test.js
 tests/channelsSenders.pane.test.js
 tests/checklistView.autoGrow.test.js

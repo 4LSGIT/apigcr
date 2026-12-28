@@ -4512,8 +4512,8 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      Its server side is built (E2b): each mailbox's sender and its state, each sender's
      mailboxes, the refusal to delete a sender in use, and the lines a person manages
      without reading them (same section, "Senders and their mailboxes"). The page has
-     its three tabs: mailboxes, phone lines (E2c), senders (E2d-1). Left (E2d-2): a
-     sender's state on the mailbox row, "link it", editing the sender from there.
+     its three tabs: mailboxes, each row with its sender's state, "Link it" and "Edit
+     sender" (E2d-2), phone lines (E2c), senders (E2d-1).
   4. M5b and M5c, below.
   5. E3: shared read state for mail and phone. One read state per message for everyone;
      each reader's own row is kept as history, with a "Read by" line. No guard for
@@ -4541,8 +4541,11 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   `linked` (`mailboxService.takeSender` does not look at the linked row's `bulk_ok`), while the
   sender list shows that sender as `kind: 'marketing', mailboxes: []`. Saving a mailbox refuses
   such a link and marking a linked sender Bulk is refused too, but a PUT that marks it Bulk
-  while a link to it is not yet committed gets through. The fix: a state of its own for the
-  Channels page, and that PUT locking the mailbox, then the sender, in one transaction.
+  while a link to it is not yet committed gets through. The Channels page takes "marketing"
+  from the sender list instead, and claims nothing while that list is unread. The fix: a state
+  of its own, and that PUT locking the mailbox, then the sender, in one transaction.
+- **"Link it" on a stale page.** The PATCH names the sender by id, so a sender whose address was
+  changed after the page read it is linked all the same; the row then says which address it is.
 - **A lock wait timeout on a sender's delete or a mailbox's link** reaches the caller as a 500
   with the raw "Lock wait timeout exceeded" text. It should be a plain "try again".
 - **M5b and M5c.** M5b,

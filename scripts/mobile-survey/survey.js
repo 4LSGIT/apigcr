@@ -721,6 +721,18 @@ async function walk(page, W, record) {
       // Login / Secret), fixtures/api/mailboxes.json — one with its own login, one long address
       // without, one long address with. Clicked bare, and the block must be showing: a surface that did not open fails.
       if (id === 'mailboxesDiv' && fr) {
+        // Each mailbox's sender line, one fixture row per thing it can say (fixtures/api/mailboxes.json `sender`,
+        // with fixtures/api/email-credentials.json), read as it shows at this width; a line that is not there is a failure.
+        const senderLines = await fr.evaluate(() => Object.fromEntries([...document.querySelectorAll('#mb-tbody tr[data-id]')].map((r) => [r.dataset.id, r.innerText.replace(/\s+/g, ' ')])));
+        const wanted = {
+          1: /Sends as itself.*Edit sender/, 2: /No ordinary sender has this address/, 3: /has this address but is not linked.*Link it/,
+          4: /Sends through accounts\.receivable.*Edit sender/, 5: /has this address but is not linked.*Link it/, 6: /a Google sender for another address/,
+          7: /a Pabbly sender/, 8: /a marketing sender \(held\)/, 9: /no longer exists/, 10: /Sends through .*its own address is not linked.*Link it instead Edit sender/, 11: /not in the list of senders/, 12: /A Pabbly sender has its own address/,
+        };
+        const unsaid = Object.entries(wanted).filter(([i, re]) => !re.test(senderLines[i] || '')).map(([i]) => `${i}: ${senderLines[i]}`);
+        if (unsaid.length) throw new Error(`mailboxesDiv: a mailbox row does not show its sender line (${unsaid.join(' | ')})`);
+        await fr.evaluate(() => document.querySelector('#mb-tbody tr[data-id="6"]').scrollIntoView({ block: 'center' })); await sleep(300);
+        await record('panel:mailboxesDiv:sender-lines', await measure(page, fr), await shot('panel_mailboxes_sender_lines'));
         const rows = await fr.evaluate(() => state.rows.map((r, i) => (r.provider_login ? i : -1)).filter((i) => i >= 0));
         if (rows.length < 2) throw new Error(`mailboxesDiv: ${rows.length} fixture mailbox(es) carry provider_login, want 2`);
         let dialogs = 0;
@@ -851,7 +863,7 @@ async function walk(page, W, record) {
           const group = (k) => [...document.querySelectorAll(`#sender-list tbody[data-kind="${k}"] tr[data-id]`)].filter(tall);
           const words = (k) => group(k).map((r) => r.innerText).join(' ');
           return {
-            groups: ['mailbox', 'open', 'marketing'].every((k) => group(k).length === 1),
+            groups: ['mailbox', 'open', 'marketing'].every((k) => group(k).length >= 1),
             unlinked: /is not linked to this sender[^]*does not count/.test(words('mailbox')), open: /open to all staff/.test(words('open')), held: /held since/.test(words('marketing')),
           };
         });

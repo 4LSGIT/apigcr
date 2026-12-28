@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-28T13:55:04.881Z
+-- Generated: 2026-12-28T17:10:05.918Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:c4e6233e3ece9c54c0c670a5a8cbd318
+-- Fingerprint: sha256:bbd3f97852889350decdc41fdaf05b29
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -276,7 +276,7 @@ CREATE TABLE `appts` (
   `appt_view_id` int unsigned DEFAULT NULL COMMENT 'booking_views.id this appt was booked/rebooked through',
   `rescheduled_from_appt_id` int DEFAULT NULL COMMENT 'E0a atom: the appt this row replaced (reschedule or manage-page rebook). NULL = original booking, or pre-2026-08-27 row (not backfilled). No FK by convention (appts carries none).',
   `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this appointment belongs to; NULL = the firm. STAMPED at create (from booking_views.brand_id, or set by staff) and carried to a reschedule successor; never derived through appt_view_id. No FK: brands are deactivated, never deleted',
-  `appt_intake` json DEFAULT NULL COMMENT 'Leads L2a: what the booking page asked and the visitor answered, AS SHOWN when this appointment was booked: {v, view_id, view_slug, questions: [{id, label, type, required, options?, answer}], typed_phone?}. A snapshot: never re-read from booking_views, never edited. typed_phone = the number typed by a visitor matched to the contact by email (not the contact''s). NULL = nothing to record: not booked on a public page, a page that asked nothing (and no such number), or before L2a; a reschedule successor has none. Visitor-typed TEXT: show as text only'
+  `appt_intake` json DEFAULT NULL COMMENT 'Leads L2a + L2b: what the booking page asked and showed, AS SHOWN when this appointment was booked: {v, view_id, view_slug, questions: [{id, label, type, required, options?, answer}], typed_phone?, consent?}. A snapshot: never re-read from booking_views, never edited. typed_phone = the number typed by a visitor matched to the contact by email (not the contact''s). consent (L2b) = the view''s text-message consent as shown, the evidence: {mode notice | required, text, ticked? (required only), view_id, host, ip, user_agent, at (ISO, UTC)}; the ledger event is comm_consent_events source web_form. NULL = nothing to record: not booked on a public page, a page that asked nothing and showed no consent wording (and no such number), or before L2a; a reschedule successor has none. Visitor-typed TEXT and the firm''s wording: show as text only'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -338,7 +338,9 @@ CREATE TABLE `booking_views` (
   `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this view books for; NULL = the firm. Stamped onto appts.brand_id at booking. No FK: brands are deactivated, never deleted',
   `create_case_type` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Leads L1b: a booking on this view belongs to a case. NULL = no case (the appointment is linked to the contact only). A value = one of the firm''s case types (setting fe-case_types): the booking reuses the contact''s open lead, else creates a case of this type, before the appointment is written (routes/booking.js bookingCase). App-validated, not DB-enforced',
   `share_image_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Leads L1b: the picture a link preview of this booking page shows (og:image, lib/shellMeta.js). An https address of a PNG or JPG, never an SVG (lib/shareImageUrl). NULL = the brand''s share_image_url, else the logo when it is not an SVG',
-  `questions` json DEFAULT NULL COMMENT 'Leads L2a: the intake questions this view''s public page asks, at most 5: [{id, label, type, required, options?}], type short_text | long_text | yes_no | choice. NULL = none. An id is made once by the editor and never changes: an answer is keyed by it. App-validated (lib/bookingQuestions.js), not DB-enforced; a value that no longer passes is ignored at booking and alerted. The public config sends only the keys forPage names'
+  `questions` json DEFAULT NULL COMMENT 'Leads L2a: the intake questions this view''s public page asks, at most 5: [{id, label, type, required, options?}], type short_text | long_text | yes_no | choice. NULL = none. An id is made once by the editor and never changes: an answer is keyed by it. App-validated (lib/bookingQuestions.js), not DB-enforced; a value that no longer passes is ignored at booking and alerted. The public config sends only the keys forPage names',
+  `sms_consent_mode` varchar(12) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Leads L2b: text-message consent on this view''s public page. NULL = off (nothing shown, nothing recorded); notice = sms_consent_text is shown above the Book button, no checkbox; required = a checkbox with the wording that must be ticked, the booking is refused otherwise. App-validated (lib/bookingConsent.js MODES), not DB-enforced; a value that does not pass shows nothing and is alerted. With a mode, every booking stores the wording as shown in appts.appt_intake (consent) and writes one web_form opt-in to comm_consent_events for the contact''s own number, never for a number that is opted out',
+  `sms_consent_text` varchar(600) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Leads L2b: the consent wording this view shows, plain TEXT, at most 600 characters; required when sms_consent_mode is set, kept when it is NULL. The firm''s own wording, approved by its attorney: the code supplies none. Shown as text only, never as markup. The public config sends it with the mode and nothing else'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------

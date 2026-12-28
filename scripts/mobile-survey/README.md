@@ -183,7 +183,9 @@ Manage grant, an attorney *via role* row, an inactive box, the card's grants
 from `mailboxes/1/grants.json`; the card's Access without a person, the Everyone
 entry or the Add row is a failure) and the mailbox password dialog opened from the
 card (`:mailbox-password`; its twin in Admin → Channels is
-`panel:mailboxesDiv:password-<i>` — no button is a failure); a mailbox's Access on
+`panel:mailboxesDiv:password-<i>` — no button is a failure); the sender line of each
+mailbox on that page (`panel:mailboxesDiv:sender-lines`, from `mailboxes` and `email-credentials`
+— one row per thing the line can say; one that does not show is a failure); a mailbox's Access on
 that page, open to Everyone and with a long-named person (`panel:mailboxesDiv:access`,
 from `mailboxes/1/grants.json` — the Everyone entry, its hint or that person not
 showing is a failure); the mail provider's
@@ -197,7 +199,7 @@ tab (`panel:mailboxesDiv:phone-lines`, from `phone-lines/readable` — an overlo
 inactive line, a line open to Everyone; `:phone-access`, from `phone-lines/1/grants` and `users`;
 `:phone-editor`, from `phone-lines/admin` and `credentials`; `:phone-no-transcribe`, from
 `comms-archive/no-transcribe` — a long note, an unbroken one), and its Senders tab
-(`panel:mailboxesDiv:senders`, from `email-credentials` — one sender in each of the three groups, an
+(`panel:mailboxesDiv:senders`, from `email-credentials` — at least one sender in each of the three groups, an
 overlong name and address, a mailbox that only has the address beside a linked one with another, a held
 marketing sender;
 `:sender-editor`, the SMTP form, its longest, from `email-credentials/1` and `admin/users`;
@@ -222,8 +224,8 @@ notice with an unbroken URL, a text, a call, a Logged-only email, Load older on)
 tasks, documents, a one-field registry
 (`field-defs`) and a CTA list covering every link state (`cta`, plus
 `cta/2/executions` and — for clicker inputs, declarations and submitted
-values — `cta/10/executions` for browsing a detail by hand), two mailboxes
-(`mailboxes` — one with an overlong address and display name), and the comms
+values — `cta/10/executions` for browsing a detail by hand), twelve mailboxes
+(`mailboxes` — one with an overlong address and display name, one per state of a mailbox's sender), and the comms
 hub (`mail/mailboxes`, `mail/messages`, `mail/views`, plus one conversation at
 `mail/threads/t1%40example-firm.test` — the list's first row, one attachment
 filed (its card, scrolled to the attachments, is `dialog:comms-thread-files`)

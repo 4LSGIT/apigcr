@@ -90,10 +90,14 @@ describe('the block in the editor', () => {
     expect(wrap.querySelector('.yc-flabel').textContent).toBe('Mailbox password');
     expect(wrap.querySelector('.yc-hint').textContent).toMatch(/mail apps will ask for the new password\. YisraCase is not affected/);
     expect(wrap.outerHTML).not.toMatch(/style=/);
-    for (const id of [2, 3, 4, 5]) { await p.edit(id); expect([id, p.shown(wrap)]).toEqual([id, false]); }
-    await p.edit(1);
-    p.E('new-btn').click();
-    await p.tick();
+    const next = async (open, title) => { // an open editor is closed first: it is never refilled
+      p.E('mb-cancel').click();
+      await open();
+      expect([p.E('mb-backdrop').classList.contains('open'), p.E('mb-title').textContent]).toEqual([true, title]);
+    };
+    for (const id of [2, 3, 4, 5]) { await next(() => p.edit(id), `Edit ${box(id).address}`); expect([id, p.shown(wrap)]).toEqual([id, false]); }
+    await next(() => p.edit(1), `Edit ${box(1).address}`);
+    await next(async () => { p.E('new-btn').click(); await p.tick(); }, 'New mailbox');
     expect(p.shown(wrap)).toBe(false);
   });
 

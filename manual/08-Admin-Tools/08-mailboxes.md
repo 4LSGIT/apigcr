@@ -34,9 +34,37 @@ from one host to another is just editing the row.
   for the box's own address: Google sends any other address under its own
   name, so Comms refuses that pairing too. The sender's name and signature are
   used only when the sender's own address is the box's; a shared domain
-  sender sends as the box's bare address, without a signature.
+  sender sends as the box's bare address, without a signature. The list says
+  how each box stands ([below](#the-sender-on-each-mailbox)).
 - **Mailboxes are never deleted** — stored mail will reference them. Untick
   **Active** to retire one.
+
+## The sender on each mailbox
+
+The **Sender** column (on a phone, the line under the address) says what the
+mailbox sends through:
+
+| The row says | It means |
+|---|---|
+| **Sends as itself** | Linked to the sender with its own address |
+| **Sends through** *address* | Linked to a sender with another address |
+| **A sender has this address but is not linked** | The mailbox cannot send from Comms until it is linked: press **Link it** |
+| **A Pabbly** (or **marketing**) **sender has this address** | A mailbox cannot send through it, so it is not offered. Choose another with **Edit** |
+| **No ordinary sender has this address** | Nothing is linked, and the mailbox cannot send. A marketing sender with the address does not count. Make one on the **Senders** tab, then link it |
+| **Linked to** *address*, and why it cannot send | A Pabbly sender, a Google sender for another address, or a marketing sender (**held** when it is). Choose another with **Edit** |
+| **Linked to** *address*, **which is not in the list of senders** | The list was read before the sender was made. Press **Refresh** |
+| **The sender it was linked to no longer exists** | Choose another with **Edit** |
+
+"When active" is added while the mailbox is switched off. If the senders could
+not be read, the row says so and names the linked address only; press **Refresh**.
+
+- **Link it** links the mailbox to the sender with its own address, in one press.
+  On a mailbox linked to another address while a sender has its own, the button is
+  **Link it instead**: pressing it replaces the link, and the message says what it
+  replaced. Neither is offered for a sender the mailbox could not send through. It asks for your password; if you
+  cancel, nothing changes. If it is refused, the reason stands on the row.
+- **Edit sender** opens the linked sender's form on the **Senders** tab. When you
+  close the form you are on the list of senders.
 
 ## Colour
 
@@ -213,7 +241,7 @@ and you do not need to know it.
 **What you get:** a mailbox in the list, active, with **Ingest enabled** off. No
 mail is read, nobody is given access, and the mailbox is not linked to a sender, so
 it cannot send from Comms. If Admin → Channels → Senders already has a sender for
-the address, it is left as it is, but it now belongs to this mailbox: a person needs
+the address, it is left as it is (**Link it** on the mailbox's row links the two), but it now belongs to this mailbox: a person needs
 **Send** on the mailbox to use it, where until now every staff member could. Switching
 the mailbox off does not undo that.
 
@@ -1051,7 +1079,7 @@ cancel the prompt nothing is changed. Senders are listed in three groups:
 
 | Group | What is in it |
 |---|---|
-| **Mailbox senders** | A mailbox sends through it, or has its address; the row names the mailbox. Staff need **Send** on the mailbox with the same address; when no mailbox has it, on a mailbox linked to the sender. "Has the same address, but is not linked to this sender": the mailbox itself sends through another sender, or has none and cannot send from Comms. To link them, **Edit** the mailbox and choose this sender as its send credential |
+| **Mailbox senders** | A mailbox sends through it, or has its address; the row names the mailbox. Staff need **Send** on the mailbox with the same address; when no mailbox has it, on a mailbox linked to the sender. "Has the same address, but is not linked to this sender": the mailbox itself sends through another sender, or has none and cannot send from Comms. To link them, press **Link it** on the mailbox's row |
 | **Other senders** | No mailbox has it. Marked **open to all staff**: any staff member can send from it |
 | **Marketing senders** | Marked Bulk: only campaigns send through it ([what Bulk does](../04-Integrations/01-connections.md#marketing-transport-smtp-senders-only)). **Held** says since when and why; while it is held, no marketing email goes out through it ([Transport hold](../01-YisraCase-overview/11-campaign-manager.md#transport-hold)) |
 
