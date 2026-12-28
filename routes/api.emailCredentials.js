@@ -71,9 +71,11 @@ const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
 const { encrypt, decrypt, isEncrypted } = require('../lib/credentialCrypto');
 const emailService = require('../services/emailService');
-const { validateSignatures, coerceSignature } = require('../lib/signatureValidation');
+const { validateSignatures } = require('../lib/signatureValidation');
 const { checkSignatureHtml, guardSignatureRow } = require('../lib/signatureHtml');
-const { SMTP_REQUIRED, missingSmtpField, smtpPassProblem, validateBulkState } = require('../services/emailCredentialRules');
+const {
+  SMTP_REQUIRED, missingSmtpField, smtpPassProblem, validateBulkState, coerceField, insertSender,
+} = require('../services/emailCredentialRules');
 const gmailAdapter = require('../services/adapters/email/gmail');
 const mailboxService = require('../services/mailboxService');
 
@@ -149,47 +151,6 @@ function audit(db, row) {
   return auditAdminAction(db, row).catch(err =>
     console.error('[email-creds] audit log failed:', err.message)
   );
-}
-
-/**
- * Coerce a single input value into its DB-shaped form. Returns null for
- * "blank" credential_id input (undefined/null/empty string).
- *
- * Note: smtp_pass is NOT coerced here — encryption is applied at the
- * route-handler boundary (POST and PUT) so the loop-based PUT path can
- * special-case the "empty string = leave unchanged" behavior cleanly.
- */
-function coerceField(field, value) {
-  if (field === 'smtp_port')     return Number(value);
-  if (field === 'smtp_secure')   return value ? 1 : 0;
-  if (field === 'credential_id') {
-    if (value === undefined || value === null || value === '') return null;
-    const n = Number(value);
-    return Number.isInteger(n) && n > 0 ? n : null;
-  }
-  if (field === 'signature_html' || field === 'signature_text') {
-    return coerceSignature(value);
-  }
-  // owner_user: which user may edit this sender's signature via Settings
-  // (self-service). NULL = admin-only (automated/shared boxes).
-  if (field === 'owner_user') {
-    if (value === undefined || value === null || value === '') return null;
-    const n = Number(value);
-    return Number.isInteger(n) && n > 0 ? n : null;
-  }
-  // T1. bulk_ok: only an explicit true / 1 / '1' sets it.
-  if (field === 'bulk_ok') return (value === true || value === 1 || value === '1') ? 1 : 0;
-  if (field === 'events_driver') {
-    if (value === undefined || value === null || value === '') return null;
-    return String(value);
-  }
-  // driver_config: JSON text for the column (mysql2's `SET ?` would expand an
-  // object into `key = value` pairs). A string is taken as JSON text as is.
-  if (field === 'driver_config') {
-    if (value === undefined || value === null || value === '') return null;
-    return typeof value === 'string' ? value : JSON.stringify(value);
-  }
-  return value;
 }
 
 /**
@@ -278,64 +239,6 @@ async function runAliasVerification(db, emailRow) {
   } catch (err) {
     return { ok: false, error: err.message };
   }
-}
-
-/**
- * Build the data row for INSERT / UPDATE from a (validated) body. Forces
- * credential_id to null when provider is not gmail. Defaults missing SMTP
- * fields to empty/zero for non-smtp providers, since the schema is NOT NULL.
- *
- * For provider=smtp, body.smtp_pass is encrypted here before insertion —
- * it has already been validated as a non-empty string by the caller.
- *
- * The caller has already validated REQUIRED fields per provider.
- */
-function buildDataRow(body) {
-  const data = {
-    email:     body.email,
-    provider:  body.provider,
-    from_name: body.from_name,
-  };
-
-  // SMTP block — required only for smtp provider. Default to empty/zero
-  // for other providers (schema is NOT NULL).
-  if (body.provider === 'smtp') {
-    data.smtp_host   = body.smtp_host;
-    data.smtp_port   = Number(body.smtp_port);
-    data.smtp_user   = body.smtp_user;
-    // Caller has validated smtp_pass is a non-empty string. Encrypt at the
-    // route boundary; SMTP adapter decrypts at send time.
-    data.smtp_pass   = encrypt(body.smtp_pass);
-    data.smtp_secure = body.smtp_secure !== undefined ? (body.smtp_secure ? 1 : 0) : 1;
-  } else {
-    data.smtp_host   = body.smtp_host   ?? '';
-    data.smtp_port   = body.smtp_port   != null ? Number(body.smtp_port) : 0;
-    data.smtp_user   = body.smtp_user   ?? '';
-    // Don't encrypt an empty string — the schema default for non-smtp.
-    data.smtp_pass   = body.smtp_pass   ?? '';
-    data.smtp_secure = body.smtp_secure !== undefined ? (body.smtp_secure ? 1 : 0) : 0;
-  }
-
-  // credential_id — only meaningful for gmail
-  if (body.provider === 'gmail') {
-    data.credential_id = coerceField('credential_id', body.credential_id);
-  } else {
-    data.credential_id = null;
-  }
-
-  // Signature — provider-independent. Absent from the body → NULL (no
-  // signature), which is the correct default for automated senders.
-  data.signature_html = coerceField('signature_html', body.signature_html);
-  data.signature_text = coerceField('signature_text', body.signature_text);
-  data.owner_user     = coerceField('owner_user', body.owner_user);
-
-  // T1 — SMTP rows only (validateBulkState has refused them on any other).
-  const smtp = body.provider === 'smtp';
-  data.bulk_ok       = smtp ? coerceField('bulk_ok', body.bulk_ok) : 0;
-  data.events_driver = smtp ? coerceField('events_driver', body.events_driver) : null;
-  data.driver_config = smtp ? coerceField('driver_config', body.driver_config) : null;
-
-  return data;
 }
 
 /**
@@ -599,9 +502,7 @@ router.post('/api/email-credentials', superuserOnlyFor(TOOL), async (req, res) =
       return res.status(bulkCheck.status).json({ status: 'error', message: bulkCheck.message });
     }
 
-    const data = buildDataRow(body);
-    const [result] = await req.db.query(`INSERT INTO email_credentials SET ?`, [data]);
-    const insertId = result.insertId;
+    const { id: insertId, data } = await insertSender(req.db, body);
 
     // Auto-verify aliases for gmail rows. Result is informational only —
     // we don't block the save even if matches=false (documented Gmail

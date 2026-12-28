@@ -550,10 +550,12 @@ async function fetchAttachments(db, docs) {
 
 const SEND_MAILBOX_COLS = 'id, address, display_name, active, send_credential_id, ingest_enabled, ingest_folders, alias_of';
 
-function whyNot(mb, cred) {
-  if (!mb.active) return 'inactive';
-  if (mb.send_credential_id == null) return 'no_send_credential';
-  if (!cred) return 'credential_missing';
+/**
+ * Can the mailbox with `address` send through this email_credentials row
+ * ({provider, bulk_ok, email})? null = yes, else the reason. The one server rule:
+ * whyNot asks it of a linked sender, mailboxLoginService before it links one.
+ */
+function senderWhyNot(cred, address) {
   if (!SEND_PROVIDERS.includes(String(cred.provider))) return 'unsupported_provider';
   // A bulk_ok row is the campaign marketing path's only (YisraMail T1 §5.2):
   // never a mailbox identity, never counted in the hub's budget. The save is
@@ -567,8 +569,15 @@ function whyNot(mb, cred) {
   // someone else's name while the hub says it went from this box. A shared
   // SMTP credential is different by design (§4.2: one wildcard sender per
   // domain) — the relay decides there.
-  if (cred.provider === 'gmail' && !sameAddr(cred.email, mb.address)) return 'credential_mismatch';
+  if (cred.provider === 'gmail' && !sameAddr(cred.email, address)) return 'credential_mismatch';
   return null;
+}
+
+function whyNot(mb, cred) {
+  if (!mb.active) return 'inactive';
+  if (mb.send_credential_id == null) return 'no_send_credential';
+  if (!cred) return 'credential_missing';
+  return senderWhyNot(cred, mb.address);
 }
 
 function refusal(reason) {
@@ -1436,6 +1445,7 @@ module.exports = {
   // the scheduler's pre-dispatch checks (mailboxScheduledSendService) + tests
   validateSendBody,
   resolveIdentity,
+  senderWhyNot,
   loadParent,
   loadCase,
   threadingFor,

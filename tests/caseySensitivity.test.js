@@ -92,6 +92,7 @@ describe('proposable', () => {
       ['POST', '/api/mailboxes/:id/provider-login', 'staff'],
       ['POST', '/api/mailboxes/:id/provider-password', 'staff'],
       ['POST', '/api/mail-provider/domains/:domain/mailboxes/:local/add', 'staff'],
+      ['POST', '/api/mail-provider/mailboxes', 'staff'],
     ];
     for (const [m, p, c] of closed) {
       expect([m, p, classify({ method: m, path: p, authClass: c }).proposable]).toEqual([m, p, false]);
@@ -170,7 +171,7 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
       '^\\S+ \\/hooks(\\/|$)', '^\\S+ \\/webhooks(\\/|$)', '^\\S+ \\/auth(\\/|$)',
       '^\\S+ \\/login$', '^\\S+ \\/api\\/auth(\\/|$)', '^\\S+ \\/api\\/impersonation(\\/|$)',
       '^\\S+ \\/api\\/assistant(\\/|$)', '^\\S+ \\/api\\/casey(\\/|$)', '^\\S+ \\/api\\/readonly(\\/|$)',
-      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-login$', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-password$', '^\\S+ \\/api\\/mail-provider\\/domains\\/[^/]+\\/mailboxes\\/[^/]+\\/add$', '^\\S+ \\/api\\/code-box(\\/|$)', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
+      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-login$', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-password$', '^\\S+ \\/api\\/mail-provider\\/domains\\/[^/]+\\/mailboxes\\/[^/]+\\/add$', '^\\S+ \\/api\\/mail-provider\\/mailboxes$', '^\\S+ \\/api\\/code-box(\\/|$)', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
     ]);
   });
   test('secret returning', () => {

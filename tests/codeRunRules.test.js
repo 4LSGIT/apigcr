@@ -56,6 +56,7 @@ describe('never-allowed routes', () => {
     ['POST', '/api/mailboxes/2/provider-login', 'secrets'],
     ['POST', '/api/mailboxes/2/provider-password', 'secrets'],
     ['POST', '/api/mail-provider/domains/example.test/mailboxes/info/add', 'secrets'],
+    ['POST', '/api/mail-provider/mailboxes', 'secrets'],
     ['GET', '/clio-code', 'secrets'],
     ['POST', '/api/cta', 'links'],
     ['POST', '/workflows/test-step', 'outside-call'],
@@ -185,7 +186,7 @@ describe('what stays open', () => {
   test('the list is exactly these rule names (a change is a deliberate review)', () => {
     expect(rules.RULES.map((r) => r.name)).toEqual([
       'sign-in', 'sign-in', 'own-account', 'step-up', 'view-as', 'ai-connector', 'ai-connector', 'ai-connector',
-      'code-runs', 'code-runs', 'keys', 'keys', 'logins', 'secrets', 'secrets', 'secrets', 'secrets', 'links',
+      'code-runs', 'code-runs', 'keys', 'keys', 'logins', 'secrets', 'secrets', 'secrets', 'secrets', 'secrets', 'links',
       'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call',
       'outside-call', 'outside-call',
     ]);

@@ -15,6 +15,8 @@
  *   GET                …/identities                   → {identities: [{address, local_part, password_use, …}]}
  *   GET | PUT | DELETE …/identities/{id}
  *   PUT    domains/{d}/mailboxes/{l}                  {password} — and nothing else, ever
+ *   POST   domains/{d}/mailboxes                      {name, local_part, password} — and nothing else, ever;
+ *          the documented shape, read 2026-12-28 (`password_method` defaults to "password")
  *   GET    domains                                    → {domains: [{name, state, can_send, …}]}
  *   GET    domains/{d}/mailboxes                      → {mailboxes: [{address, forwardings, identities, …}]}
  *   GET    domains/{d}/aliases                        → {address_aliases: [{address, destinations, …}]}
@@ -25,14 +27,16 @@
  *
  * RULES
  *   - Create is NOT idempotent: after a timeout the identity is looked for and,
- *     when there, its password is SET. A create is never sent twice.
+ *     when there, its password is SET. A create is never sent twice. A MAILBOX
+ *     whose create got no answer is left to the caller to look for (err.ambiguous).
  *   - Some GETs change state (…/activate on a domain). Every URL is built by
  *     urlFor() from the shapes above, and one containing "activate" is refused.
  *   - Path segments are checked for shape AND encoded. The shape check is what
  *     keeps DELETE …/identities/.. (which a URL parser folds into DELETE of
  *     the MAILBOX) impossible. Nothing here deletes a mailbox.
- *   - The mailbox itself is written by setMailboxPassword alone, whose body is
- *     built here from the password only: no caller can pass another field.
+ *   - The mailbox itself is written by createMailbox and setMailboxPassword alone.
+ *     Each builds its body here from its named arguments: no caller can pass
+ *     another field.
  *   - The lists return the contract's keys and nothing else of the answer (it
  *     also holds recovery addresses, allow / deny lists and limits). A field that
  *     is missing or of another type reads as the cautious value, never as fine.
@@ -321,6 +325,18 @@ async function listLogins(db, { domain, local }) {
   }));
 }
 
+/**
+ * Create a mailbox. Sent once, whatever comes back: err.ambiguous = it may be
+ * there. Of the provider's record only the address is returned.
+ */
+async function createMailbox(db, { domain, local, name, password }) {
+  if (typeof password !== 'string' || !password) throw new TypeError('createMailbox: a password is required');
+  const at = mailboxPath({ domain, local });     // checks the name too, though the POST is on the list
+  urlFor(at);
+  await call(db, 'POST', at.slice(0, -1), { name, local_part: local, password });
+  return { address: `${local}@${domain}` };
+}
+
 /** Set the mailbox's own password. Sent once: err.ambiguous = it may have changed. */
 async function setMailboxPassword(db, { domain, local, password }) {
   if (typeof password !== 'string' || !password) throw new TypeError('setMailboxPassword: a password is required');
@@ -346,6 +362,7 @@ module.exports = Object.freeze({
   listAliases,
   domainChecks,
   getMailbox,
+  createMailbox,
   ensureLogin,
   removeLogin,
   listLogins,

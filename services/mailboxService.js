@@ -119,7 +119,10 @@
  * with one exception: THE SENDER LINK. A mailbox is linked to a sender
  * (createMailbox, updateMailbox) and a sender is deleted (deleteSender) in a
  * transaction that locks the MAILBOX row first and the SENDER row second, the
- * order services/mailboxLoginService.js takes them in too. So whichever comes
+ * order services/mailboxLoginService.js takes them in too for a mailbox that has a
+ * row. Creating a mailbox there is the other way round: it locks or inserts the
+ * sender, then inserts the mailbox (createMailbox, `inTransaction`), so it can
+ * deadlock with a delete of that sender; both sides run again once. Whichever comes
  * second sees the other: a link to a sender just deleted is refused, and so is
  * the delete of a sender just linked. The database holds the same rule under
  * them (fk_mailboxes_send_credential, ON DELETE RESTRICT): its two refusals are
@@ -1214,11 +1217,12 @@ async function assertSendCredential(db, credId, { lock = false } = {}) {
  * transaction of its own and looks at the sender AGAIN after the write, locking
  * it (header, THE SENDER LINK): gone or marketing meanwhile = nothing written.
  * Gone before the write, the foreign key says so first (the table's only one).
- * With a link, `db` must be the pool: it cannot nest in a caller's transaction.
+ * With a link, `db` must be the pool, or `inTransaction`: `db` is then the
+ * connection of the caller's transaction, whose deadlocks are the caller's too.
  */
-async function writeMailbox(db, credId, write) {
+async function writeMailbox(db, credId, write, inTransaction = false) {
   if (credId == null) return write(db);
-  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+  const linked = async (conn) => {
     let out;
     try {
       out = await write(conn);
@@ -1227,7 +1231,8 @@ async function writeMailbox(db, credId, write) {
     }
     await assertSendCredential(conn, credId, { lock: true });
     return out;
-  }));
+  };
+  return inTransaction ? linked(db) : retryOnDeadlock(() => withTransaction(db, linked));
 }
 
 /** Column → DB value for an INSERT/UPDATE built from a validated `clean`. */
@@ -1299,10 +1304,10 @@ async function aliasParentConnection(db, parentId, selfId = null) {
  * Create a mailbox (SU-only — the route gates). Required: address, imap_host,
  * imap_user. imap_secret optional (has_secret false until set). No `color` in
  * the body = a random PALETTE default, unused by the other boxes when one is
- * left (an explicit null = none).
+ * left (an explicit null = none). `inTransaction` as in writeMailbox.
  * @returns {{id:number, mailbox:object}} mailbox in the SU projection
  */
-async function createMailbox(db, body) {
+async function createMailbox(db, body, { inTransaction = false } = {}) {
   const clean = validateMailboxBody(body, { partial: false });
   // S3-R: an alias box copies its connection from the parent and never polls
   // (header, ALIAS BOXES). assertSinglePoller passes trivially (ingest 0).
@@ -1328,7 +1333,7 @@ async function createMailbox(db, body) {
     [result] = await writeMailbox(db, clean.send_credential_id, (conn) => conn.query(
       `INSERT INTO mailboxes (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
       vals
-    ));
+    ), inTransaction);
   } catch (err) {
     if (err && err.code === 'ER_DUP_ENTRY') {
       throw httpError(409, `a mailbox with address ${clean.address} already exists`);

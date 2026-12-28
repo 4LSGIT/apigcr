@@ -254,6 +254,53 @@ describe('addresses', () => {
   });
 });
 
+describe('creating a mailbox', () => {
+  const NEW = { ...BOX, name: 'Shoshana R', password: PW };
+  const LIST_URL = `${API}domains/firm.test/mailboxes`;
+  test('one POST on the domain\'s mailboxes, three fields and no other, whatever is passed in; only the address comes back', async () => {
+    script(answer(200, { address: 'shoshana@firm.test', local_part: 'shoshana', password_recovery_email: 'x@y.test', is_active: true }));
+    await expect(driver.createMailbox(db, {
+      ...NEW, password_method: 'invitation', forwarding_to: 'a@b.test', is_internal: true, password_recovery_email: 'x@y.test', may_send: false, loginLocal: 'yc', local_part: 'z',
+    })).resolves.toEqual({ address: 'shoshana@firm.test' });
+    expect(sent()).toEqual([['POST', LIST_URL, { name: 'Shoshana R', local_part: 'shoshana', password: PW }]]);
+    expect(global.fetch.mock.calls[0][1].redirect).toBe('error');
+  });
+  test('a 200 whose body was lost, or is not JSON, still happened', async () => {
+    script({ ok: true, status: 200, text: async () => { throw new Error('cut'); } });
+    await expect(driver.createMailbox(db, NEW)).resolves.toEqual({ address: 'shoshana@firm.test' });
+    script(answer(200, '<html>'));
+    await expect(driver.createMailbox(db, NEW)).resolves.toEqual({ address: 'shoshana@firm.test' });
+  });
+  test('no password: refused before anything is sent', async () => {
+    script();
+    for (const password of ['', undefined, null, [PW], 5]) await expect(driver.createMailbox(db, { ...NEW, password })).rejects.toThrow(TypeError);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+  test.each([[400, 'PROVIDER_REFUSED', false], [401, 'PROVIDER_UNAUTHORIZED', false], [404, 'PROVIDER_NOT_FOUND', false], [500, 'PROVIDER_FAILED', true], [503, 'PROVIDER_FAILED', true]])(
+    '%i → %s, sent once, the password in no error', async (status, code, ambiguous) => {
+      script(answer(status, { error: `bad ${PW}`, echo: PW }));
+      const err = await driver.createMailbox(db, NEW).catch((e) => e);
+      expect(err).toMatchObject({ code, httpStatus: status, ambiguous, provider: true, message: `Migadu answered ${status}: bad [REDACTED]` });
+      expect(JSON.stringify({ ...err, s: err.stack })).not.toContain(PW);
+    });
+  test('no answer in time, or the connection lost: ambiguous, never sent again', async () => {
+    for (const bad of [timeout(), new TypeError(`fetch failed ${PW}`)]) {
+      script(bad);
+      const err = await driver.createMailbox(db, NEW).catch((e) => e);
+      expect(err).toMatchObject({ code: 'PROVIDER_UNREACHABLE', ambiguous: true });
+      expect(err.message + err.stack).not.toContain(PW);
+      expect(sent().map(([m]) => m)).toEqual(['POST']);
+    }
+  });
+  test('a hostile domain or name, or one that spells "activate", is refused before anything is sent', async () => {
+    script();
+    for (const at of [{ local: '..' }, { local: 'a/b' }, { local: 'A' }, { local: ['a'] }, { local: '' }, { local: 'activate' }, { domain: 'nodot' }, { domain: '..' }, { domain: 'a.test/x' }, { domain: 'activate.test' }]) {
+      await expect(driver.createMailbox(db, { ...NEW, ...at })).rejects.toMatchObject({ code: 'PROVIDER_BAD_ADDRESS', ambiguous: false });
+    }
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('the mailbox\'s own password', () => {
   test('setMailboxPassword: one PUT on the mailbox, the body the password and nothing else, whatever is passed in', async () => {
     script(answer(200, { address: 'shoshana@firm.test' }));
@@ -316,10 +363,10 @@ describe('the mailbox\'s own password', () => {
   });
   test('the driver can do these things and no others: nothing deletes a mailbox', () => {
     expect(Object.keys(driver).filter((k) => typeof driver[k] === 'function').sort())
-      .toEqual(['canHold', 'domainChecks', 'ensureLogin', 'getMailbox', 'listAliases', 'listDomains', 'listLogins', 'listMailboxes', 'loginLocalFor', 'removeLogin', 'setMailboxPassword']);
+      .toEqual(['canHold', 'createMailbox', 'domainChecks', 'ensureLogin', 'getMailbox', 'listAliases', 'listDomains', 'listLogins', 'listMailboxes', 'loginLocalFor', 'removeLogin', 'setMailboxPassword']);
     const src = require('fs').readFileSync(require.resolve('../services/mailProvider/migaduDriver'), 'utf8');
     expect([...src.matchAll(/call\(db, '(\w+)', ([^,)]+)/g)].map((m) => `${m[1]} ${m[2]}`).sort()).toEqual([
-      'DELETE loginPath({ domain', 'GET [...domainPath(domain', 'GET [...mailboxPath({ domain', 'GET mailboxPath({ domain', 'GET path', 'GET path', 'POST path.slice(0', 'PUT mailboxPath({ domain', 'PUT path',
+      'DELETE loginPath({ domain', 'GET [...domainPath(domain', 'GET [...mailboxPath({ domain', 'GET mailboxPath({ domain', 'GET path', 'GET path', 'POST at.slice(0', 'POST path.slice(0', 'PUT mailboxPath({ domain', 'PUT path',
     ]);
   });
 });

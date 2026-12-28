@@ -4495,7 +4495,7 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   saved. If the host moves, answer at the commit and retire the old login in the
   background. `POST /api/mail-provider/domains/:domain/mailboxes/:local/add` holds its request through
   the same checks, without the pause (the page says the outcome is unknown when no
-  answer comes). `POST /api/mailboxes/:id/provider-password` holds its request too:
+  answer comes); `POST /api/mail-provider/mailboxes` through those and the lists and the create before them. `POST /api/mailboxes/:id/provider-password` holds its request too:
   about 95 s at worst (two provider calls of 15 s, two sign-ins of 30 s, a 3 s
   pause). There is no early commit to answer at; it would need a background check.
 - **A mailbox added from the panel has no sender.** "Add to YisraCase" proves that
@@ -4556,7 +4556,13 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   with the raw "Lock wait timeout exceeded" text. It should be a plain "try again".
 - **M5b and M5c.** M5b,
   create a new mailbox at the provider: it gets a generated password nobody sees,
-  unless the superuser chooses to type one while creating it. M5c, retire one: it is
+  unless the superuser chooses to type one while creating it. Its server side is built
+  (M5b-1, `POST /api/mail-provider/mailboxes`, with its sender in the same step); the
+  page is next (M5b-2), and its manual section with it. Before the press the page
+  says what Add's dialog says about a first mailbox on a domain and a contact's address:
+  the server refuses on neither. Left open in the server side: a sender the address had already
+  is linked without testing that it signs in, so an old one may not work; and a provider that
+  echoed an altered form of the password in its error text would not be redacted. M5c, retire one: it is
   switched off in YisraCase, and the provider's mailbox and its mail are left
   untouched, with an optional second step that stops it receiving there; never a
   delete (both ruled 2026-12-26). Then aliases, forwards and catch-all; domain

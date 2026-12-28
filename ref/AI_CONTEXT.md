@@ -1041,6 +1041,25 @@ body. Governing migrations in `ref/migrations/`.*
     `firm_domain`, per mailbox `is_contact_email` and `sender_id`); the server refuses on
     none of them. A failure answers `{message, done,
     not_done}`; an empty `not_done` = the outcome is unknown.
+  - **Creating a mailbox there** (`createProviderMailbox`, `POST
+    /api/mail-provider/mailboxes` `{domain, local, name?, password?}`; the gates of
+    Add, a limiter of its own, `NEVER_PROPOSABLE`; audit action
+    `mailbox_provider_create`: `at_provider` on a failure (`created`, `not_created`,
+    `not_seen` = no clear answer and not listed, `unknown`), `create_confirmed` false, `password` = `typed` or
+    `generated`, never the value). No page uses it yet. Under Add's per-address lock:
+    no row here; domain active, address in neither the mailboxes, their extra logins nor the aliases, an
+    entry that names no address = unread, not absent; ONE create; then Add's own steps
+    (`bringIn`), with the sender made or linked in the row's transaction
+    (`newMailboxSender`; deadlock re-run once). **A create is never sent twice, and
+    nothing takes a mailbox back:** a failure after it says the mailbox is at the
+    provider and Add brings it in. No clear answer = the list is looked at twice; found
+    there, it is taken as ours, and the answer says that nobody confirmed it.
+    A sender the address has already is linked only when a mailbox can send through it
+    (`mailboxSendService.senderWhyNot`, the hub's own rule).
+    The driver's body is three fields built from named arguments. Names starting
+    `yc-` are refused (YisraCase's own logins).
+  - **One INSERT of a sender** (`insertSender`, `services/emailCredentialRules.js`),
+    for the sender editor and for this.
   - **What exists at the provider** (`services/mailProviderViewService.js` behind
     `GET /api/mail-provider` and `…/domains/:domain`): the driver's three lists,
     lined up with the `mailboxes` rows, and its DNS checks (`checks`, null when that

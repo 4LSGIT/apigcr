@@ -2487,6 +2487,8 @@ tests/mailboxAdd.mysql.test.js
 tests/mailboxAdd.pane.test.js
 tests/mailboxAdd.test.js
 tests/mailboxContentKey.mysql.test.js
+tests/mailboxCreate.mysql.test.js
+tests/mailboxCreate.test.js
 tests/mailboxFetchMerge.test.js
 tests/mailboxGmailParity.console.test.js
 tests/mailboxHeaderNames.test.js

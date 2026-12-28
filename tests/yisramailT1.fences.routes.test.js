@@ -40,7 +40,7 @@ jest.mock('nodemailer', () => {
 });
 
 const express = require('express');
-const { encrypt } = require('../lib/credentialCrypto');
+const { encrypt, decrypt } = require('../lib/credentialCrypto');
 const campaignService = require('../services/campaignService');
 const mailboxService = require('../services/mailboxService');
 const { answerSenderGate } = require('./helpers/effectiveGrants');
@@ -180,6 +180,8 @@ describe('the sender editor and the smtp_pass column (255)', () => {
     expect(currentDb.writes).toEqual([]);
     expect((await call(method, url, { ...body, smtp_pass: FITS })).status).toBe(200);
     expect(currentDb.writes[0].data.smtp_pass.length).toBeLessThanOrEqual(255);
+    expect(currentDb.writes[0].data.smtp_pass).toMatch(/^ENCv1/);
+    expect(decrypt(currentDb.writes[0].data.smtp_pass)).toBe(FITS);
   });
 });
 

@@ -4,8 +4,8 @@
  * The mail-provider driver seam (ref/MAILBOX_SYSTEM_DESIGN.md D2 / D3 / S5).
  *
  * A driver talks to a mail host's ADMIN API to give YisraCase its own login on
- * a mailbox, to set the mailbox's password for a person, and to show a
- * superuser what exists there. Using that login stays plain IMAP / SMTP: the transports never
+ * a mailbox, to create a mailbox, to set a mailbox's password for a person, and
+ * to show a superuser what exists there. Using that login stays plain IMAP / SMTP: the transports never
  * know a driver exists. A mailbox whose IMAP host no driver serves has none,
  * and everything else about it works as before.
  *
@@ -41,6 +41,11 @@
  *          read, or holds no checks, is an error
  *   getMailbox(db, {domain, local})
  *        → {address, logins: [{address, local}]}  (logins = extra logins on it)
+ *   createMailbox(db, {domain, local, name, password})
+ *        → {address}   create the mailbox itself, these fields and no other. Not
+ *          idempotent, so sent once. err.ambiguous = it may be there: the caller looks
+ *          (listMailboxes), and never sends it again. A refusal does not say why it was
+ *          refused. No driver has a call that deletes a mailbox or a domain
  *   ensureLogin(db, {domain, local, loginLocal, name, password})
  *        → {address}   create it; one that exists is refused (PROVIDER_LOGIN_EXISTS),
  *          its password never set. err.created / err.ambiguous = it is / may be there
@@ -55,8 +60,8 @@
  *
  * REACH. The drivers are called by three services: services/mailboxLoginService.js
  * (what changes something), behind two signed-in routes of
- * routes/api.mailboxes.js and the superuser's "Add to YisraCase" in
- * routes/api.mailProvider.js; services/mailProviderViewService.js (the three
+ * routes/api.mailboxes.js and the superuser's two in routes/api.mailProvider.js
+ * ("Add to YisraCase", and creating a mailbox); services/mailProviderViewService.js (the three
  * lists and the DNS checks, nothing else), behind the superuser's reads in
  * routes/api.mailProvider.js; and services/mailProviderWatchService.js (the
  * same reads, and getMailbox to make sure one is really gone), from the error sweep

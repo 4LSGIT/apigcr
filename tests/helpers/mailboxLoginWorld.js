@@ -1,7 +1,7 @@
 // tests/helpers/mailboxLoginWorld.js
 //
 /**
- * Fake MySQL for tests/mailboxLogin.test.js, mailboxPassword.test.js and mailboxAdd.test.js: the statements
+ * Fake MySQL for tests/mailboxLogin.test.js, mailboxPassword.test.js, mailboxAdd.test.js and mailboxCreate.test.js: the statements
  * services/mailboxLoginService.js, mailboxService.updateMailbox / createMailbox and
  * emailCredentialRules issue, over stored rows. An unknown statement THROWS.
  * Transactions snapshot at BEGIN and restore on ROLLBACK; pool and connections
@@ -58,7 +58,7 @@ function makeWorld() {
       return [byId('mailboxes', p[0]).map(({ imap_secret, ...r }) => ({ ...r, has_secret: imap_secret ? 1 : 0, grant_count: 0 }))];
     }
     if (/^SELECT [^()]+ FROM mailboxes WHERE id = \? LIMIT 1( FOR UPDATE)?$/.test(sql)) return [byId('mailboxes', p[0])];
-    if (/^SELECT [^()]+ FROM email_credentials WHERE id = \? LIMIT 1( FOR UPDATE)?$/.test(sql)) return [byId('email_credentials', p[0])];
+    if (/^SELECT [^()]+ FROM email_credentials WHERE id = \? LIMIT 1( FOR (UPDATE|SHARE))?$/.test(sql)) return [byId('email_credentials', p[0])];
     if (/^SELECT id, address, alias_of FROM mailboxes WHERE send_credential_id = \? AND id <> \?/.test(sql)) {
       return [T.mailboxes.filter((m) => m.send_credential_id === p[0] && m.id !== p[1]).map(clone)];
     }
@@ -87,6 +87,14 @@ function makeWorld() {
       return [T.mailboxes.filter((x) => lc(x.address) === lc(p[0])).map(clone)];
     }
     if (sql === 'SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1') return [T.email_credentials.filter((c) => lc(c.email) === lc(p[0]) && !Number(c.bulk_ok)).map(clone)];
+    // Creating one (tests/mailboxCreate.test.js); `email` is UNIQUE, whatever the case.
+    if (sql === 'SELECT id, email, provider, bulk_ok FROM email_credentials WHERE email = ? LIMIT 1 FOR UPDATE') return [T.email_credentials.filter((c) => lc(c.email) === lc(p[0])).map(clone)];
+    if (sql === 'INSERT INTO email_credentials SET ?') {
+      const row = { id: Math.max(0, ...T.email_credentials.map((x) => x.id)) + 1, ...p[0] };
+      T.email_credentials.push(row);
+      events.push('INSERT email_credentials');
+      return [{ insertId: row.id }];
+    }
     if (sql === 'SELECT id FROM mailboxes WHERE id = ? AND active = 1 AND ingest_enabled = 1') {
       return [byId('mailboxes', p[0]).filter((x) => Number(x.active) && Number(x.ingest_enabled))];
     }
