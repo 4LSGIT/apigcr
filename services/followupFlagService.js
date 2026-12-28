@@ -150,7 +150,7 @@ async function flag(db, id, body = {}, { userId, now = new Date() } = {}) {
         const h = followingHandle(conn, db);
         handles.push(h);
         const created = await tasks().createTask(h, {
-          from: me, to, title: TITLE_FLAG(Number(id)), desc, source: 'followups',
+          from: me, actor: me, to, title: TITLE_FLAG(Number(id)), desc, source: 'followups',
           send_assignment_email: false, schedule_reminders: false,
         });
         await conn.query('INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, ?, ?, ?)',
@@ -186,7 +186,7 @@ async function report(db, body = {}, { userId } = {}) {
   const note = cleanNote(body.note);
   const to = await recipient(db, body.to);
   const desc = `${note}\n\nReported by ${await nameOf(db, me)} from the Follow-ups page.\n${pageLink()}`;
-  const created = await tasks().createTask(db, { from: me, to, title: TITLE_REPORT, desc, source: 'followups' });
+  const created = await tasks().createTask(db, { from: me, actor: me, to, title: TITLE_REPORT, desc, source: 'followups' });
   return { task_id: created.task_id };
 }
 

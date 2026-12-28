@@ -22,7 +22,9 @@
  *                  payload without the field); name lookups don't.
  *                  Each row also carries `ai` (an AI user, user_type 2) and
  *                  `as_staff` (that AI user is shown as staff), both booleans
- *                  (lib/userKind.js); a person's are both false.
+ *                  (lib/userKind.js); a person's are both false. A picker of
+ *                  staff also asks `!(u.ai && !u.as_staff)`, a picker of
+ *                  people `!u.ai` (tests/userKindPickers.test.js).
  *   settings     — frontend settings map: every app_settings row keyed 'fe-*'
  *                  (prefix stripped, value JSON-parsed, raw-string fallback).
  *                  settings.trustees is OVERRIDDEN from contacts +

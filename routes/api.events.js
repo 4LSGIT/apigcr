@@ -76,6 +76,8 @@ router.post('/api/events', jwtOrApiKey, async (req, res) => {
       eventService.createEvent(req.db, {
         ...req.body,
         acting_user_id: req.auth?.userId ?? req.body.acting_user_id,
+        // after the spread, so a body cannot carry it: only a signed-in person is a reminder's actor
+        reminder_actor: req.auth?.type === 'jwt' ? req.auth.userId : null,
       })
     );
     res.json({
@@ -126,6 +128,7 @@ router.post('/api/events/batch', jwtOrApiKey, async (req, res) => {
         ...defaults,
         ...item,
         acting_user_id: req.auth?.userId ?? item.acting_user_id ?? body.acting_user_id,
+        reminder_actor: req.auth?.type === 'jwt' ? req.auth.userId : null,   // after the spreads: never the body's
       });
       results.push({ ok: true, index: i, event_id: result.event_id });
     } catch (err) {
@@ -174,7 +177,7 @@ router.patch('/api/events/:id(\\d+)', jwtOrApiKey, async (req, res) => {
   try {
     const result = await eventService.updateEvent(
       req.db, eventId, fields, req.auth?.userId || 0,
-      hasReminder ? { reminder } : {}
+      { ...(hasReminder ? { reminder } : {}), reminderActor: req.auth?.type === 'jwt' ? req.auth.userId : null }
     );
     res.json({ status: 'success', title: 'Updated', message: 'Event updated', data: result.event });
   } catch (err) {

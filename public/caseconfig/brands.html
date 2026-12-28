@@ -559,7 +559,7 @@ function staffUsers() { const u = firmData().users; return Array.isArray(u) ? u.
 /** The name of an ACTIVE user, else '' — a deactivated person signs nothing (lib/staffRef), so the hint does not name one. */
 function staffName(id) {
   const u = staffUsers().find((x) => String(x.user) === String(id).trim());
-  return u && u.active ? String(u.user_name || 'User ' + u.user) : '';
+  return u && u.active && !(u.ai && !u.as_staff) ? String(u.user_name || 'User ' + u.user) : '';
 }
 /** Fill the Default person select: active people, plus the one the brand
  *  holds even when no longer active or unknown — opening a brand never
@@ -567,7 +567,7 @@ function staffName(id) {
 function drawStaff(current) {
   const sel = E('br-staff_user');
   const cur = current || '';
-  const list = staffUsers().filter((u) => u.active || String(u.user) === cur);
+  const list = staffUsers().filter((u) => (u.active && !(u.ai && !u.as_staff)) || String(u.user) === cur);
   const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
   sel.textContent = '';
   add('', "The firm's (no override)");

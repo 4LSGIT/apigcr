@@ -40,7 +40,7 @@ describe('the task routes with the real task service', () => {
         const uf = USERS[t.task_from]; const ut = USERS[t.task_to];
         return [[{ ...t, from_id: uf ? uf.user : null, from_name: uf ? uf.user_name : null, to_id: ut ? ut.user : null, to_name: ut ? ut.user_name : null }], []];
       }
-      if (f === 'SELECT user, user_name, email FROM users WHERE user = ?') { const u = USERS[params[0]]; return [u ? [{ user: u.user, user_name: u.user_name, email: null }] : [], []]; }
+      if (f === 'SELECT user, user_name, email, user_type, ai_as_staff FROM users WHERE user = ?') { const u = USERS[params[0]]; return [u ? [{ user: u.user, user_name: u.user_name, email: null }] : [], []]; }
       if (f === 'SELECT email, phone, allow_sms, task_email_mode FROM users WHERE user = ?') { notified.push(params[0]); return [[], []]; }   // the assignment notice's one lookup; no address, so nothing is sent
       if (f === 'SELECT task_status FROM tasks WHERE task_id = ?' || f === 'SELECT task_due FROM tasks WHERE task_id = ?') { const t = tasks[params[0]]; return [t ? [t] : [], []]; }
       if (/^(UPDATE|INSERT|DELETE)\b/i.test(f)) {

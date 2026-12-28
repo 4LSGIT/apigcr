@@ -342,6 +342,7 @@
     F("email").value         = u ? (u.email || "") : "";
     F("phone").value         = u ? (u.phone || "") : "";
     F("user_type").value     = u ? u.user_type : 1;
+    F("user_type").disabled  = !!(u && u.ai);   // an AI user's kind is fixed: the server refuses a change either way
     setSendAs("default_email", u ? u.default_email : "");
     setSendAs("default_phone", u ? u.default_phone : "");
     F("user_gcal_id").value  = u ? (u.user_gcal_id || "") : "";
@@ -372,7 +373,6 @@
       user_auth:     F("user_auth").value,
       email:         F("email").value.trim(),
       phone:         F("phone").value.trim(),
-      user_type:     Number(F("user_type").value || 1),
       default_email: F("default_email").value.trim(),
       default_phone: F("default_phone").value.trim(),
       user_gcal_id:  F("user_gcal_id").value.trim(),
@@ -381,6 +381,11 @@
       ringcentral:   F("ringcentral").checked ? 1 : 0,
       roles:         ROLE_MEMBERS.filter(r => F("role_" + r).checked),
     };
+    // The kind goes with a new user, and with an edit only when it was changed
+    // here: an unchanged save never restates it.
+    const type = Number(F("user_type").value || 1);
+    const was = EDIT_ID != null ? USERS.find(x => x.user === EDIT_ID) : null;
+    if (!was || Number(was.user_type) !== type) body.user_type = type;
     try {
       if (EDIT_ID == null) {
         const pw = F("password").value;

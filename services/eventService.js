@@ -939,9 +939,13 @@ async function insertEventLog(db, event, actingUserId, action, extra = {}) {
  * @param {object} db
  * @param {object} event   - the event row (for default title)
  * @param {object} reminder - { to, date, title? }
- * @param {number} actingUserId
+ * @param {number} actingUserId - who the task is from (0 = the automations user)
+ * @param {number} [actor=null] - the signed-in person, and only that: a staff
+ *   route sets it from its own token. `actingUserId` is NOT it — a step config
+ *   or an API key's body can name any id there. taskService.createTask reads
+ *   it for one thing: a hidden AI user may be the sender of its own task.
  */
-async function spawnReminderTask(db, event, reminder, actingUserId = 0) {
+async function spawnReminderTask(db, event, reminder, actingUserId = 0, actor = null) {
   if (!reminder || !reminder.to) {
     console.warn(`[EVENT SERVICE] spawnReminderTask: missing reminder.to for event ${event.event_id}`);
     // A reminder WAS asked for (the caller passed one) but names nobody — e.g.
@@ -1014,6 +1018,7 @@ async function spawnReminderTask(db, event, reminder, actingUserId = 0) {
 
   const result = await taskService.createTask(db, {
     from:      actingUserId || 0,   // automation (no acting user) → automations user (0)
+    actor,
     to:        reminder.to,
     title,
     desc:      '',
@@ -1623,6 +1628,9 @@ async function createEvent(db, {
   event_with        = null,
   acting_user_id,
   reminder          = null,
+  // the signed-in person, set ONLY by a staff route from its token, after any
+  // spread of a body (spawnReminderTask's `actor`); everyone else passes none
+  reminder_actor    = null,
   skip_gcal         = false,
   dedupe            = false,
   // U4 — optional caller provenance for the calendar.scheduled envelope
@@ -1777,7 +1785,7 @@ async function createEvent(db, {
 
   // b) Reminder task
   if (reminder) {
-    spawnReminderTask(db, eventRow, reminder, createdBy || 0)
+    spawnReminderTask(db, eventRow, reminder, createdBy || 0, reminder_actor)
       .then(taskId => {
         if (taskId) console.log(`[EVENT SERVICE] Event ${eventId} reminder task #${taskId} created`);
       })
@@ -1903,9 +1911,10 @@ const GCAL_AFFECTING = new Set([
  * @param {number} actingUserId
  * @param {object} [opts]
  * @param {object|null} [opts.reminder] - see above. `undefined` = leave reminders alone.
+ * @param {number} [opts.reminderActor=null] - the signed-in person, set only by a staff route from its token (spawnReminderTask's `actor`).
  * @returns {{ event }}
  */
-async function updateEvent(db, eventId, fields, actingUserId = 0, { reminder, source = null } = {}) {
+async function updateEvent(db, eventId, fields, actingUserId = 0, { reminder, source = null, reminderActor = null } = {}) {
   const hasFields        = !!(fields && Object.keys(fields).length);
   const reminderProvided = reminder !== undefined;
 
@@ -2127,7 +2136,7 @@ async function updateEvent(db, eventId, fields, actingUserId = 0, { reminder, so
         // Re-fetch so the default reminder title reflects any title change in
         // this same update.
         const fresh = await getEvent(db, eventId) || existing;
-        const taskId = await spawnReminderTask(db, fresh, reminder, actingUserId);
+        const taskId = await spawnReminderTask(db, fresh, reminder, actingUserId, reminderActor);
         if (taskId) console.log(`[EVENT SERVICE] Event ${eventId} reminder task #${taskId} created (update)`);
       }
     } catch (err) {

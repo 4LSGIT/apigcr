@@ -441,7 +441,7 @@ const TASK_TOOLS = [
       return withBudget(ctx, { ...ASSIGN_BUDGET, failed: TASK_FAILED }, async () => {
         let created;
         try {
-          created = await tasks().createTask(ctx.db, { from: c.userId, ...input, source: `mcp_grant:${c.grantId}`, mcp_grant_id: c.grantId, log_extra: logExtra(c) });
+          created = await tasks().createTask(ctx.db, { from: c.userId, actor: c.userId, ...input, source: `mcp_grant:${c.grantId}`, mcp_grant_id: c.grantId, log_extra: logExtra(c) });
         } catch (e) { return notSetUp(e); }
         return taskOk({ status: 'success', task_id: created.task_id, data: view(await tasks().getTask(ctx.db, created.task_id)) });
       });

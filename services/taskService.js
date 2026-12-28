@@ -1283,6 +1283,11 @@ async function getTaskHistory(db, taskId) {
  *                                               (tasks.task_mcp_grant_id). The INSERT names
  *                                               the column ONLY when this is given.
  * @param {object}  [opts.log_extra=null]        merged into the 'created' log row's data.
+ * @param {number}  [opts.actor=null]            the user who is acting, where the caller knows one
+ *                                               (the signed-in user, a key's or a connection's user).
+ *                                               Only use: a hidden AI user may be the sender of a
+ *                                               task it makes itself. Absent = nobody is acting,
+ *                                               and a hidden AI user as sender is refused.
  *
  * @returns {Promise<{task_id:number, action_token:string, action_url:string}>}
  *
@@ -1306,7 +1311,8 @@ async function createTask(db, {
   schedule_reminders    = true,
   session_key_id        = null,
   mcp_grant_id          = null,
-  log_extra             = null
+  log_extra             = null,
+  actor                 = null
 }) {
   // These five are the CALLER's input, not a server fault: each carries
   // status 400 so POST /api/tasks answers 400. Answered as a 500 they raised
@@ -1319,7 +1325,10 @@ async function createTask(db, {
   // user id would insert as 0 (the automations user) WITHOUT an error — e.g. a
   // placeholder left unresolved ("{{setting.x.id}}", which a sequence step's
   // soft resolver leaves in place) or "5, 6" from a list setting.
-  if (!/^\s*\d{1,10}\s*$/.test(String(to)) || Number(to) <= 0) {
+  // Read ONCE into an integer (taskUserId), and that integer is what the
+  // INSERT binds: the id judged below is the id stored.
+  const toId = taskUserId(to);
+  if (toId === null || toId <= 0) {
     throw badInput(`createTask: to must be a user id (got ${JSON.stringify(String(to)).slice(0, 60)})`);
   }
   // TEXT only: `['email']` is not === 'email' to the route's mailbox check, yet stringifies to it here and in SQL.
@@ -1333,8 +1342,20 @@ async function createTask(db, {
   if (source && String(source).length > 50) throw badInput('createTask: source exceeds 50 chars');
 
   // null/undefined `from` → self-assign to the recipient; a legitimate 0
-  // (the automations user) is preserved, NOT coerced to `to`.
-  const taskFrom = (from == null) ? to : from;
+  // (the automations user) is preserved, NOT coerced to `to`. '' is the
+  // automations user too: that is what the engine always stored for it.
+  // Anything else is a user id (taskUserId) or is refused, never guessed at.
+  const fromId = (from == null) ? toId : (from === '' ? 0 : taskUserId(from));
+  if (fromId === null) {
+    throw badInput(`createTask: from must be a user id (got ${JSON.stringify(String(from)).slice(0, 60)})`);
+  }
+
+  // A hidden AI user is named on no task, whoever asks (hiddenAiAmong below).
+  // As SENDER it is refused when someone else names it: a hidden AI user that
+  // is itself the actor makes a task under its own name.
+  const hidden = await hiddenAiAmong(db, [toId, fromId]);
+  if (hidden.has(toId)) throw badInput(NO_TASKS_FOR);
+  if (hidden.has(fromId) && fromId !== actingId(actor)) throw badInput(NO_TASKS_FROM);
 
   // Hoisted (was minted inline in the param array and discarded) so the caller
   // can be handed the token / URL back.
@@ -1361,7 +1382,7 @@ async function createTask(db, {
         task_link, task_link_type, task_link_id, task_action_token${keyed ? ', task_session_key_id' : ''}${granted ? ', task_mcp_grant_id' : ''})
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?, ?, ?, ?${keyed ? ', ?' : ''}${granted ? ', ?' : ''})`,
     [
-      taskFrom, to, title, desc,
+      fromId, toId, title, desc,
       start || null, due || null,
       notify ? 1 : 0,
       source || null,
@@ -1378,7 +1399,7 @@ async function createTask(db, {
   const taskId = result.insertId;
 
   // Log creation
-  await logTaskEvent(db, taskId, taskFrom, 'created', { assigned_to: to, ...(log_extra || {}) });
+  await logTaskEvent(db, taskId, fromId, 'created', { assigned_to: toId, ...(log_extra || {}) });
 
   // Non-blocking: notify assignee + schedule due reminder
   setImmediate(async () => {
@@ -1438,6 +1459,23 @@ async function updateTask(db, taskId, fields, actingUserId = 0, logExtra = {}) {
   // and non-strict sql_mode would turn '' into '0000-00-00'. task_id 1039
   // already had both. See lib/blankDateToNull.js.
   const safeFields = blankDatesToNull('tasks', fields);
+
+  // Who a task is for and from: a user id and nothing else (taskUserId), and
+  // never a hidden AI user. The integer read here replaces the value, so it
+  // is what the UPDATE binds.
+  const people = ['task_to', 'task_from'].filter((k) => k in safeFields);
+  for (const k of people) {
+    const id = taskUserId(safeFields[k]);
+    if (id === null) throw Object.assign(new Error(`updateTask: ${k} must be a user id`), { status: 400 });
+    safeFields[k] = id;
+  }
+  if (people.length) {
+    const hidden = await hiddenAiAmong(db, people.map((k) => safeFields[k]));
+    if ('task_to' in safeFields && hidden.has(safeFields.task_to)) throw Object.assign(new Error(NO_TASKS_FOR), { status: 400 });
+    // the sender: refused when someone else names it, not when it is the acting user itself
+    const fromId = 'task_from' in safeFields ? safeFields.task_from : null;
+    if (hidden.has(fromId) && fromId !== actingId(actingUserId)) throw Object.assign(new Error(NO_TASKS_FROM), { status: 400 });
+  }
 
   // C2: when the due date changes on an OPEN task, recompute the status so
   // the row doesn't sit mislabelled until the next 13:00-UTC digest sweep.
@@ -1615,24 +1653,29 @@ async function transferTask(db, taskId, newUserId, actingUserId = 0, logExtra = 
     throw new Error(`Cannot transfer a ${task.status} task`);
   }
 
+  // a user id and nothing else (taskUserId): `{user: 20}` was written as user 0
+  const toId = taskUserId(newUserId);
+  if (toId === null) throw Object.assign(new Error('transferTask: to must be a user id'), { status: 400 });
+
   const [[newUser]] = await db.query(
-    'SELECT user, user_name, email FROM users WHERE user = ?',
-    [newUserId]
+    'SELECT user, user_name, email, user_type, ai_as_staff FROM users WHERE user = ?',
+    [toId]
   );
   if (!newUser) throw new Error(`User ${newUserId} not found`);
+  if (require('../lib/userKind').isHiddenAi(newUser)) throw Object.assign(new Error(NO_TASKS_FOR), { status: 400 });   // lazy require (convention)
 
   const prevTo   = task.to.id;
   const prevName = task.to.name;
 
   await db.query(
     'UPDATE tasks SET task_to = ?, task_last_update = NOW() WHERE task_id = ?',
-    [newUserId, taskId]
+    [toId, taskId]
   );
 
   await logTaskEvent(db, taskId, actingUserId, 'transferred', {
     from_user_id:   prevTo,
     from_user_name: prevName,
-    to_user_id:     newUserId,
+    to_user_id:     toId,
     to_user_name:   newUser.user_name,
     ...(logExtra || {})
   });
@@ -1660,6 +1703,64 @@ async function getSessionKeyTask(db, taskId, keyId) {
   const [[own]] = await db.query(
     'SELECT task_id FROM tasks WHERE task_id = ? AND task_session_key_id = ? LIMIT 1', [taskId, keyId]);
   return own ? getTask(db, taskId) : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A HIDDEN AI USER IS NAMED ON NO TASK
+// ─────────────────────────────────────────────────────────────────────────────
+// An AI user whose "show as staff" switch is off (lib/userKind.js) is never a
+// task's holder, whoever asks (itself included): a person, a key, a
+// connection, an automation. As a task's SENDER it is refused when someone
+// else names it; where the caller says who is acting (createTask's `actor`,
+// updateTask's acting user) and that user is the sender, it passes: what it
+// does is recorded under its own name. No actor given = nobody is acting. createTask, updateTask and transferTask each ask; update_db
+// asks through its tasks guard (lib/internal_functions/db.js). An AI user
+// shown as staff is given tasks like anyone. Nothing else about who may be
+// named is decided here: a disabled person, or an id no row holds, passes as
+// before. Rows already stored are not looked at.
+const NO_TASKS_FOR  = 'That user cannot be given tasks.';
+const NO_TASKS_FROM = 'That user cannot be the sender of a task.';
+
+// users.user is a signed tinyint: no id is above this, and a larger number
+// would be stored as another one (tasks.task_to is an unsigned tinyint, so 276
+// was stored as 255).
+const TASK_USER_MAX = 127;
+
+/**
+ * The ONE reading of "a user id" for a task's holder, sender and acting user:
+ * the integer a value names, or null when it names none. Every writer binds
+ * the integer this returns, never the value it was handed, so the id that was
+ * judged is the id that is stored (sql_mode is not strict: the engine would
+ * store 20 for '20x', '2e1' and '20.4999', and mysql2 writes `[7]` as 7).
+ *
+ * An id is a whole number 0..127 (0 is the automations user) given as a JS
+ * integer or as a string of ASCII digits; spaces and tabs around the digits
+ * are dropped, nothing else is. An array of exactly one such value reads as
+ * its member unless `list` is false; `trim` false takes digits only.
+ */
+function taskUserId(v, { list = true, trim = true } = {}) {
+  if (list && Array.isArray(v) && v.length === 1) v = v[0];
+  if (typeof v === 'number') return Number.isInteger(v) && v >= 0 && v <= TASK_USER_MAX ? v + 0 : null;
+  if (typeof v !== 'string') return null;
+  const s = trim ? v.replace(/^[ \t]+|[ \t]+$/g, '') : v;
+  if (!/^[0-9]{1,10}$/.test(s)) return null;
+  const n = Number(s);
+  return n <= TASK_USER_MAX ? n : null;
+}
+
+/** The acting user a caller handed over, as a number; null when it gave none. A plain id only: never read out of a list. */
+function actingId(v) {
+  return taskUserId(v, { list: false });
+}
+
+/** Which of these user ids are hidden AI users: a Set of numbers. */
+async function hiddenAiAmong(db, ids) {
+  const list = [...new Set(ids)].filter((n) => Number.isSafeInteger(n) && n > 0);
+  if (!list.length) return new Set();
+  const [rows] = await db.query(
+    `SELECT user, user_type, ai_as_staff FROM users WHERE user IN (${list.map(() => '?').join(', ')})`, list);
+  const { isHiddenAi } = require('../lib/userKind');   // lazy require (convention)
+  return new Set((Array.isArray(rows) ? rows : []).filter((r) => isHiddenAi(r)).map((r) => Number(r.user)));
 }
 
 /**
@@ -1723,6 +1824,7 @@ module.exports = {
   transferTask,
   getSessionKeyTask,
   findAssignableStaff,
+  hiddenAiAmong, taskUserId, NO_TASKS_FOR, NO_TASKS_FROM,
   countRecentSessionKeyTasks,
   getMcpGrantTask,
   notifyAssignment, // Follow-ups F4: Make task sends it after its own commit

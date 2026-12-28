@@ -2956,9 +2956,14 @@ keyId}`. createTask names task_session_key_id only when given
 resolve names on old records through it — never filter it server-side); each
 row carries boolean `active` (user_auth LIKE 'authorized%', the login gate =
 findAssignableStaff's) and booleans `ai` / `as_staff` (an AI user, and one
-shown as staff — MCP_OAUTH_DESIGN §14; no page reads them yet). ASSIGN pickers filter `u.user_type && u.active !==
-false` (tasks.html transfer + create; edit always keeps the current assignee);
-list FILTERS and lookups keep everyone. Same rule at every other ASSIGN site
+shown as staff — MCP_OAUTH_DESIGN §14). ASSIGN pickers filter `u.user_type && u.active !==
+false && !(u.ai && !u.as_staff)` (tasks.html transfer + create; edit always keeps the current assignee):
+a hidden AI user is never offered where staff are picked, and where PEOPLE are
+picked (a provider, a sender's owner) the test is `!u.ai`; every reader of the
+list under public/ is classified in tests/userKindPickers.test.js.
+list FILTERS and lookups keep everyone. The server refuses a hidden AI user
+as a task's holder for every caller, and as its sender unless it is itself the one acting (taskService createTask /
+updateTask / transferTask, update_db's tasks guard — MCP_OAUTH_DESIGN §14.8). Same rule at every other ASSIGN site
 (D3b, tests/assignPickersActive.test.js): scripts.js newContact/newApptDialog
 appt_with, newEventDialog reminder (+user_type) and "Blocks calendar of",
 eventform.html event_with, ctaManager attribution, automationManager user

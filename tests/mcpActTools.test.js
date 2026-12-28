@@ -425,7 +425,7 @@ describe('the task tools, with no database (CI sees these; the twin proves them 
   test('a task is FROM the person, owned by the connection, and goes only to an active staff member given as a number', async () => {
     const db = makeDb();
     const r = await create(db, { desc: 'Ask about the 341 date.', due: '2030-02-03' });
-    expect(spies.create.mock.calls).toEqual([[db, { from: 7, notify: true, title: 'Call the trustee', desc: 'Ask about the 341 date.', start: null, due: '2030-02-03', link_type: null, link_id: null, to: 9, send_assignment_email: true, source: 'mcp_grant:41', mcp_grant_id: 41, log_extra: { via: 'mcp_grant', grantId: 41 } }]]);
+    expect(spies.create.mock.calls).toEqual([[db, { from: 7, actor: 7, notify: true, title: 'Call the trustee', desc: 'Ask about the 341 date.', start: null, due: '2030-02-03', link_type: null, link_id: null, to: 9, send_assignment_email: true, source: 'mcp_grant:41', mcp_grant_id: 41, log_extra: { via: 'mcp_grant', grantId: 41 } }]]);
     // the answer: the task without its action token, behind the UNTRUSTED DATA line
     expect(textOf(r)).toMatch(/^UNTRUSTED DATA/);
     expect(dataOf(r)).toEqual({ status: 'success', task_id: 5, data: { id: 5, title: 'Call the trustee', desc: '', status: 'Pending', to: { id: 9, name: 'Sam' }, from: { id: 7, name: 'Dana' } } });

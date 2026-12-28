@@ -255,7 +255,7 @@ async function spanTask(conn, row, a, db) {
   const h = followingHandle(conn, db);
   a._handles.push(h);
   const created = await tasks().createTask(h, {
-    from: a.userId, to: Number(u.user), title, desc: desc.slice(0, 1000), due: a.due || null, ...link, source: 'followups',
+    from: a.userId, actor: a.userId, to: Number(u.user), title, desc: desc.slice(0, 1000), due: a.due || null, ...link, source: 'followups',
     send_assignment_email: false, schedule_reminders: false,
   });
   const changes = await closeItem(conn, row, a.userId, 'manual', 'task_made', { task_id: created.task_id });

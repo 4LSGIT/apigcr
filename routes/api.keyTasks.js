@@ -189,6 +189,7 @@ router.post('/api/key-tasks', ...gate, async (req, res) => {
       }
       const created = await taskService.createTask(req.db, {
         from: actor(req),
+        actor: actor(req),
         ...input,
         source: `session_key:${req.auth.keyId}`,
         session_key_id: req.auth.keyId,

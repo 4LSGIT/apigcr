@@ -48,7 +48,8 @@
  *   bool       a checkbox → '1' / '0'
  *   enum       a select: blank + ROW.options
  *   user       a select of ACTIVE staff (firmData.users: user_type and
- *              active !== false — the assign-picker rule, AI_CONTEXT §12)
+ *              active !== false — the assign-picker rule, AI_CONTEXT §12;
+ *              never an AI user that is not shown as staff)
  *   user_csv   chips of staff + "Add a person…" (active staff)
  *   json_array an editable list of strings (add / remove / reorder) when the
  *              stored value is an array of single-line strings; else a textarea
@@ -234,7 +235,7 @@
 
   // ── staff (firmData.users) ─────────────────────────────────────────────────
   function staffOf(users) {
-    return users.filter(function (u) { return u && u.user_type && u.active !== false; });
+    return users.filter(function (u) { return u && u.user_type && u.active !== false && !(u.ai && !u.as_staff); });
   }
   /** A stored user id → its label; a user a picker would not offer says why. */
   function userLabel(users, id) {

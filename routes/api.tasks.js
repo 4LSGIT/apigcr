@@ -184,6 +184,7 @@ router.post('/api/tasks', jwtOrApiKey, async (req, res) => {
     const { value: result, replayed } = await idempotentRequest(req, 'tasks.create', () =>
       taskService.createTask(req.db, {
         from:      req.auth?.userId || req.body.from,
+        actor:     req.auth?.userId,
         to:        req.body.to,
         title:     req.body.title,
         desc:      req.body.desc   || '',

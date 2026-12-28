@@ -2737,7 +2737,7 @@ function newContact(prefill = {}, onSuccess = null) {
     ? window.firmData
     : ((P && P.firmData) || {});
   const apptUsers = (firm.users || [])
-    .filter(u => u.does_appts && u.active !== false)   // active providers only (firmData `active`; create-only, nothing to keep)
+    .filter(u => u.does_appts && u.active !== false && !u.ai)   // active providers only (firmData `active`; create-only, nothing to keep); never an AI user
     .sort((a, b) => a.user - b.user);
   const defaultWith = apptUsers.length ? String(apptUsers[0].user) : '';
   const withOptions = apptUsers
@@ -3389,7 +3389,7 @@ function newApptDialog(opts = {}) {
     ? window.firmData
     : ((P && P.firmData) || {});
   const apptUsers = (firm.users || [])
-    .filter(u => u.does_appts && u.active !== false)   // active providers only (firmData `active`; create-only, nothing to keep)
+    .filter(u => u.does_appts && u.active !== false && !u.ai)   // active providers only (firmData `active`; create-only, nothing to keep); never an AI user
     .sort((a, b) => a.user - b.user);
   const defaultWith = apptUsers.length ? String(apptUsers[0].user) : '';
   const withOptions = apptUsers
@@ -4003,7 +4003,7 @@ async function newEventDialog(opts = {}) {
   // Active staff only (firmData `active`; user_type drops Automation — a
   // reminder to user 0 reaches nobody). No keep-current: the select never
   // shows an existing reminder ("leave blank to keep existing").
-  const reminderUsers = (firm.users || []).filter(u => u.user_type && u.active !== false).sort((a, b) => a.user - b.user);
+  const reminderUsers = (firm.users || []).filter(u => u.user_type && u.active !== false && !(u.ai && !u.as_staff)).sort((a, b) => a.user - b.user);
   const reminderUserOptions = reminderUsers
     .map(u => `<option value="${u.user}">${escAttr(u.user_name)}</option>`)
     .join('');
@@ -4022,7 +4022,7 @@ async function newEventDialog(opts = {}) {
   // Everyone / Nobody options above, never a user (user 0 is Automation).
   const keepWith = existingWith && existingWith !== '0' ? existingWith : null;
   const blocksWithUsers = (firm.users || [])
-    .filter(u => String(u.user) === keepWith || (u.does_appts && u.active !== false))
+    .filter(u => String(u.user) === keepWith || (u.does_appts && u.active !== false && !u.ai))
     .sort((a, b) => a.user - b.user);
   const blocksWithOptions = blocksWithUsers
     .map(u => `<option value="${u.user}"${String(u.user) === existingWith ? ' selected' : ''}>${escAttr(u.user_name)} only</option>`)

@@ -75,10 +75,10 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 69, byId: 50, staff: 15, person: 26, flags: 3, never: 11 };
+const CLASS_COUNTS = { who: 69, byId: 49, staff: 17, person: 26, flags: 3, never: 11 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
 const SQL_COUNT = 27;
-const JS_COUNT = 17;
+const JS_COUNT = 19;
 
 const INVENTORY = {
   'lib/alerting.js': [
@@ -412,7 +412,8 @@ const INVENTORY = {
     ['who'],
     ['who'],
     ['byId'],
-    ['byId'],
+    ['staff', "isHiddenAi("],
+    ['staff', "isHiddenAi("],
     ['staff', "staffSql("],
   ],
   'services/uiConfigService.js': [

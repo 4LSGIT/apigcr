@@ -797,7 +797,7 @@ function efRenderForm() {
   // Active providers only (firmData `active`); a stored inactive provider is
   // re-added below by the not-in-the-list idiom, so an edit keeps it.
   (efFirm().users || [])
-    .filter(u => u.does_appts && u.active !== false)
+    .filter(u => u.does_appts && u.active !== false && !u.ai)
     .sort((a, b) => a.user - b.user)
     .forEach(u => {
       const o = document.createElement('option');

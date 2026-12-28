@@ -1658,6 +1658,9 @@ tests/aiServiceConverse.test.js
 tests/aiUserA1.connections.test.js
 tests/aiUserA1.migrate.test.js
 tests/aiUserA1.routes.test.js
+tests/aiUserA2a.actors.test.js
+tests/aiUserA2a.tasks.mysql.test.js
+tests/aiUserA2a.tasks.routes.test.js
 tests/aimatch.service.test.js
 tests/alertDelivery.twoTenants.test.js
 tests/alertLastResort.tenants.test.js
@@ -2940,6 +2943,7 @@ tests/unsubService.mysql.test.js
 tests/updateContactFnDelegation.test.js
 tests/userKind.inventory.test.js
 tests/userKind.mysql.test.js
+tests/userKindPickers.test.js
 tests/userRecoveryPending.mysql.test.js
 tests/userSecrets.mysql.test.js
 tests/userSecrets.sweep.test.js

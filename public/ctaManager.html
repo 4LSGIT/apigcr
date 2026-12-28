@@ -1957,7 +1957,7 @@ function renderMint() {
   const users = ((P.firmData && P.firmData.users) || []).filter((u) => Number(u.user) > 0);
   // New choices: active users only (firmData `active`). A current value that is
   // not among them stays, named — inactive, or missing from the list entirely.
-  const activeUsers = users.filter((u) => u.active !== false);
+  const activeUsers = users.filter((u) => u.active !== false && !(u.ai && !u.as_staff));
   const attrKept = (id) => {
     const u = users.find((x) => String(x.user) === String(id));
     return u ? `${esc(u.user_name || ('user #' + u.user))} (inactive)` : `user #${esc(id)} (not in the staff list)`;

@@ -3239,7 +3239,7 @@ function openTaskModal(m, opts = {}) {
   const me = Number(P.firmData && P.firmData.currentUser && P.firmData.currentUser.user);
   // Active staff only (firmData `active`, D3b; user 0 is Automation — a task
   // for nobody). A new task has no current value to keep.
-  const users = ((P.firmData && P.firmData.users) || []).filter((u) => Number(u.user) > 0 && u.active !== false).sort((a, b) => a.user - b.user);
+  const users = ((P.firmData && P.firmData.users) || []).filter((u) => Number(u.user) > 0 && u.active !== false && !(u.ai && !u.as_staff)).sort((a, b) => a.user - b.user);
   E('task-to').replaceChildren(...users.map((u) => h('option', { value: String(u.user) }, u.user_name || `User #${u.user}`)));
   if (users.some((u) => Number(u.user) === me)) E('task-to').value = String(me);
   E('task-due').value = firmToday();

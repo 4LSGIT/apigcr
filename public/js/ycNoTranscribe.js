@@ -187,7 +187,7 @@
     const sel = E('noTxBy');
     const fd = st.firmData;
     const me = fd && fd.currentUser ? fd.currentUser.user : undefined;
-    const staff = ((fd && fd.users) || []).filter((u) => u.user_type && u.active !== false);
+    const staff = ((fd && fd.users) || []).filter((u) => u.user_type && u.active !== false && !(u.ai && !u.as_staff));
     const meListed = me != null && staff.some((u) => String(u.user) === String(me));
     sel.replaceChildren(
       ...(meListed ? [] : [h('option', { value: '' }, 'Me')]),

@@ -310,7 +310,7 @@ function fuFirmDate(plus) {
 }
 function fuStaff() {
   const users = (window.top.firmData && window.top.firmData.users) || [];
-  return users.filter((u) => Number(u.user) > 0 && u.user_type && u.active !== false);
+  return users.filter((u) => Number(u.user) > 0 && u.user_type && u.active !== false && !(u.ai && !u.as_staff));
 }
 function fuMe() {
   try { return Number(window.top.firmData.currentUser.user) || null; } catch (_) { return null; }

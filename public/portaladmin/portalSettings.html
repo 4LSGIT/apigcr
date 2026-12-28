@@ -215,7 +215,7 @@ function senderAddresses() {
  */
 function callbackPicker(current) {
   const users = (P.firmData && P.firmData.users) || [];
-  const active = users.filter((u) => Number(u.user) > 0 && u.user_type && u.active !== false);
+  const active = users.filter((u) => Number(u.user) > 0 && u.user_type && u.active !== false && !(u.ai && !u.as_staff));
   const cur = String(current == null ? '' : current).trim();
   let html = cur ? '' : '<option value="" selected disabled>— not set —</option>';
   html += active.map((u) => `<option value="${esc(u.user)}"${String(u.user) === cur ? ' selected' : ''}>${esc(u.user_name || ('user #' + u.user))}</option>`).join('');

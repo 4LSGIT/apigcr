@@ -1436,7 +1436,7 @@ const WhoSection = {
       : '<span class="fm-who-none">nobody</span>';
     // ACTIVE users only — the assign-picker rule (AI_CONTEXT §18, firm-data's
     // header): u.user_type && u.active !== false.
-    const opts = this.users().filter((u) => u.user_type && u.active !== false && !taken.has(String(u.user)))
+    const opts = this.users().filter((u) => u.user_type && u.active !== false && !(u.ai && !u.as_staff) && !taken.has(String(u.user)))
       .map((u) => `<option value="${esc(u.user)}">${esc(u.user_name || 'user ' + u.user)}</option>`).join('');
     const busy = this.st.busy.has(e.id) ? 'disabled' : '';
     return `<span class="fm-who-plabel">Hidden from these people:</span> ${chips}

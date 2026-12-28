@@ -705,7 +705,7 @@ function accMe() {
  *  (automations) can never hold a grant (mailboxService.createGrant). */
 function accStaff() {
   const users = window.top.firmData?.users || [];
-  return users.filter(u => Number(u.user) > 0 && u.user_type && u.active !== false);
+  return users.filter(u => Number(u.user) > 0 && u.user_type && u.active !== false && !(u.ai && !u.as_staff));
 }
 
 function accFmtPhone(n) {

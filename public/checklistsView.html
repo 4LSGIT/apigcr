@@ -255,8 +255,9 @@ function renderHead() {
       if (String(u.user) === String(forUser)) o.selected = true;
       return o;
     };
-    users().filter(u => u.active !== false).forEach(u => sel.appendChild(opt(u)));
-    const inactive = users().filter(u => u.active === false);
+    const offered = users().filter(u => !(u.ai && !u.as_staff));   // never a hidden AI user
+    offered.filter(u => u.active !== false).forEach(u => sel.appendChild(opt(u)));
+    const inactive = offered.filter(u => u.active === false);
     if (inactive.length) {
       const g = document.createElement('optgroup');
       g.label = 'Inactive — view only';

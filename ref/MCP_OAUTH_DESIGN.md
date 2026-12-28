@@ -3623,8 +3623,8 @@ Deferred to those slices, and needed before filed code may be run at all
 
 An AI user is a `users` row that stands for an AI job, so that what the job
 does is recorded under its own name and not under a person's. This section is
-what A1 built: the server side of the row. Nothing makes an AI user yet, and
-no connection acts as one (§14.7).
+what is built: the server side of the row, the pages' pickers and the task
+rule. Nothing makes an AI user yet, and no connection acts as one (§14.7).
 
 ### 14.1 The row
 
@@ -3700,8 +3700,9 @@ it says what it may write.
 
 ### 14.4 By the switch
 
-Left out by default, included when `ai_as_staff = 1`: the task assignee check
-(`taskService.findAssignableStaff`, so key tasks and connection tasks too),
+Left out by default, included when `ai_as_staff = 1`: a task's holder for
+every caller and its sender when another names it (§14.8), the active-staff check of a key, a connection
+and a sealed run (`taskService.findAssignableStaff`),
 `list_users` and `lookup_user` (`include_ai` lists the hidden ones;
 `lookup_user` by id always finds the row), both `STAFF_WHERE` constants
 (the follow-up digest, the firm's names on a call summary), the three
@@ -3744,16 +3745,116 @@ No AI user sends anything yet.
 
 - Making an AI user (no route or script creates one), and removing one.
 - A connection acting as an AI user, and what such a connection may hold.
-- The front end: the Users page still offers "User type" as a free number
-  and has no switch, and the pickers filter on `u.user_type &&
-  u.active !== false`, so they would list an AI user whatever its switch
-  until they read `ai` / `as_staff`.
-- A PERSON's own task create and transfer (`routes/api.tasks.js`, a staff
-  login that is not a connection or a sealed run) do not ask the assignee
-  check: they still accept a hidden AI user as the assignee, as they accept
-  any existing user. Both this and the pickers must land BEFORE any slice
-  creates an AI user.
+- The Users page has no "show as staff" switch, and "User type" is still a
+  number box (§14.9).
+- Owners that are not tasks: a checklist, a case's staff member, a CTA
+  link's attribution, a sender's owner and an event's "Blocks calendar of"
+  are held on the pages only (§14.9); their routes were not changed.
 - The follow-up question of §14.6.
 - `ringcentral` and `user_gcal_id` are not refused on an AI user.
-- A new tenant's Automations row is seeded with `user_type` 1
-  (`services/platform/provisionTenant.js`), not 0.
+- A task that is refused because it names a hidden AI user raises no alert
+  where nobody is watching: an event's reminder (the event is made, the
+  reminder is not, one console line), and a task whose holder comes from a
+  setting (`portal_callback_task_to`, `default_task_assignee`,
+  `deadline_tasks_to`). The settings pages do not offer a hidden AI user
+  (§14.9), so this needs a row whose switch was turned off after it was
+  chosen. Owed by the slice that adds the switch.
+- "Lists for" on the checklists page leaves a hidden AI user out of both its
+  groups, though the same control also finds lists that exist. Harmless
+  while no route gives an AI user a list.
+- The CTA manager shows a kept hidden AI user as "(inactive)", the label it
+  uses for a switched-off person.
+
+### 14.8 Tasks
+
+A hidden AI user is never given a task, whoever asks, itself included: a
+person's own request, a key, a connection, a sealed run, an automation. As a
+task's sender it is refused when someone else names it. `services/taskService.js`
+holds both in the three writers: `createTask` (holder and sender), `updateTask`
+(`task_to`, `task_from`) and `transferTask` answer status 400, "That user
+cannot be given tasks." for the holder and "That user cannot be the sender of
+a task." for the sender, and write nothing. `update_db` on `tasks` asks the
+same through its guard (`lib/internal_functions/db.js` `_guardTasks`). An AI
+user shown as staff is given tasks like anyone.
+
+- Nothing else about who may be named changed. A person's own request still
+  names a switched-off person, and on create an id no row holds; the stricter
+  active-staff check stays where it was (a key, a connection, a sealed run).
+- A hidden AI user is the sender of a task it makes itself: what it does is
+  recorded under its own name. The service is told who is acting and never
+  reads it out of the sender: `createTask` takes `actor`, `updateTask` its
+  acting user. A sender equal to that actor passes; a sender that differs, or
+  a call that names no actor, is refused. The actor is the signed-in person,
+  a key's creator or a connection's user, and nothing a request body, a step
+  config or an API key can set. Where it comes from, site by site:
+  - `POST /api/tasks`: the token's user. An API key has none, so a sender it
+    names in its body is checked with nobody acting.
+  - `PATCH /api/tasks/:id`: the token's user (`updateTask`'s acting user).
+  - The key route: the user who made the key. A connection: its person.
+  - The follow-up pages' three task writers: the signed-in user.
+  - An event's reminder: `spawnReminderTask`'s own `actor`, which only
+    `routes/api.events.js` sets, from the token of a signed-in person, after
+    any spread of the body (`reminder_actor` on create and batch,
+    `reminderActor` on change). The event's acting user is not it: an API
+    key's body and a step's `acting_user_id` can name any id there.
+  - `create_task`, `update_db`, `create_event`, `update_event` and every
+    service that makes a task for the firm name no actor.
+  - An appointment's follow-up task names none: its holder is the acting
+    user, so a hidden AI user there is refused as holder first.
+  `tests/aiUserA2a.actors.test.js` holds every `createTask` call to what it
+  passes as sender and as actor.
+- One reading of "a user id" for a task's holder, sender and acting user:
+  `taskService.taskUserId`. An id is a whole number 0 to 127 (`users.user` is
+  a signed tinyint; 0 is the automations user), given as a JS integer or as
+  ASCII digits with at most spaces and tabs around them; an array of exactly
+  one such value reads as its member. Every writer binds the integer it
+  read, never the value it was handed, so the id judged is the id stored:
+  mysql2 writes an array as a bare list and sql_mode is not strict, and the
+  engine stores user 20 for `'20x'`, `'2e1'` and `'20.4999999999999999999'`.
+  - `createTask`: `to` must be such an id above 0. `from`: absent (null or
+    undefined) is the holder, `''` is the automations user, as before;
+    anything else is such an id or a 400 ("createTask: from must be a user
+    id"). An automation's `assigned_by: 0` and a template that resolved to
+    digits pass.
+  - `updateTask` (`task_to`, `task_from`) and `transferTask` (`to`): such an
+    id or a 400.
+  - `update_db` on `tasks`: `task_to` / `task_from` in the plainest spelling
+    only (a JS integer or digits, no spaces, no list), and the guard puts the
+    integer back in the set before the UPDATE.
+  `tests/aiUserA2a.tasks.mysql.test.js` runs more than a hundred values
+  through each writer on the production column types and reads each row
+  back.
+- Rows already stored are not looked at: a task that holds a hidden AI user
+  (its switch was turned off later) is still edited, completed and reopened.
+- Other task writes go through those three. `tests/aiUserA2a.tasks.routes.test.js`
+  and the real-engine twin hold each.
+
+### 14.9 Pages
+
+The pages read the two flags of the user lists (§14.5).
+
+- Where staff are picked, a hidden AI user is not offered and one shown as
+  staff is (`!(u.ai && !u.as_staff)` beside the page's own test): the task
+  dialog and transfer, the Comms "Task…" holder, an event's reminder, the
+  follow-up pickers, a setting that holds a user or a list of users
+  (`public/js/ycSettingRows.js`), the portal callback holder, the
+  no-transcribe "requested by", the Add row of a mailbox's or a line's access
+  (Settings and Channels), "Hidden from these people" on the Firm page, a
+  case's staff member, a brand's default person, a CTA link's attribution,
+  the automation editor's user suggestions, and "Lists for" on the checklists
+  page.
+- Where people are picked, no AI user is offered whatever its switch
+  (`!u.ai`): the appointment provider of a new appointment and a new contact,
+  "Blocks calendar of" on an event (both dialogs), and the owner of a sender.
+- A stored value is kept: a picker that shows what a record already holds
+  lists it even when the rule leaves it out, as it does for a switched-off
+  person.
+- A name for an id resolves for every row, and the list filters that find
+  records by user (the Log tab's By, the task list's Assigned By / Assigned
+  To, the appointment filters by provider) list everyone, as before.
+- The Users page sends `user_type` with a new user, and with an edit only
+  when it was changed there; on an AI user's row the box cannot be typed in.
+  A number typed on a person's row still goes to the server, which refuses 2.
+- `tests/userKindPickers.test.js` finds every line under `public/` that reads
+  the user list and holds it to a class (staff, people, name, find, source);
+  its header says what the sweep cannot see.

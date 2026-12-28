@@ -1906,7 +1906,7 @@ function renderCaseStaff(c) {
   if (!sel) return;
   const users = (window.firmData && Array.isArray(window.firmData.users)) ? window.firmData.users : [];
   const cur = c.staff_user == null ? '' : String(c.staff_user);
-  const list = users.filter(u => u && Number(u.user) > 0 && (u.active || String(u.user) === cur));
+  const list = users.filter(u => u && Number(u.user) > 0 && ((u.active && !(u.ai && !u.as_staff)) || String(u.user) === cur));   // not a hidden AI user, unless the case holds it
   const add = (value, text) => {
     const o = document.createElement('option');
     o.value = value;
