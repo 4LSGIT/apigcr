@@ -1924,7 +1924,7 @@ async function listExecutions(db, id, { limit = EXEC_LIST_DEFAULT } = {}, { now 
 /** B1: su mints refuse once minted_by is no longer an active SU. */
 async function isActiveSuperuser(db, userId) {
   const { rowIsSuperuser } = require('../lib/auth.superuser'); // single source of truth for "SU"
-  const [[u]] = await db.query('SELECT user_auth, roles FROM users WHERE `user` = ?', [userId]);
+  const [[u]] = await db.query('SELECT user_auth, roles, user_type FROM users WHERE `user` = ?', [userId]);
   return rowIsSuperuser(u);
 }
 

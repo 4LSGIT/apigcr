@@ -75,7 +75,8 @@ async function isStaff(db, to) {
   const mails = list.filter((x) => x.includes('@')).map((x) => (/<([^>]+)>/.exec(x) || [null, x])[1].toLowerCase());
   const phones = list.filter((x) => !x.includes('@')).map(digits);
   if (phones.some((p) => p.length !== 10)) return false;
-  const [users] = await db.query('SELECT email, phone FROM users');
+  // A person's or the automations user's: an AI user's row is never a staff address (lib/userKind.js).
+  const [users] = await db.query(`SELECT email, phone FROM users WHERE ${require('../lib/userKind').notAiSql()}`);   // lazy require (convention)
   const [boxes] = mails.length ? await db.query('SELECT email FROM email_credentials') : [[]];
   const known = new Set([...users, ...boxes].map((r) => String(r.email || '').toLowerCase()).filter(Boolean));
   const lines = new Set(users.map((u) => digits(u.phone)).filter((p) => p.length === 10));

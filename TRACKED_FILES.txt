@@ -231,6 +231,7 @@ lib/uiConfigShape.js
 lib/unplacehold.js
 lib/unrefPoolIdleSweeper.js
 lib/uploadTicket.js
+lib/userKind.js
 lib/userRefs.js
 lib/userSecrets.js
 lib/versionDiff.js
@@ -880,6 +881,7 @@ ref/migrations/2026-12-25_readonly_query_log_grant.sql
 ref/migrations/2026-12-25_tasks_mcp_grant_column.sql
 ref/migrations/2026-12-26_channel_grants_everyone_comment.sql
 ref/migrations/2026-12-27_mcp_snippet_openers.sql
+ref/migrations/2026-12-28_ai_user_a1_ai_as_staff.sql
 ref/migrations/2026-12-28_hosts_table_comment_writer.sql
 ref/migrations/2026-12-28_leads_l1b_columns.sql
 ref/migrations/2026-12-28_leads_l1c_cases_brand_id_comment.sql
@@ -1073,6 +1075,7 @@ scripts/accessD1ParentKey.js
 scripts/accessD3TaskSessionKey.js
 scripts/accessSec3SensitiveTier.js
 scripts/add-path-headers.js
+scripts/aiUserA1AddColumn.js
 scripts/alertLastResortTest.js
 scripts/apptLengthSmallint.js
 scripts/auditLogCredHeaderScrub.js
@@ -1648,6 +1651,9 @@ tests/aiService.promptCache.test.js
 tests/aiService.stream.test.js
 tests/aiService.wai.test.js
 tests/aiServiceConverse.test.js
+tests/aiUserA1.connections.test.js
+tests/aiUserA1.migrate.test.js
+tests/aiUserA1.routes.test.js
 tests/aimatch.service.test.js
 tests/alertDelivery.twoTenants.test.js
 tests/alertLastResort.tenants.test.js
@@ -2919,6 +2925,8 @@ tests/unsubActions.routes.test.js
 tests/unsubService.deadlockRetry.test.js
 tests/unsubService.mysql.test.js
 tests/updateContactFnDelegation.test.js
+tests/userKind.inventory.test.js
+tests/userKind.mysql.test.js
 tests/userRecoveryPending.mysql.test.js
 tests/userSecrets.mysql.test.js
 tests/userSecrets.sweep.test.js

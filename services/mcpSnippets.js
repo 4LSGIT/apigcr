@@ -44,8 +44,9 @@ const REVIEW_RETRY_S = 900;       // a `failed` row may be claimed again only th
 const REVIEW_HOUR_LIMIT = 20;     // snippets one person may have a review attempted on in any hour
 const OPENERS_TABLE = 'mcp_snippet_openers';
 const OPENERS_MAX = 20;           // people one owner may name
-// Active staff, as services/taskService.js findAssignableStaff asks it — over the users row aliased `u`.
-const ACTIVE_STAFF = "u.user_auth LIKE 'authorized%' AND u.user_type <> 0";
+// Active staff over the users row aliased `u` — a PERSON only (lib/userKind.js personSql): a snippet is
+// opened by a person, so an AI user is never named, whatever its "show as staff" switch says.
+const ACTIVE_STAFF = `u.user_auth LIKE 'authorized%' AND ${require('../lib/userKind').personSql('u')}`;
 // What a reader of one snippet is handed: readOwned and readFor select the same columns.
 const READ_COLUMNS = 'id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH(code) AS bytes, replaces_id, created_at, withdrawn_at';
 

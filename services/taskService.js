@@ -1667,12 +1667,13 @@ async function getSessionKeyTask(db, taskId, keyId) {
  * lib/internal_functions/users.js list_users' defaults — ACTIVE (user_auth
  * starts with 'authorized', the login gate) and HUMAN (user_type <> 0, the
  * filter public/tasks.html's assignee picker applies; it drops the Automation
- * user 0).
+ * user 0). An AI user is one only when its row says "show as staff"
+ * (lib/userKind.js staffSql).
  */
 async function findAssignableStaff(db, userId) {
   const [[u]] = await db.query(
     `SELECT user, user_name FROM users
-      WHERE user = ? AND user_auth LIKE 'authorized%' AND user_type <> 0 LIMIT 1`, [userId]);
+      WHERE user = ? AND user_auth LIKE 'authorized%' AND ${require('../lib/userKind').staffSql()} LIMIT 1`, [userId]);   // lazy require (convention)
   return u || null;
 }
 

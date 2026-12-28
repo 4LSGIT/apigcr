@@ -196,7 +196,7 @@ async function consentGate(req, res) {
   if (a.type !== 'jwt' || !Number.isInteger(a.userId)) { fail(res, 403, 'login_required', 'Sign in to YisraCase as yourself to connect an AI app.'); return null; }
   if (a.viewAs || a.impersonator) { fail(res, 403, 'not_as_someone_else', 'An AI app cannot be connected while you are viewing as someone else. Sign in as yourself.'); return null; }
   if (consentLimited(tenantKey(req, `mcp-consent-${a.userId}`))) { fail(res, 429, 'slow_down', 'Too many tries. Wait a minute.'); return null; }
-  const [[user]] = await req.db.query('SELECT user, username, user_auth, roles, email, recovery_email, password_version FROM users WHERE user = ?', [a.userId]);
+  const [[user]] = await req.db.query('SELECT user, username, user_auth, roles, user_type, email, recovery_email, password_version FROM users WHERE user = ?', [a.userId]);
   if (!user || !String(user.user_auth || '').startsWith('authorized')) { fail(res, 403, 'not_authorized', 'Your account may not connect an AI app.'); return null; }
   if (mode === 'su' && !rowIsSuperuser(user)) { fail(res, 403, 'not_open_yet', 'Connecting an AI app is not open to your account yet.'); return null; }
   return { host, mode, user };

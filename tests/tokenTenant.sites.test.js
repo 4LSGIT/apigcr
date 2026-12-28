@@ -102,7 +102,7 @@ function makeDb(name) {
       if (/FROM users WHERE user = \? LIMIT 1/.test(f)) {
         return Number(params[0]) === 6
           ? [[{ user: 6, username: 'IT', user_name: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it' }], []]
-          : [[{ user: 9, username: 'staff9', user_name: 'Staff Nine', user_type: 2, user_auth: 'authorized', roles: 'staff' }], []];
+          : [[{ user: 9, username: 'staff9', user_name: 'Staff Nine', user_type: 1, user_auth: 'authorized', roles: 'staff' }], []];
       }
       if (/^SELECT contact_id FROM contact_(phones|emails)/.test(f)) return [[{ contact_id: 77 }], []];
       if (/FROM portal_login_pins/.test(f)) return [[{ id: 1, pin_hash: portalAuth._hashPin(PIN), attempts: 0, live: 1 }], []];
@@ -247,7 +247,7 @@ describe('the mints stamp the request\'s tenant, and every token expires', () =>
       expect(p).toMatchObject({ sub: 6, username: 'IT', aud: 'staff', roles: ['su', 'it'] });
       // which password it was checked against: users.password_version, from the SAME statement as the hash (P1a-4c)
       expect(p.pwv).toBe(5);
-      expect(dbs[on].calls.filter((c) => /FROM users u .* WHERE u\.username = \?/.test(c.sql)).map((c) => c.sql)).toEqual(['SELECT u.user, u.username, u.user_type, u.user_auth, u.roles, u.password_version, s.password_hash FROM users u LEFT JOIN user_secrets s ON s.user = u.user WHERE u.username = ?']);
+      expect(dbs[on].calls.filter((c) => /FROM users u .* WHERE u\.username = \?/.test(c.sql)).map((c) => c.sql)).toEqual(['SELECT u.user, u.username, u.user_type, u.user_auth, u.roles, u.password_version, s.password_hash FROM users u LEFT JOIN user_secrets s ON s.user = u.user AND (u.user_type <> 2) WHERE u.username = ?']);
       expect(Number.isInteger(p.exp)).toBe(true);
       expect(p.exp - p.iat).toBe(24 * 3600);
       // and it opens this tenant, not the other

@@ -66,7 +66,7 @@ function undigestedRow(id, group_key, created_at, extra = {}) {
 }
 
 /**
- * suRows        → the `SELECT user, user_auth FROM users` answer
+ * suRows        → the `SELECT user, user_auth, roles FROM users` answer
  * failCtaInsert → INSERT INTO cta_links throws (the resilience case)
  */
 function makeDb({ undigested = [], suRows = [], failCtaInsert = false,

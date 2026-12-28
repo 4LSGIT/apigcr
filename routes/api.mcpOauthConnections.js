@@ -98,7 +98,7 @@ async function pageGate(req, res) {
   if (a.type !== 'jwt' || !Number.isInteger(a.userId)) { fail(res, 403, 'login_required', 'Sign in to YisraCase as yourself.'); return null; }
   if (a.viewAs || a.impersonator) { fail(res, 403, 'not_as_someone_else', 'AI connections cannot be managed while you are viewing as someone else. Sign in as yourself.'); return null; }
   if (pageLimited(tenantKey(req, `mcp-connections-${a.userId}`))) { fail(res, 429, 'slow_down', 'Too many tries. Wait a minute.'); return null; }
-  const [[user]] = await req.db.query('SELECT user, username, user_auth, roles FROM users WHERE user = ?', [a.userId]);
+  const [[user]] = await req.db.query('SELECT user, username, user_auth, roles, user_type FROM users WHERE user = ?', [a.userId]);
   if (!user || !String(user.user_auth || '').startsWith('authorized')) { fail(res, 403, 'not_authorized', 'Your account may not manage AI connections.'); return null; }
   return { user, superuser: rowIsSuperuser(user) };
 }

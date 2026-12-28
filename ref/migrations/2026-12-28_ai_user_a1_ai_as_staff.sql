@@ -1,0 +1,31 @@
+-- AI user A1 — one column: users.ai_as_staff, the "show as staff" switch of an
+-- AI user (users.user_type = 2, lib/userKind.js; ref/MCP_OAUTH_DESIGN.md §14).
+--
+-- DEPLOY ORDER — THE HOUSE ORDER: THIS FIRST, THEN THE CODE.
+--   1. node scripts/aiUserA1AddColumn.js           (CHECK)
+--   2. node scripts/aiUserA1AddColumn.js --apply
+--      (1 and 2 on EVERY tenant schema: --database <schema>)
+--   3. land + deploy AI user A1 (the column is not in lib/reportSchema/manifest.js
+--      yet, so no report grant changes with it)
+--   4. the CHECK again, right after the deploy: it must say
+--      "AI users (user_type = 2) today: 0" (until the new code was live the Users
+--      page could still set a person to 2)
+-- Deployed first, the code names the column in statements every page depends on
+-- (GET /api/firm-data, GET /api/users, the task-assignee check, the mailbox grant
+-- join, list_users / lookup_user): each answers 500 on a schema without it.
+-- With more than one tenant, once per tenant schema (--database <schema>).
+--
+-- Run it through the script, not the SU console: the script sets
+-- lock_wait_timeout, reads the live state first, adds the column only when it is
+-- absent, refuses a column of another shape, verifies the result and may be run
+-- again. The statement below is the script's own, byte for byte
+-- (tests/aiUserA1.migrate.test.js compares the two).
+--
+-- ALGORITHM=INSTANT is written out: on MySQL 8.0.12+ (production is 8.4) a
+-- column with a constant default added at the end of an InnoDB table is a
+-- metadata-only change — no copy, no rebuild, no row touched. A server that
+-- cannot do it that way refuses the statement and adds nothing.
+--
+-- Every existing row reads 0, and 0 is "as before": no AI user exists yet. No
+-- index, no foreign key, no data written.
+ALTER TABLE users ADD COLUMN ai_as_staff tinyint(1) NOT NULL DEFAULT 0 COMMENT 'AI users (lib/userKind.js): the "show as staff" switch of an AI user. 1 = this AI user is offered wherever staff are picked (task assignees, staff lists), so the firm may give it tasks; 0 = it is not. Means nothing unless user_type = 2: on a person or the automations user it is 0 and is never read. App-validated: only routes/admin.users.js writes it, and only on an AI user', ALGORITHM=INSTANT;

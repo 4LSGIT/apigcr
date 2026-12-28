@@ -36,8 +36,8 @@ const USERS = {
 };
 const APPT_WITH = 'SELECT appt_with FROM appts WHERE appt_id = ? LIMIT 1';
 const CASE_STAFF = 'SELECT staff_user FROM cases WHERE case_id = ? LIMIT 1';
-const USER_CHECK = 'SELECT user, user_auth FROM users WHERE user = ? LIMIT 1';
-const USERS_IN = /^SELECT user, user_name, user_fname, user_lname, user_real_name, user_initials, email, default_email, phone, default_phone, user_title, user_pname, user_name_style FROM users WHERE user IN \(\?\) AND user_auth LIKE 'authorized%'$/;
+const USER_CHECK = 'SELECT user, user_auth, user_type, ai_as_staff FROM users WHERE user = ? LIMIT 1';
+const USERS_IN = /^SELECT user, user_name, user_fname, user_lname, user_real_name, user_initials, email, default_email, phone, default_phone, user_title, user_pname, user_name_style FROM users WHERE user IN \(\?\) AND user_auth LIKE 'authorized%' AND \(user_type <> 2 OR ai_as_staff = 1\)$/;
 const active = (u) => /^authorized/.test(u.user_auth);
 
 /** One world: appts {id: {appt_with, brand_id}}, cases {id: {staff_user, brand_id}}, brands {id: row}, the firm setting. */

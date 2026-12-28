@@ -332,6 +332,7 @@ async function readCursors(db) {
  * `r.sent_by = 0` to tell an automation from a pre-F1b row. The mail
  * fragment expects the alias m (mail_messages), the phone one p.
  */
+// OPEN QUESTION (AI users, ref/MCP_OAUTH_DESIGN.md §14.6): sent_by >= 1 is read here as "a staff person replied". A send recorded under an AI user (users.user_type = 2) has sent_by >= 1 too; whether that closes a follow-up as a person's reply is not decided, and nothing here tells the two apart.
 const VIA_APP_MAIL_SQL = (cond = '(e.sent_by IS NULL OR e.sent_by < 1)') =>
   `(EXISTS (SELECT 1 FROM email_log e WHERE e.message_id = m.provider_id AND e.source LIKE 'outbound-%' AND ${cond})
              OR EXISTS (SELECT 1 FROM email_log e WHERE e.message_id = m.message_id AND e.source LIKE 'outbound-%' AND ${cond})

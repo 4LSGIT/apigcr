@@ -96,7 +96,7 @@ suite('the reset route on a real engine', () => {
   };
 
   test('THE ENGINE: the route\'s statement, handed [0], matches a token it was never given — this is why the route must refuse it', async () => {
-    const [rows] = await conn.query('SELECT u.user, u.username FROM user_secrets s JOIN users u ON u.user = s.user WHERE s.reset_token = ? AND s.reset_expires > NOW() LIMIT 1', [[0]]);
+    const [rows] = await conn.query('SELECT u.user, u.username FROM user_secrets s JOIN users u ON u.user = s.user WHERE s.reset_token = ? AND s.reset_expires > NOW() AND (u.user_type <> 2) LIMIT 1', [[0]]);
     expect(rows).toEqual([{ user: 6, username: 'root.person' }]);
     const digit = Number(tokenD[0]);
     const [byDigit] = await conn.query('SELECT user FROM user_secrets WHERE reset_token = ? AND reset_expires > NOW()', [[Number(/^\d+/.exec(tokenD)[0])]]);

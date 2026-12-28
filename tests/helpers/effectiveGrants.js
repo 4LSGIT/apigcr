@@ -18,13 +18,15 @@ const EVERYONE = -1; // mailboxService.EVERYONE, frozen here with the text below
 const EG = '( SELECT channel_id, MAX(can_read) AS can_read, MAX(can_send) AS can_send, '
   + 'MAX(IF(user = -1, 0, can_manage)) AS can_manage, MAX(IF(user = -1, 0, can_read)) AS own_read, MAX(IF(user = -1, 0, can_send)) AS own_send '
   + 'FROM channel_grants WHERE channel_type = ? AND (user = ? OR (user = -1 AND EXISTS ( '
-  + "SELECT 1 FROM users WHERE users.user = ? AND users.user > 0 AND users.user_auth LIKE 'authorized%'))) GROUP BY channel_id)";
+  + "SELECT 1 FROM users WHERE users.user = ? AND users.user > 0 AND users.user_auth LIKE 'authorized%' "
+  + 'AND (users.user_type <> 2 OR users.ai_as_staff = 1)))) GROUP BY channel_id)';
 
 /** The rows for the derived table's three parameters [channel_type, user, user]. */
 function effectiveGrants(T, [type, uid, uid2]) {
   if (uid !== uid2) throw new Error('effectiveGrants: the two user parameters differ');
   const u = (T.users || []).find((x) => Number(x.user) === Number(uid));
-  const staff = !!u && Number(u.user) > 0 && /^authorized/i.test(String(u.user_auth));
+  // an AI user (user_type 2) is reached by Everyone only when shown as staff (lib/userKind.js shownSql)
+  const staff = !!u && Number(u.user) > 0 && /^authorized/i.test(String(u.user_auth)) && (Number(u.user_type) !== 2 || Number(u.ai_as_staff) === 1);
   const by = new Map();
   for (const g of T.channel_grants) {
     const mine = Number(g.user) === Number(uid);
@@ -66,7 +68,7 @@ function answerGrantRead(sql, p, T) {
 const SENDER_ROWS = 'SELECT ec.id, ec.email, ec.from_name, ec.bulk_ok, m.id AS mailbox_id, (m.address = ec.email) AS same_address, g.can_send '
   + 'FROM email_credentials ec LEFT JOIN mailboxes m ON m.send_credential_id = ec.id OR m.address = ec.email '
   + `LEFT JOIN ${EG} g ON g.channel_id = m.id WHERE `;
-const SU_ROW = 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1';
+const SU_ROW = 'SELECT user_auth, roles, user_type FROM users WHERE user = ? LIMIT 1';
 
 // utf8mb4_general_ci: the long s is "s" and the dotted I is "i", but the Kelvin sign (JS: "k") is no k
 const fold = (v) => String(v).replace(/\u017f/g, 's').replace(/\u0130/g, 'i').replace(/[^\u212a]/g, (c) => c.toLowerCase()).trimEnd();

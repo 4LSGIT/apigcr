@@ -75,14 +75,14 @@ describe('the developer level\'s routes', () => {
         d.statements.push(f);
         if (f.startsWith('SELECT `key`, `value` FROM app_settings')) return [params[0].filter((k) => d.settings[k] != null).map((k) => ({ key: k, value: d.settings[k] })), []];
         if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ tool: params[0], userId: params[1], route: params[3], status: params[5], details: JSON.parse(params[10]) }); return [{}, []]; }
-        if (f === 'SELECT user, username, user_auth, roles, email, recovery_email, password_version FROM users WHERE user = ?') return [d.users[params[0]] ? [{ password_version: 0, recovery_email: null, ...d.users[params[0]] }] : [], []];
+        if (f === 'SELECT user, username, user_auth, roles, user_type, email, recovery_email, password_version FROM users WHERE user = ?') return [d.users[params[0]] ? [{ password_version: 0, recovery_email: null, ...d.users[params[0]] }] : [], []];
         // lib/userSecrets.personWithHash: the row and the hash, read together
-        if (f === 'SELECT u.user, u.username, u.user_auth, u.password_version, s.password_hash FROM users u LEFT JOIN user_secrets s ON s.user = u.user WHERE u.user = ?') {
+        if (f === 'SELECT u.user, u.username, u.user_auth, u.password_version, s.password_hash FROM users u LEFT JOIN user_secrets s ON s.user = u.user AND (u.user_type <> 2) WHERE u.user = ?') {
           d.hashReads.push(params[0]);
           const u = d.users[params[0]];
           return [u ? [{ user: u.user, username: u.username, user_auth: u.user_auth, password_version: u.versionWithHash !== undefined ? u.versionWithHash : (u.password_version || 0), password_hash: u.password_hash === undefined ? PW_HASH : u.password_hash }] : [], []];
         }
-        if (f === 'SELECT user, username, user_auth, roles FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
+        if (f === 'SELECT user, username, user_auth, roles, user_type FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1') return [d.mailboxes.some((m) => m.endsWith('@' + params[0])) ? [{ 1: 1 }] : [], []];
         if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];

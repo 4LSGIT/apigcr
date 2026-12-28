@@ -71,7 +71,7 @@ const USERS = () => ({
   [NOT_STAFF]: { user_auth: 'authorized', roles: 'staff', user_type: 0, user_name: 'Zed Zero' },
 });
 const READ = 'SELECT id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH(code) AS bytes, replaces_id, created_at, withdrawn_at FROM mcp_snippets WHERE id = ?';
-const ACTIVE = "u.user_auth LIKE 'authorized%' AND u.user_type <> 0";
+const ACTIVE = "u.user_auth LIKE 'authorized%' AND (u.user_type NOT IN (0, 2))";
 const CLAIM_SQL = "UPDATE mcp_snippets SET review_status = 'pending', review_started_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ? AND (review_status IS NULL "
   + "OR (review_status = 'failed' AND (review_started_at IS NULL OR review_started_at <= UTC_TIMESTAMP() - INTERVAL 900 SECOND)) "
   + "OR (review_status = 'pending' AND (review_started_at IS NULL OR review_started_at < UTC_TIMESTAMP() - INTERVAL 120 SECOND)))";
@@ -109,7 +109,7 @@ function makeDb({ users = USERS(), openers = [[OWNER, NAMED], [OWNER, NAMED_SU],
     }
     if (s === 'SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)') return [[]];                       // Casey's cap: the code default
     if (/^SELECT COALESCE\(SUM\(cost_cents\), 0\) AS c FROM ai_calls /.test(s)) return [[{ c: 0 }]];
-    if (s === 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1') { numbers(params); const u = users[params[0]]; return [u ? [{ user_auth: u.user_auth, roles: u.roles }] : []]; }
+    if (s === 'SELECT user_auth, roles, user_type FROM users WHERE user = ? LIMIT 1') { numbers(params); const u = users[params[0]]; return [u ? [{ user_auth: u.user_auth, roles: u.roles }] : []]; }
     if (s === 'SELECT user_name FROM users WHERE user = ? LIMIT 1') { numbers(params); const u = users[params[0]]; return [u ? [{ user_name: u.user_name }] : []]; }
     if (/mcp_snippet_openers/.test(s) && !openersTable) throw noOpeners();
     if (/review_|reviewed_at/.test(s) && !columns) throw noColumn();

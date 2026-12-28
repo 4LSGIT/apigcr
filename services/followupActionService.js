@@ -172,7 +172,9 @@ function snoozeUntil(dateStr, now) {
 async function activeStaff(conn, id) {
   if (!isUserId(id)) return null;
   const [[u]] = await conn.query(
-    "SELECT user, user_name FROM users WHERE user = ? AND user_auth LIKE 'authorized%' AND NOT FIND_IN_SET('automation', COALESCE(roles, ''))",
+    // An AI user counts only when its row says "show as staff" (lib/userKind.js shownSql).
+    "SELECT user, user_name FROM users WHERE user = ? AND user_auth LIKE 'authorized%' AND NOT FIND_IN_SET('automation', COALESCE(roles, ''))"
+      + ` AND ${require('../lib/userKind').shownSql()}`,   // lazy require (convention)
     [Number(id)]);
   return u || null;
 }
@@ -462,4 +464,4 @@ async function getDetail(db, id, { now = new Date() } = {}) {
   return { item, events, snippets };
 }
 
-module.exports = { act, getDetail, ACTIONS, snoozeUntil, SNIPPET_CHARS, USER_ID_MAX, _test: { followingHandle, clip, withoutModelText } };
+module.exports = { act, getDetail, ACTIONS, snoozeUntil, SNIPPET_CHARS, USER_ID_MAX, _test: { followingHandle, clip, withoutModelText, activeStaff } };

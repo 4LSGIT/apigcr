@@ -704,7 +704,7 @@ function checkExtraRecipientsSetting(value) {
 async function recipientsFor(ctx) {
   const { getSetting } = require('../settingsService');   // lazy require (convention)
   const lower = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
-  const [users] = await ctx.db.query("SELECT email FROM users WHERE user_auth LIKE 'authorized%' AND user_type <> 0 AND email IS NOT NULL");
+  const [users] = await ctx.db.query("SELECT email FROM users WHERE user_auth LIKE 'authorized%' AND " + require('../../lib/userKind').personSql() + " AND email IS NOT NULL");   // lazy require (convention); a person only, never an AI user
   const [boxes] = await ctx.db.query('SELECT address FROM mailboxes');
   const domains = [...require('../emailIngestService').firmDomains()].map(lower).filter(Boolean);
   return {

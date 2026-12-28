@@ -107,8 +107,9 @@ async function _listGate(db, auth, key) {
   const { ids, junk } = parseAdmins(await getSetting(db, key));
   if (junk.length) console.warn(`[comms archive] ${key}: ignored non-id entries ${JSON.stringify(junk.slice(0, 5))}`);
   if (!ids.has(uid)) return false;
-  const [[u]] = await db.query('SELECT user_auth FROM users WHERE user = ? LIMIT 1', [uid]);
-  return !!u && u.user_auth === 'authorized';
+  const [[u]] = await db.query('SELECT user_auth, user_type FROM users WHERE user = ? LIMIT 1', [uid]);
+  // A listed id that is an AI user's opens nothing (lib/userKind.js): a person is named here.
+  return !!u && u.user_auth === 'authorized' && !require('../lib/userKind').isAi(u);   // lazy require (convention)
 }
 
 /**

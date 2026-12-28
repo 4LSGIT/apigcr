@@ -139,15 +139,15 @@ function makeWorld() {
       return [{ affectedRows: b ? 1 : 0 }];
     }
     // A2: mailboxService.isSuperuser reads BOTH user_auth and roles (su member).
-    if (sql === 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1') {
+    if (sql === 'SELECT user_auth, roles, user_type FROM users WHERE user = ? LIMIT 1') {
       return [T.users.filter(u => u.user === Number(p[0])).map(u => ({ user_auth: u.user_auth, roles: u.roles == null ? '' : String(u.roles) }))];
     }
-    if (sql === 'SELECT user_auth FROM users WHERE user = ? LIMIT 1') {
+    if (sql === 'SELECT user_auth, user_type FROM users WHERE user = ? LIMIT 1') {
       return [T.users.filter(u => u.user === Number(p[0])).map(clone)];
     }
     // S2: mailboxService.roleBypass (the READ bypass). users.roles is a SET —
     // mysql2 returns it as a comma-separated string ('' when empty).
-    if (sql === 'SELECT roles FROM users WHERE user = ? LIMIT 1') {
+    if (sql === 'SELECT roles, user_type FROM users WHERE user = ? LIMIT 1') {
       return [T.users.filter(u => u.user === Number(p[0])).map(u => ({ roles: u.roles == null ? '' : u.roles }))];
     }
     const access = answerGrantRead(sql, p, T);

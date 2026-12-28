@@ -378,19 +378,19 @@ function makeWorld() {
 
     // ── mailboxService identity ──
     // A2: mailboxService.isSuperuser reads BOTH user_auth and roles (su member).
-    if (sql === 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1') {
+    if (sql === 'SELECT user_auth, roles, user_type FROM users WHERE user = ? LIMIT 1') {
       const u = T.users.find(x => x.user === Number(p[0]));
       return [u ? [{ user_auth: u.user_auth, roles: u.roles == null ? '' : String(u.roles) }] : []];
     }
-    if (sql === 'SELECT user_auth FROM users WHERE user = ? LIMIT 1') {
+    if (sql === 'SELECT user_auth, user_type FROM users WHERE user = ? LIMIT 1') {
       const u = userRow(p[0]);
       return [u ? [{ user_auth: u.user_auth }] : []];
     }
-    if (sql === 'SELECT roles FROM users WHERE user = ? LIMIT 1') {
+    if (sql === 'SELECT roles, user_type FROM users WHERE user = ? LIMIT 1') {
       const u = userRow(p[0]);
       return [u ? [{ roles: u.roles == null ? '' : u.roles }] : []];
     }
-    if (sql === 'SELECT user FROM users WHERE user = ? LIMIT 1') {
+    if (sql === 'SELECT user, user_type, ai_as_staff FROM users WHERE user = ? LIMIT 1') {
       const u = userRow(p[0]);
       return [u ? [{ user: u.user }] : []];
     }

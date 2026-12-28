@@ -104,7 +104,9 @@ const FIRM_CONTEXT_MAX = 2000;
  * (IT / SU included), never an automation account (S3b ruling; users.roles is a SET, so FIND_IN_SET — a mixed
  * 'automation,…' role string is excluded too).
  */
-const STAFF_WHERE = "user_auth LIKE 'authorized%' AND roles <> '' AND FIND_IN_SET('automation', roles) = 0";
+// An AI user counts only when its row says "show as staff" (lib/userKind.js shownSql).
+const STAFF_WHERE = "user_auth LIKE 'authorized%' AND roles <> '' AND FIND_IN_SET('automation', roles) = 0"
+  + ` AND ${require('../lib/userKind').shownSql()}`;
 const STAFF_MAX = 40;
 /**
  * S3c: the system line that frames a staff note — appended (aiService systemAppend, after the {{var}} pass) ONLY

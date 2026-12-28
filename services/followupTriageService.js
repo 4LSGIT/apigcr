@@ -1176,7 +1176,9 @@ async function crashGrade(db, err, now = new Date()) {
 /** Staff by role for the prompt's <staff> block (names from users; ids never leave the building). */
 async function staffBlock(db, cfg) {
   const [users] = await db.query(
-    "SELECT user, user_name FROM users WHERE user_auth LIKE 'authorized%' AND roles <> '' AND FIND_IN_SET('automation', roles) = 0 ORDER BY user");
+    // An AI user is on the list only when its row says "show as staff" (lib/userKind.js shownSql).
+    "SELECT user, user_name FROM users WHERE user_auth LIKE 'authorized%' AND roles <> '' AND FIND_IN_SET('automation', roles) = 0"
+      + ` AND ${require('../lib/userKind').shownSql()} ORDER BY user`);   // lazy require (convention)
   const name = new Map(users.map((u) => [Number(u.user), u.user_name]));
   const lines = [];
   for (const role of OWNER_ROLES) if (cfg.owners[role] != null && name.has(cfg.owners[role])) lines.push(`${role}: ${name.get(cfg.owners[role])}`);
@@ -1386,5 +1388,5 @@ async function runTriage(db, opts = {}) {
 module.exports = {
   runTriage, readTriageConfig, loadContext, validateVerdict, decide, effectivePriority, hashFacts, bestCase, stripQuoted, safeJson,
   saidWhy, summaryWhy, callWhy, transcriptWhy, unseenWhy, closeUnseenWhy, unheardOf, nothingSaidWhy, nothingSaid, callerText, stripSystem, SYSTEM_SPANS, SAID_MAX_CONTENT,
-  callsToday, crashGrade, partyIdents, loadRestored, isRestored, LAG_S, OUTBOUND_SCAN, isTransientCrash, CRASH_GROUP, limits, KEYS, CATEGORIES, PRIORITIES, OWNER_ROLES, MODELS, PROMPT_KEY, DEFAULTS, FIRM_CONTEXT_MAX,
+  staffBlock, callsToday, crashGrade, partyIdents, loadRestored, isRestored, LAG_S, OUTBOUND_SCAN, isTransientCrash, CRASH_GROUP, limits, KEYS, CATEGORIES, PRIORITIES, OWNER_ROLES, MODELS, PROMPT_KEY, DEFAULTS, FIRM_CONTEXT_MAX,
 };

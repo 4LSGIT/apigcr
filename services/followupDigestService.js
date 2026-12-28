@@ -162,7 +162,9 @@ const STUCK_MIN = 15;
 const FIRST_DIGEST_NEW_H = 24;   // a person's first digest: "new" = opened in the last 24 h
 const STATES = Object.freeze(['claimed', 'sent', 'failed', 'empty', 'unsure', 'closed']);
 /** Active staff (the commsSummarizeSweep STAFF_WHERE idiom) and never the automations user. */
-const STAFF_WHERE = "user_auth LIKE 'authorized%' AND roles <> '' AND FIND_IN_SET('automation', roles) = 0 AND `user` <> 0";
+// An AI user counts only when its row says "show as staff" (lib/userKind.js shownSql).
+const STAFF_WHERE = "user_auth LIKE 'authorized%' AND roles <> '' AND FIND_IN_SET('automation', roles) = 0 AND `user` <> 0"
+  + ` AND ${require('../lib/userKind').shownSql()}`;
 /** A users row's capability (lib/capabilities can(), judged on the row's roles SET as a staff JWT would carry it). */
 function rowCan(row, cap) {
   const { can } = require('../lib/capabilities');   // lazy require (convention)

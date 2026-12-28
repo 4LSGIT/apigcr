@@ -59,7 +59,7 @@ describe('the consent routes', () => {
         d.statements.push(f);
         if (f.startsWith('SELECT `key`, `value` FROM app_settings')) return [params[0].filter((k) => d.settings[k] != null).map((k) => ({ key: k, value: d.settings[k] })), []];
         if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ tool: params[0], userId: params[1], route: params[3], status: params[5], details: JSON.parse(params[10]), raw: JSON.stringify(params) }); return [{}, []]; }
-        if (f === 'SELECT user, username, user_auth, roles, email, recovery_email, password_version FROM users WHERE user = ?') return [d.users[params[0]] ? [{ password_version: 0, ...d.users[params[0]] }] : [], []];
+        if (f === 'SELECT user, username, user_auth, roles, user_type, email, recovery_email, password_version FROM users WHERE user = ?') return [d.users[params[0]] ? [{ password_version: 0, ...d.users[params[0]] }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1') return [d.mailboxes.some((m) => m.endsWith('@' + params[0])) ? [{ 1: 1 }] : [], []];
         if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];
@@ -165,6 +165,16 @@ describe('the consent routes', () => {
       expect([r.status, r.json.code]).toEqual([403, 'not_open_yet']);
     }
     expect(tokens.approveRequest).toHaveBeenCalledTimes(1);
+    // An AI user's row that somehow holds su is not a superuser (lib/userKind.js): the row's kind is read with its roles.
+    db.users[9] = { user: 9, username: 'helper', user_type: 2, user_auth: 'authorized', roles: 'staff,su', email: 'helper@outside.example.test' };
+    const helper = { token: login(9, { roles: ['staff', 'su'] }) };
+    const g = await show(helper);
+    expect([g.status, g.json.code]).toEqual([403, 'not_open_yet']);
+    const r = await answer({}, { ...helper, headers: elev(9) });
+    expect([r.status, r.json.code]).toEqual([403, 'not_open_yet']);
+    expect(tokens.approveRequest).toHaveBeenCalledTimes(1);
+    db.users[9].user_type = 1;                         // the same row as a person is one
+    expect((await show(helper)).status).toBe(200);
     db.users[6].roles = 'it,admin';                    // no longer a superuser; the login still says nothing either way
     expect((await answer({}, { token: login(6, { roles: ['su'] }) })).status).toBe(403);
   });

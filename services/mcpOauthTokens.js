@@ -252,7 +252,7 @@ const LIST_MAX = 200;
 async function listGrants(db, userId = null) {
   if (userId !== null && !Number.isInteger(userId)) throw new Error('listGrants: userId is a whole number or null');
   const [rows] = await db.query(
-    `SELECT g.id, g.user_id, u.username, u.user_auth, u.roles, g.host, g.redirect_uri, g.jwt_version,
+    `SELECT g.id, g.user_id, u.username, u.user_auth, u.roles, u.user_type, g.host, g.redirect_uri, g.jwt_version,
             g.created_at, g.last_used_at, g.revoked_at, g.revoked_reason,
             c.client_id, c.client_name,
             ${HAS_KEY_SQL} AS has_key
@@ -279,7 +279,7 @@ async function listGrants(db, userId = null) {
     if (!l) return null;
     return { state: Number(l.removed) ? 'removed' : Number(l.live) ? 'live' : 'lapsed', expiresAt: l.expires_at };
   };
-  const mayDev = (r) => mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev({ user_auth: r.user_auth, roles: r.roles });
+  const mayDev = (r) => mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev({ user_auth: r.user_auth, roles: r.roles, user_type: r.user_type });
   const version = currentJwtVersion();
   return rows.map((r) => ({
     id: r.id,
@@ -348,7 +348,7 @@ async function scopeToSay(conn, g) {
   // `write` is said only while the firm's switch is on (the gate's own test, resolveAccess).
   if (live.includes(mcpLevels.WRITE) && !(mcpLevels.isShipped(mcpLevels.WRITE) && await writeEnabled(conn))) live = live.filter((l) => l !== mcpLevels.WRITE);
   if (!live.includes(mcpLevels.DEV)) return live.join(' ');
-  const [[u]] = await conn.query(`SELECT user_auth, roles FROM users WHERE user = ?`, [g.user_id]);
+  const [[u]] = await conn.query(`SELECT user_auth, roles, user_type FROM users WHERE user = ?`, [g.user_id]);
   return live.filter((l) => l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u))).join(' ');
 }
 
@@ -599,7 +599,7 @@ async function resolveAccess(db, p) {
  */
 async function devState(db, { grantId, userId }) {
   if (!mcpLevels.isShipped(mcpLevels.DEV)) return 'not_shipped';
-  const [[u]] = await db.query(`SELECT user_auth, roles FROM users WHERE user = ?`, [userId]);
+  const [[u]] = await db.query(`SELECT user_auth, roles, user_type FROM users WHERE user = ?`, [userId]);
   if (!mcpLevels.mayHoldDev(u)) return 'not_allowed';
   const [[l]] = await db.query(
     `SELECT removed_at, (expires_at IS NOT NULL AND expires_at > UTC_TIMESTAMP()) AS live
@@ -683,7 +683,7 @@ async function tickDev(db, p) {
   if (!Number.isInteger(p.userId)) return refuse('user');
   return retryOnDeadlock(() => withTransaction(db, async (conn) => {
     const [[g]] = await conn.query(`SELECT id, user_id, host, jwt_version, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [p.grantId]);
-    const [[u]] = await conn.query(`SELECT user_auth, roles, password_version FROM users WHERE user = ?`, [p.userId]);
+    const [[u]] = await conn.query(`SELECT user_auth, roles, user_type, password_version FROM users WHERE user = ?`, [p.userId]);
     if (!u || !String(u.user_auth || '').startsWith('authorized')) return refuse('user');
     if (!g || g.user_id !== p.userId) return refuse('not_found');
     if (g.revoked_at) return refuse('grant_revoked');
@@ -764,7 +764,7 @@ const DEV_WARN_BATCH = 200;
 async function devExpiring(db) {
   const [rows] = await db.query(
     `SELECT l.id AS level_id, l.grant_id, g.user_id, g.host, g.redirect_uri, g.jwt_version,
-            u.username, u.email, u.user_auth, u.roles, c.client_id, c.client_name,
+            u.username, u.email, u.user_auth, u.roles, u.user_type, c.client_id, c.client_name,
             DATE_FORMAT(l.expires_at, '%Y-%m-%d %H:%i') AS ends_utc,
             DATE_FORMAT(l.expires_at, '%Y-%m-%d %H:%i:%s') AS expires_key,
             TIMESTAMPDIFF(HOUR, UTC_TIMESTAMP(), l.expires_at) AS hours_left
@@ -781,7 +781,7 @@ async function devExpiring(db) {
   );
   const version = currentJwtVersion();
   return rows
-    .filter((r) => mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev({ user_auth: r.user_auth, roles: r.roles })
+    .filter((r) => mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev({ user_auth: r.user_auth, roles: r.roles, user_type: r.user_type })
       && (version === null || Number(r.jwt_version) === version))
     .map((r) => ({
       levelId: r.level_id, grantId: r.grant_id, userId: r.user_id,

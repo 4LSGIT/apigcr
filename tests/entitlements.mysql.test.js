@@ -51,6 +51,8 @@ d('entitlements on real MySQL', () => {
     await q('DROP TABLE IF EXISTS users');
     await q(`CREATE TABLE users (
                \`user\` tinyint NOT NULL PRIMARY KEY,
+               user_type tinyint(1) NOT NULL DEFAULT '1',
+               ai_as_staff tinyint(1) NOT NULL DEFAULT 0,
                user_auth varchar(20) NOT NULL DEFAULT 'authorized',
                roles set('it','admin','staff','attorney','automation','form_dev','su') NOT NULL DEFAULT ''
              ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`);

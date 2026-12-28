@@ -74,7 +74,7 @@ function makeDb({ snippetsOn = '1', review = null, users = { 6: { user_auth: 'au
     }
     if (s === 'SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)') return [[]];                       // the cap: the code default
     if (/^SELECT COALESCE\(SUM\(cost_cents\), 0\) AS c FROM ai_calls /.test(s)) return [[{ c: db.spent == null ? spent : db.spent }]];
-    if (s === 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1') { const u = users[params[0]]; return [u ? [u] : []]; }
+    if (s === 'SELECT user_auth, roles, user_type FROM users WHERE user = ? LIMIT 1') { const u = users[params[0]]; return [u ? [u] : []]; }
     if (/mcp_snippets/.test(s) && !table) throw noTable();
     if (/review_|reviewed_at/.test(s) && !columns) throw noColumn();
     for (const p of params.slice(-2)) if (/WHERE id = \? AND user_id = \?/.test(s) && typeof p !== 'number') throw new Error('a non-number reached the id comparison: ' + JSON.stringify(params));
@@ -89,7 +89,7 @@ function makeDb({ snippetsOn = '1', review = null, users = { 6: { user_auth: 'au
       const r = rows.find((x) => x.id === params[0]);
       return [r ? [{ id: r.id, user_id: r.user_id, grant_id: r.grant_id }] : []];
     }
-    if (s === "SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u.user = o.opener_user_id WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND u.user_auth LIKE 'authorized%' AND u.user_type <> 0 LIMIT 1") return [[]];
+    if (s === "SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u.user = o.opener_user_id WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND u.user_auth LIKE 'authorized%' AND (u.user_type NOT IN (0, 2)) LIMIT 1") return [[]];
     if (s === 'SELECT id, replaces_id FROM mcp_snippets WHERE user_id = ?') return [rows.filter((x) => x.user_id === params[0]).map((x) => ({ id: x.id, replaces_id: x.replaces_id }))];
     if (s === 'SELECT MAX(id) AS id FROM mcp_snippets WHERE replaces_id = ? AND user_id = ? AND withdrawn_at IS NULL') return [[{ id: null }]];
     if (s === 'SELECT review_status, review_json, review_model, review_started_at, reviewed_at FROM mcp_snippets WHERE id = ? AND user_id = ? LIMIT 1') {

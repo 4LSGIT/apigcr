@@ -65,7 +65,7 @@ const SQL = {
   userAuth: 'SELECT user_auth FROM users WHERE user = ?',
   user: 'SELECT user, username, user_type, user_auth, roles FROM users WHERE user = ?',
   levels: "SELECT level FROM mcp_grant_levels WHERE grant_id = ? AND removed_at IS NULL AND (expires_at > UTC_TIMESTAMP() OR (expires_at IS NULL AND level <> 'dev')) ORDER BY id",
-  devUser: 'SELECT user_auth, roles FROM users WHERE user = ?',
+  devUser: 'SELECT user_auth, roles, user_type FROM users WHERE user = ?',
   devRow: "SELECT removed_at, (expires_at IS NOT NULL AND expires_at > UTC_TIMESTAMP()) AS live FROM mcp_grant_levels WHERE grant_id = ? AND level = 'dev'",
   rqlClose: 'UPDATE readonly_query_log SET row_count = ?, duration_ms = ?, status = ?, error_text = ? WHERE id = ?',
 };

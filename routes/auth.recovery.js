@@ -55,6 +55,7 @@ const requireAuth = require('../lib/auth.requireAuth');
 const { getClientIp } = require('../lib/rateLimiter');
 const { verifyOwnPassword } = require('../lib/ownPassword');
 const { personWithHash, clearResetLink } = require('../lib/userSecrets');
+const userKind = require('../lib/userKind');
 const { withTransaction } = require('../lib/withTransaction');
 const { auditAdminAction, rowIsSuperuser } = require('../lib/auth.superuser');
 const { cfg } = require('../lib/firmConfig');
@@ -120,8 +121,10 @@ async function ownRow(req, res) {
   const a = req.auth || {};
   if (a.type !== 'jwt' || !Number.isInteger(a.userId)) { fail(res, 403, 'login_required', 'Sign in to YisraCase as yourself.'); return null; }
   if (a.viewAs || a.impersonator) { fail(res, 403, 'not_as_someone_else', 'A recovery address cannot be read or changed while you are viewing as someone else.'); return null; }
-  const user = await personWithHash(req.db, { user: a.userId }, ['user', 'username', 'user_auth', 'roles', 'email', 'recovery_email']);
+  const user = await personWithHash(req.db, { user: a.userId }, ['user', 'username', 'user_type', 'user_auth', 'roles', 'email', 'recovery_email']);
   if (!user || !String(user.user_auth || '').startsWith('authorized')) { fail(res, 403, 'not_authorized', 'Your account may not do this.'); return null; }
+  // An AI user has no password to recover (lib/userKind.js): no recovery address is read or written for one.
+  if (userKind.isAi(user)) { fail(res, 403, 'not_authorized', 'Your account may not do this.'); return null; }
   return user;
 }
 

@@ -60,7 +60,7 @@ function makeDb({ deniedRows = [], deniedThrows = false, users = [5, 6] } = {}) 
         if (deniedThrows) throw new Error('no such table');
         return [deniedRows.map(item_key => ({ item_key }))];
       }
-      if (/^SELECT `user` FROM users WHERE `user` = \?/.test(s)) {
+      if (/^SELECT `user`, user_type, ai_as_staff FROM users WHERE `user` = \?/.test(s)) {
         return [users.includes(params[0]) ? [{ user: params[0] }] : []];
       }
       if (/^INSERT INTO entitlement_denies/.test(s)) {

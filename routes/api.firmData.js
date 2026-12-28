@@ -20,6 +20,9 @@
  *                  taskService.findAssignableStaff. Assignee PICKERS filter on
  *                  `u.user_type && u.active !== false` (tolerant of a cached
  *                  payload without the field); name lookups don't.
+ *                  Each row also carries `ai` (an AI user, user_type 2) and
+ *                  `as_staff` (that AI user is shown as staff), both booleans
+ *                  (lib/userKind.js); a person's are both false.
  *   settings     — frontend settings map: every app_settings row keyed 'fe-*'
  *                  (prefix stripped, value JSON-parsed, raw-string fallback).
  *                  settings.trustees is OVERRIDDEN from contacts +
@@ -121,7 +124,8 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       ),
       req.db.query(
         `SELECT user, user_name, user_fname, user_lname, user_initials,
-         user_type, does_appts, (user_auth LIKE 'authorized%') AS active
+         user_type, does_appts, (user_auth LIKE 'authorized%') AS active,
+         ai_as_staff
          FROM users
          ORDER BY user_name ASC`
       ),
@@ -182,7 +186,8 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       emailFrom: emails.map((e) => guardSignatureRow(e)),
       // mysql2 hands the predicate back as 1 / 0; a picker's `active !== false`
       // must see a real boolean (0 !== false would let a disabled user through).
-      users: users.map(u => ({ ...u, active: !!u.active })),
+      // ai / as_staff (lib/userKind.js): booleans; the stored column is not sent.
+      users: users.map(({ ai_as_staff, ...u }) => ({ ...u, active: !!u.active, ...require('../lib/userKind').flagsOf({ user_type: u.user_type, ai_as_staff }) })),
       settings,
       denied,
       ui,

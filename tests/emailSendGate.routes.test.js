@@ -245,7 +245,7 @@ describe('the diagnostic send', () => {
     for (const body of [{ from_id: 2, ...over }, { from_id: 1, ...over }, { from_id: 2, from_name_override: 'Me', ...over }]) {
       seen = [];
       expect([body, await diag(body)]).toEqual([body, { status: 403, json: { ok: false, error: 'Only a superuser can override the sender address, provider or login on a test send. Pick a configured sender instead.' } }]);
-      expect(seen).toEqual(['SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1']);
+      expect(seen).toEqual(['SELECT user_auth, roles, user_type FROM users WHERE user = ? LIMIT 1']);
     }
     expect(sent).toEqual([]);
     const from = over.from_email_override || PRINT;

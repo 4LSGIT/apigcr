@@ -57,7 +57,7 @@ describe('the developer level\'s rules (scripted pool)', () => {
       log.reads.push({ sql: f, params });
       if (f.startsWith('SELECT id, user_id, host, jwt_version, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE')) return one(st.grant && { ...st.grant });
       if (f.startsWith('SELECT id, user_id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE')) return one(st.grant && { ...st.grant });
-      if (f.startsWith('SELECT user_auth, roles, password_version FROM users WHERE user = ?')) return one(st.user);
+      if (f.startsWith('SELECT user_auth, roles, user_type, password_version FROM users WHERE user = ?')) return one(st.user);
       if (f.startsWith('SELECT EXISTS (SELECT 1 FROM mcp_tokens t')) return one({ has_key: st.hasKey });
       if (f.startsWith('SELECT id, removed_at, (expires_at IS NOT NULL')) return one(st.level);
       if (f.startsWith('SELECT id, removed_at FROM mcp_grant_levels WHERE grant_id = ? AND level = ? FOR UPDATE')) return one(st.level);

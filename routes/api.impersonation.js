@@ -21,8 +21,9 @@ const jwt = require('jsonwebtoken');
 const tokenTenant = require('../lib/tokenTenant');
 const requireAuth = require('../lib/auth.requireAuth');
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
-const { auditAdminAction, rowIsSuperuser } = require('../lib/auth.superuser');
+const { auditAdminAction, rowIsSuperuser, isSuperuser } = require('../lib/auth.superuser');
 const { markViewAsControl } = require('../lib/auth.impersonation');
+const userKind = require('../lib/userKind');
 
 const router = express.Router();
 const canViewAs = requireAuth({ audience: 'staff', can: 'users.impersonate' });
@@ -36,6 +37,8 @@ function rolesOf(csv) {
 
 function eligibleTarget(row) {
   if (!row || Number(row.user) === 0) return false;
+  // An AI user is nobody to view as: only a person is (lib/userKind.js).
+  if (userKind.isAi(row)) return false;
   if (!String(row.user_auth || '').startsWith('authorized')) return false;
   return !rolesOf(row.roles).some(r => BLOCKED_TARGET_ROLES.has(r));
 }
@@ -94,7 +97,7 @@ router.get('/api/impersonation/users', canViewAs, async (req, res) => {
     res.json({
       status: 'success',
       users: rows.map(row => ({ ...row, can_view_as: eligibleTarget(row) && Number(row.user) !== Number(req.auth.userId) })),
-      can_manage: Array.isArray(req.auth.roles) && req.auth.roles.includes('su'),
+      can_manage: isSuperuser(req.auth),
     });
   } catch (err) {
     console.error('GET /api/impersonation/users error:', err);
@@ -109,6 +112,10 @@ router.post('/api/impersonation/users/:id/start', canViewAs, async (req, res) =>
   }
   if (req.auth.impersonator || req.auth.viewAs) {
     return res.status(400).json({ status: 'error', message: 'Exit the current View-as session first' });
+  }
+  // Nor does an AI user view as anyone, whatever roles its token names.
+  if (userKind.isAi(req.auth)) {
+    return res.status(403).json({ status: 'error', message: 'An AI user cannot view as anyone' });
   }
   if (id === Number(req.auth.userId)) {
     return res.status(400).json({ status: 'error', message: 'You are already logged in as this user' });
@@ -126,7 +133,7 @@ router.post('/api/impersonation/users/:id/start', canViewAs, async (req, res) =>
     }
 
     // Cosmetic hint for the shell's Live toggle; POST /mode re-reads the DB.
-    const liveAllowed = Array.isArray(req.auth.roles) && req.auth.roles.includes('su');
+    const liveAllowed = isSuperuser(req.auth);
     const token = jwt.sign(tokenTenant.stamp({
       sub: target.user, username: target.username,
       user_type: target.user_type, user_auth: target.user_auth,

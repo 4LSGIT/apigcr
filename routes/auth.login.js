@@ -5,6 +5,7 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const tokenTenant = require("../lib/tokenTenant");
 const { personWithHash } = require("../lib/userSecrets");
+const userKind = require("../lib/userKind");
 const rateLimit = require("express-rate-limit");
 const router = express.Router();
 
@@ -42,7 +43,9 @@ router.post("/login", loginLimiter, async (req, res) => {
       return res.status(401).json({ error: "Invalid credentials" });
     }
 
-    if (!user.password_hash) {
+    // An AI user never signs in (lib/userKind.js): asked here by kind, and
+    // personWithHash hands back no hash for one whatever is stored.
+    if (userKind.isAi(user) || !user.password_hash) {
       return res.status(403).json({ error: "Account not enabled for login" });
     }
 

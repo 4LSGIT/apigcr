@@ -50,6 +50,15 @@
  *     Bumping JWT_VERSION would force it, at the cost of logging everyone out.
  *   - `users.user` is TINYINT → hard cap of 127 ids ever issued.
  *   - User 0 (automations) is protected: no PATCH / set-password / disable.
+ *
+ * AI USERS (lib/userKind.js; ref/MCP_OAUTH_DESIGN.md §14): a row whose
+ *   user_type is 2 stands for an AI job. The kind is set when the row is made
+ *   and never by an edit: PATCH refuses a user_type that would turn a person
+ *   into an AI user or back, and POST refuses to make one (making one is a
+ *   later slice). An AI user is refused a password, an email, a default
+ *   sender, a phone, allow_sms, does_appts, the summary-only task mode and
+ *   the roles su / it / admin / attorney / form_dev (aiRowRefusal). Its one
+ *   own field is ai_as_staff ("show as staff"), refused on any other row.
  */
 
 const express = require('express');
@@ -71,6 +80,7 @@ const ALLOWED_AUTH = ['authorized', 'disabled'];
 const { ROLE_MEMBERS } = require('../lib/capabilities');
 const { cleanMode } = require('../lib/taskEmailMode');
 const { nameFieldsFromBody } = require('../lib/staffName');
+const userKind = require('../lib/userKind');
 const DEFAULT_ROLES = 'staff';
 
 // Fields an SU may edit via PATCH. task_remind_freq / freebusy_calendar_ids
@@ -81,8 +91,28 @@ const PATCH_WHITELIST = [
   'user_initials', 'user_auth', 'user_type', 'email', 'phone',
   'default_phone', 'default_email', 'allow_sms', 'does_appts',
   'ringcentral', 'user_gcal_id', 'roles', 'task_email_mode',
-  'user_title', 'user_pname', 'user_name_style',
+  'user_title', 'user_pname', 'user_name_style', 'ai_as_staff',
 ];
+
+// What an AI user may not be given (AI USERS above). `clean` is the validated
+// edit; a key it leaves out is not being written. Emptying a field is allowed.
+// Returns null, or the plain reason.
+const AI_NO_VALUE = [
+  ['email', 'an email address'], ['default_email', 'a default sender'],
+  ['phone', 'a phone number'], ['default_phone', 'a default phone line'],
+  ['allow_sms', 'text messages'], ['does_appts', 'appointments'],
+];
+function aiRowRefusal(clean) {
+  for (const [k, what] of AI_NO_VALUE) {
+    if (clean[k]) return `An AI user cannot have ${what}`;
+  }
+  if (clean.task_email_mode === 'digest') return 'An AI user is sent no task emails, so it has no summary';
+  if (clean.roles !== undefined) {
+    const bad = rolesOf(clean.roles).filter(r => userKind.AI_REFUSED_ROLES.includes(r));
+    if (bad.length) return `An AI user cannot hold the role${bad.length > 1 ? 's' : ''} ${bad.join(', ')}`;
+  }
+  return null;
+}
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -263,6 +293,16 @@ function validateFields(fields, { partial = false } = {}) {
     }
   }
 
+  // ai_as_staff ("show as staff", lib/userKind) — edit only, and only on an
+  // AI user (the PATCH route judges the row). A real boolean or 0 / 1: a
+  // string would be truthy whatever it says.
+  if (has('ai_as_staff')) {
+    const v = fields.ai_as_staff;
+    if (v === true || v === 1) clean.ai_as_staff = 1;
+    else if (v === false || v === 0) clean.ai_as_staff = 0;
+    else errors.push('ai_as_staff must be true or false');
+  }
+
   // user_title / user_pname / user_name_style (lib/staffName) — edit only, like
   // task_email_mode below: a new user starts greeted by first name.
   const names = nameFieldsFromBody(fields);
@@ -319,7 +359,7 @@ router.get('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
   try {
     const [rows] = await req.db.query(
       `SELECT user, username, user_name, user_real_name, user_fname, user_lname,
-              user_initials, user_auth, roles, user_type, email, phone,
+              user_initials, user_auth, roles, user_type, ai_as_staff, email, phone,
               default_phone, default_email, allow_sms, does_appts, ringcentral,
               user_gcal_id, task_email_mode, user_title, user_pname, user_name_style
        FROM users
@@ -328,7 +368,9 @@ router.get('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
     const flags = await credentialFlags(req.db);
     const users = rows.map(r => {
       const { has_hash = false, reset_pending = false } = flags.get(r.user) || {};
-      return { ...r, has_password: has_hash, has_hash, reset_pending };
+      // ai / as_staff (lib/userKind): booleans; the stored column is not sent.
+      const { ai_as_staff, ...row } = r;
+      return { ...row, ...userKind.flagsOf(r), has_password: has_hash, has_hash, reset_pending };
     });
     res.json({ status: 'success', users });
   } catch (err) {
@@ -343,6 +385,11 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
   const body = req.body || {};
   const { ok, errors, clean } = validateFields(body, { partial: false });
   if (!ok) return res.status(400).json({ status: 'error', message: errors.join('; ') });
+
+  // The kind is set when the row is made, and this route makes people only.
+  if (userKind.isAi(clean)) {
+    return res.status(400).json({ status: 'error', message: 'An AI user cannot be created here' });
+  }
 
   const refusal = roleChangeRefusal(req.auth, null, '', clean.roles);
   if (refusal) return res.status(refusal.status).json({ status: 'error', message: refusal.message });
@@ -430,9 +477,24 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
 
   try {
     const [[existing]] = await req.db.query(
-      'SELECT user, username, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = ?', [id]
+      'SELECT user, username, user_type, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = ?', [id]
     );
     if (!existing) return res.status(404).json({ status: 'error', message: 'User not found' });
+
+    // AI USERS (header): the kind never changes by an edit, and an AI user is
+    // refused what only a person has.
+    const ai = userKind.isAi(existing);
+    if (clean.user_type !== undefined && userKind.isAi(clean) !== ai) {
+      return res.status(400).json({ status: 'error', message: ai
+        ? 'An AI user cannot be turned into a person'
+        : 'A person cannot be turned into an AI user' });
+    }
+    if (ai) {
+      const no = aiRowRefusal(clean);
+      if (no) return res.status(400).json({ status: 'error', message: no });
+    } else if (clean.ai_as_staff) {
+      return res.status(400).json({ status: 'error', message: 'Only an AI user can be shown as staff' });
+    }
 
     // 'digest' with no Task Reminder Day would leave their automated tasks
     // unannounced (the summary is the only notice left).
@@ -517,6 +579,13 @@ router.post('/api/admin/users/:id/set-password', ...superuserOnlyFor(TOOL), asyn
   }
 
   try {
+    // An AI user never signs in (lib/userSecrets.js would store nothing for it).
+    const [[target]] = await req.db.query('SELECT user, user_type FROM users WHERE user = ?', [id]);
+    if (!target) return res.status(404).json({ status: 'error', message: 'User not found' });
+    if (userKind.isAi(target)) {
+      return res.status(400).json({ status: 'error', message: 'An AI user cannot have a password' });
+    }
+
     const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     // One transaction (lib/mcpOauthUserRevoke.js setPassword): the new hash,
     // any reset link cleared, password_version + 1, and the AI-app
@@ -570,7 +639,7 @@ router.post('/api/admin/users/:id/enable', ...superuserOnlyFor(TOOL), async (req
   try {
     // Re-enabling someone who holds `su` makes them a superuser again.
     const [[existing]] = await req.db.query(
-      'SELECT user, user_auth, roles, email, recovery_email FROM users WHERE user = ?', [id]
+      'SELECT user, user_type, user_auth, roles, email, recovery_email FROM users WHERE user = ?', [id]
     );
     if (!existing) return res.status(404).json({ status: 'error', message: 'User not found' });
     const rule = await resetRuleRefusal(req.db, existing, { ...existing, user_auth: 'authorized' });

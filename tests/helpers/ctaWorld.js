@@ -338,7 +338,7 @@ function makeCtaWorld() {
       return [rows];
     }
     // A2: ctaService.isActiveSuperuser reads BOTH user_auth and roles.
-    if (/^SELECT user_auth, roles FROM users WHERE `user` = \?$/i.test(s)) {
+    if (/^SELECT user_auth, roles, user_type FROM users WHERE `user` = \?$/i.test(s)) {
       const u = W.users.get(Number(params[0]));
       return [u ? [{ user_auth: u.user_auth, roles: u.roles == null ? '' : String(u.roles) }] : []];
     }

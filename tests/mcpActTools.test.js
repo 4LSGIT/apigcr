@@ -56,7 +56,7 @@ function makeDb(over = {}) {
       if (f.startsWith('UPDATE mcp_call_log SET outcome = ?')) { Object.assign(d.calls[params[4] - 1], { outcome: params[0], error: params[2] }); return [{}, []]; }
       if (f === 'SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1') return [params[0] in d.settings ? [{ value: d.settings[params[0]] }] : [], []];
       if (f === 'SELECT email, bulk_ok FROM email_credentials WHERE email = ? LIMIT 2') return [d.senders.filter((s) => s.email.toLowerCase() === params[0]), []];
-      if (f === "SELECT email FROM users WHERE user_auth LIKE 'authorized%' AND user_type <> 0 AND email IS NOT NULL") return [d.users.filter((u) => /^authorized/.test(u.user_auth) && u.user_type !== 0).map((u) => ({ email: u.email })), []];
+      if (f === "SELECT email FROM users WHERE user_auth LIKE 'authorized%' AND (user_type NOT IN (0, 2)) AND email IS NOT NULL") return [d.users.filter((u) => /^authorized/.test(u.user_auth) && u.user_type !== 0).map((u) => ({ email: u.email })), []];
       if (f === 'SELECT address FROM mailboxes') return [d.boxes, []];
       if (f === 'SELECT user_name FROM users WHERE user = ? LIMIT 1') return [d.users.filter((u) => u.user === params[0]).map((u) => ({ user_name: u.user_name })), []];
       if (/^SELECT GET_LOCK\(/.test(f)) { d.asked = (d.asked || 0) + 1; if (d.lockThrows) throw new Error('read ECONNRESET'); return [[{ got: typeof d.lock === 'function' ? d.lock(d.asked) : d.lock }], []]; }
@@ -451,7 +451,7 @@ describe('the task tools, with no database (CI sees these; the twin proves them 
     expect(await T.findAssignableStaff(db, 9)).toBeNull();
     expect(await T.getMcpGrantTask(db, 5, 7)).toBeNull();
     expect(seen).toEqual([
-      ["SELECT user, user_name FROM users WHERE user = ? AND user_auth LIKE 'authorized%' AND user_type <> 0 LIMIT 1", [9]],
+      ["SELECT user, user_name FROM users WHERE user = ? AND user_auth LIKE 'authorized%' AND (user_type <> 0 AND (user_type <> 2 OR ai_as_staff = 1)) LIMIT 1", [9]],
       ['SELECT task_id FROM tasks WHERE task_id = ? AND task_mcp_grant_id IN (SELECT g.id FROM mcp_grants g WHERE g.user_id = ?) LIMIT 1', [5, 7]],
     ]);
     expect(seen[1][0]).not.toMatch(/task_source|revoked|ended/);     // any grant of theirs, ended or not; the free-text source decides nothing

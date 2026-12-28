@@ -42,6 +42,7 @@ const { nameFieldsFromBody, goesBy } = require("../lib/staffName");
 const { norm, isOneAddress, superuserResetInside } = require("../lib/resetAddress");
 const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
 const { personWithHash, clearResetLink } = require("../lib/userSecrets");
+const userKind = require("../lib/userKind");
 const { withTransaction } = require("../lib/withTransaction");
 const { cfg } = require("../lib/firmConfig");
 const { staffEmailSendGate } = require("../services/mailboxService");
@@ -152,10 +153,14 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
   try {
     // ── Check username uniqueness (if changed) ──
     const currentUser = await personWithHash(req.db, { user: userId },
-      ["user", "username", "task_email_mode", "user_auth", "roles", "email", "recovery_email", "default_email"]);
+      ["user", "username", "user_type", "task_email_mode", "user_auth", "roles", "email", "recovery_email", "default_email"]);
 
     if (!currentUser) {
       return res.status(404).json({ error: "User not found" });
+    }
+    // This form writes an email, a phone and reminder settings: none of them an AI user's (lib/userKind.js).
+    if (userKind.isAi(currentUser)) {
+      return res.status(400).json({ error: "An AI user has no profile to edit" });
     }
 
     if (username !== currentUser.username) {

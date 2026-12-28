@@ -179,7 +179,7 @@ suite('scripts/usersPasswordVersionAdd.js — real engine', () => {
     }
     expect((await conn.query('SELECT password_version AS v FROM users WHERE user = 6'))[0][0].v).toBe(0);   // one person's
     // the consent's reads (routes/api.mcpOauthConsent.js, approveRequest)
-    const [[gate]] = await conn.query('SELECT user, username, user_auth, roles, email, recovery_email, password_version FROM users WHERE user = ?', [7]);
+    const [[gate]] = await conn.query('SELECT user, username, user_auth, roles, user_type, email, recovery_email, password_version FROM users WHERE user = ?', [7]);
     expect(gate.password_version).toBe(2);
     const [[locked]] = await conn.query('SELECT user_auth, password_version FROM users WHERE user = ? FOR SHARE', [7]);
     expect(locked).toEqual({ user_auth: 'authorized', password_version: 2 });

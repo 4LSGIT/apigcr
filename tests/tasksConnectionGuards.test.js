@@ -34,7 +34,7 @@ describe('the task routes with the real task service', () => {
     async query(sql, params = []) {
       const f = flat(sql);
       if (f === 'SELECT task_from, task_to FROM tasks WHERE task_id = ? LIMIT 1') { reads.push(f); const t = tasks[params[0]]; return [t ? [{ task_from: t.task_from, task_to: t.task_to }] : [], []]; }
-      if (f.startsWith('SELECT user, user_name FROM users WHERE user = ? AND user_auth LIKE \'authorized%\' AND user_type <> 0')) { const u = USERS[params[0]]; return [u && u.user_auth === 'authorized' ? [{ user: u.user, user_name: u.user_name }] : [], []]; }
+      if (f.startsWith('SELECT user, user_name FROM users WHERE user = ? AND user_auth LIKE \'authorized%\' AND (user_type <> 0 AND (user_type <> 2 OR ai_as_staff = 1))')) { const u = USERS[params[0]]; return [u && u.user_auth === 'authorized' ? [{ user: u.user, user_name: u.user_name }] : [], []]; }
       if (f.startsWith('SELECT t.*, uf.user AS from_id')) {
         const t = tasks[params[0]]; if (!t) return [[], []];
         const uf = USERS[t.task_from]; const ut = USERS[t.task_to];

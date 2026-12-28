@@ -191,6 +191,8 @@ const EVERYONE_NAME = 'Everyone (all staff)';
  * it as a table, `FROM ${EFFECTIVE_GRANTS} g`, its parameters first
  * (effectiveParams). own_read / own_send are what their row by name gives, so
  * a caller can say which flag is there through Everyone alone.
+ * Everyone reaches an AI user only when its row says "show as staff"
+ * (lib/userKind.js shownSql); a grant by name reaches whoever holds it.
  */
 const EFFECTIVE_GRANTS = `(
     SELECT channel_id,
@@ -201,7 +203,8 @@ const EFFECTIVE_GRANTS = `(
       FROM channel_grants
      WHERE channel_type = ?
        AND (user = ? OR (user = ${EVERYONE} AND EXISTS (
-             SELECT 1 FROM users WHERE users.user = ? AND users.user > 0 AND users.user_auth LIKE 'authorized%')))
+             SELECT 1 FROM users WHERE users.user = ? AND users.user > 0 AND users.user_auth LIKE 'authorized%'
+                AND ${require('../lib/userKind').shownSql('users')})))
      GROUP BY channel_id)`;
 const effectiveParams = (channelType, uid) => [channelType, uid, uid];
 
@@ -339,7 +342,7 @@ async function isSuperuser(db, userId) {
   if (grantContext.current()) return false;
   const n = Number(userId);
   if (!Number.isInteger(n) || n < 0) return false;
-  const [[row]] = await db.query('SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1', [n]);
+  const [[row]] = await db.query('SELECT user_auth, roles, user_type FROM users WHERE user = ? LIMIT 1', [n]);
   return rowIsSuperuser(row);
 }
 
@@ -353,8 +356,10 @@ async function isSuperuser(db, userId) {
 async function roleBypass(db, userId) {
   const n = Number(userId);
   if (!Number.isInteger(n) || n < 0) return null;
-  const [[row]] = await db.query('SELECT roles FROM users WHERE user = ? LIMIT 1', [n]);
+  const [[row]] = await db.query('SELECT roles, user_type FROM users WHERE user = ? LIMIT 1', [n]);
   if (!row || row.roles == null) return null;
+  // An AI user reads by its grants only (lib/userKind.js), whatever roles its row holds.
+  if (require('../lib/userKind').isAi(row)) return null;   // lazy require (convention)
   const held = String(row.roles).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   return READ_BYPASS_ROLES.find(r => held.includes(r)) || null;
 }
@@ -1558,8 +1563,10 @@ async function createGrant(db, { channelType = 'mailbox', channelId, body, grant
     throw httpError(404, `${noun.charAt(0).toUpperCase()}${noun.slice(1)} not found`);
   }
   if (!everyone) {
-    const [[u]] = await db.query('SELECT user FROM users WHERE user = ? LIMIT 1', [uid]);
+    const [[u]] = await db.query('SELECT user, user_type, ai_as_staff FROM users WHERE user = ? LIMIT 1', [uid]);
     if (!u) throw httpError(400, `user ${uid} does not exist`);
+    // An AI user is named on a grant only when its row says "show as staff" (lib/userKind.js).
+    if (require('../lib/userKind').isHiddenAi(u)) throw httpError(400, `user ${uid} is an AI user not shown as staff`);   // lazy require (convention)
   }
 
   let result;

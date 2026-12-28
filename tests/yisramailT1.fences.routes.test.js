@@ -62,7 +62,7 @@ function makeDb({ mailboxes = [] } = {}) {
     const sql = norm(rawSql);
     sqls.push(sql);
     // E1b: the default email must be a sender the caller may use
-    const gate = /^SELECT ec\.id, ec\.email, ec\.from_name, ec\.bulk_ok, m\.id AS mailbox_id/.test(sql) || /^SELECT user_auth, roles FROM users/.test(sql)
+    const gate = /^SELECT ec\.id, ec\.email, ec\.from_name, ec\.bulk_ok, m\.id AS mailbox_id/.test(sql) || /^SELECT user_auth, roles, user_type FROM users/.test(sql)
       ? answerSenderGate(sql, p, { ...T, channel_grants: [], users: [{ user: 6, user_auth: 'authorized', roles: 'su' }] }) : null;
     if (gate) return gate;
     if (/^INSERT INTO email_credentials SET \?/.test(sql)) { writes.push({ kind: 'insert', data: p[0] }); return [{ insertId: 99 }]; }
@@ -88,7 +88,7 @@ function makeDb({ mailboxes = [] } = {}) {
     if (/FROM mailboxes WHERE id = \?/.test(sql)) return [T.mailboxes.filter((m) => m.id === Number(p[0]))];
     if (/FROM credentials WHERE id = \?/.test(sql)) return [[{ id: 11, name: 'G', type: 'oauth2', oauth_status: 'connected' }]];
     if (/INSERT INTO (email_log|admin_audit_log)/.test(sql)) return [{}];
-    if (/FROM users (?:WHERE user|u LEFT JOIN user_secrets s ON s\.user = u\.user WHERE u\.user) = \?/.test(sql)) return [[{ user: 6, username: 'fred', default_email: null }]];
+    if (/FROM users (?:WHERE user|u LEFT JOIN user_secrets s ON s\.user = u\.user AND \(u\.user_type <> 2\) WHERE u\.user) = \?/.test(sql)) return [[{ user: 6, username: 'fred', default_email: null }]];
     return [[]];
   });
   return { T, writes, sqls, query };

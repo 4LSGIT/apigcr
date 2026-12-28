@@ -50,8 +50,8 @@ function makeWorld() {
       if (mine) locks.delete(p[0]);
       return [[{ r: mine ? 1 : 0 }]];
     }
-    if (/^SELECT user_auth, roles FROM users/.test(sql)) return [T.users.filter((u) => u.user === Number(p[0])).map(clone)];
-    if (/^SELECT roles FROM users/.test(sql)) return [T.users.filter((u) => u.user === Number(p[0])).map(clone)];
+    if (/^SELECT user_auth, roles, user_type FROM users/.test(sql)) return [T.users.filter((u) => u.user === Number(p[0])).map(clone)];
+    if (/^SELECT roles, user_type FROM users/.test(sql)) return [T.users.filter((u) => u.user === Number(p[0])).map(clone)];
     const access = answerGrantRead(sql, p, T);
     if (access) return access;
     if (/FROM mailboxes m .*WHERE m\.id = \? LIMIT 1$/.test(sql)) {

@@ -106,7 +106,9 @@ const UNSUB_SQL = Object.freeze({
   repoint: 'UPDATE comm_unsub_tokens SET send_ref = ?, brand_id = ? WHERE token = ? AND used_at IS NULL',
   // The topics the page offers: active email topics (D18 — marketing scopes only).
   topics: "SELECT topic_key, label, description, consent_model FROM comm_topics WHERE channel = 'email' AND active = 1 ORDER BY topic_key",
-  assignee: "SELECT user FROM users WHERE user = ? AND user_auth LIKE 'authorized%'",
+  // An AI user is given the task only when its row says "show as staff" (lib/userKind.js shownSql).
+  assignee: "SELECT user FROM users WHERE user = ? AND user_auth LIKE 'authorized%'"
+    + ` AND ${require('../lib/userKind').shownSql()}`,
   // Ledger notes no task ever carried (the unassigned-notes alert's count).
   unassigned: "SELECT COUNT(*) AS n FROM comm_consent_events WHERE channel = 'email'"
     + " AND source IN ('unsub_page', 'pref_page') AND evidence->>'$.note_unassigned' = 'true'",

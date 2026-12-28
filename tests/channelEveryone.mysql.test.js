@@ -224,7 +224,7 @@ maybe('Everyone (all staff) on real MySQL', () => {
   });
 
   test('the fakes\' model answers what the engine answers, for every pair of rows and every person', async () => {
-    const people = await q('SELECT user, user_auth FROM users');
+    const people = await q('SELECT user, user_auth, user_type, ai_as_staff FROM users');
     let n = 0;
     for (const own of ['', 'r', 's', 'm', 'rs', 'rsm']) {
       for (const all of ['', 'r', 's', 'rs', 'm']) {

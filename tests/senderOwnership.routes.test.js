@@ -29,7 +29,7 @@ async function query(raw, p = []) {
   if (/^INSERT INTO jwt_api_audit_log/.test(sql)) return [{ insertId: 1 }];
   if (/^INSERT INTO admin_audit_log/.test(sql)) { T.audit.push({ status: p[5], details: p[10] }); return [{ insertId: 1 }]; }
   seen.push(sql);
-  if (/^SELECT user_auth, roles FROM users WHERE user = \?/.test(sql)) return [T.users.filter((u) => u.user === Number(p[0]))];
+  if (/^SELECT user_auth, roles, user_type FROM users WHERE user = \?/.test(sql)) return [T.users.filter((u) => u.user === Number(p[0]))];
   if (sql === LIST) return [T.senders.map(({ held_at, held_reason, ...s }) => ({ ...s, credential_name: null }))]; // eslint-disable-line no-unused-vars
   if (sql === OWNERS) {
     return [T.senders.flatMap((s) => {

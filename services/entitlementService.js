@@ -140,8 +140,10 @@ async function listDenies(db) {
 async function createDeny(db, body, createdBy) {
   const d = normalizeDeny(body);
   if (d.scope === 'user') {
-    const [[u]] = await db.query('SELECT `user` FROM users WHERE `user` = ? LIMIT 1', [Number(d.scope_ref)]);
+    const [[u]] = await db.query('SELECT `user`, user_type, ai_as_staff FROM users WHERE `user` = ? LIMIT 1', [Number(d.scope_ref)]);
     if (!u) throw inputError(`no user ${d.scope_ref}`);
+    // An AI user is named here only when its row says "show as staff" (lib/userKind.js).
+    if (require('../lib/userKind').isHiddenAi(u)) throw inputError(`user ${d.scope_ref} is an AI user not shown as staff`);   // lazy require (convention)
   }
   try {
     const [r] = await db.query(

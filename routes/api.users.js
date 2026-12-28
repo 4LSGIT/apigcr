@@ -59,11 +59,12 @@ router.get('/api/users', jwtOrApiKey, async (req, res) => {
     const [rows] = await req.db.query(
       `SELECT user, username, user_name, user_fname, user_lname,
               user_initials, user_auth, user_type, email, phone, allow_sms,
-              does_appts, freebusy_calendar_ids
+              does_appts, freebusy_calendar_ids, ai_as_staff
        FROM users
        ORDER BY user_name ASC`
     );
-    res.json({ users: rows });
+    // ai / as_staff (lib/userKind.js): booleans; the stored column is not sent.
+    res.json({ users: rows.map(({ ai_as_staff, ...u }) => ({ ...u, ...require('../lib/userKind').flagsOf({ user_type: u.user_type, ai_as_staff }) })) });
   } catch (err) {
     console.error('GET /api/users error:', err);
     res.status(500).json({ status: 'error', message: 'Failed to fetch users' });

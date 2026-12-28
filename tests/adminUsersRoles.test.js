@@ -70,12 +70,14 @@ function makeDb(seed) {
       const g = d.g.handle(s, params); if (g) return g;
       if (/^UPDATE users SET /.test(s)) d.order.push('users');
       if (/jwt_api_audit_log|admin_audit_log/.test(s)) return [{ affectedRows: 1 }];
-      if (/^SELECT user, username, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = \?$/.test(s) ||
-          /^SELECT user, user_auth, roles, email, recovery_email FROM users WHERE user = \?$/.test(s)) {
+      if (/^SELECT user, username, user_type, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = \?$/.test(s) ||
+          /^SELECT user, user_type, user_auth, roles, email, recovery_email FROM users WHERE user = \?$/.test(s)) {
         const u = users.get(Number(params[0]));
         return [u ? [{ ...u }] : []];
       }
       if (/^SELECT user FROM users WHERE username = \?/.test(s)) return [[]];
+      // set-password asks the kind first (an AI user has no password), and lib/userSecrets asks it again under the lock
+      if (s === 'SELECT user, user_type FROM users WHERE user = ?') { const u = users.get(Number(params[0])); return [u ? [{ user: u.user, user_type: u.user_type === undefined ? 1 : u.user_type }] : []]; }
       // lib/resetAddress.landsInside: a hosted mailbox's address, then its domain.
       if (/^SELECT 1 FROM mailboxes WHERE address = \? LIMIT 1$/.test(s)) return [HOSTED.address.includes(params[0]) ? [{ 1: 1 }] : []];
       if (/^SELECT 1 FROM mailboxes WHERE domain = \? LIMIT 1$/.test(s)) return [HOSTED.domain.includes(params[0]) ? [{ 1: 1 }] : []];
@@ -582,5 +584,107 @@ describe('AI-app connections end when an admin sets a password or disables the a
       expect(r.db.tx).toEqual({ begun: 1, committed: 0, rolledBack: 1 });
     }
     quiet.mockRestore();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AI users (AI user A1; lib/userKind.js): users.user_type = 2
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('an AI user through the Users routes', () => {
+  const AI = 40;
+  const withAi = (extra = {}) => (users) => users.set(AI, { user: AI, username: 'helper', user_type: 2, ai_as_staff: 0, user_auth: 'authorized', roles: 'staff', task_remind_freq: 'Monday', email: null, recovery_email: null, ...extra });
+  const patch = (id, body, seed = withAi()) => call('PATCH', `/api/admin/users/${id}`, { body, seed });
+  const refused = async (id, body, message, seed) => {
+    const r = await patch(id, body, seed);
+    expect([r.status, r.body.message]).toEqual([400, message]);
+    expect(updates(r.db)).toEqual([]);
+    expect(r.db.credentialWrites || []).toEqual([]);
+  };
+
+  test.each([
+    [{ email: 'ai@home.example.test' }, 'An AI user cannot have an email address'],
+    [{ default_email: 'desk@home.example.test' }, 'An AI user cannot have a default sender'],
+    [{ phone: '2485550100' }, 'An AI user cannot have a phone number'],
+    [{ default_phone: '2485550100' }, 'An AI user cannot have a default phone line'],
+    [{ allow_sms: 1 }, 'An AI user cannot have text messages'],
+    [{ does_appts: 1 }, 'An AI user cannot have appointments'],
+    [{ task_email_mode: 'digest' }, 'An AI user is sent no task emails, so it has no summary'],
+    [{ roles: ['staff', 'su'] }, 'An AI user cannot hold the role su'],
+    [{ roles: ['it'] }, 'An AI user cannot hold the role it'],
+    [{ roles: ['admin'] }, 'An AI user cannot hold the role admin'],
+    [{ roles: ['attorney'] }, 'An AI user cannot hold the role attorney'],
+    [{ roles: ['form_dev'] }, 'An AI user cannot hold the role form_dev'],
+    [{ roles: 'staff,admin,it' }, 'An AI user cannot hold the roles it, admin'],
+    [{ user_type: 1 }, 'An AI user cannot be turned into a person'],
+    [{ user_type: 0 }, 'An AI user cannot be turned into a person'],
+  ])('PATCH %j on an AI user → 400 with the reason, nothing written', async (body, message) => {
+    await refused(AI, body, message);
+  });
+
+  test('a refused key is refused among allowed ones: the whole edit is dropped', async () => {
+    await refused(AI, { user_name: 'Helper', email: 'ai@home.example.test' }, 'An AI user cannot have an email address');
+  });
+
+  test('what an AI user may be given is written: a name, the roles staff and automation, emptied fields, its own kind again', async () => {
+    const r = await patch(AI, { user_name: 'Helper', roles: ['staff', 'automation'], email: '', phone: '', allow_sms: 0, does_appts: 0, task_email_mode: 'all', user_type: 2 });
+    expect(r.status).toBe(200);
+    expect(updates(r.db)).toHaveLength(1);
+    expect(updates(r.db)[0].sql).toMatch(/`roles` = \?/);
+    expect(updates(r.db)[0].params).toContain('staff,automation');
+  });
+
+  test('show as staff: written 1 / 0 on an AI user, from true / false or 1 / 0 only', async () => {
+    for (const [sent, stored] of [[true, 1], [1, 1], [false, 0], [0, 0]]) {
+      const r = await patch(AI, { ai_as_staff: sent });
+      expect(r.status).toBe(200);
+      expect(updates(r.db)).toHaveLength(1);
+      expect(updates(r.db)[0].sql).toBe('UPDATE users SET `ai_as_staff` = ? WHERE user = ?');
+      expect(updates(r.db)[0].params).toEqual([stored, AI]);
+    }
+    for (const bad of ['1', 'true', 'no', 2, null, [1]]) await refused(AI, { ai_as_staff: bad }, 'ai_as_staff must be true or false');
+  });
+
+  test('a person: the switch is refused, and so is becoming an AI user; turning the switch off is no change to refuse', async () => {
+    await refused(2, { ai_as_staff: true }, 'Only an AI user can be shown as staff');
+    await refused(2, { user_type: 2 }, 'A person cannot be turned into an AI user');
+    await refused(6, { user_type: 2, user_name: 'x' }, 'A person cannot be turned into an AI user');
+    expect((await patch(2, { ai_as_staff: false })).status).toBe(200);
+    // a person keeps everything an AI user is refused
+    const r = await patch(2, { email: 'vs@other.example.test', allow_sms: 1, does_appts: 1, roles: ['staff', 'attorney'], user_type: 1 });
+    expect(r.status).toBe(200);
+  });
+
+  test('POST: no AI user is made here, and the switch is not taken on create', async () => {
+    const base = { username: 'NEW', user_fname: 'N', user_lname: 'U', user_name: 'New User', user_initials: 'NU', user_auth: 'authorized' };
+    const ok = await call('POST', '/api/admin/users', { body: base });
+    expect(ok.status).toBe(200);                                    // the body is a good one …
+    const r = await call('POST', '/api/admin/users', { body: { ...base, user_type: 2 } });
+    expect([r.status, r.body.message]).toEqual([400, 'An AI user cannot be created here']);   // … and only the kind refuses it
+    expect(inserts(r.db)).toEqual([]);
+    const sw = await call('POST', '/api/admin/users', { body: { ...base, ai_as_staff: true } });
+    expect(inserts(sw.db).every((c) => !/ai_as_staff/.test(c.sql))).toBe(true);
+  });
+
+  test('set-password: 400, nothing stored, no connection ended; a person\'s is stored as before', async () => {
+    const seed = (users, d) => { withAi()(users); d.grants.push({ id: 11, user_id: AI, revoked_at: null }); };
+    const r = await call('POST', `/api/admin/users/${AI}/set-password`, { body: { password: 'a new password' }, seed });
+    expect([r.status, r.body.message]).toEqual([400, 'An AI user cannot have a password']);
+    expect(r.db.credentialWrites || []).toEqual([]);
+    expect(r.db.grants[0].revoked_at).toBeNull();
+    expect((await call('POST', '/api/admin/users/2/set-password', { body: { password: 'a new password' }, seed })).status).toBe(200);
+  });
+
+  test('the list: every row carries ai and as_staff as booleans, and the stored column is not sent', async () => {
+    const seed = (users) => { withAi()(users); users.set(41, { user: 41, username: 'shown', user_type: 2, ai_as_staff: 1, user_auth: 'authorized', roles: 'staff' }); users.get(2).user_type = 1; users.get(2).ai_as_staff = 1; };
+    const r = await call('GET', '/api/admin/users', { seed });
+    expect(r.status).toBe(200);
+    expect(r.db.calls.find(c => /^SELECT user, username, user_name/.test(c.sql)).sql).toMatch(/ roles, user_type, ai_as_staff, email, /);
+    const by = Object.fromEntries(r.body.users.map((u) => [u.user, u]));
+    expect([by[AI].ai, by[AI].as_staff, by[AI].user_type]).toEqual([true, false, 2]);
+    expect([by[41].ai, by[41].as_staff]).toEqual([true, true]);
+    expect([by[2].ai, by[2].as_staff]).toEqual([false, false]);        // the switch means nothing on a person
+    expect([by[3].ai, by[3].as_staff]).toEqual([false, false]);        // a row with no user_type in the fake reads as a person
+    expect(r.body.users.every((u) => !('ai_as_staff' in u))).toBe(true);
   });
 });

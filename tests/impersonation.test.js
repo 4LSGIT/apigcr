@@ -319,3 +319,38 @@ describe('IT View as — on-demand Live mint (SU-only) and audited exit', () => 
     expect((await call('POST', '/api/impersonation/exit', token())).status).toBe(403);
   });
 });
+
+// AI user A1 (lib/userKind.js): users.user_type 2 is nobody to view as, and views as nobody.
+describe('IT View as — an AI user', () => {
+  const AI_ROW = { user_type: 2, username: 'helper', user_name: 'Helper' };
+
+  test('not a target, hidden or shown as staff: the list says so and start is refused and audited', async () => {
+    for (const ai_as_staff of [0, 1]) {
+      const users = { 2: { ...AI_ROW, ai_as_staff } };
+      const list = await call('GET', '/api/impersonation/users', token(), { users });
+      expect(list.body.users.find(u => u.user === 2).can_view_as).toBe(false);
+      const r = await call('POST', '/api/impersonation/users/2/start', token(), { users });
+      expect(r.status).toBe(403);
+      expect(r.body).not.toHaveProperty('token');
+      expect(adminAudits(r)).toEqual([expect.objectContaining({ status: 'view_as_rejected_target', details: { target_user_id: 2 } })]);
+    }
+    // the same row as a person is a target
+    expect((await call('POST', '/api/impersonation/users/2/start', token(), { users: { 2: { ...AI_ROW, user_type: 1 } } })).status).toBe(200);
+  });
+
+  test('not an actor: a token that says user_type 2 lists and starts nothing, whatever roles it names', async () => {
+    // lib/capabilities can() gives an AI token nothing by su / it, so the capability gate answers first
+    for (const roles of [['it'], ['su'], ['it', 'su']]) {
+      const ai = token({ roles, extra: { user_type: 2 } });
+      const r = await call('POST', '/api/impersonation/users/2/start', ai);
+      expect(r.status).toBe(403);
+      expect(r.body).not.toHaveProperty('token');
+      expect(r.db.calls.filter(c => /FROM users/.test(c.sql))).toEqual([]);
+      const list = await call('GET', '/api/impersonation/users', ai);
+      expect(list.status).toBe(403);
+      expect(list.body).not.toHaveProperty('users');
+      // the same roles on a person's token pass the gate
+      expect((await call('GET', '/api/impersonation/users', token({ roles }))).status).toBe(200);
+    }
+  });
+});

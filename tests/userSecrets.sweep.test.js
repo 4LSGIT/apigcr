@@ -300,6 +300,10 @@ describe('the helper', () => {
     for (const [second, w] of writes) {
       const c = fake();
       await w(c);
+      // a write that stores a password asks the row's kind under the lock first (no password is stored for an AI user)
+      const asksKind = c.sent[1][0] === 'SELECT user_type FROM users WHERE user = ?';
+      expect([w.toString(), asksKind]).toEqual([w.toString(), /setPasswordHash/.test(w.toString())]);
+      if (asksKind) c.sent.splice(1, 1);
       expect(kinds(c).slice(0, 2)).toEqual(['SELECT password_version FROM users', second]);
       expect(c.sent.slice(2).every(([sql]) => sql === BUMP)).toBe(true);
       expect(c.sent[0][0]).toMatch(/ FOR UPDATE$/);

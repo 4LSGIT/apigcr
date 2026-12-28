@@ -1239,7 +1239,12 @@ UTC. `appt_date` firm-local naive + `appt_date_utc` computed;
 **Identifiers:** `cases.case_id` = 8-char alphanumeric varchar. `users.user`
 is the PK (tinyint; NOT user_id); user 0 = automation actor (`task_from`,
 `log_by`); `req.auth.userId` in routes. Role columns on users are additive
-booleans (`user_type` = human, `does_appts`, …) — add with DEFAULT 1.
+booleans (`does_appts`, …) — add with DEFAULT 1. `user_type` is the KIND of
+row: 0 the Automations pseudo-user, 1 a person, 2 an AI user (a row that
+stands for an AI job; no password, address, phone or admin role; never signs
+in; left out of staff pickers unless `ai_as_staff` = 1). `lib/userKind.js` is
+the only place that knows the number — use its functions and SQL fragments,
+never a literal. Contract and what is not built: `ref/MCP_OAUTH_DESIGN.md` §14.
 
 **Contacts:** `contact_kind` ('person'|'org') is the entity axis; orgs live
 in the same table (no org table); org name triggers copy `contact_org_name`
@@ -2896,7 +2901,8 @@ keyId}`. createTask names task_session_key_id only when given
 **Assignee pickers vs lists:** /api/firm-data `users` lists EVERY user (pages
 resolve names on old records through it — never filter it server-side); each
 row carries boolean `active` (user_auth LIKE 'authorized%', the login gate =
-findAssignableStaff's). ASSIGN pickers filter `u.user_type && u.active !==
+findAssignableStaff's) and booleans `ai` / `as_staff` (an AI user, and one
+shown as staff — MCP_OAUTH_DESIGN §14; no page reads them yet). ASSIGN pickers filter `u.user_type && u.active !==
 false` (tasks.html transfer + create; edit always keeps the current assignee);
 list FILTERS and lookups keep everyone. Same rule at every other ASSIGN site
 (D3b, tests/assignPickersActive.test.js): scripts.js newContact/newApptDialog
@@ -4310,7 +4316,8 @@ finished the job its key was minted for should call it.
 GET|PATCH /:id, PATCH /:id/complete|reopen|delete), all through
 taskService. Ownership = `tasks.task_session_key_id` (no FK); foreign or
 missing = 404. Assignee = active staff (taskService.findAssignableStaff:
-user_auth 'authorized%' AND user_type <> 0). from = key's created_by; log
+user_auth 'authorized%' AND lib/userKind.js staffSql — a person, or an AI
+user shown as staff). from = key's created_by; log
 via session_key + keyId; assignment email default on; completion email to
 the minter (`notify`) default on; 20 creates / rolling
 hour / root key (DB count under GET_LOCK); the action token never leaves.

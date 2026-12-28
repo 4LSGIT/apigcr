@@ -160,7 +160,7 @@ describe('exchangeCode / refresh — checks and writes (scripted connection)', (
         if (f.startsWith('SELECT redirect_uri, code_challenge FROM mcp_auth_requests')) return one(st.request);
         if (f.startsWith('SELECT spent_at FROM mcp_tokens WHERE rotated_from = ? FOR UPDATE')) return one(st.successor);
         if (f.startsWith('SELECT level FROM mcp_grant_levels')) return [st.levels.map((level) => ({ level })), []];
-        if (f === 'SELECT user_auth, roles FROM users WHERE user = ?') { expect(params).toEqual([st.grant.user_id]); return one({ user_auth: st.user.user_auth, roles: st.roles }); }
+        if (f === 'SELECT user_auth, roles, user_type FROM users WHERE user = ?') { expect(params).toEqual([st.grant.user_id]); return one({ user_auth: st.user.user_auth, roles: st.roles }); }
         // P3: the firm's switch for the write level, read when a grant holds the level — scripted only when a test says so
         if ('writeSetting' in st && f === 'SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)') { expect(params).toEqual([['mcp_write_enabled']]); if (st.writeSetting instanceof Error) throw st.writeSetting; return [st.writeSetting == null ? [] : [{ key: 'mcp_write_enabled', value: st.writeSetting }], []]; }
         if (/^(UPDATE|INSERT)/.test(f)) { log.writes.push({ sql: f, params }); return [{ insertId: 77, affectedRows: 1 }, []]; }

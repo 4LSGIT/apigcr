@@ -40,7 +40,7 @@ function makeDb({ users = {}, failUsers = false } = {}) {
     query: async (sql, params = []) => {
       const s = String(sql).replace(/\s+/g, ' ').trim();
       if (/INSERT INTO jwt_api_audit_log/.test(s)) return [{ affectedRows: 1 }];
-      if (/^SELECT user_auth, roles FROM users WHERE user = \? LIMIT 1$/.test(s)) {
+      if (/^SELECT user_auth, roles, user_type FROM users WHERE user = \? LIMIT 1$/.test(s)) {
         reads.push(params);
         if (failUsers) throw new Error('db down');
         const row = users[params[0]];

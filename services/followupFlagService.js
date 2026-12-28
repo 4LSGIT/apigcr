@@ -73,7 +73,9 @@ function cleanNote(raw) {
 async function activeStaff(db, id) {
   if (!isUserId(id)) return null;
   const [[u]] = await db.query(
-    "SELECT user, user_name FROM users WHERE user = ? AND user_auth LIKE 'authorized%' AND NOT FIND_IN_SET('automation', COALESCE(roles, ''))",
+    // An AI user counts only when its row says "show as staff" (lib/userKind.js shownSql).
+    "SELECT user, user_name FROM users WHERE user = ? AND user_auth LIKE 'authorized%' AND NOT FIND_IN_SET('automation', COALESCE(roles, ''))"
+      + ` AND ${require('../lib/userKind').shownSql()}`,   // lazy require (convention)
     [Number(id)]);
   return u || null;
 }
@@ -188,4 +190,4 @@ async function report(db, body = {}, { userId } = {}) {
   return { task_id: created.task_id };
 }
 
-module.exports = { flag, report, reviewer, NOTE_MAX, REVIEW_KEYS, TITLE_REPORT, _test: { cleanNote, TITLE_FLAG } };
+module.exports = { flag, report, reviewer, NOTE_MAX, REVIEW_KEYS, TITLE_REPORT, _test: { cleanNote, TITLE_FLAG, activeStaff } };

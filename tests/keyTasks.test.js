@@ -115,7 +115,7 @@ describe('taskService — task_session_key_id only for a key\'s task', () => {
   test('findAssignableStaff: active (the login gate) AND human (the picker\'s filter)', async () => {
     const db = recordingDb();
     expect(await taskService.findAssignableStaff(db, 9)).toBeNull();
-    expect(db.calls[0].sql).toMatch(/WHERE user = \? AND user_auth LIKE 'authorized%' AND user_type <> 0/);
+    expect(db.calls[0].sql).toMatch(/WHERE user = \? AND user_auth LIKE 'authorized%' AND \(user_type <> 0 AND \(user_type <> 2 OR ai_as_staff = 1\)\)/);
     expect(db.calls[0].params).toEqual([9]);
   });
 });
@@ -277,8 +277,8 @@ describe('firmData.users carries `active` (the login gate) — every user still 
     expect(sel).toMatch(/\(user_auth LIKE 'authorized%'\) AS active/);
     expect(sel).not.toMatch(/WHERE/);
     expect(r.body.users).toEqual([
-      { user: 9, user_name: 'Fred', user_type: 1, active: true },
-      { user: 3, user_name: 'Ex Employee', user_type: 1, active: false },
+      { user: 9, user_name: 'Fred', user_type: 1, active: true, ai: false, as_staff: false },
+      { user: 3, user_name: 'Ex Employee', user_type: 1, active: false, ai: false, as_staff: false },
     ]);
   });
 });

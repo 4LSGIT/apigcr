@@ -41,7 +41,7 @@ const mbx = require('../services/mailboxService');
 const archiveAdmin = require('../services/commsArchiveAdmin');
 
 const ROUTES = path.join(__dirname, '..', 'routes');
-const SU_ROW_SQL = 'SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1';   // mailboxService.isSuperuser's read
+const SU_ROW_SQL = 'SELECT user_auth, roles, user_type FROM users WHERE user = ? LIMIT 1';   // mailboxService.isSuperuser's read
 const GRANT = { id: 41, levels: ['read'] };
 
 // a database in which user 6 IS a superuser (and an attorney is not asked for: roles hold only su)
@@ -51,7 +51,7 @@ const dbStub = {
     const s = String(sql).replace(/\s+/g, ' ').trim();
     seen.push(s);
     if (s === SU_ROW_SQL) return [[{ user_auth: 'authorized', roles: 'staff,su' }], []];
-    if (s === 'SELECT roles FROM users WHERE user = ? LIMIT 1') return [[{ roles: 'staff,su' }], []];
+    if (s === 'SELECT roles, user_type FROM users WHERE user = ? LIMIT 1') return [[{ roles: 'staff,su' }], []];
     void params;
     return [[], []];
   },

@@ -130,6 +130,9 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
     );
 
     // Where the link goes: the recovery address when set, else the staff one.
+    // (An AI user, lib/userKind.js, has neither address, so no link is made or
+    // sent for one; a link is no use to it either: reset-password below finds
+    // nobody for an AI user and lib/userSecrets.js stores no password for one.)
     const sendTo = rows.length ? resetAddressOf(rows[0]) : "";
     if (!sendTo) {
       // No user or no address on file — still return generic response

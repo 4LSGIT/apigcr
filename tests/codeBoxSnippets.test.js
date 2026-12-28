@@ -57,7 +57,7 @@ function makeDb({ setting = '1', users = { 6: SU_ROW }, snippets, grants, table 
         if (params[0] !== 'mcp_snippets_enabled') throw new Error('unexpected setting ' + params[0]);
         return [setting === null ? [] : [{ value: setting }]];   // null = no row
       }
-      if (/^SELECT user_auth, roles FROM users WHERE user = \? LIMIT 1$/.test(s)) { const u = users[params[0]]; return [u ? [u] : []]; }
+      if (/^SELECT user_auth, roles, user_type FROM users WHERE user = \? LIMIT 1$/.test(s)) { const u = users[params[0]]; return [u ? [u] : []]; }
       if (/mcp_snippets/.test(s) && !table) throw missing();
       if (/^SELECT id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH\(code\) AS bytes, replaces_id, created_at, withdrawn_at FROM mcp_snippets WHERE id = \? AND user_id = \? LIMIT 1$/.test(s)) {
         // as the engine would: a parameter that is not a number never reaches here from the routes
@@ -76,7 +76,7 @@ function makeDb({ setting = '1', users = { 6: SU_ROW }, snippets, grants, table 
         const r = rows.find((x) => x.id === params[0]);
         return [r ? [{ ...r, bytes: Buffer.byteLength(r.code, 'utf8') }] : []];
       }
-      if (/^SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u\.user = o\.opener_user_id WHERE o\.owner_user_id = \? AND o\.opener_user_id = \? AND u\.user_auth LIKE 'authorized%' AND u\.user_type <> 0 LIMIT 1$/.test(s)) return [[]];
+      if (/^SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u\.user = o\.opener_user_id WHERE o\.owner_user_id = \? AND o\.opener_user_id = \? AND u\.user_auth LIKE 'authorized%' AND \(u\.user_type NOT IN \(0, 2\)\) LIMIT 1$/.test(s)) return [[]];
       if (/^SELECT id, replaces_id FROM mcp_snippets WHERE user_id = \?$/.test(s)) return [rows.filter((x) => x.user_id === params[0]).map((x) => ({ id: x.id, replaces_id: x.replaces_id }))];
       if (/^SELECT MAX\(id\) AS id FROM mcp_snippets WHERE replaces_id = \? AND user_id = \? AND withdrawn_at IS NULL$/.test(s)) {
         const ids = rows.filter((x) => x.replaces_id === params[0] && x.user_id === params[1] && x.withdrawn_at == null).map((x) => x.id);

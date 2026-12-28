@@ -3618,3 +3618,142 @@ Deferred to those slices, and needed before filed code may be run at all
   definition, writing a tool and saving a workflow, hook or rule are not
   asked about (§13.4, "What bounds a run instead"). Whether a run may write them at all is a
   ruling for that slice.
+
+## 14. AI users
+
+An AI user is a `users` row that stands for an AI job, so that what the job
+does is recorded under its own name and not under a person's. This section is
+what A1 built: the server side of the row. Nothing makes an AI user yet, and
+no connection acts as one (§14.7).
+
+### 14.1 The row
+
+- The marker is `users.user_type = 2`. 0 is the Automations pseudo-user, 1 a
+  person; any other number the column holds reads as a person, as before.
+- One switch of its own: `users.ai_as_staff` ("show as staff", tinyint(1) NOT
+  NULL DEFAULT 0). It means something only on an AI user, and the Users route
+  refuses it on any other row.
+- An AI user has no password, no email, no recovery address, no default
+  sender, no phone, no default phone line, no `allow_sms`, no `does_appts`,
+  no summary-only task mode, and none of the roles `su`, `it`, `admin`,
+  `attorney`, `form_dev`. It may hold `staff` and `automation`.
+- The kind is set when the row is made and never by an edit.
+- Its name always shows for "who did this": no join that resolves an id to a
+  name was changed, and the three user lists keep the row.
+
+### 14.2 One module
+
+`lib/userKind.js` is the only place that knows the number. JavaScript:
+`isAi`, `isPerson`, `shownAsStaff`, `isHiddenAi`, `flagsOf` (the `ai` /
+`as_staff` booleans of a list row). SQL, each taking the statement's alias:
+
+| Fragment | True for |
+|---|---|
+| `personSql` | a person only |
+| `staffSql` | a person, or an AI user shown as staff; never user-type 0 |
+| `shownSql` | everyone but a hidden AI user (for a statement with its own rule about automations) |
+| `notAiSql` | everyone but an AI user |
+
+A row read without `user_type` is not known to be an AI user, so every
+statement whose row is handed to `rowIsSuperuser` / `mayHoldDev` selects it.
+`tests/userKind.inventory.test.js` sweeps `lib/ routes/ services/ startup/`
+and the root `.js` files for statements that name the `users` table next to
+their verb (`FROM` / `JOIN`, a comma join, in any case, across a line break,
+backticked or schema-qualified) and holds each read to a class (who, byId,
+staff, person, flags, never) with the proof inside the statement. It holds
+the writers (`UPDATE`, `INSERT`, `REPLACE`, `DELETE`, `TRUNCATE`) to a second
+list that says what each may write, and it fails on a comparison of
+`user_type` with 2 outside the module. What it cannot see: a table name that
+reaches the statement in a variable or by concatenation, a statement stored
+in the database (a report, a workflow step), and a `user_type` value carried
+through a variable. Those rest on review.
+
+### 14.3 Never, whatever the switch
+
+| What | Where it is held |
+|---|---|
+| Sign-in | `lib/userSecrets.js` `personWithHash` joins no credentials for an AI user (its hash reads null whatever is stored); `routes/auth.login.js` also asks the kind itself |
+| A password | `lib/userSecrets.js` `write` stores no hash for an AI user (clearing one still works); `POST /api/admin/users/:id/set-password` answers 400 |
+| Reset completion | `personByResetToken` finds nobody for an AI user |
+| Superuser | `lib/auth.superuser.js` `isSuperuser` (token) and `rowIsSuperuser` (row); so also `mayHoldDev`, the CTA minter check, `mailboxService.isSuperuser` |
+| A capability by the `su` / `it` short-cuts | `lib/capabilities.js` `can()` asks the kind first: an AI token holds only what its roles grant by the table, never everything |
+| The attorney read bypass on channels | `mailboxService.roleBypass` |
+| The comms archive lists | `commsArchiveAdmin` `_listGate` |
+| View-as | `routes/api.impersonation.js`: not a target, not an actor |
+| Its own profile, its recovery address | `routes/auth.profile.js`, `routes/auth.recovery.js` |
+| A staff address for the send gate | `services/sendGate.js` `isStaff` |
+| A reviewer of filed code, a person a snippet names | `services/mcp/actTools.js` `recipientsFor`, `services/mcpSnippets.js` `ACTIVE_STAFF` |
+| An appointment provider | the provider statements ask `does_appts = 1`, which an AI user is refused |
+
+Sites that email or text a user read the address by id and stop when there
+is none (task assignment and completion, task reminders and summaries,
+appointment and callback notices, decisions, campaign tests, the follow-up
+digest). They are unchanged: an AI user has no address to read.
+
+Two sites are as they were, because another owner's capture tests pin their
+statements. The reset REQUEST (`POST /auth/forgot-password`) does not ask the
+kind: an AI user has no address for a link to go to, and a link could set
+nothing. `lib/alerting.js` `_activeSuUserId` reads no `user_type`: an AI
+user cannot be given `su`, so it is not the one picked. Both rest on the
+writers of `users`: the inventory test's writer list fails on a new one until
+it says what it may write.
+
+### 14.4 By the switch
+
+Left out by default, included when `ai_as_staff = 1`: the task assignee check
+(`taskService.findAssignableStaff`, so key tasks and connection tasks too),
+`list_users` and `lookup_user` (`include_ai` lists the hidden ones;
+`lookup_user` by id always finds the row), both `STAFF_WHERE` constants
+(the follow-up digest, the firm's names on a call summary), the three
+follow-up services, `lib/staffRef.js` (a case's staff member, the send-as
+resolver), the intake review and unsubscribe assignees, "Everyone" on a
+channel (`mailboxService` `EFFECTIVE_GRANTS`), and naming a user on a channel
+grant or an entitlement deny.
+
+### 14.5 Lists, reports, migration
+
+- `GET /api/firm-data`, `GET /api/users`, `GET /api/admin/users`: every row
+  carries `ai` and `as_staff` as booleans. The stored column is not sent and
+  nothing else about the lists changed.
+- `PATCH /api/admin/users/:id` takes `ai_as_staff` (true / false / 1 / 0) on
+  an AI user only. `POST /api/admin/users` refuses `user_type` 2.
+- `lib/reportSchema/manifest.js` lists neither `user_type` nor `ai_as_staff`
+  yet: reports cannot tell an AI user from a person. The slice that creates
+  AI users adds both, with the report grants re-provisioned per tenant
+  before it deploys.
+- Migration: `scripts/aiUserA1AddColumn.js`
+  (`ref/migrations/2026-12-28_ai_user_a1_ai_as_staff.sql`), one `ADD COLUMN …
+  ALGORITHM=INSTANT`. It runs BEFORE the code deploys: the lists, the
+  assignee check and the channel grants name the column. While the column is
+  absent it is a NO-GO if any row already reads `user_type = 2`: until A1 the
+  number meant nothing, and the Users page takes any 0-9, so such a row is a
+  person the new code would lock out. The order is: the migration on every
+  tenant schema (`--database <schema>`), then the land. Right after the deploy the CHECK is
+  run again and must read "AI users (user_type = 2) today: 0": until the new
+  code was live the old Users page could still set a person to 2.
+
+### 14.6 Open: what an AI user's reply closes
+
+`services/followupSweepService.js` reads `sent_by >= 1` as "a staff person
+replied". A send recorded under an AI user has `sent_by >= 1` too. Whether
+that closes a follow-up as a person's reply does, or counts as an automated
+send, is not decided; the sweep is unchanged and a comment marks the place.
+No AI user sends anything yet.
+
+### 14.7 Not built
+
+- Making an AI user (no route or script creates one), and removing one.
+- A connection acting as an AI user, and what such a connection may hold.
+- The front end: the Users page still offers "User type" as a free number
+  and has no switch, and the pickers filter on `u.user_type &&
+  u.active !== false`, so they would list an AI user whatever its switch
+  until they read `ai` / `as_staff`.
+- A PERSON's own task create and transfer (`routes/api.tasks.js`, a staff
+  login that is not a connection or a sealed run) do not ask the assignee
+  check: they still accept a hidden AI user as the assignee, as they accept
+  any existing user. Both this and the pickers must land BEFORE any slice
+  creates an AI user.
+- The follow-up question of §14.6.
+- `ringcentral` and `user_gcal_id` are not refused on an AI user.
+- A new tenant's Automations row is seeded with `user_type` 1
+  (`services/platform/provisionTenant.js`), not 0.

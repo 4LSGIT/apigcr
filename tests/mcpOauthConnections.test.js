@@ -56,7 +56,7 @@ describe('the connections routes', () => {
         d.statements.push([f, params]);
         for (const p of params) if (!(p === null || typeof p === 'string' || typeof p === 'number')) throw new Error('a non-text parameter reached SQL: ' + JSON.stringify(p));
         if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ tool: params[0], userId: params[1], status: params[5], details: JSON.parse(params[10]) }); return [{}, []]; }
-        if (f === 'SELECT user, username, user_auth, roles FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
+        if (f === 'SELECT user, username, user_auth, roles, user_type FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
         if (f === 'SELECT user_id FROM mcp_grants WHERE id = ?') return [d.grants[params[0]] ? [{ user_id: d.grants[params[0]] }] : [], []];
         if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];
         throw new Error('unexpected SQL: ' + f.slice(0, 100));

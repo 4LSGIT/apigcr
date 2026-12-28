@@ -179,7 +179,9 @@ async function resolveReviewAssignee(db) {
     const id = parseInt(String(vals[k] ?? '').trim(), 10);
     if (!Number.isInteger(id) || id <= 0) continue;
     const [[u]] = await db.query(
-      "SELECT user FROM users WHERE user = ? AND user_auth LIKE 'authorized%'", [id]);
+      // An AI user is given the review only when its row says "show as staff" (lib/userKind.js shownSql).
+      "SELECT user FROM users WHERE user = ? AND user_auth LIKE 'authorized%'"
+        + ` AND ${require('../lib/userKind').shownSql()}`, [id]);   // lazy require (convention)
     if (u) return id;
   }
   return null;
@@ -882,4 +884,5 @@ module.exports = {
   // exposed for the route (moved here from routes/api.intake.js)
   normalizePhone,
   buildConflicts,
+  _test: { resolveReviewAssignee },   // tests/userKind.mysql.test.js
 };
