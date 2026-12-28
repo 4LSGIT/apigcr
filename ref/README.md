@@ -7,6 +7,9 @@ Reference material that lives next to the code. Three tiers:
   hook). **Never hand-edit.**
 - `routes.md` — auto-generated route inventory (`node scripts/updateRoutes.js`).
 - `SCHEMA_CONVENTIONS.md`, `plans.md`, `SETUP_cloud_tasks.md` — living reference.
+- `YISRACASE_VISION.md` — the destination YisraCase is built toward (Fred's
+  north star): a general CRM, legal first; engine vs template vs module; the
+  tenant-two milestone. Governs *what it is for*; `plans.md` governs *how*.
 - `CASEY_VISION.md` — the destination Ask Casey is built toward (Fred's
   north star) and the standing default that the burden of proof sits on
   excluding a capability. Governs *whether*; the actions plan governs *how*.
