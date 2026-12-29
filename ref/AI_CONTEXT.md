@@ -186,6 +186,30 @@ body. Governing migrations in `ref/migrations/`.*
   the list (a failure is a dash in each cell) and writes every value with `textContent` —
   `src`, utm values and `ref_host` are a visitor's own text. Landing pages are not counted
   (L3d). Left: `ref/plans.md` "From the leads arc — L3".
+- **An appointment keeps the visit it was booked on (12-29; leads L3c — manual 06 chapter 4
+  "Where one appointment came from" / "The visit a booking was made on"):** `book.html`
+  sends the visit's token as `visit`; `pageVisitService.findBookingVisit` (text + shape
+  proven before the bind, same view, `kind` booking, `appt_id IS NULL`, 24 h) → the
+  attribution object → `apptService.createAppt({ attribution })`, which under a SAVEPOINT in
+  the appointment's transaction claims the row (`UPDATE page_visits SET appt_id = ? WHERE
+  id = ? AND appt_id IS NULL`) and, only on one changed row, writes `appts.appt_attribution`
+  (`{v, visit_id, visited_at, host, src, utm_source, utm_medium, utm_campaign, ref_host,
+  ad}`). Invariants: (1) **`visit` never fails a booking and never changes its answer** —
+  every kind of unusable value reads as none, so the key is no oracle for tokens; (2) the
+  copy is of the STORED visit, never of the request; never the token or
+  `visitor_day_hash`; (3) **one visit ↔ one appointment** — the conditional UPDATE is the
+  rule, a second booking waits on the row lock and books with NULL (or takes the visit if
+  the first rolled back); (4) both statements are fail-soft: a throw rolls back to the
+  savepoint, the appointment is made, one `booking_attribution_failed` warning per UTC day
+  — so the code is safe on a tenant schema still owed the migration, but nothing is
+  stored there; (5) only `routes/booking.js` passes `attribution` — `POST /api/appts` pins
+  it null AFTER the body spread, and a new caller of `createAppt` joins the sweep in
+  `tests/leadsL3c.appt.test.js`; (6) a reschedule successor / manage rebook has none;
+  `appt_source` is unchanged; (7) shown as text only (`apptform2.html` "Came from",
+  `textContent`). `appt.created` data carries `appt_attribution`; the view hook's `created`
+  payload carries `attribution`. Not in the report manifest (L3e). Migration:
+  `scripts/leadsL3cMigrate.js` (one INSTANT `ADD COLUMN`, `--database` per tenant schema)
+  runs BEFORE the backend deploys.
 - **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
   proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
   like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`

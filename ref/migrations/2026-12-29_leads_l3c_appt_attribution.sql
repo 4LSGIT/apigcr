@@ -1,0 +1,31 @@
+-- Leads L3c — one nullable JSON column: the visit an appointment was booked
+-- on, kept on the appointment (appts.appt_attribution). The booking page sends
+-- the token of its visit back with the booking; createAppt claims that
+-- page_visits row (appt_id, there since leads L3a) and stores a copy of it
+-- here, both in the appointment's own transaction.
+--
+-- DEPLOY ORDER — THE HOUSE ORDER: THIS FIRST, ON EVERY TENANT SCHEMA, THEN THE CODE.
+--   1. node scripts/tenants.js migrate scripts/leadsL3cMigrate.js           (CHECK, every tenant)
+--   2. node scripts/tenants.js migrate scripts/leadsL3cMigrate.js --apply
+--      (one schema alone: node scripts/leadsL3cMigrate.js [--database <schema>] [--apply])
+--   3. land + deploy leads L3c
+-- Deployed first, the code fails soft: a booking whose page names a visit is
+-- made exactly as before, without its attribution (the statements that name
+-- the column run under a savepoint and are undone alone), and one warning
+-- alert a day (booking_attribution_failed) says so. No other writer of appts
+-- names the column.
+--
+-- Run it through the script, not the SU console: the script sets
+-- lock_wait_timeout, reads the live state first, adds the column only when it
+-- is absent, refuses a column of another shape, verifies the result and may be
+-- run again. The statement below is the script's own, byte for byte
+-- (tests/leadsL3c.migrate.test.js compares the two).
+--
+-- ALGORITHM=INSTANT is written out: on MySQL 8.0.12+ (production is 8.4) a
+-- nullable column added at the end of an InnoDB table is a metadata-only
+-- change — no copy, no rebuild, no row touched. A server that cannot do it
+-- that way refuses the statement and adds nothing. appts has no trigger.
+--
+-- The column is NULL on every existing row, and NULL is "as before". No index,
+-- no foreign key, no data written. page_visits is not altered.
+ALTER TABLE appts ADD COLUMN appt_attribution json DEFAULT NULL COMMENT 'Leads L3c: the visit this appointment was booked on, copied at booking from the page_visits row the booking page named: {v, visit_id, visited_at (ISO, UTC), host, src, utm_source, utm_medium, utm_campaign, ref_host, ad}; a value the visit did not have is null. Written by apptService.createAppt in the appointment''s own transaction, together with page_visits.appt_id of that row: one visit names one appointment, and visit_id is the row whose appt_id is this appointment. A copy: never re-read, never edited; never the visit''s token or its visitor_day_hash. NULL = none: not booked on a public page, a page that named no visit or one not usable (another view''s, older than a day, already taken by another booking), or before L3c; a reschedule successor has none (the first appointment keeps it). appt_source is separate and unchanged. Values a visitor''s address supplied: show as text only', ALGORITHM=INSTANT;

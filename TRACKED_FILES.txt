@@ -892,6 +892,7 @@ ref/migrations/2026-12-28_leads_l2b_sms_consent.sql
 ref/migrations/2026-12-28_leads_l3a_page_visits.sql
 ref/migrations/2026-12-28_migadu_fk1_mailbox_send_credential.sql
 ref/migrations/2026-12-28_yc_master_doc_bucket.sql
+ref/migrations/2026-12-29_leads_l3c_appt_attribution.sql
 ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1220,6 +1221,7 @@ scripts/leadsL1cCaseBrandComment.js
 scripts/leadsL2aMigrate.js
 scripts/leadsL2bMigrate.js
 scripts/leadsL3aMigrate.js
+scripts/leadsL3cMigrate.js
 scripts/loginLinkPasswordScrub.js
 scripts/mailboxIngestStateComment.js
 scripts/mailboxRepairShellRows.js
@@ -1240,6 +1242,7 @@ scripts/mobile-survey/fixtures/api/api-keys.json
 scripts/mobile-survey/fixtures/api/app-settings.json
 scripts/mobile-survey/fixtures/api/app-settings/firm_name/history.json
 scripts/mobile-survey/fixtures/api/appts.json
+scripts/mobile-survey/fixtures/api/appts/7000.json
 scripts/mobile-survey/fixtures/api/auth/recovery-email.json
 scripts/mobile-survey/fixtures/api/booking-views.json
 scripts/mobile-survey/fixtures/api/booking-views/providers.json
@@ -2497,6 +2500,11 @@ tests/leadsL3a.visit.test.js
 tests/leadsL3b.mysql.test.js
 tests/leadsL3b.pages.test.js
 tests/leadsL3b.stats.test.js
+tests/leadsL3c.appt.test.js
+tests/leadsL3c.booking.test.js
+tests/leadsL3c.migrate.test.js
+tests/leadsL3c.mysql.test.js
+tests/leadsL3c.pages.test.js
 tests/leadsService.mysql.test.js
 tests/leadsService.test.js
 tests/leadsUi.test.js

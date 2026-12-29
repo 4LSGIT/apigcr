@@ -169,6 +169,10 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
   staff persona, `…:readonly:brands-editor`) and the Booking Manager's view editor (`panel:bookingDiv:editor`, open on
   the branded view with its picker in view). An editor that does not open, a Save shown read-only, or a picker that
   does not hold the view's brand is a failure.
+- `GET /api/appts/7000` (leads L3c): `fixtures/api/appts/7000.json` — the appointment the `show-appt` dialog
+  step opens, with intake answers and an attribution of the longest values the columns hold
+  (64-character utm values, a 253-character host and referring host), so the form's read-only **Came from** line is
+  in the shot at every width. Before this the route answered the empty default and the dialog drew no appointment.
 - `GET /api/booking-views/stats` (leads L3b): `fixtures/api/booking-views/stats.json` — the counts of the three
   booking views (the mock ignores `?days=`): one with ten source tags (one of 30 characters, one whose visits are
   not known apart), ten utm_source values, 64-character utm values and a 253-character referring host; one with more

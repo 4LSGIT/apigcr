@@ -453,6 +453,28 @@ today and the six days before it, from midnight in the firm's time zone.
 If the counts cannot be loaded, the cells show a dash and the rest of Booking
 Manager works as usual.
 
+### Where one appointment came from
+
+An appointment booked on a booking page keeps a copy of the visit it was
+booked on. Open the appointment: a **Came from** line shows, as far as the
+visit had them, the `?src=` tag, the three utm values (a dash for one that was
+missing), the site the visitor came from, whether it was a Google or Facebook
+ad click, and the host the booking page was served on. A visit with none of
+these reads "a direct visit". The line is read-only.
+
+There is no line when the appointment has no visit: it was made by staff, by
+an automation or on the client's manage link; the visitor's browser blocked
+the visit report; the page had been open for more than a day; or it was booked
+before this was installed.
+
+- **One visit, one appointment.** A visitor who books twice from one open page
+  gets the line on the first appointment only.
+- **An appointment the client moved** keeps its line on the first appointment;
+  the new one has none (its **Source** is carried as before).
+- The values are whatever the visitor's address said, as in the Sources list.
+- Booking Manager's percentage is still a comparison, not an exact share: it
+  does not use this link yet (`ref/plans.md`, "From the leads arc — L3").
+
 ### Two ways a visitor is identified
 
 - **`public`** — anyone can book; the page collects name and contact details.
@@ -1106,8 +1128,43 @@ answer and raises `page_visit_write_failed` — a warning, `dedup_key`
 `page_visits` is readable by a session key like any ordinary table; it holds
 nothing of a person. `page_visit_salts` is in the sensitive tier
 (`lib/sqlGuard.js`): with a day's key, a known address and browser could be
-tested against that day's visits. `page_visits.appt_id` exists and is written
-by nothing yet.
+tested against that day's visits. `page_visits.appt_id` is written by a booking
+(next).
+
+**The visit a booking was made on (leads L3c).** `book.html` sends the token
+of its visit report with the booking POST as `visit`, only when it holds a
+non-empty string. `routes/booking.js` hands it to
+`pageVisitService.findBookingVisit`, which proves `typeof === 'string'` and
+the token's shape (`/^[0-9A-Za-z]{22}$/`) before it binds anything, then reads
+the row on the pool: `token = ?` (`utf8mb4_bin`, so case counts), `kind =
+'booking'`, `target_id` = the view being booked, `appt_id IS NULL`,
+`visited_at` within 24 hours (`ATTRIBUTION_MAX_HOURS`; the form's own
+two-hour signature is refreshed without a reload, so a page left open can be
+older than that). Anything else — no key, a value that is not a token, an
+unknown token, another view's, a stale or taken one, a failed read — is no
+attribution; the booking's answer is byte for byte the same either way, so the
+key tells a caller nothing about which tokens exist.
+
+`apptService.createAppt({ attribution })` then, inside the appointment's
+transaction and under a savepoint, (1) claims the visit with a conditional
+`UPDATE page_visits SET appt_id = ? WHERE id = ? AND appt_id IS NULL` and (2)
+only when that changed one row, stores the copy:
+`appts.appt_attribution` = `{ v: 1, visit_id, visited_at, host, src,
+utm_source, utm_medium, utm_campaign, ref_host, ad }` — the values of the
+STORED row, never of the request; never the token or `visitor_day_hash`. Two
+bookings naming one visit: the second waits on the row lock; when the first
+commits it finds the visit taken and books with `appt_attribution` NULL, when
+the first rolls back it takes the visit. If either statement throws (a tenant
+schema that has not run `scripts/leadsL3cMigrate.js`), the savepoint is rolled
+back, the appointment is made with none, and one warning a UTC day is raised
+(`booking_attribution_failed`). Only `routes/booking.js` passes `attribution`;
+the staff route pins it to null after spreading the body. A reschedule
+successor and a manage-link rebook carry none.
+
+`appt_source` is unchanged. `appt.created` publishes the re-read row, so
+`data.appt_attribution` is the object or null; the view hook's `created`
+payload gains `attribution` (the same object, or null). The appointment
+form's **Came from** line writes it with `textContent`.
 
 **The counts.** `GET /api/booking-views/stats?days=7|30|90` (staff sign-in or
 API key, the gate of the views list; absent → 30, anything else → `400`,

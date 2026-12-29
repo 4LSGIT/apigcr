@@ -1,0 +1,66 @@
+{
+ "data": {
+  "appt_id": 7000,
+  "appt_client_id": 9001,
+  "appt_case_id": "TESTCASE1",
+  "appt_type": "Strategy Session",
+  "type_key": "meeting_consult",
+  "appt_length": 60,
+  "appt_platform": "Zoom",
+  "appt_date": "2026-10-14T10:00:00.000Z",
+  "appt_date_local": "2026-10-14T10:00",
+  "appt_end_local": "2026-10-14T11:00",
+  "appt_status": "Scheduled",
+  "appt_with": 2,
+  "appt_note": "",
+  "appt_source": "mediate:a23456789-b23456789_c234567890",
+  "appt_view_id": 1,
+  "rescheduled_from_appt_id": null,
+  "brand_id": null,
+  "contact_name": "Jane Testcase",
+  "contact_fname": "Jane",
+  "contact_lname": "Testcase",
+  "contact_phone": "3135550100",
+  "contact_email": "jane@example.com",
+  "case_id": "TESTCASE1",
+  "case_type": "Chapter 7",
+  "case_status": "Open",
+  "case_stage": "Intake",
+  "case_number": "26-99999",
+  "case_number_display": "26-99999",
+  "user_name": "Alex Admin",
+  "appt_intake": {
+   "v": 1,
+   "view_id": 1,
+   "view_slug": "mediate",
+   "questions": [
+    {
+     "id": "q_garnish",
+     "label": "Are your wages being garnished?",
+     "type": "yes_no",
+     "required": true,
+     "answer": "yes"
+    },
+    {
+     "id": "q_more",
+     "label": "Anything else we should know before the call?",
+     "type": "long_text",
+     "required": false,
+     "answer": "Two creditors call every day.\nSupercalifragilisticexpialidocious-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    }
+   ]
+  },
+  "appt_attribution": {
+   "v": 1,
+   "visit_id": 48211,
+   "visited_at": "2026-10-12T14:03:27Z",
+   "host": "book.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.test",
+   "src": "a23456789-b23456789_c234567890",
+   "utm_source": "google-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "utm_medium": "cpc-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "utm_campaign": "spring-sale-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "ref_host": "blog.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.test",
+   "ad": "google"
+  }
+ }
+}

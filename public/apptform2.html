@@ -477,6 +477,17 @@
     <div id="intakeList"></div>
   </div>
 
+  <!-- ═══ CAME FROM ═══ -->
+  <!-- Read-only: the visit to the booking page this appointment was booked
+       on (appts.appt_attribution, leads L3c) — the source tag, the campaign
+       values, the referring site, an ad click, the host the page was served
+       on. Hidden for an appointment with none. Filled by renderCameFrom()
+       with textContent only — every value came from a visitor's address. -->
+  <div class="appt-section" id="cameFromSection" style="display:none;">
+    <div class="appt-section-title">Came from</div>
+    <div class="intake-a" id="cameFromLine"></div>
+  </div>
+
   <!-- ═══ NOTES & LISTS ═══ -->
   <!-- checklistView.html in entity mode. The pinned Note card IS appts.appt_note
        (NATIVE_NOTES in that file) — the same column the old #noteField textarea
@@ -654,6 +665,9 @@ function render() {
   // Intake answers
   renderIntake();
 
+  // Came from
+  renderCameFrom();
+
   // Actions
   renderActions();
 }
@@ -731,6 +745,44 @@ function renderIntake() {
     }
   }
   section.style.display = list.childNodes.length ? 'block' : 'none';
+}
+
+/* The visit this appointment was booked on (appts.appt_attribution, leads
+   L3c): { src, utm_source, utm_medium, utm_campaign, ref_host, ad, host }.
+   → the parts of the "Came from" line, in order, or [] when there is no
+   attribution at all. Only values proven to be non-empty text are used, and
+   the caller writes the line with textContent: each value came from the
+   address of a visitor's browser and never becomes markup. An attribution
+   with nothing in it is still a visit — it says so. */
+function cameFromParts(attr) {
+  if (typeof attr === 'string') {
+    try { attr = JSON.parse(attr); } catch { attr = null; }
+  }
+  if (!attr || typeof attr !== 'object' || Array.isArray(attr)) return [];
+  const text = (v) => (typeof v === 'string' && v !== '' ? v : null);
+  const parts = [];
+  const src = text(attr.src);
+  if (src) parts.push('tag ' + src);
+  const utm = [text(attr.utm_source), text(attr.utm_medium), text(attr.utm_campaign)];
+  if (utm.some((v) => v !== null)) parts.push('utm ' + utm.map((v) => (v === null ? '\u2014' : v)).join(' / '));
+  const ref = text(attr.ref_host);
+  if (ref) parts.push('from ' + ref);
+  const ad = text(attr.ad);
+  if (ad === 'google') parts.push('Google ad click');
+  else if (ad === 'facebook') parts.push('Facebook ad click');
+  else if (ad) parts.push('ad click (' + ad + ')');
+  if (!parts.length) parts.push('a direct visit (no tag, campaign, referring site or ad click)');
+  const host = text(attr.host);
+  if (host) parts.push('on ' + host);
+  return parts;
+}
+
+function renderCameFrom() {
+  const section = document.getElementById('cameFromSection');
+  const line = document.getElementById('cameFromLine');
+  const parts = cameFromParts(apptData.appt_attribution);
+  line.textContent = parts.join(' \u00b7 ');
+  section.style.display = parts.length ? 'block' : 'none';
 }
 
 function renderCase() {

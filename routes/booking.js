@@ -115,6 +115,23 @@
  * stored in every case but the first, and the caller cannot tell which it
  * was. A failed write raises one warning alert a day (page_visit_write_failed).
  *
+ * ── The visit a booking was made on (leads L3c) ──────────────
+ * The page sends the visit's token back with its booking as `visit`. It is
+ * OPTIONAL AND NEVER AN ERROR: a value that is not a string of the token's
+ * shape, a token that names no row, another view's visit, one older than a
+ * day (pageVisitService ATTRIBUTION_MAX_HOURS) and one another booking has
+ * already taken are all the same as no token — the booking is made exactly
+ * as without one, and NO RESPONSE DIFFERS because of it, so the route tells
+ * nobody whether a token exists. For a visit that passes,
+ * pageVisitService.findBookingVisit copies the STORED row (never the body of
+ * this request, never the token, never the visitor hash) into the value
+ * createAppt receives as `attribution`; inside the appointment's transaction
+ * createAppt claims the row (page_visits.appt_id, only while NULL) and, when
+ * the claim took it, stores the copy in appts.appt_attribution. Of two
+ * bookings presenting one token the first to claim gets the visit; the other
+ * books normally with no attribution — one visit names one appointment.
+ * appt_source (above) is separate and is not changed by any of this.
+ *
  * ── Anti-abuse (all per-instance / in-memory, Cloud Run best-effort) ──
  *   - Rate limits: POSTs 5 / 10 min / IP; config+slots reads 30 / min / IP.
  *     Read overflow → 429. POST overflow → silent fake success (see below).
@@ -1173,8 +1190,10 @@ function alertBookingCase(db, view, contactId, kind, title, detail) {
  * object, is filled on success with the booking's case id (`caseId`, null for
  * a view with no case) and what became of each mapped answer
  * (`fieldOutcomes`) — the return stays { apptId }.
+ * `attribution` (leads L3c) is pageVisitService.findBookingVisit's answer for
+ * the visit the page named, handed to createAppt as it is; null stores none.
  */
-async function bookUnderLock(db, view, providerId, dateStr, start, contactId, note, apptSource, intake = null, { matchedBy = null, report = null } = {}) {
+async function bookUnderLock(db, view, providerId, dateStr, start, contactId, note, apptSource, intake = null, { matchedBy = null, report = null, attribution = null } = {}) {
   // Per database (lib/dbLock, Tenancy T5): 'book:<provider>:<DATABASE()>'
   // (a lost fence double-books).
   const lockKey = `book:${providerId}`;
@@ -1250,6 +1269,7 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
       note:          note,
       intake,                         // leads L2a: appts.appt_intake + the log lines + the hook's `answers`
       appt_source:   apptSource,      // composeApptSource: the view's tag, ":<src>" appended when the embed sent one
+      attribution,                    // leads L3c: the visit claimed + appts.appt_attribution + the hook's `attribution`
       appt_view_id:  view.id,         // slice 9b: branding + lifecycle hooks
       brand_id:      view.brand_id ?? null,   // Brands BR1: stamped at booking, never derived later
       confirm_sms:   false,           // confirmations are template-driven below
@@ -1518,6 +1538,14 @@ router.post('/api/book/:slug', async (req, res) => {
       }),
     });
 
+    // The visit this booking was made on (leads L3c). body.visit is optional
+    // and is ANYTHING: findBookingVisit proves it text of the token's shape
+    // before it is bound, answers null for whatever names no usable visit of
+    // THIS view, and never throws. Nothing below branches on the answer but
+    // what createAppt stores: no status, no body and no side effect of this
+    // request differs with or without a token.
+    const attribution = await pageVisitService.findBookingVisit(req.db, { token: body.visit, viewId: view.id });
+
     // ── 5 + 6. Provider resolution + lock + re-verify + create ──
     let candidates;
     if (view.provider_mode === 'fixed_one') {
@@ -1552,7 +1580,7 @@ router.post('/api/book/:slug', async (req, res) => {
     let providerId = null;
     const fieldReport = { caseId: null, fieldOutcomes: [] };
     for (const pid of candidates) {
-      booked = await bookUnderLock(req.db, view, pid, dateStr, start, contactId, note, apptSource, intake, { matchedBy: ident.matchedBy, report: fieldReport });
+      booked = await bookUnderLock(req.db, view, pid, dateStr, start, contactId, note, apptSource, intake, { matchedBy: ident.matchedBy, report: fieldReport, attribution });
       if (booked) { providerId = pid; break; }
     }
     if (!booked) {

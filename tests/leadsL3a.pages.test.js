@@ -14,7 +14,8 @@
  *   - a report that fails — rejected, an error status, not JSON, never
  *     answered, a fetch that throws — changes nothing: the page boots, shows
  *     no error and books
- *   - the booking POST is what it was: it does not carry the visit
+ *   - the booking POST carries of the visit only the answer's token, as
+ *     `visit` (leads L3c, tests/leadsL3c.pages.test.js): no click id
  *   - the answer's token lives in a variable: no cookie, no browser storage
  *   - a page whose config did not load reports nothing
  *
@@ -221,14 +222,15 @@ describe('public/book.html — one visit report per page load', () => {
     expect(p.bookings()).toHaveLength(1);
   });
 
-  test('the booking POST is what it was: it carries nothing of the visit', async () => {
+  test('the booking POST carries of the visit only the answer\'s token (leads L3c)', async () => {
     const p = open({ url: `https://book.example.test/book/mediate?utm_source=x&gclid=${CLICK}&src=site-a` });
     await p.booted();
     await p.book();
     const post = p.bookings()[0];
     expect(post.url).toBe('/api/book/mediate');
-    expect(Object.keys(post.body).sort()).toEqual(['first', 'last', 'phone', 'sig', 'src', 'start', 'ts', 'website']);
-    expect(post.text).not.toContain(VISIT_TOKEN);
+    expect(Object.keys(post.body).sort()).toEqual(['first', 'last', 'phone', 'sig', 'src', 'start', 'ts', 'visit', 'website']);
+    expect(post.body.visit).toBe(VISIT_TOKEN);
+    expect(post.text.split(VISIT_TOKEN)).toHaveLength(2);
     expect(post.text).not.toContain(CLICK);
     expect(post.init.keepalive).toBeUndefined();
   });

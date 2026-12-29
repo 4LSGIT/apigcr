@@ -418,7 +418,8 @@
   // of the page the visitor came from. Never the contact token (?c=), never
   // this page's address or its query string. Nothing waits for it and nothing
   // is shown: a report that fails changes nothing on the page. The answer's
-  // token is kept in this variable only — no cookie, no browser storage.
+  // token is kept in this variable only — no cookie, no browser storage —
+  // and is sent back once, with the booking, as `visit` (leads L3c).
   var visitToken = '';
   var VISIT_VALUE_MAX = 300;
   function visitValues() {
@@ -1266,6 +1267,10 @@
     if (pageQuestions().length) payload.answers = asked.answers;
     // Only a view that requires the tick sends it, and only as the boolean true.
     if (pageConsent() && pageConsent().mode === 'required') payload.sms_consent = true;
+    // The visit this page load reported (leads L3c): its token, when the
+    // report was answered. The server ties the booking to that visit; a
+    // booking without one is made the same.
+    if (typeof visitToken === 'string' && visitToken) payload.visit = visitToken;
 
     apiPost('/api/book/' + encodeURIComponent(slug), payload)
       .then(handleBookResponse)

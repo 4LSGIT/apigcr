@@ -80,11 +80,15 @@
     vertical-align: top; overflow-wrap: anywhere; word-break: break-word;
   }
   .st-table th { color: var(--text-muted); font-size: 10.5px; font-weight: 600; }
+  /* A heading is the page's own word, never a visitor's: it breaks at a space
+     or not at all (Booked was cut after five letters at 320). */
+  .st-table th { overflow-wrap: normal; word-break: normal; }
+  .st-table th.n { white-space: nowrap; }
   .st-table .n { width: 62px; text-align: right; }
   .st-table td.st-fixed { color: var(--text-muted); font-style: italic; }
   .st-summary, .st-empty { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
   .st-empty { font-style: italic; }
-  @media (max-width: 480px) { .st-table .n { width: 50px; } }
+  @media (max-width: 480px) { .st-table .n { width: 54px; } .st-table th.n, .st-table td.n { padding-left: 2px; } }
   .muted { color: var(--text-muted); }
 
   /* ── Buttons / badges ──────────────────────────────────────── */

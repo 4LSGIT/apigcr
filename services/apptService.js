@@ -27,6 +27,9 @@ const { alert } = require('../lib/alerting');
 const { generateToken } = require('../lib/token');
 const domainEvents = require('../lib/domainEvents');
 const bookingQuestions = require('../lib/bookingQuestions');
+// Leads L3c: the claim of a visit by the booking made on it. The service
+// loads only lib/ modules, so this is no cycle.
+const { CLAIM_VISIT_SQL } = require('./pageVisitService');
 const { workingName } = require('../lib/staffName');
 // U2 — the item-type registry (calendar_item_types). Resolves appt_type free
 // text to type_key at WRITE time; fail-soft (registry read failure → NULL
@@ -476,6 +479,12 @@ async function fetchApptWithContact(db, apptId) {
 //                       `answers`: [{ id, label, type, answer }] (leads L2a;
 //                       lib/bookingQuestions.js hookAnswers). Only this event
 //                       has the key, and only when something was asked.
+//                       A booking made on a visit the page named carries it as
+//                       `attribution`: { v, visit_id, visited_at, host, src,
+//                       utm_source, utm_medium, utm_campaign, ref_host, ad }
+//                       (leads L3c; what appts.appt_attribution holds). Only
+//                       `created` has the key, and only when a visit was
+//                       claimed. `source` (appt_source) is unchanged by it.
 //   canceled          — cancelAppt on a view-originated appt
 //   rescheduled_later — rescheduleLater teardown (slot freed, no successor)
 //
@@ -617,7 +626,11 @@ function fireViewHook(db, { appt_view_id, event, appt_id, contact_id,
                             appt_source = null,
                             // Leads L2a: what a booking's view asked and was
                             // answered. NULL → the payload has no `answers` key.
-                            answers = null }) {
+                            answers = null,
+                            // Leads L3c: the visit the booking was made on, as
+                            // stored in appts.appt_attribution. NULL → the
+                            // payload has no `attribution` key.
+                            attribution = null }) {
   const viewId = Number(appt_view_id);
   if (!Number.isInteger(viewId) || viewId <= 0) return;
   (async () => {
@@ -645,6 +658,7 @@ function fireViewHook(db, { appt_view_id, event, appt_id, contact_id,
     };
     if (rescheduled_from) payload.rescheduled_from = rescheduled_from;
     if (Array.isArray(answers) && answers.length) payload.answers = answers;
+    if (attribution && typeof attribution === 'object' && !Array.isArray(attribution)) payload.attribution = attribution;
     await getHookService().executeHook(db, hook.slug, payload);
   })().catch(err => alert(db, {
     source: 'app', kind: 'appt_view_hook_failed', severity: 'error',
@@ -1351,7 +1365,20 @@ async function createAppt(db, {
   // answers handed to the view hook. NULL (a booking with nothing to record,
   // and every other caller, a reschedule successor included) → none of the
   // three, and no statement names the column.
-  intake          = null
+  intake          = null,
+  // Leads L3c — the visit this booking was made on, as
+  // pageVisitService.findBookingVisit built it from the STORED page_visits
+  // row: { v, visit_id, visited_at, host, src, utm_*, ref_host, ad }.
+  // routes/booking.js is the one caller that passes it. An object with a
+  // visit_id → inside the transaction below the visit is CLAIMED
+  // (page_visits.appt_id, only while it is still NULL) and, when the claim
+  // took a row, the object is stored in appts.appt_attribution and handed to
+  // the view hook. A visit another booking claimed first leaves this
+  // appointment without one. NULL (every other caller, a reschedule successor
+  // and a rebook included — the first appointment keeps the visit) → nothing
+  // of this, and no statement names either column. The staff route pins it
+  // to null after spreading its body (routes/api.appts.js).
+  attribution     = null
 }) {
   // ── Validation (U6b: contact_id is optional when a case/docket anchor
   //    exists — v0.5 A3a). No anchor at all keeps the historical error. ──
@@ -1440,6 +1467,10 @@ async function createAppt(db, {
   // Leads L2a — only a plain object is a snapshot; anything else stores none.
   const intakeSnap = (intake !== null && typeof intake === 'object' && !Array.isArray(intake)) ? intake : null;
 
+  // Leads L3c — only a plain object naming a visit row is an attribution.
+  const attributionSnap = (attribution !== null && typeof attribution === 'object' && !Array.isArray(attribution)
+    && Number.isSafeInteger(attribution.visit_id) && attribution.visit_id > 0) ? attribution : null;
+
   // ────────────────────────────────────────────────────────────
   // U6b — ANCHOR (A3a). Evaluated ONCE, on the pool, before the transaction.
   //
@@ -1502,8 +1533,13 @@ async function createAppt(db, {
   // If any of these fail, we don't want the appt to exist.
   // Post-commit side effects (sequences, GCal, etc.) are fire-and-forget.
   // ────────────────────────────────────────────────────────────
-  const { apptId, supersededAppts } = await db.withTransaction(async (conn) => {
+  const { apptId, supersededAppts, attributed, attributionError } = await db.withTransaction(async (conn) => {
     let apptId;
+    // Leads L3c: the attribution this appointment really got (step 1c), and
+    // the error of a step 1c that was undone. Declared here so a re-run of
+    // this callback (lib/withTransaction's one retry) starts from neither.
+    let attributed = null;
+    let attributionError = null;
     // Superseded priors: 0..n FULL rows (the calendar.rescheduled envelope
     // needs the whole predecessor).
     const supersededAppts = [];
@@ -1553,6 +1589,45 @@ async function createAppt(db, {
     //     booked with. mysql2 binds JSON as text.
     if (intakeSnap) {
       await conn.query('UPDATE appts SET appt_intake = ? WHERE appt_id = ?', [JSON.stringify(intakeSnap), apptId]);
+    }
+
+    // 1c) Leads L3c — the visit this booking was made on. Its OWN statements,
+    //     like 1b, and for the same reasons. Two writes that are one fact:
+    //       page_visits.appt_id   the CLAIM — only while it is still NULL, so
+    //                             of two bookings presenting one token exactly
+    //                             one changes a row (the other waits on the
+    //                             row lock until the first commits, then
+    //                             changes none);
+    //       appts.appt_attribution  written only when the claim took the row.
+    //     Same transaction as the INSERT: the claim and the copy commit or
+    //     roll back WITH the appointment, never apart.
+    //     UNDER A SAVEPOINT, and this is the one step here that may fail
+    //     without failing the appointment: a booking is made the same with
+    //     or without its visit. A statement that throws (the column absent on
+    //     a schema the migration has not reached) is undone to the savepoint
+    //     — the claim with it — and the appointment goes on without an
+    //     attribution; one warning alert a day says so, after the commit.
+    //     When the transaction itself is gone (a deadlock rolls all of it
+    //     back, the savepoint included) the ROLLBACK TO fails too and the
+    //     first error is thrown as it always was.
+    if (attributionSnap) {
+      await conn.query('SAVEPOINT appt_attribution');
+      try {
+        const [claim] = await conn.query(CLAIM_VISIT_SQL, [apptId, attributionSnap.visit_id]);
+        if (claim && claim.affectedRows === 1) {
+          await conn.query('UPDATE appts SET appt_attribution = ? WHERE appt_id = ?', [JSON.stringify(attributionSnap), apptId]);
+          attributed = attributionSnap;
+        }
+        await conn.query('RELEASE SAVEPOINT appt_attribution');
+      } catch (err) {
+        try {
+          await conn.query('ROLLBACK TO SAVEPOINT appt_attribution');
+        } catch (_) {
+          throw err;
+        }
+        attributed = null;
+        attributionError = err;
+      }
     }
 
     // 2) Log entry
@@ -1650,11 +1725,31 @@ async function createAppt(db, {
       );
     }
 
-    return { apptId, supersededAppts };
+    return { apptId, supersededAppts, attributed, attributionError };
   }).catch(err => {
     console.error('[APPT SERVICE] createAppt core writes failed:', err.message);
     throw err;
   });
+
+  // Leads L3c — the appointment exists, its attribution could not be written
+  // (step 1c). A warning, one row a day however many bookings it happens to:
+  // nothing was lost but the "Came from" of those bookings.
+  if (attributionError) {
+    console.error(`[APPT SERVICE] appt ${apptId}: attribution not stored:`, attributionError.code || attributionError.message);
+    const day = new Date().toISOString().slice(0, 10);
+    Promise.resolve(alert(db, {
+      source: 'app', kind: 'booking_attribution_failed', severity: 'warning',
+      group_key: 'booking_attribution_failed',
+      dedup_key: `booking_attribution_failed:${day}`,
+      title: 'Bookings are not being linked to their page visits',
+      message:
+        `Appointment ${apptId} was booked, but the visit it was booked on could not be stored with it ` +
+        `(${attributionError.code || ''} ${String(attributionError.message).slice(0, 200)}). ` +
+        'Bookings are made as before; their "Came from" line stays empty until this is fixed. ' +
+        'If the column appts.appt_attribution does not exist: node scripts/leadsL3cMigrate.js. ' +
+        'One alert a day, however many bookings it happens to.',
+    })).catch(() => {});
+  }
 
   // 3c) Post-commit supersession side effects (non-blocking), once per
   //     superseded prior, with the type-neutral reason 'singleton_superseded'
@@ -1760,6 +1855,7 @@ async function createAppt(db, {
     rescheduled_from: hook_rescheduled_from,
     appt_source,
     answers:          intakeSnap ? bookingQuestions.hookAnswers(intakeSnap) : null,
+    attribution:      attributed,
   });
 
   // 7c) Office staff ops alert — client-initiated only (no-op otherwise).

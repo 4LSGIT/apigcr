@@ -4805,7 +4805,9 @@ L3a landed the count itself: `book.html` reports one visit per page load, stored
 "Counting visits to a booking page"). L3b landed the staff view: Booking Manager shows
 visits and bookings per booking page over the firm's last 7, 30 or 90 days, with a Sources
 list per page (`GET /api/booking-views/stats`, manual 06 chapter 4 "Reading the numbers").
-The rest:
+L3c landed the link: a booking names its visit, `page_visits.appt_id` is claimed and the
+appointment keeps a copy in `appts.appt_attribution` (manual 06 chapter 4, "Where one
+appointment came from"). The rest:
 
 - **Left out of L3b.**
   - **A count per day.** L3b shows totals over a window. A day-by-day series (the firm's
@@ -4828,12 +4830,25 @@ The rest:
     them on a view). Add `(appt_view_id, appt_create_date)` when the table is large enough
     for it to show.
   - **The counts in reports and for Casey.** Not in `lib/reportSchema/manifest.js` (L3e).
-- **L3c — which visit booked.** The page already holds the visit's token
-  (`visitToken`); it sends it with the booking POST, the server looks the row up by
-  `token` (a string of the token's shape, `utf8mb4_bin`, the same view, not older than the
-  form's own two hours, `appt_id` still NULL) and writes `page_visits.appt_id` — the column
-  exists, so no ALTER. Decide what the appointment itself keeps (the utm values on
-  `appts`, or the join). A token that matches nothing never fails a booking.
+- **Left out of L3c.**
+  - **"Visits that booked" in the Sources dialog.** `page_visits.appt_id IS NOT NULL` per
+    view and per tag is the exact count the share lacks. Not built: it is a fifth column in
+    a table that is tight at 320, the wording of the page and the manual changes with it
+    ("a comparison" becomes two numbers, one exact), and `tests/leadsL3b.mysql.test.js`
+    builds `appts` from `ref/database.sql`. One slice with its own survey.
+  - **A reschedule successor carries no attribution.** One visit names one appointment
+    (`visit_id` is the row whose `appt_id` is that appointment), so the copy stays on the
+    first. A report that wants "the booking this appointment descends from" follows
+    `rescheduled_from_appt_id`.
+  - **The tag in a column of its own.** `appt_attribution.src` is the visit's tag as
+    stored, free of `appt_source`'s colon ambiguity — but only for bookings with a visit.
+    `apptSourceTag` still serves the counts.
+  - **The staff route spreads the request body into `createAppt`.** `POST /api/appts`
+    pins `attribution` to null after the spread; `intake`, `hook_event`,
+    `hook_rescheduled_from` and `appt_view_id` are still settable by a staff body (since
+    L2a and before). Pin them the same way, or pass a named list.
+  - **The column comments of `page_visits.appt_id`** still say it is unused until L3c; a
+    COMMENT-only migration when the table is next touched (L3d or L3e).
 - **L3d — landing pages and the embedding site.** `kind = 'page'` (`lib/pageVisit.js`
   `KINDS`, `target_id` = `pages.id`) with its own report from the `/p/` page, on a path a
   brand's host on someone else's site already routes (`/p/*`), and the embed's own context
@@ -4842,7 +4857,7 @@ The rest:
 - **L3e — retention and reports.** `page_visits` grows by one row per page load and nothing
   deletes: a purge by age (decide the age with Fred), run from a scheduled job.
   Then the two tables' place in `lib/reportSchema/manifest.js` (`page_visits` yes,
-  `page_visit_salts` never) with the `yc_report` regrant that goes with a manifest change.
+  `page_visit_salts` never; `appts.appt_attribution` with them — it is in no manifest today) with the `yc_report` regrant that goes with a manifest change.
 - **Fred's ruling on the visitor code is open.** L3a ships the reviewed default (an HMAC of
   address + browser under a random key per UTC day, kept two days). The whole rule is
   `services/pageVisitService.js` `visitorDayHash`; "store no visitor code at all" is that

@@ -364,7 +364,16 @@ router.post('/api/appts', jwtOrApiKey, async (req, res) => {
         ...req.body,
         actingUserId: req.auth?.userId || 0,
         source:       'staff',  // after spread — staff shell, body can't override
-        brand_id:     brandId   // after spread — the checked value, never the body's
+        brand_id:     brandId,  // after spread — the checked value, never the body's
+        // Leads L2a — after spread: the intake snapshot (what a booking page
+        // asked, the answers and the consent wording shown, kept as evidence)
+        // is written by the public booking page alone; a body's `intake`
+        // would store answers and a consent record nobody gave.
+        intake:       null,
+        // Leads L3c — after spread: only the public booking page's own visit
+        // is an attribution (routes/booking.js). A body's `attribution` would
+        // claim any page_visits row and store what the body said about it.
+        attribution:  null
       })
     );
     res.json({

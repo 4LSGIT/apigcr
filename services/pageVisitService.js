@@ -2,7 +2,10 @@
 //
 // One visit to a public page, counted (leads L3a). Written by
 // POST /api/book/:slug/visit (routes/booking.js) and by nothing else. Read by
-// the staff view of the counts (leads L3b, services/bookingStatsService.js).
+// the staff view of the counts (leads L3b, services/bookingStatsService.js)
+// and, since leads L3c, by the booking POST: a booking whose page names its
+// visit stores a copy of it on the appointment (findBookingVisit, below) and
+// the visit's appt_id is set — the one column of a row that is ever updated.
 //
 // WHAT A ROW HOLDS: which page (kind + target_id), the host name it was served
 // on, when (UTC), and where the visitor came from as the page's own address
@@ -87,4 +90,86 @@ async function recordVisit(db, { kind, targetId, host, body, ip, userAgent }) {
   return token;
 }
 
-module.exports = { recordVisit, visitorDayHash, daySalt, HASH_CHARS, SALT_READ_SQL, SALT_MAKE_SQL, SALT_PURGE_SQL, INSERT_SQL };
+// ─────────────────────────────────────────────────────────────
+// The visit a booking was made on (leads L3c)
+// ─────────────────────────────────────────────────────────────
+
+// How long after a visit its token may still name it at a booking. The page
+// keeps the token for as long as it stays open, and a tab left open is asked
+// to press Book again after two hours WITHOUT a reload (routes/booking.js
+// stale_form), so the visit of a real booking can be older than the form's
+// own two hours — a tab opened in the evening and booked from the next
+// morning. A day covers that; past it the booking is made as always and
+// carries no visit.
+const ATTRIBUTION_MAX_HOURS = 24;
+
+// A 22-character lib/token.js mint and nothing else (the legacy shapes
+// PUBLIC_TOKEN_RE also lets through were never a visit's).
+const VISIT_TOKEN_RE = /^[0-9A-Za-z]{22}$/;
+
+// The visit a booking on view `target_id` may claim: this view's, a booking
+// page's, not older than the bound, not yet taken. The time is formatted by
+// the engine (visited_at is UTC by contract), so no driver zone is involved.
+// Binds: token, kind, target_id, hours.
+const BOOKING_VISIT_SQL = `
+  SELECT id, DATE_FORMAT(visited_at, '%Y-%m-%dT%H:%i:%sZ') AS visited_at,
+         host, src, utm_source, utm_medium, utm_campaign, ref_host, ad
+    FROM page_visits
+   WHERE token = ? AND kind = ? AND target_id = ?
+     AND appt_id IS NULL
+     AND visited_at >= UTC_TIMESTAMP() - INTERVAL ? HOUR
+   LIMIT 1`;
+
+// The claim, run by apptService.createAppt INSIDE the appointment's
+// transaction: one visit names one appointment, and of two bookings that
+// present the same token only the first to get here changes a row.
+// Binds: appt_id, the visit's id.
+const CLAIM_VISIT_SQL = 'UPDATE page_visits SET appt_id = ? WHERE id = ? AND appt_id IS NULL';
+
+const textOrNull = (v) => (typeof v === 'string' && v !== '' ? v : null);
+
+// What a booking on `viewId` stores of the visit its page named — the value
+// handed to createAppt as `attribution` — or null.
+//
+//   token   what the booking POST carried as `visit`: ANYTHING. Proven a
+//           string of the token's shape BEFORE it is bound (mysql2 writes an
+//           array parameter as a bare list); anything else names no visit.
+//
+// Every value is copied from the STORED row, which lib/pageVisit.js had
+// already normalized when the visit was written; nothing of the booking's
+// body but the token is read. Never the token itself, never the
+// visitor_day_hash. NEVER THROWS: a booking is made the same with or without
+// its visit, so a failed read (the table missing on a tenant behind on leads
+// L3a, a dead connection) is the same answer as no visit — null.
+async function findBookingVisit(db, { token, viewId }) {
+  try {
+    if (typeof token !== 'string' || !VISIT_TOKEN_RE.test(token)) return null;
+    // a number, or the digits of one (a row may hand its id over as text) — never a list or an object Number() would read as one
+    const target = typeof viewId === 'number' ? viewId : (typeof viewId === 'string' && /^[0-9]{1,10}$/.test(viewId) ? Number(viewId) : NaN);
+    if (!Number.isInteger(target) || target <= 0) return null;
+    const [[row]] = await db.query(BOOKING_VISIT_SQL, [token, 'booking', target, ATTRIBUTION_MAX_HOURS]);
+    const visitId = row ? Number(row.id) : NaN;
+    if (!Number.isSafeInteger(visitId) || visitId <= 0) return null;
+    return {
+      v: 1,
+      visit_id: visitId,
+      visited_at: textOrNull(row.visited_at),
+      host: textOrNull(row.host),
+      src: textOrNull(row.src),
+      utm_source: textOrNull(row.utm_source),
+      utm_medium: textOrNull(row.utm_medium),
+      utm_campaign: textOrNull(row.utm_campaign),
+      ref_host: textOrNull(row.ref_host),
+      ad: textOrNull(row.ad),
+    };
+  } catch (err) {
+    console.error('[pageVisitService] findBookingVisit failed — the booking goes on without its visit:', err.code || err.message);
+    return null;
+  }
+}
+
+module.exports = {
+  recordVisit, visitorDayHash, daySalt, findBookingVisit,
+  HASH_CHARS, SALT_READ_SQL, SALT_MAKE_SQL, SALT_PURGE_SQL, INSERT_SQL,
+  ATTRIBUTION_MAX_HOURS, VISIT_TOKEN_RE, BOOKING_VISIT_SQL, CLAIM_VISIT_SQL,
+};

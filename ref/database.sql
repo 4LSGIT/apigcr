@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-28T21:44:31.398Z
+-- Generated: 2026-12-29T02:06:57.216Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:8015675ca0782ec7e9bc4ddba788da88
+-- Fingerprint: sha256:1441d7b7469c765bd4a773d52436a490
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -276,7 +276,8 @@ CREATE TABLE `appts` (
   `appt_view_id` int unsigned DEFAULT NULL COMMENT 'booking_views.id this appt was booked/rebooked through',
   `rescheduled_from_appt_id` int DEFAULT NULL COMMENT 'E0a atom: the appt this row replaced (reschedule or manage-page rebook). NULL = original booking, or pre-2026-08-27 row (not backfilled). No FK by convention (appts carries none).',
   `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this appointment belongs to; NULL = the firm. STAMPED at create (from booking_views.brand_id, or set by staff) and carried to a reschedule successor; never derived through appt_view_id. No FK: brands are deactivated, never deleted',
-  `appt_intake` json DEFAULT NULL COMMENT 'Leads L2a + L2b: what the booking page asked and showed, AS SHOWN when this appointment was booked: {v, view_id, view_slug, questions: [{id, label, type, required, options?, answer}], typed_phone?, consent?}. A snapshot: never re-read from booking_views, never edited. typed_phone = the number typed by a visitor matched to the contact by email (not the contact''s). consent (L2b) = the view''s text-message consent as shown, the evidence: {mode notice | required, text, ticked? (required only), view_id, host, ip, user_agent, at (ISO, UTC)}; the ledger event is comm_consent_events source web_form. NULL = nothing to record: not booked on a public page, a page that asked nothing and showed no consent wording (and no such number), or before L2a; a reschedule successor has none. Visitor-typed TEXT and the firm''s wording: show as text only'
+  `appt_intake` json DEFAULT NULL COMMENT 'Leads L2a + L2b: what the booking page asked and showed, AS SHOWN when this appointment was booked: {v, view_id, view_slug, questions: [{id, label, type, required, options?, answer}], typed_phone?, consent?}. A snapshot: never re-read from booking_views, never edited. typed_phone = the number typed by a visitor matched to the contact by email (not the contact''s). consent (L2b) = the view''s text-message consent as shown, the evidence: {mode notice | required, text, ticked? (required only), view_id, host, ip, user_agent, at (ISO, UTC)}; the ledger event is comm_consent_events source web_form. NULL = nothing to record: not booked on a public page, a page that asked nothing and showed no consent wording (and no such number), or before L2a; a reschedule successor has none. Visitor-typed TEXT and the firm''s wording: show as text only',
+  `appt_attribution` json DEFAULT NULL COMMENT 'Leads L3c: the visit this appointment was booked on, copied at booking from the page_visits row the booking page named: {v, visit_id, visited_at (ISO, UTC), host, src, utm_source, utm_medium, utm_campaign, ref_host, ad}; a value the visit did not have is null. Written by apptService.createAppt in the appointment''s own transaction, together with page_visits.appt_id of that row: one visit names one appointment, and visit_id is the row whose appt_id is this appointment. A copy: never re-read, never edited; never the visit''s token or its visitor_day_hash. NULL = none: not booked on a public page, a page that named no visit or one not usable (another view''s, older than a day, already taken by another booking), or before L3c; a reschedule successor has none (the first appointment keeps it). appt_source is separate and unchanged. Values a visitor''s address supplied: show as text only'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
