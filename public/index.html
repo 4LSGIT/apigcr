@@ -21,7 +21,7 @@
     })();
   </script>
 
-  <title>4LSG YisraCase</title>
+  <title>YisraCase</title>
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icon-180.png">
@@ -2576,7 +2576,7 @@
       box-shadow: var(--shadow);
       transition: background 0.2s ease, border-color 0.2s ease;
     }
-    #appHeader .hdr-logo { height: 40px; width: auto; flex-shrink: 0; }
+    #appHeader .hdr-logo { height: 40px; width: auto; max-width: 160px; object-fit: contain; flex-shrink: 0; }
     #appHeader .hdr-hamburger {
       display: none; background: none; border: none;
       font-size: 22px; cursor: pointer; padding: 6px 10px; color: var(--text);
@@ -2717,7 +2717,7 @@
       #appHeader.hdr-fit-p1 .hdr-logout { padding: 0 6px; }
       #appHeader.hdr-fit-p2 .hdr-clock i { display: none; }
       #appHeader.hdr-fit-p3 .hdr-clock { font-size: 11px; }
-      #appHeader.hdr-fit-p4 .hdr-logo { height: 24px; }
+      #appHeader.hdr-fit-p4 .hdr-logo { height: 24px; max-width: 72px; }
       #appHeader.hdr-fit-p5 #themeBtn { display: none; }
       /* !important: startFirmClock() shows the clock with an inline
          display:flex, which would beat any class rule. */
@@ -2990,7 +2990,7 @@
       #appHeader .hdr-btn .hdr-badge { display: inline-block; }
       #appHeader .hdr-btn,
       #appHeader .hdr-logout { padding: 0 10px; }
-      #appHeader .hdr-logo { height: 32px; }
+      #appHeader .hdr-logo { height: 32px; max-width: 96px; }
       /* Hide/skinny collapse bar is desktop-only — drawer is the mobile model */
       #appSidebar .sb-collapse-bar { display: none; }
       #appSidebar .sb-version { display: none; }
@@ -3022,7 +3022,7 @@
     @media (max-width: 380px) {
       #appHeader { padding: 0 6px; gap: 4px; }
       #appHeader .hdr-hamburger { padding: 6px; }
-      #appHeader .hdr-logo { height: 28px; }
+      #appHeader .hdr-logo { height: 28px; max-width: 84px; }
       #appHeader .hdr-clock { padding: 4px 8px; }
       #appHeader .hdr-clock i { display: none; }
       #appHeader .hdr-right { gap: 4px; }
@@ -3083,13 +3083,54 @@
     <button class="hdr-hamburger" onclick="toggleMobileSidebar()" aria-label="Menu">
       <i class="fa-solid fa-bars"></i>
     </button>
-  <!-- <a href="https://legalsolutions.group/" target="_blank" rel="noopener noreferrer"> -->
-  <a href="https://app.4lsg.com/">
+  <a href="/">
     <img
       class="hdr-logo"
-      src="/assets/lsg-logo.webp"
-      alt="4LSG YisraCase">
+      id="hdrLogo"
+      src="/assets/icon-192.png"
+      alt="YisraCase">
   </a>
+  <script id="hdrBrand">
+  // The header logo belongs to the firm, never to the page: the firm's
+  // "App header logo" setting (fe-app_logo_url), else its firm logo
+  // (fe-firm_logo_url), else the YisraCase mark. Both arrive in
+  // firmData.settings; loadFirmData() calls ycShellLogoApply after each load.
+  // The address last shown is kept in localStorage (one origin = one firm) and
+  // painted here, before firm data exists, so a reload does not flash the mark
+  // first. An address that is not http(s), or an image that fails to load,
+  // shows the mark.
+  const YC_SHELL_LOGO_FALLBACK = '/assets/icon-192.png';
+  const YC_SHELL_LOGO_CACHE = 'yc_shell_logo';
+  function ycShellLogoOk(u) {
+    return typeof u === 'string' && u.length <= 2048 && /^https?:\/\/[^\s"'<>\\]+$/i.test(u);
+  }
+  function ycShellLogoPick(settings) {
+    for (const k of ['app_logo_url', 'firm_logo_url']) {
+      const v = settings && typeof settings[k] === 'string' ? settings[k].trim() : '';
+      if (ycShellLogoOk(v)) return v;
+    }
+    return YC_SHELL_LOGO_FALLBACK;
+  }
+  function ycShellLogoPaint(url) {
+    const img = document.getElementById('hdrLogo');
+    if (img && img.getAttribute('src') !== url) img.setAttribute('src', url);
+  }
+  function ycShellLogoApply(settings) {
+    const url = ycShellLogoPick(settings);
+    ycShellLogoPaint(url);
+    try {
+      if (url === YC_SHELL_LOGO_FALLBACK) localStorage.removeItem(YC_SHELL_LOGO_CACHE);
+      else localStorage.setItem(YC_SHELL_LOGO_CACHE, url);
+    } catch (_) { /* storage off: the next load shows the mark until firm data arrives */ }
+  }
+  (() => {
+    const img = document.getElementById('hdrLogo');
+    img.addEventListener('error', () => ycShellLogoPaint(YC_SHELL_LOGO_FALLBACK));
+    let cached = null;
+    try { cached = localStorage.getItem(YC_SHELL_LOGO_CACHE); } catch (_) {}
+    if (ycShellLogoOk(cached)) ycShellLogoPaint(cached);
+  })();
+  </script>
     <div class="hdr-search">
       <input id="qpInput" placeholder="Name, Phone, Case # or ID"
         onkeydown="if (event.key === 'Enter'){event.preventDefault();quickPick(this.value, null, null, 10);}" />
@@ -8412,6 +8453,7 @@ async function loadFirmData() {
   window.firmData.currentUser = data.currentUser || null;
   window.firmData.users       = data.users       || [];
   window.firmData.settings    = data.settings    || {};
+  ycShellLogoApply(window.firmData.settings);
   // null = the firm has no time zone set. Never a default here: every reader
   // goes through firmZone() (scripts.js) and says so instead.
   window.firmData.firmTimezone = data.firmTimezone || null;

@@ -301,7 +301,8 @@ describe('index.html', () => {
   test('loadFirmData keeps the server\'s zone, and keeps its null', async () => {
     const run = async (payload) => {
       const win = { firmData: { currentUser: null, firmTimezone: 'stale' } };
-      const ctx = { window: win, apiSend: async () => payload };
+      // ycShellLogoApply: the header logo painter loadFirmData calls (tests/shellBrand.test.js)
+      const ctx = { window: win, apiSend: async () => payload, ycShellLogoApply: () => {} };
       vm.createContext(ctx);
       vm.runInContext(fnSrc(SHELL, 'loadFirmData'), ctx);
       await vm.runInContext('loadFirmData()', ctx);

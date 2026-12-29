@@ -370,6 +370,7 @@ describe('boot wiring: loadFirmData + loadUserContext, extracted and run', () =>
       const dom = new JSDOM('<!DOCTYPE html><body></body>', { runScripts: 'outside-only' });
       const w = dom.window;
       w.apiSend = async () => ({ currentUser: { user: 1 }, denied: [], ui: u });
+      w.ycShellLogoApply = () => {};   // the header logo painter loadFirmData calls (tests/shellBrand.test.js)
       w.eval(FIRMDATA_INIT + LOAD_FIRMDATA + 'window.loadFirmData = loadFirmData;');
       const initial = JSON.parse(JSON.stringify(w.firmData.ui));
       await w.loadFirmData();

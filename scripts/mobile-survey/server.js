@@ -9,7 +9,15 @@
 //   POST /login                   -> a fake, UNSIGNED token (any username and
 //                                    password) so the page can be browsed by
 //                                    hand; nothing here verifies it.
-//   GET /api/firm-data            -> fixtures/firm-data.json
+//   GET /api/firm-data            -> fixtures/firm-data.json. Its
+//                                    settings.app_logo_url is a path on this
+//                                    server; it goes out with the server's own
+//                                    origin in front, because the shell shows
+//                                    only an http(s) logo address.
+//   GET /__survey/wide-logo.svg   -> a 6:1 wordmark, the widest header logo a
+//                                    firm can set (the header holds it to a
+//                                    maximum width): the header is surveyed
+//                                    with the logo that takes the most room.
 //   ANY /api/<path>, /admin/<path> -> fixtures/api/<path>.json when it exists
 //                                    (exact path only — /api/cases/X/pipeline
 //                                    does NOT fall back to /api/cases/X),
@@ -201,11 +209,22 @@ function createApp({ log = null } = {}) {
   });
 
   app.all(/^\/(api\/|admin\/|checklists(\/|$)|checkitems(\/|$))/, (req, res) => {
-    const body = req.path === '/api/firm-data'
-      ? readJson(path.join(FIXTURES, 'firm-data.json'))
-      : (fixtureFor(req.path) || EMPTY);
+    let body = fixtureFor(req.path) || EMPTY;
+    if (req.path === '/api/firm-data') {
+      body = readJson(path.join(FIXTURES, 'firm-data.json'));
+      const logo = body.settings && body.settings.app_logo_url;
+      if (typeof logo === 'string' && logo.startsWith('/')) {
+        body.settings.app_logo_url = `${req.protocol}://${req.get('host')}${logo}`;
+      }
+    }
     if (log) log(`${req.method} ${req.path} ${body === EMPTY ? 'empty' : 'fixture'}`);
     res.json(body);
+  });
+
+  app.get('/__survey/wide-logo.svg', (req, res) => {
+    res.type('image/svg+xml').send('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="100" viewBox="0 0 600 100">'
+      + '<rect width="600" height="100" rx="12" fill="#1b3a5c"/>'
+      + '<text x="300" y="64" font-family="sans-serif" font-size="44" fill="#fff" text-anchor="middle">SURVEY &amp; PARTNERS</text></svg>');
   });
 
   app.get('/', (req, res) => res.sendFile(path.join(PUBLIC, 'index.html')));

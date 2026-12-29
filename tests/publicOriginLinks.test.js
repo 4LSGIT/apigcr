@@ -107,7 +107,7 @@ describe('index.html loadFirmData — the shell carries publicUrl to the panes',
     const ctx = { window: win, apiSend: async (url, method) => {
       expect([url, method]).toEqual(['/api/firm-data', 'GET']);
       return payload;
-    } };
+    }, ycShellLogoApply: () => {} };   // the header logo painter loadFirmData calls (tests/shellBrand.test.js)
     vm.createContext(ctx);
     vm.runInContext('async ' + fnSrc(read('index.html'), 'loadFirmData'), ctx);   // fnSrc starts at `function`
     await vm.runInContext('loadFirmData()', ctx);

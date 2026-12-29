@@ -2827,6 +2827,7 @@ tests/sharedValues.test.js
 tests/sharedValuesHistoryMigrate.test.js
 tests/sharedValuesMigrate.test.js
 tests/sharedValuesPage.test.js
+tests/shellBrand.test.js
 tests/shellFraming.test.js
 tests/signatureBlock.pane.test.js
 tests/signatureGuard.routes.test.js
