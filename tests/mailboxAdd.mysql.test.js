@@ -2,7 +2,8 @@
 //
 /**
  * "Add to YisraCase" on the REAL ENGINE: addProviderMailbox's one transaction
- * and its predicates (services/mailboxLoginService.js).
+ * and its predicates (services/mailboxLoginService.js). Its sender, under the
+ * foreign key that links it: tests/mailboxCreate.mysql.test.js.
  *
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
  * A scratch MySQL 8.4 and a `*_test` database of this twin's own. It builds the
@@ -95,25 +96,27 @@ maybe('adding a mailbox on real MySQL', () => {
   afterEach(() => jest.restoreAllMocks());
 
   const POLLED = 'SELECT id FROM mailboxes WHERE active = 1 AND ingest_enabled = 1';
+  /** One sender, linked, and no grant. */
   const nothingElse = async () => {
-    expect(await q('SELECT id FROM email_credentials')).toEqual([]);
+    const [s, ...more] = await q('SELECT id FROM email_credentials');
+    expect([more, await q('SELECT send_credential_id AS link FROM mailboxes')]).toEqual([[], [{ link: s.id }]]);
     expect(await q('SELECT * FROM channel_grants')).toEqual([]);
   };
 
-  test('one row: the provider\'s login and password, reading off, not polled; no sender, no grant; audited', async () => {
+  test('one row: the provider\'s login and password, reading off, not polled; its sender linked, no grant; audited', async () => {
     const out = await add();
     const rows = await q('SELECT * FROM mailboxes');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       id: out.mailbox.id, address: ADDRESS, domain: 'firm.test', display_name: 'Shoshana R', imap_host: 'imap.migadu.com', imap_port: 993, imap_user: LOGIN,
-      send_credential_id: null, alias_of: null, active: 1, ingest_enabled: 0,
+      alias_of: null, active: 1, ingest_enabled: 0,
     });
     expect(decrypt(rows[0].imap_secret)).toBe(atProvider.get('yc-shoshana'));
     expect(await q(POLLED)).toEqual([]);
     await nothingElse();
     const [a, ...more] = await q('SELECT tool, status, route, details FROM admin_audit_log');
     expect(more).toEqual([]);
-    expect(a).toEqual({ tool: 'mailboxes', status: 'success', route: '/x', details: { action: 'mailbox_provider_add', address: ADDRESS, outcome: 'success', mailbox_id: out.mailbox.id, imap_user: LOGIN } });
+    expect(a).toEqual({ tool: 'mailboxes', status: 'success', route: '/x', details: { action: 'mailbox_provider_add', address: ADDRESS, outcome: 'success', mailbox_id: out.mailbox.id, imap_user: LOGIN, sender_id: rows[0].send_credential_id } });
     // Switched on, that same predicate picks it: the check above can fail.
     await q('UPDATE mailboxes SET ingest_enabled = 1');
     expect(await q(POLLED)).toHaveLength(1);
@@ -132,19 +135,6 @@ maybe('adding a mailbox on real MySQL', () => {
     expect(global.fetch).not.toHaveBeenCalled();
     expect((await q('SELECT id, address, imap_user FROM mailboxes'))).toEqual([{ id: 4, address: 'Shoshana@FIRM.test', imap_user: 'u' }]);
     expect((await q('SELECT status FROM admin_audit_log'))).toEqual([{ status: 'refused' }]);
-  });
-
-  test('a sender for the address in another case: found, not linked, not touched', async () => {
-    await q('INSERT INTO email_credentials SET ?', [{ id: 8, email: 'Shoshana@FIRM.test', provider: 'smtp', smtp_host: 'h', smtp_user: 'u', smtp_pass: 'p', from_name: 'X' }]);
-    const before = await q('SELECT * FROM email_credentials');
-    expect((await add()).did[2]).toMatch(/^The mailbox is not linked to a sender.*\(#8\)/);
-    expect(await q('SELECT * FROM email_credentials')).toEqual(before);
-    expect((await q('SELECT send_credential_id FROM mailboxes'))).toEqual([{ send_credential_id: null }]);
-  });
-
-  test('a marketing sender for the address is not one staff can send through', async () => {
-    await q('INSERT INTO email_credentials SET ?', [{ id: 8, email: ADDRESS, provider: 'smtp', smtp_host: 'h', smtp_user: 'u', smtp_pass: 'p', from_name: 'X', bulk_ok: 1 }]);
-    expect((await add()).did[2]).toBe('It cannot send from YisraCase yet: no sender is set up for it.');
   });
 
   test('the provider\'s list: a 500, no answer in time, a domain that is gone — each said, no login asked for, nothing written', async () => {

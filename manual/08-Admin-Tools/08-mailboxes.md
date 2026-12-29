@@ -235,15 +235,27 @@ can look 30 times in five minutes.
 For a mailbox that exists at Migadu and not here. It asks first and says what
 will happen; then it takes up to a minute or two. YisraCase makes a separate
 login for itself on the mailbox, tests that the login can read and sign in to
-send, and adds the mailbox to the list. The person's own password is not changed,
-and you do not need to know it.
+send, and adds the mailbox to the list with its sender. The person's own password is
+not changed, and you do not need to know it.
 
-**What you get:** a mailbox in the list, active, with **Ingest enabled** off. No
-mail is read, nobody is given access, and the mailbox is not linked to a sender, so
-it cannot send from Comms. If Admin → Channels → Senders already has a sender for
-the address, it is left as it is (**Link it** on the mailbox's row links the two), but it now belongs to this mailbox: a person needs
-**Send** on the mailbox to use it, where until now every staff member could. Switching
-the mailbox off does not undo that.
+**What you get:** a mailbox in the list, active, with **Ingest enabled** off, and a
+sender for the address, linked, so the mailbox can send from Comms. The sender signs in
+with YisraCase's own login. No mail is read and nobody is given access: a person needs
+**Send** on the mailbox to send from it.
+
+**If a sender has the address already**, none is made:
+
+| The sender there | What happens |
+|---|---|
+| An ordinary one (SMTP or Google) | It is linked to the mailbox and left as it is |
+| A Pabbly one | It is not linked, and the mailbox cannot send from Comms until the sender is changed on the Senders tab and linked on the mailbox's row |
+| A marketing one | It is not linked and nothing changes for it. The mailbox cannot send from Comms |
+
+With the first two, everyone who sends as that address now needs **Send** on this
+mailbox. Until then every staff member could, or, when the sender was linked to another
+mailbox, those with **Send** on that one. Give it to them with **Access** right away.
+Switching the mailbox off does not undo that. YisraCase does not test a sender that was
+there already.
 
 **Two things that switching the mailbox off does not undo.** A mailbox in the list
 is never deleted, and these hold from the moment it is added, read or not. The
@@ -269,12 +281,9 @@ Neither changes anything at a domain the firm's settings already name as its own
 2. **Give people access** closes the answer and opens **Access** on the mailbox's row.
    Staff with the `attorney` role need none: they see the mailbox as soon as it is
    added, and its mail once reading is on.
-3. **Set up its sender**, when the address has none: closes the answer and opens a new
-   sender on the Senders tab with the address filled in. It needs a login that can send
-   as the address, with its password; YisraCase's own login is not shown to anyone. Once
-   the sender is saved, press **Link it** on the mailbox's row.
 
-All of it can be done later from the row and the Senders tab.
+Both can be done later from the row. **What was done**, above them, says which sender the
+mailbox has, or why it has none.
 
 If it does not work, the message says what was done and what was not. Pressing
 again is safe: it starts over, never adds the mailbox twice, and tries to remove a
@@ -319,8 +328,8 @@ YisraCase never deletes one.
      show it again, so write it down where you keep passwords. After a press that
      failed, type it again: a field left empty means a password nobody knows.
 3. Read **What will happen**, press **Create mailbox** and give your password when
-   asked. It can take two or three minutes: Migadu may refuse a new login's
-   sign-in to send at first, and YisraCase tries it again for up to a minute. Closing the page
+   asked. It can take two or three minutes: Migadu sometimes refuses a new login's
+   sign-in to send at first, and then YisraCase tries it again for up to a minute. Closing the page
    does not stop it.
 
 **What you get:** the mailbox at Migadu; a separate login there for YisraCase,
@@ -329,17 +338,8 @@ for the address, linked, so the mailbox can send from Comms. Nobody is given acc
 until you use **Access** on its row, only superusers and staff with the `attorney`
 role see it.
 
-**If a sender has the address already**, none is made:
-
-| The sender there | What happens |
-|---|---|
-| An ordinary one (SMTP or Google) | It is linked to the mailbox and left as it is |
-| A Pabbly one | It is not linked, and the mailbox cannot send from Comms until the sender is changed on the Senders tab and linked on the mailbox's row |
-| A marketing one | It is not linked and nothing changes for it. The mailbox cannot send from Comms |
-
-With the first two, everyone who sends as that address now needs **Send** on the new
-mailbox. Until then every staff member could, or, when the sender was linked to another
-mailbox, those with **Send** on that one. Give it to them with **Access** right away.
+**If a sender has the address already**, none is made; what happens to it is
+the same as for [an added mailbox](#add-to-yisracase).
 
 The [two lasting effects](#add-to-yisracase) of adding a mailbox hold here too. The
 dialog names the first mailbox at a domain; it cannot tell whether the address is a
@@ -353,7 +353,7 @@ Contacts if you are not sure.
 | **was created and is in YisraCase** | All of it is done. The lines under it say what, a sender that was there already included | **Read its mail** and **Give people access**, [in the answer](#add-to-yisracase) or later on its row |
 | **was not created** | Nothing was made. The reason is at the top: the address is a mailbox, an extra login or an alias at Migadu, the domain is not active there, or Migadu refused it without saying why. It also says this when the address is already in YisraCase, or is being added right now | Correct it and press again; an address that is a mailbox there already is brought in with **Add to YisraCase**; one already in YisraCase needs nothing, and one being added right now needs a minute and a reload |
 | **was not created, as far as YisraCase can see** | Migadu did not confirm it and does not list it, or something failed before anything was made (Migadu refusing YisraCase's own credential is one such failure) | Press again, unless the reason at the top says what to put right first, such as the credential in Connections |
-| **was created, but not added to YisraCase** | It exists at Migadu; a later step failed. **Done** and **Not done** say which | Press **Finish adding it** in the answer. It does what **Add to YisraCase** does and never creates the mailbox again. Adding makes no sender. If none has the address, press **Set up its sender**, there too; if one has it already, press **Link it** on the mailbox's row (a marketing or Pabbly one cannot be linked). If you closed the answer, press **Add to YisraCase** beside the mailbox in its domain |
+| **was created, but not added to YisraCase** | It exists at Migadu; a later step failed. **Done** and **Not done** say which | Press **Finish adding it** in the answer. It does what **Add to YisraCase** does and never creates the mailbox again; the sender is made or linked with it. If you closed the answer, press **Add to YisraCase** beside the mailbox in its domain |
 | **was created, and may or may not be in YisraCase** | It exists at Migadu; the last step got no answer | Look for it in the list. If it is not there, **Add to YisraCase** |
 | **may or may not have been created** | The answer was lost on the way | Look for it in the list, then under its domain. If it is in neither, press again |
 

@@ -1387,7 +1387,6 @@ const onTop = () => document.querySelectorAll('.modal-backdrop.open').length ===
 const SAYS = {
   login: () => `YisraCase makes a separate login for itself on this mailbox at ${providerName()}, and tests it.`,
   reading: 'No mail is read until you switch reading on.',
-  noSender: 'It cannot send from YisraCase yet: no sender is set up for it.', // the server's own words after an Add too: nextSteps
   access: 'You give people access on the mailbox\'s own row in the list. Staff with the attorney role need no access given: they see the mailbox as soon as it is added, and its mail once reading is on.',
   first: (domain, start = `This is the first mailbox at ${domain} in YisraCase. From`) => `${start} then on every address at ${domain} counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.`,
   contact: (start = "This address is also a contact's email. Once") => `${start} it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this.`,
@@ -1407,32 +1406,22 @@ function nextSteps(out, dialog) {
     ])];
   }
   const listed = () => state.rows.find((r) => String(r.id) === String(id));
-  /** Both of these open on the mailbox's own tab, never over this dialog. */
-  const elsewhere = (open) => () => {
-    dialog.leave();
-    showSection('mailboxes');
-    open(listed() || { id, address });
-  };
 
   const reading = mk('input');
   reading.type = 'checkbox';
   const said = mk('div');
-  const access = providerButton('Give people access', elsewhere((row) => {
-    openAccess(row);
+  const access = providerButton('Give people access', () => {
+    dialog.leave();                  // it opens on the mailbox's own tab, never over this dialog
+    showSection('mailboxes');
+    openAccess(listed() || { id, address });
     E('access-host').querySelector('[data-acc="close"]').focus();
-  }));
+  });
   const steps = [
     mk('div', 'mp-next', mk('label', 'check', reading, 'Read its mail'),
       mk('span', 'yc-hint', 'YisraCase then looks for mail every few minutes, and first stores what its Inbox holds already. New mail in the Inbox also goes through the email rules: to change that first, press Edit on its row.'), said),
     mk('div', 'mp-next', access, mk('span', 'yc-hint', 'Closes this and opens Access on its row: who may read, send and manage.')),
   ];
   const controls = [reading, access];
-  // A marketing sender may have the address: the server then says the same, and no second one can be made.
-  if (out.did.includes(SAYS.noSender) && !(state.allSenders || []).some((x) => String(x.email || '').trim().toLowerCase() === address)) {
-    const sender = providerButton('Set up its sender', elsewhere((row) => openSender(null, row, address)));
-    controls.push(sender);
-    steps.push(mk('div', 'mp-next', sender, mk('span', 'yc-hint', 'Closes this and opens a new sender on the Senders tab, with the address filled in. Once it is saved, press Link it on the mailbox\'s row.')));
-  }
 
   reading.addEventListener('change', async () => {
     const on = reading.checked;
@@ -1490,8 +1479,7 @@ function openAdd(target) {
       SAYS.login(),
       "The person's own password is not changed, and you do not need to know it.",
       SAYS.reading,
-      target.senderId == null ? SAYS.noSender
-        : `The mailbox is not linked to a sender, so it cannot send from Comms; Admin → Channels → Senders already has a sender for this address (#${target.senderId}), which is left as it is; from now on staff need Send on this mailbox to send from it.`,
+      senderFate(target.address, target.senderId),
       SAYS.access,
       ...(target.firstOnDomain ? [SAYS.first(target.domain)] : []),
       ...(target.contactEmail ? [SAYS.contact()] : []),
@@ -1558,7 +1546,7 @@ async function sendAdd() {
   a.busy = false;
   drawAdd(face);
   E('mpa-close').focus();
-  loadList({ silent: true });        // the row, or whatever is there now
+  sendersChanged();                  // the row, or whatever is there now, and the sender it names
   a.reload();
 }
 
@@ -1606,13 +1594,18 @@ function createTarget() {
   return { domain, local, address: `${local}@${domain}` };
 }
 
-/** What becomes of a sender that has the address already: the rules of mailboxLoginService.newMailboxSender. */
-function createSender(address) {
+/**
+ * The sender of a mailbox that is to be added or created: the rules of
+ * mailboxLoginService.newMailboxSender. `known` = the ordinary sender the domain's
+ * panel names for the address; the list of senders may lack it, and what it sends through.
+ */
+function senderFate(address, known = null) {
   const made = 'A sender for the address is made and linked to the mailbox.';
-  if (!state.allSenders) return `${made} The senders have not been read here: if one has this address already, what became of it is said after the press.`;
-  const own = state.allSenders.find((x) => String(x.email || '').trim().toLowerCase() === address);
-  if (!own) return made;
+  const own = (state.allSenders || []).find((x) => String(x.email || '').trim().toLowerCase() === address);
   const needs = `Staff who send as ${address} now need Send on this mailbox to do it.`;
+  if (!own && known != null) return `A sender for this address is there already (#${known}), and is left as it is. Whether the mailbox could be linked to it is said after the press. ${needs}`;
+  if (!state.allSenders) return `${made} The senders have not been read here: if one has this address already, what became of it is said after the press.`;
+  if (!own) return made;
   if (mailboxSends(own)) return `A sender for this address is there already (#${own.id}). The mailbox is linked to it, and the sender is left as it is. ${needs}`;
   const none = `No sender is made or linked, so the mailbox cannot send from Comms: the sender with this address (#${own.id})`;
   if (Number(own.bulk_ok)) return `${none} is a marketing one, and a mailbox does not send through those. Nothing changes for that sender.`;
@@ -1646,7 +1639,7 @@ function syncCreate() {
     `A mailbox is created at ${providerName()}.`,
     SAYS.login(),
     SAYS.reading,
-    createSender(address),
+    senderFate(address),
     `Nobody is given access. ${SAYS.access}`,
     ...createForGood(domain),
   ]));
@@ -1687,8 +1680,8 @@ function leaveCreate() {
 }
 
 /**
- * The server's message without its way on (press Add under the provider, then the
- * Senders tab), which "Finish adding it" takes from here: everything up to and with
+ * The server's message without its way on (press Add under the provider), which
+ * "Finish adding it" takes from here: everything up to and with
  * the sentence that the mailbox exists there. Without that sentence, all of it.
  */
 function untilExists(message, address) {
@@ -2725,9 +2718,8 @@ function senderFormError(msg) {
 /**
  * id null = a new sender. The password is asked for here, by the first of these reads.
  * `box` = the mailbox whose row it was pressed on: that tab stays until there is an editor to show.
- * `address` = what a new sender starts with.
  */
-async function openSender(id, box = null, address = '') {
+async function openSender(id, box = null) {
   const s = state.senders;
   if (s.opening || s.edit) return;
   s.opening = true;
@@ -2756,7 +2748,7 @@ async function openSender(id, box = null, address = '') {
       showSection('senders');
     }
     s.edit = edit;
-    drawSender(owners, address);
+    drawSender(owners);
     senderFormError(edit.credsError || (row && row.signature_blocked
       ? 'The signature holds HTML that is not allowed, so it is not added to mail from this address. Change it and save: the answer says what has to go.' : ''));
     E('sd-backdrop').classList.add('open');
@@ -2781,9 +2773,9 @@ async function readSenderCreds(edit) {
   }
 }
 
-function drawSender(owners, address) {
+function drawSender(owners) {
   const { row } = state.senders.edit;
-  const e = row || { email: address, smtp_port: 587, smtp_secure: 1, provider: 'smtp' };
+  const e = row || { smtp_port: 587, smtp_secure: 1, provider: 'smtp' };
   E('sd-title').textContent = row ? `Edit sender #${row.id}` : 'New sender';
   E('email-from-name').value = e.from_name || '';
   E('email-email').value = e.email || '';

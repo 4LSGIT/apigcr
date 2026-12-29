@@ -3,8 +3,7 @@
 /**
  * What the two dialogs of Admin → Channels (public/mailboxAdmin.html) offer once
  * "Add to YisraCase" or "Create a mailbox" has answered: "Read its mail", "Give people
- * access", "Set up its sender", and "Finish adding it" for a mailbox that was created and
- * not brought in. Booted in jsdom against a mocked shell apiSend, with the real Access
+ * access", and "Finish adding it" for a mailbox that was created and not brought in. Booted in jsdom against a mocked shell apiSend, with the real Access
  * screen; every action is dispatched on the rendered control. The answers are shaped as
  * services/mailboxLoginService.js, the PATCH of routes/api.mailboxes.js and its grants
  * route give them. The dialogs themselves: tests/mailboxAdd.pane.test.js and
@@ -28,12 +27,12 @@ const CREATE = '/api/mail-provider/mailboxes';
 const LIST = '/api/mailboxes';
 const BOX = '/api/mailboxes/12';
 const SENDERS = '/api/email-credentials';
-const NO_SENDER = 'It cannot send from YisraCase yet: no sender is set up for it.';
+const SENDER = 'A sender for the address (#31) was made and linked to the mailbox. It signs in with that same login.';
 const EVIL = '<img src=x onerror="window.pwned=1">';
 const apiError = (status, message, body = {}) => Object.assign(new Error(message), { status, body: { message, ...body } });
 const cancelled = () => apiError(401, 'Elevation required', { code: 'elevation_required' });
 const partial = () => apiError(502, 'exists at Migadu now, but was not brought in', { done: ['created'], not_done: ['not here', 'no sender'] });
-const added = (over = {}) => ({ status: 'success', mailbox: { id: 12, address: NEW, label: 'Front desk' }, did: ['a login', NO_SENDER], ...over });
+const added = (over = {}) => ({ status: 'success', mailbox: { id: 12, address: NEW, label: 'Front desk' }, did: ['a login', SENDER], ...over });
 const row = (over = {}) => ({ id: 12, address: NEW, display_name: 'Front desk', ingest_folders: {}, ingest_enabled: false, active: true, access: {}, ...over });
 const rows = (...list) => ({ mailboxes: list, viewer: { su: true } });
 const patched = (on) => ({ status: 'success', mailbox: { ...row(), ingest_enabled: on } });
@@ -117,7 +116,7 @@ describe.each(WAYS)('after %s', (_, way, given) => {
   test('the steps stand under "What to do next", as controls; nothing is sent until one is used', async () => {
     const p = await at();
     expect(p.heads()).toEqual(['What was done', 'What to do next']);
-    expect(p.steps().slice(0, 2).map((s) => s.firstChild.textContent)).toEqual(['Read its mail', 'Give people access']);
+    expect(p.steps().map((s) => s.firstChild.textContent)).toEqual(['Read its mail', 'Give people access']);      // the sender is the server's part, in "What was done"
     expect([p.reading().checked, p.reading().disabled, p.said()]).toEqual([false, false, ['', '']]);
     expect(p.steps()[0].querySelector('.yc-hint').textContent).toBe('YisraCase then looks for mail every few minutes, and first stores what its Inbox holds already. New mail in the Inbox also goes through the email rules: to change that first, press Edit on its row.');
     expect(p.body().textContent).not.toMatch(/find #|tick "Ingest/);
@@ -243,51 +242,33 @@ describe.each(WAYS)('after %s', (_, way, given) => {
   });
 });
 
-describe('"Set up its sender"', () => {
-  test('the words it goes by are the server\'s own', () => {
-    expect(read('services/mailboxLoginService.js')).toContain(`'${NO_SENDER}'`);
-    expect(read('public/mailboxAdmin.html')).toContain(`noSender: '${NO_SENDER}'`);
-  });
-  test.each([['Add', 'add', {}], ['"Finish adding it"', 'finish', HALF]])('after %s with none: the new sender\'s form on the Senders tab, the address filled in; nothing is sent', async (_, way, given) => {
-    const p = await boot(given);
-    await p[way]();
-    const posts = p.sent().length;
-    p.button('Set up its sender').click();
-    expect(p.open()).toBe(false);
-    await p.tick();
-    expect([p.E('sec-senders').hidden, p.E('sd-backdrop').classList.contains('open'), p.E('sd-title').textContent]).toEqual([false, true, 'New sender']);
-    expect([p.E('email-email').value, p.E('email-from-name').value, p.doc.activeElement.id]).toEqual([NEW, '', 'email-from-name']);
-    expect(p.sent()).toHaveLength(posts);
-    p.E('email-cancel').click();
-    p.E('email-new').click(); await p.tick();
-    expect(p.E('email-email').value).toBe('');          // the next one starts empty
-    expect(p.errors).toEqual([]);
-  });
-  test('not when the server said something else, nor when a marketing sender has the address', async () => {
-    for (const given of [{ [`POST ${ADD}`]: added({ did: ['a login', 'The mailbox is not linked to a sender, so it cannot send from Comms.'] }) },
-      { [SENDERS]: { email_credentials: [{ id: 9, email: ' Front@Example-Firm.test', provider: 'smtp', bulk_ok: 1, mailboxes: [] }] } }]) {
-      const p = await boot(given);
-      await p.add();
-      expect([p.steps().length, p.button('Set up its sender')]).toEqual([2, null]);
+describe('the sender', () => {
+  // The server's words for each case: tests/mailboxAdd.test.js pins them.
+  const CASES = [SENDER,
+    `A sender for this address was there already (#8). The mailbox is linked to it, and the sender was left as it is. Staff who send as ${NEW} now need Send on this mailbox to do it.`,
+    'No sender was made or linked, so the mailbox cannot send from Comms: the sender with this address (#8) is a marketing one, and a mailbox does not send through those.',
+    `No sender was made or linked: ${EVIL}`];
+  test.each([['Add', 'add', {}], ['"Finish adding it"', 'finish', HALF]])('after %s: what became of it stands under "What was done", as text, and there is nothing to press for it', async (_, way, given) => {
+    for (const words of CASES) {
+      const p = await boot({ ...given, [`POST ${ADD}`]: added({ did: ['a login', words] }) });
+      await p[way]();
+      expect(p.items()).toEqual(['a login', words]);
+      expect([...p.body().querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Give people access']);
+      expect(p.body().querySelector('img')).toBeNull();
     }
-    const p = await boot({ [SENDERS]: { email_credentials: [{ id: 9, email: `x@${D}`, provider: 'smtp', bulk_ok: 1, mailboxes: [] }] } });
-    await p.add();
-    expect(p.button('Set up its sender')).not.toBeNull();
   });
-  test('the password prompt cancelled: the mailboxes, and no form', async () => {
-    const p = await boot({ '/api/admin/users': cancelled() });
-    await p.add();
-    p.button('Set up its sender').click(); await p.tick();
-    expect([p.open(), p.E('sec-mailboxes').hidden, p.E('sd-backdrop').classList.contains('open')]).toEqual([false, false, false]);
+  test.each([['Add', 'add', {}], ['"Finish adding it"', 'finish', HALF]])('after %s: the senders are read again, so the mailbox\'s row knows the new one', async (_, way, given) => {
+    const p = await boot({ ...given, [LIST]: rows(row({ sender: { state: 'linked', id: 31, email: NEW, provider: 'smtp', candidate_id: null } })) });
+    const line = () => p.E('mb-tbody').querySelector('tr[data-id="12"]').textContent;
+    expect(line()).toContain('which is not in the list of senders');
+    p.answers[SENDERS] = { email_credentials: [{ id: 31, email: NEW, provider: 'smtp', bulk_ok: 0, mailboxes: [] }] };
+    await p[way]();
+    expect(line()).not.toContain('which is not in the list of senders');
   });
-  test('it cannot be pressed while the switch is on its way', async () => {
-    const d = deferred();
-    const p = await boot({ [`PATCH ${BOX}`]: () => d.p });
-    await p.add();
-    p.reading().click();
-    expect(p.button('Set up its sender').disabled).toBe(true);
-    d.go(patched(true)); await p.tick();
-    expect(p.button('Set up its sender').disabled).toBe(false);
+  test('a new sender\'s form starts empty', async () => {
+    const p = await boot();
+    p.E('tab-senders').click(); p.E('email-new').click(); await p.tick();
+    expect([p.E('sd-title').textContent, p.E('email-email').value]).toEqual(['New sender', '']);
   });
 });
 
@@ -312,7 +293,7 @@ describe('"Finish adding it"', () => {
     }
   });
   const FACT = `${NEW} exists at Migadu now, but was not brought into YisraCase.`;
-  const WAY = ' Bring it into YisraCase with "Add to YisraCase", beside it under "At the mail provider" in Admin → Channels. Then make its sender on the Senders tab there.';
+  const WAY = ' Bring it into YisraCase with "Add to YisraCase", beside it under "At the mail provider" in Admin → Channels.';
   test('one way on: the server\'s message ends where it says that the mailbox exists there', async () => {
     for (const [message, want] of [
       [`The new login could not sign in to send at Migadu. ${EVIL} ${FACT}${WAY}`, `The new login could not sign in to send at Migadu. ${EVIL} ${FACT}`],
@@ -321,7 +302,7 @@ describe('"Finish adding it"', () => {
       const p = await boot({ [`POST ${CREATE}`]: apiError(502, message, { done: ['created'], not_done: ['x'] }) });
       await p.create();
       expect([face(p).msg, face(p).finish, p.E('mpc-msg').querySelector('img')]).toEqual([want, true, null]);
-      expect(p.E('mpc-backdrop').querySelector('.modal').textContent).not.toMatch(/Senders tab there|under "At the mail provider" in/);
+      expect(p.E('mpc-backdrop').querySelector('.modal').textContent).not.toMatch(/under "At the mail provider" in/);
     }
     const p = await boot({ [`POST ${CREATE}`]: apiError(502, FACT + WAY, { done: ['created'], not_done: [] }) });     // unknown: no button, so the way stays
     await p.create();

@@ -827,10 +827,12 @@ async function walk(page, W, record) {
         });
         await sleep(300);
         await record('panel:mailboxesDiv:provider-add-failed', await measure(page, fr), await shot('panel_mailboxes_provider_add_failed'));
-        // The answer after a success, with its three controls (reading, Access, a sender), by the page's own nextSteps().
+        // The answer after a success, a Pabbly sender having the address (the longest of the server's sentences about one),
+        // with its two controls (reading, Access), by the page's own nextSteps().
         const steps = await fr.evaluate(() => {
           const a = state.adding;
-          const did = ['YisraCase made its own login on it at Migadu and tested it: it can read, and sign in to send.', SAYS.noSender];
+          const did = ['YisraCase made its own login on it at Migadu and tested it: it can read, and sign in to send.',
+            `No sender was made or linked, so the mailbox cannot send from Comms: the sender with this address (#9) sends through Pabbly, which a mailbox cannot use. Change that on the Senders tab, then link it on the mailbox's row. Staff who send as ${a.address} now need Send on this mailbox to do it.`];
           const out = { mailbox: { id: 99, address: a.address, label: 'A long display name for the wrapping check' }, did };
           drawAdd({
             title: `${a.address} was added to YisraCase`,
@@ -838,7 +840,7 @@ async function walk(page, W, record) {
           });
           return [...document.querySelectorAll('#mpa-body .mp-next')].filter((n) => n.getBoundingClientRect().height > 0 && n.querySelector('input, button')).length;
         });
-        if (steps !== 3) throw new Error(`mailboxesDiv: the answer after "Add to YisraCase" does not show its controls (${steps})`);
+        if (steps !== 2) throw new Error(`mailboxesDiv: the answer after "Add to YisraCase" does not show its controls (${steps})`);
         await sleep(300);
         await record('panel:mailboxesDiv:provider-added', await measure(page, fr), await shot('panel_mailboxes_provider_added'));
         await fr.evaluate(() => closeAdd());

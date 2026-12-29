@@ -4,7 +4,7 @@
  * What every writer of an SMTP sender (an email_credentials row) holds to.
  * Shared by the sender editor (routes/api.emailCredentials.js) and
  * services/mailboxLoginService.js, which points a mailbox's sender at
- * YisraCase's own login and makes the sender of a mailbox it creates: a rule
+ * YisraCase's own login and makes the sender of a mailbox it creates or adds: a rule
  * added here holds for both. insertSender is the one INSERT of a sender.
  */
 'use strict';

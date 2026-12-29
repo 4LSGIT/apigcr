@@ -91,7 +91,9 @@ describe('the question', () => {
     v.mailboxes = v.mailboxes.map((m) => (m.yc ? m : { ...m, sender_id: null, is_contact_email: false, ...box }));
     return v;
   };
-  const SENDER = 'The mailbox is not linked to a sender, so it cannot send from Comms; Admin → Channels → Senders already has a sender for this address (#9), which is left as it is; from now on staff need Send on this mailbox to send from it.';
+  const NEEDS = `Staff who send as ${ADDRESS} now need Send on this mailbox to do it.`;
+  const SENDER = `A sender for this address is there already (#9), and is left as it is. Whether the mailbox could be linked to it is said after the press. ${NEEDS}`;
+  const MADE = 'A sender for the address is made and linked to the mailbox.';
   const FIRST = "This is the first mailbox at example-firm.test in YisraCase. From then on every address at example-firm.test counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.";
   const CONTACT = "This address is also a contact's email. Once it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this.";
   const asked = async (top, box) => {
@@ -111,6 +113,28 @@ describe('the question', () => {
     p.addButtons()[0].click();
     expect(p.items()).toEqual([LOGIN, PASSWORD, READING, SENDER, ACCESS, FIRST, CONTACT]);
   });
+  const NONE = 'No sender is made or linked, so the mailbox cannot send from Comms: the sender with this address (#9)';
+  test.each([
+    ['none', null, null, MADE],
+    ['an ordinary one', 9, {}, `A sender for this address is there already (#9). The mailbox is linked to it, and the sender is left as it is. ${NEEDS}`],
+    ['a Google one', 9, { provider: 'gmail' }, `A sender for this address is there already (#9). The mailbox is linked to it, and the sender is left as it is. ${NEEDS}`],
+    ['a Pabbly one', 9, { provider: 'pabbly' }, `${NONE} sends through Pabbly, which a mailbox cannot use. ${NEEDS}`],
+    ['a marketing one, which the domain\'s panel does not name', null, { bulk_ok: 1 }, `${NONE} is a marketing one, and a mailbox does not send through those. Nothing changes for that sender.`],
+    ['one the list of senders does not have yet', 9, null, SENDER],
+  ])('what becomes of a sender with the address: %s', async (_, sender_id, over, words) => {
+    const email_credentials = [{ id: 8, email: 'other@example-firm.test', provider: 'smtp', bulk_ok: 0, mailboxes: [] },
+      ...(over ? [{ id: 9, email: ` ${ADDRESS.toUpperCase()}`, provider: 'smtp', bulk_ok: 0, mailboxes: [], ...over }] : [])];
+    const p = await boot({ [DOMAIN_URL]: view({}, { sender_id }), '/api/email-credentials': { email_credentials } });
+    p.addButtons()[0].click();
+    expect(p.items()[3]).toBe(words);
+  });
+  test('the senders could not be read: said so, unless the domain\'s panel names one', async () => {
+    for (const [sender_id, words] of [[null, `${MADE} The senders have not been read here: if one has this address already, what became of it is said after the press.`], [9, SENDER]]) {
+      const p = await boot({ [DOMAIN_URL]: view({}, { sender_id }), '/api/email-credentials': apiError(500, { message: 'down' }) });
+      p.addButtons()[0].click();
+      expect(p.items()[3]).toBe(words);
+    }
+  });
   test('names the address and says every promise; one button that does it', async () => {
     const p = await boot({ [DOMAIN_URL]: view({}, {}) });
     expect(p.open()).toBe(false);
@@ -121,7 +145,7 @@ describe('the question', () => {
       'YisraCase makes a separate login for itself on this mailbox at Migadu, and tests it.',
       "The person's own password is not changed, and you do not need to know it.",
       'No mail is read until you switch reading on.',
-      'It cannot send from YisraCase yet: no sender is set up for it.',
+      MADE,
       "You give people access on the mailbox's own row in the list. Staff with the attorney role need no access given: they see the mailbox as soon as it is added, and its mail once reading is on.",
     ]);
     const shown = [...p.E('mpa-backdrop').querySelectorAll('button')].filter((b) => !b.hidden);

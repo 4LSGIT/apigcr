@@ -12,7 +12,7 @@
  *   changeProviderPassword(db, mailboxId, password, actor)  a person's new
  *       password for the mailbox itself (CHANGING THE MAILBOX'S PASSWORD).
  *   addProviderMailbox(db, {domain, local}, actor)  a mailbox that exists at the
- *       provider and not here becomes a row (ADDING A MAILBOX).
+ *       provider and not here becomes a row, with its sender (ADDING A MAILBOX).
  *   createProviderMailbox(db, {domain, local, name?, password?}, actor)  a new
  *       mailbox, made at the provider, then here, with its sender (CREATING A MAILBOX).
  *
@@ -59,26 +59,26 @@
  * saveLogin), for a mailbox that has no row yet; the lock is on its ADDRESS.
  * What is known beforehand refuses before anything is made. The row is one
  * INSERT: active, reading OFF (the transaction checks that the poller would not
- * take it), no sender, no grants. SMTP is proven too, so that a sender can be
- * made later without a new login; none is made here, because an ordinary sender
- * is open to every staff login (ref/plans.md, "From the Migadu-native arc").
+ * take it), no grants, linked to its sender (THE MAILBOX'S SENDER, below).
  * Pressed again after a failure it starts over, and once a press works the logins
  * failed presses left are retired. Every press that gets here is audited, refusals
  * too; what the route or providerAddress turns away is not.
  *
  * CREATING A MAILBOX. Under the same lock: it must be nowhere yet (no row here;
  * at the provider neither a mailbox nor an alias, in lists read whole), then ONE
- * create at the provider, then what ADDING does (bringIn), with a sender in the
- * same transaction as the row. Its login's sign-in to send is waited for longer than
- * elsewhere (SEND_WAITS_MS). The mailbox gets a generated password nobody sees,
+ * create at the provider, then what ADDING does (bringIn). Its login's sign-in to
+ * send is waited for longer than elsewhere (SEND_WAITS_MS). The mailbox gets a generated password nobody sees,
  * or the one the superuser typed. A create whose answer was lost is looked for,
  * never sent again. Nothing takes the mailbox back when a later step fails: it
  * stays at the provider, the answer says so, and Add brings it in. No path here
- * deletes a mailbox. The sender is the address's own one when there is one that a
- * mailbox can send through (left as it is, linked), else, when the address has
- * none, a new one that signs in with the login made here. A marketing sender, or
- * one Comms cannot use, is not linked, and no second one can be made. The mailbox having the address, a staff login
- * needs Send on it to use that sender.
+ * deletes a mailbox.
+ *
+ * THE MAILBOX'S SENDER, added or created, in the same transaction as the row
+ * (newMailboxSender): the address's own one when there is one that a mailbox can
+ * send through (left as it is, linked), else, when the address has none, a new one
+ * that signs in with the login made here. A marketing sender, or one Comms cannot
+ * use, is not linked, and no second one can be made. The mailbox having the address,
+ * a staff login needs Send on it to use that sender (mailboxService.staffEmailSendGate).
  *
  * SECRETS. A generated password lives in this call's memory and, encrypted, in the two
  * rows; one a person chose, or generated for a new mailbox itself, lives in its call's memory alone. No log line,
@@ -807,19 +807,21 @@ async function addable(db, driver, where, absent = `${driver.label} does not lis
 }
 
 /**
- * The row: reading off, no sender unless `sender(conn)` gives one's id. In the
- * caller's transaction, which ends with the poller's own question about the row.
+ * The row, reading off, and its sender. In the caller's transaction, which ends
+ * with the poller's own question about the row. → {id, sender: newMailboxSender()'s}
  */
-async function insertMailbox(conn, { box, login, password }, sender = async () => null) {
+async function insertMailbox(conn, made) {
+  const { box, login, password } = made;
   await assertNotHere(conn, box.address);
   if (await signedInBy(conn, login)) throw httpError(409, `Something else in YisraCase took the login ${login} meanwhile. Try again.`);
+  const sender = await newMailboxSender(conn, made);
   const { id } = await mailboxService.createMailbox(conn, {
     address: box.address, display_name: box.display_name, imap_host: box.imap_host, imap_port: box.imap_port,
-    imap_user: login, imap_secret: password, send_credential_id: await sender(conn), ingest_enabled: false, active: true,
+    imap_user: login, imap_secret: password, send_credential_id: sender.id, ingest_enabled: false, active: true,
   }, { inTransaction: true }).catch((err) => { throw err.status === 409 ? Object.assign(err, { here: true }) : err; });   // 409 = the address was taken since the check above
   const [polled] = await conn.query('SELECT id FROM mailboxes WHERE id = ? AND active = 1 AND ingest_enabled = 1', [id]);
   if (polled.length) throw new Error('the new mailbox would be read');
-  return { id };
+  return { id, sender };
 }
 
 const auditAdd = (db, actor, status, address, details, errorMessage, action = 'mailbox_provider_add') => auditAdminAction(db, {
@@ -828,16 +830,15 @@ const auditAdd = (db, actor, status, address, details, errorMessage, action = 'm
 
 /**
  * A mailbox that is at the provider and has no row: a login of its own, made and
- * tested, then the row. What adding and creating share.
+ * tested, then the row and its sender. What adding and creating share.
  *   there      the provider's entry for it (`logins`)
  *   name       its display name, or null
- *   senderFor  (conn, made) → its sender's {id}, in the row's transaction; none = no sender
  *   absentNow  what to do when an unknown outcome turns out to be "not added"
  *   sendWaits  how long its login's sign-in to send is waited for; none = two tries
- *   audited    ({mailbox_id, imap_user}, made) → the audit row of the success
- * → {id (null = saved, but it could not be read), login, label, left: [address]}
+ *   audited    ({mailbox_id, imap_user, sender_id}, made) → the audit row of the success
+ * → {id (null = saved, but it could not be read), login, label, sender: newMailboxSender()'s, left: [address]}
  */
-async function bringIn(db, driver, { address, local, domain }, { there, name, senderFor, sendWaits, absentNow, audited, pauseMs, timeoutMs }) {
+async function bringIn(db, driver, { address, local, domain }, { there, name, sendWaits, absentNow, audited, pauseMs, timeoutMs }) {
   const box = {
     id: null, address, display_name: name, imap_host: driver.imapHosts[0], imap_port: driver.imapPort,
   };
@@ -850,10 +851,11 @@ async function bringIn(db, driver, { address, local, domain }, { there, name, se
     const [[row]] = await db.query('SELECT id, imap_user FROM mailboxes WHERE address = ? LIMIT 1 FOR UPDATE', [address]);
     return row || null;
   };
+  let sender = null;                 // also known when the commit's answer is lost
   const saved = await saveLogin(db, made, {
-    write: (conn) => insertMailbox(conn, made, senderFor && (async (c) => (await senderFor(c, made)).id)),
+    write: async (conn) => { const out = await insertMailbox(conn, made); sender = out.sender; return out; },
     // Linking a sender can deadlock with a delete of it; the span is database only.
-    ...(senderFor ? { run: retryOnDeadlock } : {}),
+    run: retryOnDeadlock,
     find,
     unsaved: 'The mailbox could not be saved in YisraCase.',
     doubt: (code) => ({
@@ -867,7 +869,7 @@ async function bringIn(db, driver, { address, local, domain }, { there, name, se
   // Saved. From here on nothing may turn it into a failure; the audit row first.
   const row = saved || await find().catch(() => null);
   const id = row ? Number(row.id) : null;
-  await audited({ mailbox_id: id, imap_user: login }, made);
+  await audited({ mailbox_id: id, imap_user: login, sender_id: sender.id }, made);
 
   // What failed presses left. No row signed in with them, so nothing is under way on one: no pause.
   const ours = there.logins.filter((l) => l.address !== address && isGeneratedLogin(driver, local, l.local));
@@ -877,14 +879,15 @@ async function bringIn(db, driver, { address, local, domain }, { there, name, se
       `it was added and signs in as ${login}, but YisraCase could not remove what it made earlier at ${driver.label}: ${left.join(', ')}. "Renew the login" on the mailbox tries again.`,
       { mailbox_id: id, leftover: left });
   }
-  return { id, login, label: name || address, left };
+  return { id, login, label: name || address, sender, left };
 }
 
-/** What bringIn() did, for the superuser: `sending` = the sentences about its sender. */
-const didBringIn = (driver, address, { id, login, label, left }, sending) => [
+/** What bringIn() did, for the superuser. `more` = what the caller adds to it. */
+const didBringIn = (driver, address, { id, login, label, sender, left }, more = []) => [
   `A separate login for YisraCase, ${login}, was made at ${driver.label}. It was tested: it can read the mailbox and sign in to send.`,
   `The mailbox is in YisraCase${id == null ? '' : ` as #${id}`}${label === address ? '' : `, named ${label}`}. Reading is switched off, so no mail is read.`,
-  ...sending,
+  SENDER_SAYS[sender.kind](sender, address),
+  ...more,
   ...(left.length ? [`YisraCase could not remove what it made earlier at ${driver.label}: ${left.join(', ')}. Nothing uses it.`] : []),
 ];
 
@@ -901,20 +904,12 @@ async function add(db, where, actor, { pauseMs, timeoutMs }) {
     there, name: displayName(there.name), absentNow: 'press the button again', pauseMs, timeoutMs,
     audited: (row) => auditAdd(db, actor, 'success', address, row),
   });
-  // A marketing sender is not one staff can send through. undefined = could not be asked.
-  const sender = await db.query('SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1', [address]).then(([[r]]) => r || null, () => undefined);
-  return {
-    mailbox: { id: got.id, address, label: got.label },
-    did: didBringIn(driver, address, got, [
-      sender === null ? 'It cannot send from YisraCase yet: no sender is set up for it.'
-        : `The mailbox is not linked to a sender, so it cannot send from Comms${sender ? `; Admin → Channels → Senders already has a sender for this address (#${sender.id}), which was left as it is; staff now need Send on this mailbox to send from it` : ''}.`,
-    ]),
-  };
+  return { mailbox: { id: got.id, address, label: got.label }, did: didBringIn(driver, address, got) };
 }
 
 /**
  * Bring a mailbox that exists at the provider into YisraCase, with a login of
- * YisraCase's own and reading switched off (header, ADDING A MAILBOX). `actor`
+ * YisraCase's own, its sender, and reading switched off (header, ADDING A MAILBOX). `actor`
  * as in adoptProviderLogin. → {mailbox: {id, address, label}, did: [sentence…]}
  * Throws httpError with `done` / `not_done` ([sentence…]); every text is fit for
  * the superuser. Pressing again is always safe.
@@ -1045,7 +1040,7 @@ async function createThere(db, driver, where, at, pauseMs) {
 }
 
 /**
- * The sender of a new mailbox, in the transaction that inserts its row.
+ * The sender of a mailbox that comes in, in the transaction that inserts its row.
  * → {id, kind}: 'made' | 'linked', or id null when the one there is no sender for a
  * mailbox (senderWhyNot): 'marketing' | 'unusable', `other` = its id, `provider`.
  * The look-up locks the address, there or not, so nobody makes one meanwhile.
@@ -1059,7 +1054,9 @@ async function newMailboxSender(conn, { box, driver, login, password }) {
     return { id: null, kind: why === 'bulk_transport' ? 'marketing' : 'unusable', other: id, provider: own.provider };
   }
   const row = {
-    id: null, email: box.address, provider: 'smtp', from_name: displayName(box.display_name, FROM_NAME_MAX),
+    id: null, email: box.address, provider: 'smtp',
+    // The column takes no NULL, and an added mailbox may have no name at the provider: then the part before the @, as a created one gets.
+    from_name: displayName(box.display_name, FROM_NAME_MAX) || displayName(splitAddress(box.address).local, FROM_NAME_MAX),
     smtp_host: driver.smtp.host, smtp_port: driver.smtp.port, smtp_secure: driver.smtp.secure, smtp_user: login, smtp_pass: password, bulk_ok: 0,
   };
   await assertSender(conn, row, password, { bulk_ok: false, events_driver: null, driver_config: null });
@@ -1099,22 +1096,20 @@ async function create(db, where, actor, at, { pauseMs, timeoutMs, sendWaits }) {
   await createThere(db, driver, where, at, pauseMs);
   // It may take a moment to be listed, active and complete.
   const there = await twice(() => addable(db, driver, where, `${driver.label} does not list ${address} yet.`), { pauseMs, timeoutMs });
-  let sender = null;
   const got = await bringIn(db, driver, where, {
     there, name, absentNow: 'bring it in with "Add to YisraCase", beside it under "At the mail provider"', sendWaits, pauseMs, timeoutMs,
-    senderFor: async (conn, made) => { sender = await newMailboxSender(conn, made); return sender; },
     audited: (row, { sendTries }) => auditAdd(db, actor, 'success', address, {
-      ...row, sender_id: sender.id, send_tries: sendTries, password: typed ? 'typed' : 'generated', ...doubts(at),
+      ...row, send_tries: sendTries, password: typed ? 'typed' : 'generated', ...doubts(at),
     }, undefined, CREATE_ACTION),
   });
   return {
     mailbox: { id: got.id, address, label: got.label },
-    did: [createdThere(driver.label, where, at), ...didBringIn(driver, address, got, [SENDER_SAYS[sender.kind](sender, address), NO_ACCESS])],
+    did: [createdThere(driver.label, where, at), ...didBringIn(driver, address, got, [NO_ACCESS])],
   };
 }
 
 /**
- * Create a mailbox at the provider and bring it into YisraCase with its sender
+ * Create a mailbox at the provider and bring it into YisraCase
  * (header, CREATING A MAILBOX). `body` as newMailbox takes it, `actor` as in
  * adoptProviderLogin. → {mailbox: {id, address, label}, did: [sentence…]}
  * Throws httpError with `done` / `not_done` as addProviderMailbox does; an empty
@@ -1142,7 +1137,7 @@ async function createProviderMailbox(db, body, actor, {
     else if (e.here) e.not_done = [`${address} was not added to YisraCase by this press.`, 'No sender was made for it.'];
     else {
       e.not_done = [`${address} is not in YisraCase.`, 'No sender was made for it.'];
-      e.message = `${withoutAgain(e.message)} ${address} exists at ${label} now, but was not brought into YisraCase. ${ADD_IT} Then make its sender on the Senders tab there.`;
+      e.message = `${withoutAgain(e.message)} ${address} exists at ${label} now, but was not brought into YisraCase. ${ADD_IT}`;
     }
     await auditAdd(db, actor, outcome, address, {
       mailbox_id: null, at_provider: at.created === null ? 'unknown' : (at.created ? 'created' : (at.unclear ? 'not_seen' : 'not_created')), password: typed ? 'typed' : 'generated',

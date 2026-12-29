@@ -204,7 +204,7 @@ section of that page with one domain shown (`panel:mailboxesDiv:provider`, from
 table or "not at the provider" row that is not showing is a failure) and the "Add to
 YisraCase" question opened from its row there in its longest form (the fixture says `first_on_domain`
 though it has mailboxes there, on purpose) (`:provider-add`, and `:provider-add-failed` with a
-refusal's done / not done, and `:provider-added` with the controls of a success, drawn by the page, nothing sent) and "Create a mailbox" from the section's
+refusal's done / not done, and `:provider-added` with the controls of a success and a Pabbly sender's sentence, drawn by the page, nothing sent) and "Create a mailbox" from the section's
 button (`:provider-create`, a long name on the longest domain; `:provider-create-password`, its password field
 shown and an address a sender has already; `:provider-create-failed`, a refusal over the form; `:provider-create-partial`, created and not added, with
 "Finish adding it"; a field or

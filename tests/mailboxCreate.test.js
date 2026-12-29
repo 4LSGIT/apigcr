@@ -58,7 +58,7 @@ const TYPED = 'typed-Pw-9431';
 const NEW = { ...AT, name: 'Shoshana R' };
 const ACTOR = { userId: 6, username: 'it', route: '/x', method: 'POST', ip: '1.1.1.1', userAgent: 'jest' };
 const ADD_IT = 'Bring it into YisraCase with "Add to YisraCase", beside it under "At the mail provider" in Admin → Channels.';
-const POINTER = `${ADDRESS} exists at MailHost now, but was not brought into YisraCase. ${ADD_IT} Then make its sender on the Senders tab there.`;
+const POINTER = `${ADDRESS} exists at MailHost now, but was not brought into YisraCase. ${ADD_IT}`;
 const HIDDEN = `The mailbox ${ADDRESS} was created at MailHost, with a password nobody knows.`;
 const CHOSEN = `The mailbox ${ADDRESS} was created at MailHost, with the password you typed.`;
 const TOOK = `MailHost did not confirm the create, but lists ${ADDRESS} now. YisraCase took it as the one it asked for`;
@@ -401,7 +401,7 @@ describe('created there, and not brought in', () => {
     expect(await failure()).toMatchObject({ status: 409, message: `${ADDRESS} is already a mailbox at MailHost. ${ADD_IT}`, not_done: NOT_CREATED });
     expect(mine()).toHaveLength(1);
     await addProviderMailbox(W.db, AT, ACTOR, { pauseMs: 1, timeoutMs: 200 });
-    expect(W.T.mailboxes).toHaveLength(1);
+    expect([W.T.mailboxes.length, W.T.email_credentials.length, W.T.mailboxes[0].send_credential_id]).toEqual([1, 1, 1]);
     expect([...host.logins.keys()].map((l) => `${l}@${D}`)).toEqual([W.T.mailboxes[0].imap_user]);
   };
 
@@ -600,7 +600,7 @@ describe('the new login is refused by the sending servers at first', () => {
     expect([tries(), seen]).toEqual([2, [3000]]);
     answer(null);
     await addProviderMailbox(W.db, AT, ACTOR);
-    expect(audit()[1]).toEqual(['success', { action: 'mailbox_provider_add', address: ADDRESS, outcome: 'success', mailbox_id: 1, imap_user: LOGIN }]);
+    expect(audit()[1]).toEqual(['success', { action: 'mailbox_provider_add', address: ADDRESS, outcome: 'success', mailbox_id: 1, imap_user: LOGIN, sender_id: 1 }]);
 
     Object.assign(W.T.mailboxes[0], { send_credential_id: 8 });
     W.T.email_credentials = [{ id: 8, email: ADDRESS, provider: 'smtp', smtp_host: 'smtp.host.test', smtp_port: 465, smtp_user: 'x', smtp_pass: 'k', bulk_ok: 0 }];

@@ -86,10 +86,10 @@ function makeWorld() {
     if (/^SELECT id, (alias_of, active|imap_user) FROM mailboxes WHERE address = \? LIMIT 1( FOR UPDATE)?$/.test(sql)) {
       return [T.mailboxes.filter((x) => lc(x.address) === lc(p[0])).map(clone)];
     }
-    if (sql === 'SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1') return [T.email_credentials.filter((c) => lc(c.email) === lc(p[0]) && !Number(c.bulk_ok)).map(clone)];
-    // Creating one (tests/mailboxCreate.test.js); `email` is UNIQUE, whatever the case.
+    // Its sender; `email` is UNIQUE, whatever the case, and `from_name` takes no NULL.
     if (sql === 'SELECT id, email, provider, bulk_ok FROM email_credentials WHERE email = ? LIMIT 1 FOR UPDATE') return [T.email_credentials.filter((c) => lc(c.email) === lc(p[0])).map(clone)];
     if (sql === 'INSERT INTO email_credentials SET ?') {
+      if (p[0].from_name == null) throw Object.assign(new Error('null'), { code: 'ER_BAD_NULL_ERROR' });
       const row = { id: Math.max(0, ...T.email_credentials.map((x) => x.id)) + 1, ...p[0] };
       T.email_credentials.push(row);
       events.push('INSERT email_credentials');

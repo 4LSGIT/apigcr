@@ -1123,9 +1123,15 @@ body. Governing migrations in `ref/migrations/`.*
     included; a malformed address, View-as, a non-superuser, a body and the limiter write
     no such row, a missing step-up the usual `rejected_no_elevation`). The same login code (`makeLogin`,
     `saveLogin`), locked on the address. One INSERT: active, `ingest_enabled` 0
-    (the poller's predicate is asked inside the transaction), no grants,
-    `send_credential_id` NULL. **It makes no sender**, and says so: an ordinary
-    `email_credentials` row is open to every staff login (`ref/plans.md`). An answer
+    (the poller's predicate is asked inside the transaction), no grants, and in that
+    transaction **its sender, by the one rule Create has too** (`newMailboxSender` in
+    `insertMailbox`; deadlock re-run once): none has the address → an
+    `email_credentials` row signing in as that login, linked; one that a mailbox can send
+    through (`mailboxSendService.senderWhyNot`, the hub's own rule) → linked, left as it is, not tested; a
+    marketing or Pabbly one → not linked, and none made (`email` is UNIQUE). `from_name` is NOT
+    NULL: a mailbox with no name at the provider gives its sender the part before the @. The
+    mailbox having the address, staff need Send on it to use the sender
+    (`staffEmailSendGate`). `sender_id` in the audit row, null = none linked. An answer
     of the provider with a part missing refuses. **A `mailboxes` row of any state
     changes what counts as the firm's own, for good** (rows are never deleted): its
     DOMAIN is inside for `lib/resetAddress.js landsInside` (recovery addresses, a
@@ -1145,28 +1151,24 @@ body. Governing migrations in `ref/migrations/`.*
     `generated`, never the value). The page is "Create a mailbox" beside Add. Under Add's per-address lock:
     no row here; domain active, address in neither the mailboxes, their extra logins nor the aliases, an
     entry that names no address = unread, not absent; ONE create; then Add's own steps
-    (`bringIn`), with the sender made or linked in the row's transaction
-    (`newMailboxSender`; deadlock re-run once). **A create is never sent twice, and
+    (`bringIn`), its sender included. **A create is never sent twice, and
     nothing takes a mailbox back:** a failure after it says the mailbox is at the
     provider and Add brings it in. **The sending servers can refuse a new mailbox's login
-    at first** (observed once, 2026-12-28: 535 twice, 3 s apart, let in some minutes later), so here, and only here, a
+    at first**, not always (2026-12-28: 535 twice, 3 s apart, let in some minutes later; 2026-12-29: let in on the first try, `send_tries` 1), so here, and only here, a
     refused send sign-in is tried again for about a minute (`SEND_WAITS_MS`,
     `patiently`); any other failure, the read sign-in, Add and the renewal keep two tries.
     `send_tries` in the success audit row counts them. The per-address lock's one pooled
     connection is held meanwhile, with no transaction open. No clear answer = the list is looked at twice; found
     there, it is taken as ours, and the answer says that nobody confirmed it.
-    A sender the address has already is linked only when a mailbox can send through it
-    (`mailboxSendService.senderWhyNot`, the hub's own rule).
     The driver's body is three fields built from named arguments. Names starting
     `yc-` are refused (YisraCase's own logins). The dialog reads an outcome from the two
     lists: `done` empty with `not_done` filled = nothing is at the provider; `not_done` empty = unknown, whatever `done` holds. Before the
-    press it says what becomes of a sender from its own list of senders, the first mailbox
+    press both dialogs say what becomes of a sender from the page's own list of senders (`senderFate`); this one the first mailbox
     on a domain from its list of mailboxes, `firm_domain` only once the domain was shown, and
     never whether the address is a contact's (no read answers that for an address the
     provider does not list): it says what follows if it is.
     After a success of either dialog `nextSteps()` puts what is left in it: reading on or off
-    (`PATCH /api/mailboxes/:id {ingest_enabled}`), Access and, when Add made no sender, the
-    new-sender form; the last two close the dialog first. "Finish adding it", after
+    (`PATCH /api/mailboxes/:id {ingest_enabled}`) and Access, which closes the dialog first. "Finish adding it", after
     created-but-not-added, sends Add and never the create; the page then cuts the server's message after
     "… exists at <provider> now, but was not brought into YisraCase." (`untilExists`), so the
     way to Add by hand is not shown beside the button.

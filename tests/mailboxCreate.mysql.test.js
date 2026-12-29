@@ -3,7 +3,9 @@
 /**
  * Creating a mailbox at the provider, on the REAL ENGINE: the one transaction of
  * createProviderMailbox (services/mailboxLoginService.js) that makes the sender,
- * the mailbox's row and the link between them, under the production foreign keys.
+ * the mailbox's row and the link between them, under the production foreign keys;
+ * and the same for addProviderMailbox ("Add to YisraCase"), whose other predicates
+ * are tests/mailboxAdd.mysql.test.js's.
  *
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
  * A scratch MySQL 8.4 and a `*_test` database of this twin's own (made when it is
@@ -55,6 +57,8 @@ maybe('creating a mailbox on real MySQL', () => {
   let pool; let admin; let host; let answerCreate; let asked;
   const q = async (sql, p) => (await admin.query(sql, p))[0];
   const create = (more = {}) => createProviderMailbox(pool, { ...AT, name: 'Shoshana R', ...more }, ACTOR, { pauseMs: 1, timeoutMs: 8000 });
+  const add = () => addProviderMailbox(pool, AT, ACTOR, { pauseMs: 1, timeoutMs: 8000 });
+  const listed = (over = {}) => host.boxes.set('shoshana', { local_part: 'shoshana', name: 'Shoshana R', ...over });   // it exists at the provider
   const boxes = () => q('SELECT id, address, imap_user, send_credential_id AS link FROM mailboxes ORDER BY id');
   const senders = () => q('SELECT id, email, smtp_user FROM email_credentials ORDER BY id');
   const sender = (over) => q('INSERT INTO email_credentials SET ?', [{ email: ADDRESS, provider: 'smtp', smtp_host: 'h', smtp_port: 587, smtp_user: 'u', smtp_pass: 'p', from_name: 'X', ...over }]);
@@ -180,8 +184,9 @@ maybe('creating a mailbox on real MySQL', () => {
     expect([await boxes(), await senders(), host.logins.size, host.boxes.has('shoshana')]).toEqual([[], [], 0, true]);
     await q('DROP TRIGGER t_fail');
     await expect(create()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/already a mailbox at Migadu/) });
-    await addProviderMailbox(pool, AT, ACTOR, { pauseMs: 1, timeoutMs: 8000 });
-    expect([(await boxes()).map((b) => [b.address, b.link]), await senders()]).toEqual([[[ADDRESS, null]], []]);
+    await add();
+    const [s, ...more] = await senders();
+    expect([(await boxes()).map((b) => [b.address, b.link]), s.email, more]).toEqual([[[ADDRESS, s.id]], ADDRESS, []]);
   });
   test('the sender itself cannot be written: the same', async () => {
     await q("CREATE TRIGGER t_fail BEFORE INSERT ON email_credentials FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'");
@@ -265,6 +270,79 @@ maybe('creating a mailbox on real MySQL', () => {
       expect((await boxes())[0].link).toBe(s.id);
     } finally { conn.release(); }
   });
+
+  describe('Add to YisraCase', () => {
+    test('one sender, one row, linked; both sign in as the login; the key holds the sender; no grant; audited', async () => {
+      listed();
+      const out = await add();
+      const [box, ...more] = await q('SELECT * FROM mailboxes');
+      const [s, ...others] = await q('SELECT * FROM email_credentials');
+      expect([more, others]).toEqual([[], []]);
+      expect(box).toMatchObject({ id: out.mailbox.id, imap_user: LOGIN, send_credential_id: s.id, active: 1, ingest_enabled: 0 });
+      expect(s).toMatchObject({ email: ADDRESS, provider: 'smtp', smtp_host: 'smtp.migadu.com', smtp_port: 465, smtp_secure: 1, smtp_user: LOGIN, from_name: 'Shoshana R', bulk_ok: 0, owner_user: null });
+      expect([decrypt(box.imap_secret), decrypt(s.smtp_pass)]).toEqual([host.logins.get('yc-shoshana'), host.logins.get('yc-shoshana')]);
+      expect(out.did[2]).toBe(`A sender for the address (#${s.id}) was made and linked to the mailbox. It signs in with that same login.`);
+      expect(await q('SELECT id FROM channel_grants')).toEqual([]);
+      expect(await q('SELECT status, details FROM admin_audit_log')).toEqual([{ status: 'success', details: { action: 'mailbox_provider_add', address: ADDRESS, outcome: 'success', mailbox_id: box.id, imap_user: LOGIN, sender_id: s.id } }]);
+      await expect(q('DELETE FROM email_credentials WHERE id = ?', [s.id])).rejects.toMatchObject({ code: 'ER_ROW_IS_REFERENCED_2' });
+    });
+    test('a mailbox with no name at the provider: added, its sender named by the part before the @ (the column takes no NULL)', async () => {
+      expect((await q("SELECT IS_NULLABLE AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'email_credentials' AND COLUMN_NAME = 'from_name'"))).toEqual([{ n: 'NO' }]);
+      listed({ name: '' });
+      await add();
+      expect(await q('SELECT m.display_name AS d, ec.from_name AS f FROM mailboxes m JOIN email_credentials ec ON ec.id = m.send_credential_id')).toEqual([{ d: null, f: 'shoshana' }]);
+    });
+    test.each([['smtp', {}, 8], ['gmail', { provider: 'gmail' }, 8], ['marketing', { bulk_ok: 1 }, null], ['Pabbly', { provider: 'pabbly' }, null]])('a %s sender for the address in another case: linked when a mailbox can send through it, not one column of it changed, no second one', async (_, over, link) => {
+      await sender({ id: 8, email: 'Shoshana@EXAMPLE-firm.test', ...over });
+      const was = await q('SELECT * FROM email_credentials');
+      listed();
+      expect((await add()).did[2]).toMatch(link ? /^A sender for this address was there already \(#8\)/ : /^No sender was made or linked.*\(#8\)/);
+      expect(await q('SELECT * FROM email_credentials')).toEqual(was);
+      expect((await boxes()).map((b) => b.link)).toEqual([link]);
+    });
+    test.each([['made by it', null, null], ['smtp', {}, false], ['Pabbly', { provider: 'pabbly' }, false], ['marketing', { bulk_ok: 1 }, true]])('who may send as it afterwards, by the real gate, is what the answer says: a sender %s', async (_, over, still) => {
+      await q('INSERT INTO users SET ?', [{ user: 5, user_auth: 'authorized', roles: '' }]);
+      if (over) {
+        await sender({ id: 8, ...over });
+        expect((await mailboxService.staffEmailSendGate(pool, 5, ADDRESS)).ok).toBe(true);
+      }
+      listed();
+      const { did } = await add();
+      expect((await mailboxService.staffEmailSendGate(pool, 5, ADDRESS)).ok).toBe(!!still);      // a new one is open to nobody without Send
+      expect(did.join(' ').includes(`Staff who send as ${ADDRESS} now need Send on this mailbox to do it.`)).toBe(still === false);
+    });
+    test.each([['the sender', 'email_credentials'], ['the row, after the sender', 'mailboxes']])('%s cannot be written: neither is there, the login gone; pressed again, one of everything', async (_, table) => {
+      await q(`CREATE TRIGGER t_fail BEFORE INSERT ON ${table} FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'`);
+      listed();
+      await expect(add()).rejects.toMatchObject({ status: 500, done: [], not_done: [`${ADDRESS} was not added to YisraCase by this press.`] });
+      expect([await boxes(), await senders(), host.logins.size]).toEqual([[], [], 0]);
+      await q('DROP TRIGGER t_fail');
+      await add();
+      expect([(await boxes()).length, (await senders()).length, host.logins.size]).toEqual([1, 1, 1]);
+    });
+    test('a deadlock with a delete of the sender that is there: run once more; one sender, linked', async () => {
+      await sender({ id: 8 });
+      listed();
+      const c = await mysql.createConnection({ ...TWIN.config, timezone: 'Z', connectTimeout: 8000 });
+      try {
+        await c.query('SET SESSION innodb_lock_wait_timeout = 5');
+        await c.beginTransaction();
+        for (let i = 0; i < 40; i++) await c.query('INSERT INTO app_settings (`key`, `value`) VALUES (?, 1)', [`weight_${i}`]);      // so the server ends ours
+        await c.query('SELECT id FROM mailboxes WHERE send_credential_id = 8 FOR UPDATE');       // deleteSender's first statement
+        const imap = require('../services/mailbox/imapTransport');
+        let del;
+        imap.listFolders.mockImplementationOnce(async () => {
+          setTimeout(() => { del = c.query('DELETE FROM email_credentials WHERE id = 8').then(() => c.commit()).then(() => 'deleted', async (e) => { await c.rollback(); return e.code; }); }, 400);
+          return { folders: [] };
+        });
+        await add();
+        expect(await del).toBe('deleted');
+      } finally { await c.end(); }
+      const [s, ...more] = await senders();
+      expect([more, s.smtp_user, (await boxes()).map((b) => b.link)]).toEqual([[], LOGIN, [s.id]]);
+    });
+  });
+
   test('two at once: one works, the other is told to wait; one of everything', async () => {
     const out = await Promise.allSettled([create(), create({ local: 'Shoshana' })]);
     expect(out.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
