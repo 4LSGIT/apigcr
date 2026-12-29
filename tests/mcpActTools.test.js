@@ -342,6 +342,14 @@ describe('email_send through callFor', () => {
 describe('alert_it through callFor', () => {
   const alert = (db, over = {}) => call(db, 'alert_it', { subject: 'Intake form is down', message: 'It answers 500.', ...over });
 
+  test('the description invites a suggestion as well as a problem, at info, and keeps the rule that the person asked', () => {
+    const d = A.ACT_TOOLS.find((t) => t.name === 'alert_it').description;
+    expect(d).toMatch(/something that is broken or needs their attention/);
+    expect(d).toMatch(/a suggestion or idea for improving YisraCase that the person wants passed on/);
+    expect(d).toMatch(/info \(default; use it for a suggestion\) or warn/);
+    expect(d).toMatch(/only because the person asked for it in this conversation/);
+  });
+
   test('info or warn only — critical is refused before anything is sent; the address comes from the settings alone', async () => {
     const db = makeDb();
     for (const severity of ['critical', 'CRITICAL', 'Critical ', 'warning', ['info'], 3, null]) {
