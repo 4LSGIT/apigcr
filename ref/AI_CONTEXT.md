@@ -1766,6 +1766,24 @@ inputs are not runnable), never deleted; `replaces` is looked up after every
 limit; the call log holds the SHA-256, not the code.
 `ref/MCP_OAUTH_DESIGN.md` §13.2.
 
+**Message drafts (D1):** a connected AI app files ONE email or ONE text for
+its person with `draft_message` (`services/mcp/draftTools.js` over
+`services/mcpDrafts.js`, table `mcp_drafts`, sensitive tier), offered only
+while `mcp_drafts_enabled` is `1`. The setting stays off: no view, send,
+status tool or cleanup is built, so the link (`/?draft=<id>`) opens nothing
+yet. Invariants: filing sends nothing and no code sends a draft; the owner is
+the connection's person, never an argument; the body is plain text; the
+person must hold Send on the mailbox or line at filing, asked as the send
+routes ask, and no access reads exactly as no such mailbox or line — a
+superuser without a grant row files too (`superuserSender`: the grant's own
+`users` row, and the mailbox or line must exist and be able to send), which
+changes nothing about what a superuser is inside a connection; an AI
+user's connection files none; 20 an hour per connection and 50 waiting per
+person, both counted in the table under the person's named lock, with the
+transaction on the connection that holds it (one pooled connection per
+filing); the call log holds no text or recipient, in `args` or in `error`.
+`ref/MCP_OAUTH_DESIGN.md` §15.
+
 **The snippet link and view (snippet box S2b):** `/?snippet=<digits>` opens
 ONE view for the snippet's owner or a person the owner named (`public/js/ycSnippetView.js`, called from
 `public/index.html` after sign-in; the id lives in the module's memory, never
@@ -3472,8 +3490,9 @@ Follow-ups' `followup_items` / `followup_events`, and the CTA tables
 `cta_links` (plaintext `/c/` bearer tokens) / `cta_executions` (clicker IPs,
 inputs, plan outputs) since 2026-12-11 — copies of a sent token in
 `email_log` / `mail_messages` / workflow step output stay readable,
-ref/CTA_DESIGN.md R3), and `page_visit_salts` (the per-day key of
-`page_visits.visitor_day_hash`, leads L3a) — a 403 naming `sql.ro.sensitive` unless the key
+ref/CTA_DESIGN.md R3), `page_visit_salts` (the per-day key of
+`page_visits.visitor_day_hash`, leads L3a), and `mcp_drafts` (the emails and
+texts a connected AI app filed for a person to send: text and recipients) — a 403 naming `sql.ro.sensitive` unless the key
 holds it. The report-SQL validator (reports preview, Casey's `sql.read`)
 refuses both tiers outright (its deny word-scan, lib/reportSchema/validator). The `ai_spend` VIEW (ai_calls minus `error` / `request_excerpt` /
 `response`; SQL SECURITY INVOKER, created by `scripts/accessSec3SensitiveTier.js`,

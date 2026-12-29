@@ -159,6 +159,10 @@ function bool(name, v) {
 const HIDDEN = String.raw`\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}\p{Cs}`;
 const HIDDEN_ONE_LINE = new RegExp(String.raw`[\u0000-\u001F\u007F-\u009F${HIDDEN}]`, 'u');
 const HIDDEN_LINES = new RegExp(String.raw`[\u0000-\u0008\u000B-\u001F\u007F-\u009F${HIDDEN}]`, 'u');
+// A one-line text that did NOT come from the caller (a stored subject a reply is derived from): the same characters a
+// typed one is refused for are taken out — each becomes a space, runs of space become one — instead of refusing.
+const HIDDEN_ONE_LINE_ALL = new RegExp(HIDDEN_ONE_LINE.source, 'gu');
+const withoutHidden = (v) => String(v == null ? '' : v).replace(HIDDEN_ONE_LINE_ALL, ' ').replace(/\s+/g, ' ').trim();
 function plainText(name, v, { lines = false } = {}) {
   if (typeof v !== 'string') bad(`${name} must be text`);
   if ((lines ? HIDDEN_LINES : HIDDEN_ONE_LINE).test(v)) {
@@ -795,6 +799,8 @@ const ACT_TOOLS = [...TASK_TOOLS, ALERT_TOOL, EMAIL_TOOL];
 module.exports = {
   ACT_TOOLS, withBudget, NEVER_WRITE,
   guarded, checked, closed, bad, callerOf, brief, lengthOf,   // the same checks for a sibling tool file (snippetTools.js)
+  withoutHidden,   // a derived one-line text held to plainText's characters (draftTools.js)
+  lockFor,   // a named lock asked for the same way, for a limit that is not counted in the call log (draftTools.js)
   TASK_CREATE_LIMIT, TASK_WRITE_LIMIT, LOCK_WAIT_MS, UNCERTAIN, COUNT_PAGE, plainText, noBlankRun, recipientsLogged, ALERT_LIMIT, EMAIL_LIMIT, EMAIL_RECIPIENT_LIMIT, EMAIL_TO_MAX,
   EMAIL_FROM_SETTING, EMAIL_EXTRA_SETTING, NOT_SET_UP_TASKS, NOT_SET_UP_EMAIL, NOT_FOR_AI_EMAIL,
   plainAddress, extraRecipients, checkExtraRecipientsSetting, emailFrom, recipientsFor, recipientClass, judgeRecipients, lastLine,

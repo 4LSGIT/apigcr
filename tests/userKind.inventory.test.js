@@ -76,10 +76,10 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'ai', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 69, byId: 48, staff: 17, person: 26, ai: 3, flags: 9, never: 13 };
+const CLASS_COUNTS = { who: 69, byId: 48, staff: 17, person: 28, ai: 3, flags: 9, never: 13 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
-const SQL_COUNT = 30;
-const JS_COUNT = 25;
+const SQL_COUNT = 31;
+const JS_COUNT = 26;
 
 const INVENTORY = {
   'lib/alerting.js': [
@@ -370,6 +370,10 @@ const INVENTORY = {
   'services/mcp/actTools.js': [
     ['byId'],
     ['person', "personSql("],
+  ],
+  'services/mcpDrafts.js': [
+    ['person', "user_type"],                     // filerIsPerson: the filing grant's own user, judged by isPerson — an AI user's connection files no draft
+    ['person', "rowIsSuperuser"],                // superuserSender: the same row, a person who is a superuser now — judged by isPerson and rowIsSuperuser on the next line
   ],
   'services/mcpOauthTokens.js': [
     // AI user B1: a connection may act as an AI user, approved by a superuser (approved_by)

@@ -104,7 +104,7 @@ describe('the tools', () => {
   test('three, after the act tools, at ONE level constant, each behind the setting, with closed schemas', () => {
     expect(T.SNIPPET_TOOLS.map((t) => t.name)).toEqual(NAMES);
     const names = G.TOOLS.map((t) => t.name);
-    expect(names.slice(names.indexOf('email_send') + 1, names.indexOf('readonly_sql'))).toEqual(NAMES);
+    expect(names.slice(names.indexOf('email_send') + 1, names.indexOf('draft_message'))).toEqual(NAMES);   // then the draft tool (services/mcp/draftTools.js), then the developer ones
     expect(T.SNIPPET_LEVEL).toBe('read');
     for (const t of T.SNIPPET_TOOLS) {
       expect([t.name, t.level, typeof t.available, t.unavailable, typeof t.run, typeof t.validate, typeof t.logArgs, t.input_schema.additionalProperties])

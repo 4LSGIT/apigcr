@@ -303,7 +303,7 @@ the grant rule.
 
 | Level | Consent screen wording | Opens | Who may tick it |
 |---|---|---|---|
-| `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm's own addresses and its YisraCase mailboxes, each under your name." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs`; and the three things it may do (§12 P1d): the `task_` tools, `alert_it`, and `email_send` where a sending address is set; `snippet_save` / `snippet_list` / `snippet_withdraw` while `mcp_snippets_enabled` is on (§13.2 — filing runs nothing) | any staff user |
+| `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm's own addresses and its YisraCase mailboxes, each under your name." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs`; and the three things it may do (§12 P1d): the `task_` tools, `alert_it`, and `email_send` where a sending address is set; `snippet_save` / `snippet_list` / `snippet_withdraw` while `mcp_snippets_enabled` is on (§13.2 — filing runs nothing); `draft_message` while `mcp_drafts_enabled` is on (§15 — filing sends nothing) | any staff user |
 | `write` | "Change records inside YisraCase (cases, contacts, tasks, notes…). No sending, no deleting, no settings. It does this as you, without asking you each time; every change is recorded under your name. Needs your password." | `api_write` on the routes of `WRITE_ALLOW` (§6, §12 P3) | any staff user, **with their password in the consent request**, and only while the firm's switch `mcp_write_enabled` is on |
 | `send` | "Prepare messages, deletions and bulk changes. Nothing happens until you approve it inside YisraCase." | proposing T2/T3 actions into the queue (P4) | any staff user |
 | `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — and the scratch notes, which it can also write. It can read the system settings, and read, write and delete scratch notes in any namespace. It lasts 30 days from when you confirm it with your password; you can renew it or remove it here at any time." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_get` / `scratch_put` / `scratch_delete`, `casey_review_list` / `casey_review_chat` (P1c: §12 P1c-3a, offered since P1c-3b); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** — on the connections page, never on the consent screen |
@@ -4356,3 +4356,147 @@ the lists that do not count; every state of the grant; the tools' scoping),
 `tests/aiUserB2Comments.test.js` (a scripted connection),
 `tests/aiUserB2Comments.olderScripts.test.js` (the two older scripts beside
 it) and `tests/aiUserB2Comments.mysql.test.js` (real MySQL).
+
+## 15. Message drafts
+
+A connection can FILE one email or one text for the person it acts as, to
+read, change and send themselves. This section records the first slice (D1):
+the table and the filing tool. Nothing in it sends, and nothing yet reads a
+draft back.
+
+### 15.1 D1 — filing (built)
+
+- **Off unless switched on, and it stays off.** `draft_message` is offered
+  only while the setting `mcp_drafts_enabled` is exactly `1` (a superuser's
+  to set; a missing row is off; no row is seeded). Off, it is absent from the
+  tool list and from `whoami`, and a call by name is a `refused` row answered
+  in words. The setting is left off until the view of §15.2 exists: until
+  then the link a filing returns opens nothing.
+- **The table `mcp_drafts`** (`scripts/mcpDraftsD1Migrate.js`, recorded in
+  `ref/migrations/2026-12-30_mcp_drafts_d1.sql`; sensitive tier in
+  `lib/sqlGuard.js`; not in the report manifest): the owner (`user_id`, the
+  person the filing connection acts as), the connection (`grant_id`, a
+  foreign key with no cascade), `channel` (`email` | `sms`), `from_id` (a
+  mailbox for an email, a phone line for a text), `recipients`, `subject`,
+  `body`, `in_reply_to_message_fk`, `created_at`, and three columns no code
+  writes yet: `sent_at`, `discarded_at` and `provider_message_id`. Three
+  CHECK constraints: the channel is exactly one of the two words, compared as
+  bytes; `sent_at` and `discarded_at` are never both set; a text has no
+  subject and no message it answers. No column holds a secret. The script is
+  read-only by default, creates with `--apply`, never alters a table that is
+  already there, and runs per tenant through `scripts/tenants.js migrate`. It
+  comes before the code: with the setting on and no table the tool answers
+  that drafts are not set up.
+- **`recipients` is one JSON column** in the shape the send route's body
+  takes, so the send of §15.2 hands it on unchanged: `{"to": [...], "cc":
+  [...]}` for an email (bare lower-case addresses), `{"to": "2485550123"}`
+  for a text (ten digits, as the phone route normalises a number). The lists
+  are small and bounded, and no statement looks a draft up by an address.
+- **The tool** (`services/mcp/draftTools.js`, over `services/mcpDrafts.js`),
+  at the level named by ONE constant, `DRAFT_LEVEL` (`read`):
+  `draft_message {channel, from_id, to, cc?, subject?, body,
+  in_reply_to_message_fk?}` → `{id, link, note}`. One call files one message.
+- **Every argument is text, or a real list of texts, before anything reads
+  it**, and the service checks the types again at its own door before any
+  statement: the engine takes a list where text is expected as a number.
+- **The send routes' own validators decide** what a recipient, a subject and
+  a body may be (`mailboxSendService.validateSendBody`;
+  `phoneCommsService.normalizeTo` and `validateMessage`), so a draft the tool
+  takes is one the route will take. Bounds: subject 500 characters, an email
+  body 200,000, a text 1,000 after trimming — the routes' — and, narrower
+  than the route, To and Cc together at most 5 and no Bcc; a text goes to
+  exactly one US number. An address is bare ASCII: a display name or an
+  international domain is refused. The free-text rules of the act tools apply
+  to the subject and the body (no control or invisible characters, no long
+  runs of blank space).
+- **The body is plain text.** Nothing is refused for looking like HTML; it is
+  stored as typed, and whatever shows or sends it treats it as text.
+- **May the person send from it** is asked at filing as the send route asks:
+  `mailboxSendService.resolveIdentity` for a mailbox, `mailboxService.getAccess`
+  and `phoneCommsService.loadLine` for a phone line. No access and no such
+  mailbox or line are ONE answer; read without send is refused as such; a box
+  or line that cannot send (switched off, no sender set up) is refused with
+  the service's own sentence. The send route asks again when the draft is
+  sent.
+- **A superuser files without a grant row.** Inside a connection's request
+  `mailboxService.isSuperuser` is false (`lib/mcpGrantContext.js`), and that
+  is unchanged; but the firm's superusers send from most mailboxes and lines
+  through the bypass, with no Send grant. So when the ordinary check says no,
+  one more question is asked (`superuserSender` in `services/mcpDrafts.js`):
+  is the connection's own user — the id from the connection, never an
+  argument — an enabled person who holds `su` now, by the `users` row and
+  the app's one test of it (`rowIsSuperuser`), and does the mailbox or line
+  exist and can it send, by the conditions the ordinary path applies? Then
+  the draft may be filed. It is safe because filing sends nothing: the send
+  is the person's own request, where the route asks a superuser for their
+  password before a send through the bypass. Nobody else gains anything: a
+  person who is not a superuser gets the answer they got, and an AI user is
+  refused before this. A reply still needs a message the person can read as
+  the connection reads (`loadParent` is unchanged).
+- **A reply** names a stored message (`in_reply_to_message_fk`) and is tested
+  by the route's own `loadParent`: a message the person cannot read and one
+  that does not exist are one answer. Filed without a subject, it stores the
+  subject the route would write (`reSubject`), so an email draft always holds
+  one. That subject comes from someone else's mail, so the characters a typed
+  subject is refused for (direction overrides, zero-width and control
+  characters) are taken out of it — the draft is not refused — and if
+  nothing is left it is the route's `Re: (no subject)`.
+- **A person's connection only.** A session key has no such tool. A
+  connection that acts as an AI user (§14.11) is not offered it and is
+  refused by name — by the kind the gate read on the request, and again by
+  the grant's own `users` row, so a request that carried no kind files
+  nothing.
+- **Ownership never comes from an argument.** The owner and the connection
+  are the call's own (`ctx.auth`).
+- **The link** is `https://<host>/?draft=<id>`, the host being the
+  `mcp_grants.host` of the filing connection, as a snippet's link is (§13.2).
+- **Two limits**, both counted in `mcp_drafts` inside the transaction of the
+  INSERT: 20 filings per rolling hour PER CONNECTION (by `grant_id` and
+  `created_at`, whatever became of the rows), and 50 drafts waiting PER
+  PERSON (rows of that `user_id` neither sent nor discarded, through any of
+  their connections). Past the second the AI is told the person has 50
+  unsent drafts waiting and must send or discard some. Both are judged
+  under ONE named lock keyed on the person (`lib/dbLock`, asked for as a
+  budget's is): a connection has one person, so the person's lock covers the
+  connection's hourly count too, and two connections of one person cannot
+  both pass at 49. Two calls at once at one below either limit file exactly
+  one.
+- **One pooled connection per filing.** The transaction — BEGIN, the two
+  counts, the INSERT, COMMIT — runs on the connection that holds the lock
+  (`fileWithinLimit` takes that connection and refuses a pool). A refusal at
+  a limit and anything thrown end in ROLLBACK before the lock is released;
+  if the ROLLBACK itself fails the connection is closed, never handed back.
+  Nothing is tried twice, before or after a COMMIT.
+- **The call log holds no text, in either column.** A `draft_message` row's
+  `args` keep the channel, the ids, how many recipients, and the lengths of
+  the subject and the body; a value of the wrong type is kept as its type's
+  name. Its `error` is the refusal the AI was given, and no refusal of this
+  tool repeats a typed value: an entry is named by field and position
+  (`to[0]`), an unknown field is counted and not named, and a send route's
+  own refusal is passed on only when it quotes nothing.
+- **What the AI is told** (the tool's description and its answer's `note`):
+  one message per draft, plain text, it cannot send, give the person the
+  link, and the person must open the link signed in.
+
+### 15.2 Not built
+
+- **The view**: nothing serves `/?draft=<id>` and no route reads a draft.
+- **The send**: no code hands a draft to `POST /api/mail/send` or
+  `POST /api/phone-lines/:id/sms`, and `sent_at` and `provider_message_id`
+  are never written.
+- **A status tool**: a connection cannot ask what became of a draft, or list
+  or withdraw one.
+- **Cleanup**: no job discards or removes an old draft; `discarded_at` is
+  never written.
+- **Follow-up items** for a draft left unsent, **attachments**, and drafts
+  filed by an **AI user's connection**.
+- **The consent screen's wording** for `read` ("Look things up", §5) does
+  not yet say that a connection can prepare message drafts. The slice that
+  builds the view adds it; the setting stays off until both exist.
+
+**Tests.** `tests/mcpDraftTools.test.js` (the tool and the service on a
+scripted database), `tests/mcpDraftsD1.migrate.test.js` (the script on a
+scripted connection) and `tests/mcpDrafts.mysql.test.js` (real MySQL: the
+migration, the CHECK constraints and the foreign key, wrong-typed fields,
+the row as stored, the access rules on the real grant tables, the limit
+under calls at once).

@@ -20,7 +20,12 @@
 //            snippet_save / snippet_list / snippet_withdraw — code FILED for
 //            the person to read and run themselves (snippet box S2a,
 //            services/mcp/snippetTools.js): nothing runs, and they are
-//            offered only while the setting mcp_snippets_enabled is '1'.
+//            offered only while the setting mcp_snippets_enabled is '1';
+//            draft_message — ONE email or text FILED for the person to read
+//            and send themselves (message drafts D1,
+//            services/mcp/draftTools.js): nothing is sent, it is offered only
+//            while the setting mcp_drafts_enabled is '1', and never to a
+//            connection that acts as an AI user.
 //   write    api_write — ONE change inside YisraCase, as the person (P3): a
 //            POST, PUT or PATCH on a route of lib/mcpGrantRule.js WRITE_ALLOW.
 //
@@ -75,7 +80,7 @@
 // caller, never a call left waiting (answerOf).
 //
 // A TOOL THAT IS NOT ALWAYS THERE (`available`, P1d: email_send; S2a: the
-// snippet tools). Whether it
+// snippet tools; D1: draft_message). Whether it
 // is offered is read from the database for the request (readyFor): absent
 // from tools/list and whoami when it is not, and a call by name is a
 // `refused` row answered in words (`unavailable`). definitionsFor without
@@ -91,6 +96,7 @@
 const keyTools = require('./tools');
 const { ACT_TOOLS, NEVER_WRITE, withBudget, guarded, checked, closed, bad, brief, UNCERTAIN } = require('./actTools');
 const { SNIPPET_TOOLS } = require('./snippetTools');
+const { DRAFT_TOOLS } = require('./draftTools');
 const { ok, err, cutBytes, fromRoute, NS_K_RE } = keyTools;
 const { grantMayCall } = require('../../lib/mcpGrantRule');
 const mcpLevels = require('../../lib/mcpLevels');   // asked through the module object, never copied (its header says why)
@@ -315,6 +321,8 @@ const TOOLS = [
   ...ACT_TOOLS,
   // ── code filed for the person to run themselves (snippet box S2a; offered only while switched on) ──
   ...SNIPPET_TOOLS,
+  // ── one message filed for the person to send themselves (message drafts D1; offered only while switched on) ──
+  ...DRAFT_TOOLS,
   // ── the developer level (hidden until lib/mcpLevels.js lists it) ──
   {
     name: 'readonly_sql', level: LEVEL_DEV, untrusted: true,
@@ -628,6 +636,7 @@ async function whoami(ctx) {
       + (names.includes('email_send') ? ', an email to staff, the firm\'s own addresses and mailboxes (email_send)' : '')
       + (names.includes('api_write') ? ', records inside YisraCase on the routes open to it (api_write — no deleting, no sending, no settings)' : '')
       + (names.includes('snippet_save') ? ', code filed for the person to read and run themselves (snippet_save — filing runs nothing)' : '')
+      + (names.includes('draft_message') ? ', one email or text filed for the person to read and send themselves (draft_message — filing sends nothing)' : '')
       + (dev ? ' and scratch notes (scratch_put, scratch_delete)' : '')
       + ' — each only because the person asked in this conversation.'
       + (dev ? ' ' + DEV_NOTE : '')

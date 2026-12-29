@@ -229,6 +229,7 @@ describe('3. who uses lib/dbLock, and no bare name anywhere', () => {
       'services/mailbox/mailboxIngestService.js',
       'services/mailboxLoginService.js',
       'services/mcp/actTools.js',
+      'services/mcp/draftTools.js',
       'services/oauthService.js',
       'services/phoneConsentService.js',
       'services/phoneDeliveryService.js',

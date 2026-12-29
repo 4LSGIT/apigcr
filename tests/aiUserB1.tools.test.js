@@ -28,6 +28,7 @@ const S = require('../services/mcp/snippetTools');
 const flat = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const FROM = 'assistant@example.test';
 const CLOSED = ['email_send'];
+const CLOSED_DRAFT = 'draft_message';   // message drafts D1: closed to it too, in its own sentence (tests/mcpDraftTools.test.js)
 const SNIPPETS = ['snippet_save', 'snippet_list', 'snippet_withdraw'];   // open to it since AI user B2
 
 // A scripted database: email is set up and filing is switched on, so every tool that can be offered is.
@@ -116,8 +117,8 @@ describe('the /mcp gate (lib/auth.mcp.js)', () => {
 });
 
 describe('the tools of a connection that acts as an AI user', () => {
-  test('which tools say they are closed to it: email_send alone, with its own sentence — the three snippet tools no longer do', () => {
-    expect(G.TOOLS.filter((t) => 'notForAi' in t).map((t) => t.name).sort()).toEqual([...CLOSED].sort());
+  test('which tools say they are closed to it: email_send and draft_message, each with its own sentence — the three snippet tools no longer do', () => {
+    expect(G.TOOLS.filter((t) => 'notForAi' in t).map((t) => t.name).sort()).toEqual([...CLOSED, CLOSED_DRAFT].sort());
     for (const t of G.TOOLS.filter((x) => CLOSED.includes(x.name))) {
       expect([t.name, t.notForAi]).toEqual([t.name, A.NOT_FOR_AI_EMAIL]);
       expect(t.notForAi).toMatch(/^NOT_AVAILABLE: .* is not available for an AI user's connection yet\. Nothing was (saved or changed|sent)\./);

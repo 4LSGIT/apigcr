@@ -904,6 +904,7 @@ ref/migrations/2026-12-29_client_upload_batches_files_comment.sql
 ref/migrations/2026-12-29_leads_l3c_appt_attribution.sql
 ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql
 ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
+ref/migrations/2026-12-30_mcp_drafts_d1.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1240,6 +1241,7 @@ scripts/leadsL3cMigrate.js
 scripts/loginLinkPasswordScrub.js
 scripts/mailboxIngestStateComment.js
 scripts/mailboxRepairShellRows.js
+scripts/mcpDraftsD1Migrate.js
 scripts/mcpOauthP1a1Migrate.js
 scripts/mcpOauthP1a4Migrate.js
 scripts/mcpSnippetOpenersS4Migrate.js
@@ -1621,9 +1623,11 @@ services/mailboxLoginService.js
 services/mailboxRetireService.js
 services/mailboxService.js
 services/mcp/actTools.js
+services/mcp/draftTools.js
 services/mcp/grantTools.js
 services/mcp/snippetTools.js
 services/mcp/tools.js
+services/mcpDrafts.js
 services/mcpOauthNotice.js
 services/mcpOauthService.js
 services/mcpOauthSweep.js
@@ -2678,6 +2682,9 @@ tests/mcpDevLevel.test.js
 tests/mcpDevRules.test.js
 tests/mcpDevTools.test.js
 tests/mcpDevWarn.mysql.test.js
+tests/mcpDraftTools.test.js
+tests/mcpDrafts.mysql.test.js
+tests/mcpDraftsD1.migrate.test.js
 tests/mcpGrantContext.test.js
 tests/mcpGrantGate.mysql.test.js
 tests/mcpGrantGate.test.js

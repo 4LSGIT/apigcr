@@ -222,4 +222,6 @@ const SNIPPET_TOOLS = [
   },
 ];
 
-module.exports = { SNIPPET_TOOLS, SNIPPET_LEVEL, SAVE_LIMIT, LIST_DEFAULT, LIST_MAX, NOT_ENABLED, NOT_SET_UP, NOT_FOUND, NOT_FOUND_REPLACES, SAVED_NOTE, SAVED_NOTE_AI, saveInput, saveArgs, linkOf };
+module.exports = { SNIPPET_TOOLS, SNIPPET_LEVEL, SAVE_LIMIT, LIST_DEFAULT, LIST_MAX, NOT_ENABLED, NOT_SET_UP, NOT_FOUND, NOT_FOUND_REPLACES, SAVED_NOTE, SAVED_NOTE_AI, saveInput, saveArgs, linkOf,
+  linkBase,   // the same link base for a sibling tool file (draftTools.js)
+};
