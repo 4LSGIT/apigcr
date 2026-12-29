@@ -905,13 +905,23 @@ YC_TEN_R0_MYSQL_URL=mysql://root@127.0.0.1:3379/ten_r0_master_test \
   npx jest tests/tenantRenumber.mysql.test.js --runInBand
 ```
 
+The cutover itself is run from a staged script the manager hands over — one
+stage per step, each ending on one GO / NO-GO line that names the next
+command, steps 3 and 4 in a single run — and not typed by hand. The steps
+below are what it does, and the record. Its `gcloud` commands are dry-run
+through the real CLI against a stub API; none of them has run against the
+project.
+
 **The window.** From the renumbering (step 3) until the new revision serves
 (step 4) the registry says 3 and the service says 1. In that time:
 
 - A RUNNING instance keeps its last good registry and serves as before. Each
   refresh, every 60 s, is refused (`TENANT_REGISTRY_REFUSED:slug_taken` — the
   firm's slug now stands under id 3; measured) and raises
-  `tenant_registry_load_failed`.
+  `tenant_registry_load_failed` at severity `error` (the refusal is not a
+  transient failure), which emails IT: expect that mail while the window is
+  open. The service's log lines of the registry start `[tenantRegistry]`,
+  those of a tenant's pools `[tenantDb]`.
 - A COLD START is an outage: an instance of the old revision is refused its
   first load three times (`TENANT_REGISTRY_BOOT_FAILED`), `server.js` exits 1
   and serves nothing. With no warm instance the service is down until step 4
@@ -923,12 +933,25 @@ So the window is carried by a warm instance and kept to a minute or two:
    (unset, it changes nothing). Deploy a revision with **min-instances 1**
    and the environment otherwise unchanged, and see it serve
    (`gcloud run services update <service> --region <region> --min-instances 1`):
-   that instance is the one that carries the window.
+   that instance is the one that carries the window. Note what it was first:
+   it is the template annotation `autoscaling.knative.dev/minScale`, and a
+   service at min-instances 0 has NO such annotation (`--min-instances 0`
+   removes it), so absent reads as 0.
 2. **Just before.** A quiet hour. No provisioning, no `migrate`, no landing
    (a push to `main` builds a revision with the old environment). No other
    session holds a transaction on the registry: the script's first step is
    DDL on `tenants` and waits 3 s for it. The Cloud Tasks queues are empty
-   (below). Have the step-4 command typed and ready. Then
+   (why: below) — every queue of the location the service's env
+   `CLOUD_TASKS_LOCATION` names prints no line:
+
+   ```
+   gcloud tasks queues list --location <location> --project <project> --format='value(name.basename())'
+   gcloud tasks list --queue <each queue> --location <location> --project <project> --limit 50 --format='value(name.basename())'
+   ```
+
+   The checkout the steps are run from holds commit `d53eefc`
+   (`git merge-base --is-ancestor d53eefc HEAD`), and so does the live build
+   (`/api/version`, `commit`). Have the step-4 command typed and ready. Then
    `node scripts/ycMasterRenumber.js 1 3` answers GO.
 3. **`node scripts/ycMasterRenumber.js 1 3 --apply`.** THE WINDOW OPENS on
    its GO line, whose first "Next" is step 4.
@@ -938,13 +961,39 @@ So the window is carried by a warm instance and kept to a minute or two:
    serves. The order is not free: with the variable set BEFORE the
    renumbering the new revision is the one refused (`slug_taken` on row 1)
    and never takes traffic.
-   **If this deploy fails or does not serve: `node scripts/ycMasterRenumber.js
-   3 1 --apply` at once** — the old revision is then right again, and its
-   next refresh succeeds.
-5. **Every shell that runs `scripts/tenants.js` gets `IMPLICIT_TENANT_ID=3`**
-   (its `.env`). Without it every verb but `list` answers NO-GO and names the
-   value to set. `node scripts/tenants.js list`, then `status <the firm's
-   slug>`. Set min-instances back to what it was.
+   **If the update never reached Cloud Run** (the service's template has no
+   `IMPLICIT_TENANT_ID`): run it again, once. **If it reached it and the new
+   revision does not serve, or the second try fails: the way back, both
+   halves, at once** — `node scripts/ycMasterRenumber.js 3 1 --apply`, after
+   which the old revision is right again and its next refresh succeeds, then
+   `gcloud run services update <service> --region <region> --remove-env-vars
+   IMPLICIT_TENANT_ID` whenever the template holds the variable. The second
+   half is not optional: a revision that failed still left the variable in
+   the template, every later deploy inherits it (Cloud Build deploys with
+   `gcloud run services update --image`, which keeps the environment), and
+   each of those revisions is refused its registry and never serves.
+5. **Once step 4 serves — not before — the main checkout's `.env` gets the
+   line `IMPLICIT_TENANT_ID=3`** (every worktree shares that file by
+   symlink; before step 3 the line makes `scripts/tenants.js` answer NO-GO
+   against a registry that still says 1). Without it every verb but `list`
+   answers NO-GO and names the value to set. Then:
+   - **Restart every local dev server** (`npm run dev`, `node server.js`). One
+     started before the line was added keeps the id it read at start; with
+     `MASTER_DATABASE` unset it never reads the registry, so nothing refuses
+     it, and it goes on signing staff tokens that say `tn: 1`. Where its
+     `.env` holds the service's `JWT_SECRET`, such a token is good on the
+     platform tenant's host once step 6 has run, and no table shows it: the
+     wait of option A does not cover a dev server left running.
+   - **Never export the variable in a shell that runs jest.** The `.env` line
+     does not reach jest (`jest.setup.js` loads no `.env`); an exported
+     variable does, and the suites that expect tenant 1 in a task name fail.
+   - **Run `scripts/tenants.js` only from a checkout at or after `d53eefc`.**
+     An older tree has the id 1 written into `lib/tenant.js`, ignores the
+     variable, and takes the firm, now id 3, for an ordinary tenant —
+     `suspend` is not refused there.
+   - `node scripts/tenants.js list`, then `status <the firm's slug>`.
+   - Set min-instances back to what it was (step 1: `--min-instances 0` when
+     the annotation was absent).
 6. **The platform tenant — not sooner than the wait of the option chosen
    below**: `node scripts/tenants.js provision --slug platform --id 1 --db
    <schema> --app-host <host> --timezone <zone> --apply`; then step 7; then
@@ -1019,11 +1068,17 @@ on another tenant they are nobody's.
   SELECT auth_type, username, COUNT(*) AS requests,
          MIN(created_at) AS first_seen, MAX(created_at) AS last_seen
     FROM `<the firm's schema>`.`jwt_api_audit_log`
-   WHERE created_at >= NOW() - INTERVAL 24 HOUR
+   WHERE created_at >= '<when step 4 served, UTC>' - INTERVAL 24 HOUR
+     AND created_at <= '<when step 4 served, UTC>' + INTERVAL 60 SECOND
      AND auth_type LIKE 'jwt%'
    GROUP BY auth_type, username
    ORDER BY last_seen DESC;
   ```
+
+  The window is anchored on the time step 4 served, not on `NOW()`: run an
+  hour later, `NOW() - INTERVAL 24 HOUR` no longer reaches the first hour
+  that counts. `created_at` is a TIMESTAMP, so the session reads it in UTC
+  first (`SET time_zone = '+00:00'`).
 
   The shortcut holds when every row is the operator's: `jwt` with the
   operator's own username; `jwt_view_as` / `jwt_view_as_live` (username
@@ -1049,8 +1104,9 @@ on another tenant they are nobody's.
   - Not staff tokens and not in this table's `jwt%` rows: the elevation
     token, upload ticket and booking signature (covered by the 3-hour
     floor), the client portal token (step 7).
-  - Run it after step 4 serves, so that the window reaches the last request
-    the old revision took.
+  - Run it after step 4 serves: the minute past that time in the query is
+    there to reach the last request the old revision took.
+  - A local dev server is outside this table altogether (step 5).
 - **Option B — raise `JWT_VERSION` in the step-4 revision**
   (`--update-env-vars IMPLICIT_TENANT_ID=3,JWT_VERSION=2`) and run step 6
   **not sooner than 3 hours after** (the upload ticket). The cost, on EVERY
@@ -1070,10 +1126,17 @@ on another tenant they are nobody's.
 ### The way back
 
 - **Before a platform tenant exists:** `node scripts/ycMasterRenumber.js 3 1
-  --apply`, then at once a revision with `IMPLICIT_TENANT_ID` removed — the
-  same window, the same order (registry first), the same warm instance.
-  Tokens minted meanwhile say `tn: 3` and are nobody's while no tenant 3
-  exists.
+  --apply`, then at once `gcloud run services update <service> --region
+  <region> --remove-env-vars IMPLICIT_TENANT_ID` — the same window, the same
+  order (registry first: measured, a process without the variable boots on a
+  registry that says 1 and is refused one that says 3), the same warm
+  instance: when the service is back at min-instances 0, step 1 again
+  first. The second command is run whenever the service's template holds
+  the variable, whether or not that revision ever served: left behind, it
+  is inherited by every later deploy, and each of those revisions is
+  refused its registry. Then the `.env` line of step 5 is removed and the
+  dev servers are restarted. Tokens minted meanwhile say `tn: 3` and are
+  nobody's while no tenant 3 exists.
 - **After:** `3 → 1` is refused while a row 1 exists. The platform tenant's
   rows are removed first, by hand as root, in one transaction: its rows in
   `tenant_hosts`, `tenant_credentials`, `tenant_migrations` and
