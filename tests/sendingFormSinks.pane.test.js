@@ -59,7 +59,7 @@ function boot(file, { api = {}, firmData = {}, expose = '' } = {}) {
   Quill.import = () => class { static create() { return d.createElement('img'); } };
   Quill.register = () => {};
   const P = {
-    firmData: { phoneLines: [{ phone_number: '2485550000', display_name: 'Main', mms_capable: 1 }], emailFrom: [{ email: 'ops@firm.test', from_name: 'Ops' }], currentUser: { default_email: 'ops@firm.test' }, ...firmData },
+    firmData: { phoneLines: [{ phone_number: '2485550000', display_name: 'Main', mms_capable: 1 }], emailFrom: [{ email: 'ops@firm.test', from_name: 'Ops' }], currentUser: { default_email: 'ops@firm.test' }, settings: { payment_options_text: 'Pay here:\n  - Card: https://pay.firm.test/x\n\nThank you' }, ...firmData },
     apiSend: async (url, method, body) => {
       if (/^\/internal\//.test(url)) t.sent.push({ url, body });
       const hit = Object.keys(api).find((k) => url.startsWith(k));
@@ -73,6 +73,7 @@ function boot(file, { api = {}, firmData = {}, expose = '' } = {}) {
   Object.assign(w, { Swal, Quill, populateCaseTypeFilter() {} });
   w.eval(read('js/videoInsert.js'));
   w.eval(read('js/optoutAck.js'));
+  w.eval(read('js/paymentOptions.js'));
   w.eval(`${html.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/)[1]}\n;${expose}`);
   t.$ = (id) => d.getElementById(id);
   t.flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
@@ -340,5 +341,61 @@ describe('campaign.html', () => {
     await t.w.__archive();
     inert(t.popup, ['h2', 'div']);
     expect(t.popup.querySelector('h2').textContent).toBe(TAG);
+  });
+});
+
+// The payment message is the firm's own text (the "Payment options text" setting,
+// public/js/paymentOptions.js; the helper alone is in tests/paymentOptions.test.js).
+describe.each(FORMS)('%s, Send Payment Options', (file) => {
+  const send = { expose: 'window.__send = send;' };
+  const pay = (t) => t.sent.filter((s) => s.body.message !== undefined || s.body.subject === 'Payment Options');
+
+  test('the firm\'s text goes out as written by text, and as the same words by email', async () => {
+    const TEXT = 'Pay Acme:\n  - Card: https://pay.acme.test/x\n  - Cheque to Acme & Co\n\nThanks';
+    const t = boot(file, forms([person()], {}, { ...send, firmData: { settings: { payment_options_text: `\n${TEXT}\n\n` } } }));
+    await t.flush();
+    expect(t.$('secPaymentOptions').style.display).toBe('');
+    t.$('chkPaymentOptions').checked = true;
+    await t.w.__send();
+    const [sms, mail] = pay(t);
+    expect(pay(t).length).toBe(2);
+    expect(sms.body.message).toBe(TEXT);
+    expect(mail.body.text).toBe(TEXT);
+    expect(mail.body.html).toContain('<p>Pay Acme:</p>\n<ul><li>Card: <a href="https://pay.acme.test/x">https://pay.acme.test/x</a></li><li>Cheque to Acme &amp; Co</li></ul>\n<p>Thanks</p>');
+  });
+
+  test('a text holding markup reaches the email as text', async () => {
+    const t = boot(file, forms([person()], {}, { ...send, firmData: { settings: { payment_options_text: `Pay ${TAG}\n- ${TAG}` } } }));
+    await t.flush();
+    t.$('chkPaymentOptions').checked = true;
+    await t.w.__send();
+    const mail = pay(t).find((s) => s.body.html);
+    const box = t.d.createElement('div');
+    box.innerHTML = mail.body.html;
+    expect(box.querySelector('img, script')).toBeNull();
+    expect(box.textContent).toContain(`Pay ${TAG}`);
+    expect(t.w.pwned).toBeUndefined();
+  });
+
+  test.each([
+    ['no settings at all', {}],
+    ['the setting left blank', { settings: { payment_options_text: '  \n ' } }],
+    ['a setting that is not text', { settings: { payment_options_text: 7 } }],
+  ])('a firm with %s is offered no payment message and sends none', async (_, firmData) => {
+    const t = boot(file, forms([person()], {}, { ...send, firmData: { settings: undefined, ...firmData } }));
+    await t.flush();
+    expect(t.$('secPaymentOptions').style.display).toBe('none');
+    t.$('chkPaymentOptions').checked = true;   // a ticked box that was hidden must still send nothing
+    await t.w.__send();
+    expect(pay(t)).toEqual([]);
+  });
+
+  test('a text cleared while the form is open: the ticked box sends nothing', async () => {
+    const t = boot(file, forms([person()], {}, { ...send, firmData: { settings: { payment_options_text: 'Pay here' } } }));
+    await t.flush();
+    t.$('chkPaymentOptions').checked = true;
+    t.w.parent.firmData.settings.payment_options_text = '';
+    await t.w.__send();
+    expect(pay(t)).toEqual([]);
   });
 });

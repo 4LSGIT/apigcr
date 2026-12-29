@@ -31,8 +31,10 @@ Three places, all sending the same kind of link:
    The template text lives per-view in the **Booking Views manager**.
 2. **Staff appointment dialogs** — the New Appointment, Reschedule, and
    Cancel dialogs pre-fill a confirmation message containing the link
-   ("…To view or cancel it: https://4lsg.com/m/…"). Staff can edit the text
-   before sending; the link is just part of the default.
+   ("…To view or cancel it: {{firm.public_url}}/m/…"). In the box the address
+   is a placeholder; it becomes the firm's public address, or the brand's
+   when the appointment has one, as the message is sent. Staff can edit the
+   text before sending; the link is just part of the default.
 3. **The manage page itself** — after a client cancels or reschedules on the
    page, an optional follow-up SMS (the `manage_cancel_template` /
    `manage_reschedule_template` settings below) confirms what happened.

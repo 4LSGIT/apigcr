@@ -102,6 +102,7 @@
   ],
   "firm_phone": "5555550100",
   "app_logo_url": "/__survey/wide-logo.svg",
+  "payment_options_text": "Please choose one of these ways to pay:\n  - Card or eCheck: https://pay.survey.example/r/payment\n  - Cheque: payable to Survey & Partners\n\nThank you",
   "trustees": []
  },
  "firmTimezone": "America/Detroit",

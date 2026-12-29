@@ -2408,9 +2408,9 @@ function CasePicker(hostEl, options = {}) {
    (the firm). fill(id) lists the active brands and leaves the box on the
    firm; in newApptDialog the box then follows the case chosen in the dialog
    (cases.brand_id — followCaseBrand there) until staff change it.
-   ycBrandPick.manageLink() is the link the confirmation auto-fill uses: the firm's literal address with no brand picked (the text
-   it always had), {{firm.public_url}} with one (the resolver fills in the
-   brand's public address, else the firm's).
+   ycBrandPick.manageLink() is the link the confirmation auto-fill uses:
+   {{firm.public_url}}/m/…, brand picked or not — the resolver fills in the
+   appointment's brand's public address, else the firm's own.
    ────────────────────────────────────────────────────────────────────────── */
 const ycBrandPick = {
   html(id, width) {
@@ -2440,7 +2440,7 @@ const ycBrandPick = {
     return v ? Number(v) : null;
   },
   manageLink(id) {
-    return (ycBrandPick.value(id) ? '{{firm.public_url}}' : 'https://4lsg.com') + '/m/{{appts.appt_manage_token|default:}}';
+    return '{{firm.public_url}}/m/{{appts.appt_manage_token|default:}}';
   },
 };
 

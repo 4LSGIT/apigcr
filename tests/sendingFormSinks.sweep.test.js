@@ -41,6 +41,7 @@ const ALLOWED = [
     { file, text: 'esc(fname)', why: 'feedbackHtml’s own escaper; tests/sendingform.feedback.test.js runs that function alone' },
     { file, text: 'esc(feedbackLink())', why: 'the same' },
     { file, text: 'await fillFor(action.email_html)', why: 'the message staff wrote in the editor' },
+    { file, text: 'ycPaymentOptions.html(payText)', why: 'public/js/paymentOptions.js builds it from the firm’s text and escapes every character (tests/paymentOptions.test.js)' },
   ]),
   { file: 'sendingform-bk.html', text: "encodeURIComponent(caseId || '')", why: 'percent-encoding leaves no quote or bracket for the href in double quotes' },
   { file: 'sendingform-bk.html', text: 'composed.email_html', why: 'routes/api.sending.js built it and escapes there (tests/sendingDocsEmail.test.js)' },

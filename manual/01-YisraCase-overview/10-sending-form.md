@@ -44,9 +44,12 @@ Each is a checkbox section. Checking it enables that action on send. Multiple ca
 | Documents Needed | Composed bullet list (split into chunks if >600 chars) | HTML list with doc items |
 | Allan Anchill | Canned message with phone number | Same message |
 | Detailed BK Questionnaire | Link to questionnaire | Link to questionnaire |
+| Send Payment Options | The firm's **Payment options text**, as written | The same text: a line starting with `-` is a bullet, an `https://` address is a link |
 | Client Feedback Survey | Greeting + link to the feedback form, tied to this case | Same, link inside an anchor |
 | Other Message | Free text textarea | Subject + Quill rich text editor |
 | Contracts (E-Sign) | Optional heads-up text, once at least one contract went out | Zoho Sign emails the signing link itself; the form sends no email of its own |
+
+**Send Payment Options** (both sending forms) sends how a client can pay the firm. The wording is the firm's own: **YisraCase Config → Firm → Firm identity → Payment options text**. While that setting is blank the section is not shown and nothing is sent.
 
 ### Contracts (E-Sign)
 On the bankruptcy form (`sendingform-bk.html`) only; the general form shows the section greyed out as "Coming Soon". Checking it lists the active signature templates of kind **contract**. Checking one shows its fill-in values, resolved from the case and editable for this send (a list value is one choice per line); a required value that is still empty is outlined in red.

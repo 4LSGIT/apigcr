@@ -222,7 +222,10 @@ function boot(brands) {
   window.eval(SCRIPTS + '\n;window.E = E;');
   return { window, calls, swal };
 }
-const FIRM_LINK = 'https://4lsg.com/m/{{appts.appt_manage_token|default:}}';
+// One link text for the firm and for a brand: {{firm.public_url}} is resolved at send time
+// against the appointment's brand (appts.brand_id, NULL = the firm), so the body's brand_id
+// is what tells them apart. tests/manageLinkFirmAddress.test.js pins that no host is written.
+const FIRM_LINK = '{{firm.public_url}}/m/{{appts.appt_manage_token|default:}}';
 const BRAND_LINK = '{{firm.public_url}}/m/{{appts.appt_manage_token|default:}}';
 const future = () => new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 16);
 const OPEN = (brandId) => ({ contactFixed: { id: 3, label: 'Jane' }, caseFixed: { id: 'C1', label: '26-1', case_type: 'Mediation', ...(brandId === undefined ? {} : { brand_id: brandId }) } });

@@ -488,6 +488,7 @@ public/js/mascot/skins/snail.js
 public/js/mascot/skins/spider.js
 public/js/mascot/skins/ufo.js
 public/js/optoutAck.js
+public/js/paymentOptions.js
 public/js/phoneSendable.js
 public/js/reportCharts.js
 public/js/signatureBlock.js
@@ -2618,6 +2619,7 @@ tests/mailboxSendExtras.pane.test.js
 tests/mailboxSendExtras.send.test.js
 tests/mailboxStreakClock.test.js
 tests/maintenanceGate.test.js
+tests/manageLinkFirmAddress.test.js
 tests/manageSelfService.policy.test.js
 tests/manualReadmeCoverage.test.js
 tests/manualSearch.test.js
@@ -2691,6 +2693,7 @@ tests/paramsMappingCsvList.test.js
 tests/passwordAutofill.test.js
 tests/paymentFailed.definition.test.js
 tests/paymentFailed.mysql.test.js
+tests/paymentOptions.test.js
 tests/pdfRender.test.js
 tests/pdfRenderIntegration.test.js
 tests/pdfServicePooledBuffer.test.js

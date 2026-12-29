@@ -186,6 +186,7 @@ describe('classification snapshot', () => {
     "fe-event_types": "retired console console ui json_array",
     "fe-firm_logo_url": "firm firm identity ui url",
     "fe-firm_phone": "firm firm identity ui phone",
+    "fe-payment_options_text": "firm firm identity ui template",
     "fe-firm_site_url": "firm firm identity ui url",
     "fe-lead_sources": "vocab config lists ui json_array",
     "fe-trustees": "retired console console ui json",

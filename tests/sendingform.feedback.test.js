@@ -42,7 +42,7 @@ function feedbackBlock(src) {
 }
 
 function evalBlock(src, { caseId, publicUrl }) {
-  const ctx = { P: { firmData: publicUrl === undefined ? {} : { publicUrl } }, caseId };
+  const ctx = { P: { firmData: publicUrl === undefined ? {} : { publicUrl } }, caseId, location: { origin: 'https://app.firm.example' } };
   vm.runInNewContext(feedbackBlock(src) +
     '\nthis.out = { key: FEEDBACK_FORM_KEY, link: feedbackLink, text: feedbackText, html: feedbackHtml };', ctx);
   return ctx.out;
@@ -62,9 +62,9 @@ describe.each(PAGES)('%s — Client Feedback Survey action', (page) => {
     expect(odd.link()).toBe('https://4lsg.com/p/form?f=feedback&case_id=a%20b%26c');   // trailing slash trimmed
   });
 
-  test('no landing host configured → the app host (its /p/form serves the same page)', () => {
-    expect(evalBlock(SRC, { caseId: 'Ab3dE5fG' }).link()).toBe('https://app.4lsg.com/p/form?f=feedback&case_id=Ab3dE5fG');
-    expect(evalBlock(SRC, { caseId: 'Ab3dE5fG', publicUrl: '' }).link()).toBe('https://app.4lsg.com/p/form?f=feedback&case_id=Ab3dE5fG');
+  test('no landing host configured → the host staff are on (its /p/form serves the same page), never a fixed one', () => {
+    expect(evalBlock(SRC, { caseId: 'Ab3dE5fG' }).link()).toBe('https://app.firm.example/p/form?f=feedback&case_id=Ab3dE5fG');
+    expect(evalBlock(SRC, { caseId: 'Ab3dE5fG', publicUrl: '' }).link()).toBe('https://app.firm.example/p/form?f=feedback&case_id=Ab3dE5fG');
   });
 
   test('SMS text: the office\'s wording, greeting by first name, the link on its own line', () => {
