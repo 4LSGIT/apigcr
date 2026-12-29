@@ -91,7 +91,7 @@ const STATE = {
   'lib/tenantDefaults.js': { warned: 'T' },
   // T8a: ONE registry per process — which tenants exist is the platform's, not a tenant's
   // bucketAlerts — which document-bucket alerts this process has raised (the column not there yet; a tenant id → the rule): alert dedup, never a bucket name
-  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', credentialFaults: 'P', bucketAlerts: 'P', implicitRowsAlerted: 'P', noKeyAlerted: 'P', siftFailed: 'P', timer: 'P', inflight: 'P', failures: 'P', loads: 'P', testDb: 'P', viaMaster: 'P' },
+  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', credentialFaults: 'P', bucketAlerts: 'P', implicitRowsAlerted: 'P', noKeyAlerted: 'P', siftFailed: 'P', timer: 'P', inflight: 'P', failures: 'P', loads: 'P', lastLoadAt: 'P', lastOkAt: 'P', lastErrorCode: 'P', liveCount: 'P', docBucketColumn: 'P', testDb: 'P', viaMaster: 'P' },   // PC2: what health() says about the loading — times, a code, counts; no row of any tenant
   'lib/tickFanOut.js': { failures: 'T' },
   'routes/admin.apiTester.js': { schemaReady: 'T' },
   'routes/admin.dbConsole.js': { schemaReady: 'T' },
@@ -138,6 +138,7 @@ const STATE = {
   'services/oauthService.js': { inFlightRefreshes: 'T' },
   'services/pdfRenderService.js': { _puppeteer: 'P', _browser: 'P', _launching: 'P', _idleTimer: 'P', _queue: 'P', _resolvedPath: 'P' },
   'services/phoneIngestService.js': { _firmNumberCache: 'T' },
+  'services/platform/tenantOverview.js': { healthInFlight: 'T' },   // PC2: the one health question out on a tenant's pool, a WeakMap keyed by THAT pool (lib/tenantDb.js hands one pool to one tenant), emptied as the read settles (tests/tenantOverview.rules.test.js, and the real pool in tests/tenantOverview.mysql.test.js)
   'services/videoService.js': { _jsonOverlapsSupported: 'O', eventLookupFailing: 'T' },
 };
 

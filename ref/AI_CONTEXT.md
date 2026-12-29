@@ -5991,6 +5991,75 @@ steps; its header is the contract), `services/platform/schemaTemplate.js`
 DDL in `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`). Who
 runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
 
+**Seeing tenants in the app (PC2)** — `routes/admin.platform.js`
+(`GET /api/admin/platform/tenants`, `GET /api/admin/platform/tenants/:slug`),
+`services/platform/tenantOverview.js` (the reads; its header is the contract),
+the page `public/platformTenants.html` (feature-registry item
+`adminPlatformTenants`, "Tenants (SU)", group admin, gate su). Read-only: no
+route here writes anything. Operator's steps: `ref/TENANCY_RUNBOOK.md`,
+"Seeing tenants in the app"; the page: manual 08 chapter 15.
+- **Who.** A superuser of the implicit tenant (tenant 1, the platform
+  operator's firm) with the password step-up — `superuserOnlyFor('platform')`,
+  nothing added to it; an API key is never a superuser. Operator accounts of
+  their own in `yc_master` are not built (`ref/plans.md`).
+- **Every other tenant gets the app's own "no such route".** The router's
+  first layer (`platformOnly`) passes only a request whose `req.tenant` IS
+  `tenant.implicit()`; anything else — another tenant, no tenant — leaves the
+  router (`next('router')`) and gets the answer of an unknown address. It is
+  decided BEFORE authentication, so a signed-out caller, staff and a
+  superuser of another tenant all read the same bytes, and no data. That the
+  route exists is NOT a secret: the route catalog is one per process
+  (`lookup_routes`, and `lib/codeRunGate.js`'s route-class check, tell a
+  catalogued path from an unknown one on any tenant) and the repo is public.
+  What another tenant is kept from is the registry's data. Keep the check
+  ahead of the guard all the same: behind it, another tenant's superuser
+  would be asked for a step-up to a page that is not theirs.
+- **What it never returns.** A credential's value in any form, or its account
+  name: the one statement on `tenant_credentials` selects `tenant_id, role`,
+  and `password_enc` is still named in two files only
+  (`tests/tenantSpine.sweep.test.js`). No error text — a code. A provisioning
+  step's `detail` has every key named like a secret removed (`scrubDetail`).
+  It does return every tenant's schema name and host names: the caller is the
+  operator.
+- **The registry is read on the control-plane pool**, reached through
+  `tenantRegistry.masterDb()` — `startup/dbMaster.js` is still required by the
+  loader alone. Fixed statements, each with a time limit; tables a registry
+  may lack (`tenant_migrations`, `tenant_provisioning_steps`, the
+  `tenants.doc_bucket` column) are looked up first and answered as `null`,
+  never as an error. Who is behind is `migrateTenants.behindOf`, the
+  command line's own rule. The pool has two connections and the loader needs
+  one: every statement carries `MAX_EXECUTION_TIME` (4 s, the server ends
+  it), and once the whole-read limit (15 s) has passed no further statement
+  of that read is sent.
+- **A tenant's health is one read on that tenant's own main pool**
+  (`tenantDb.getDb`; the read-only pool cannot read `app_settings`): the
+  worker heartbeat and the last alert sweep. ACTIVE tenants only — a view of
+  the page builds no pool, so a suspended tenant (a pool nothing else builds,
+  a stored login that may be bad, an error alert if it is) has `health:null`.
+  Per tenant, in parallel, 2 s each, isolated — one tenant's database being
+  down gives that tenant `health.ok:false` with a code and leaves every other
+  row whole. A tenant the registry lists but this process has not loaded
+  reads `TENANT_NOT_LOADED`.
+- **A tenant that does not answer costs it one connection, briefly.** The
+  health statement carries `MAX_EXECUTION_TIME(1500)`: the SERVER ends it
+  (`ER_QUERY_TIMEOUT`, shown as `HEALTH_TIMEOUT`; measured on 8.4 behind
+  `LOCK TABLES … WRITE` and behind a queued ALTER alike) and the connection
+  returns. mysql2's own `timeout` does not do that — it stops waiting, the
+  statement runs on, and `lib/dbPoolFactory.js` then sends a read a second
+  time: two held connections of ten per Refresh. And one question per pool
+  at a time (`healthInFlight`, a WeakMap by pool, emptied when the read
+  settles): a second overview waits for the first one's answer and sends
+  nothing. A new statement on another tenant's pool from an operator page
+  takes the same two measures.
+- **The switch unset:** 200 `{ registry:{ enabled:false }, tenants:[] }`. A
+  registry that cannot be read: 503 `registry_unreadable` with the cause's
+  code. `tenantRegistry.health()` is the loader's own state (loads, last
+  load, last good load, consecutive failures, last error code, tenants live)
+  and reads nothing.
+- **Closed to automation.** `lib/caseySensitivity.js` `NEVER_PROPOSABLE`
+  names `/api/admin/platform`: no Casey card, AI connection or code run
+  proposes it.
+
 **A migration on every tenant (PC1)** — `services/platform/migrateTenants.js`
 (its header is the contract) behind `scripts/tenants.js migrate <script>
 [--only|--from <slug>] [--apply] [-- args]` and `migrations`; the applied

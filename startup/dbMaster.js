@@ -20,7 +20,9 @@
  * Reads only, one short read-only transaction a minute on one connection: no
  * transient-retry wrapper and no withTransaction (the loader keeps its last
  * good registry on any failure).
- * It holds no tenant's data and is handed to nothing but the loader.
+ * It holds no tenant's data. The loader alone requires this file; the
+ * platform operator's read-only Tenants routes (routes/admin.platform.js)
+ * reach the pool through tenantRegistry.masterDb().
  */
 'use strict';
 

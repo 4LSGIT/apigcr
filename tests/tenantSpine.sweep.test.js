@@ -16,6 +16,11 @@
  *                       tenant in its upload callbacks),
  *                       routes/api.readonly.js (isTenant, for the front-door
  *                       echo's `tenant` field)
+ *                       routes/admin.platform.js (PC2: is this request the
+ *                       implicit tenant's; it also requires lib/tenantDb for
+ *                       a tenant's health read, and lib/tenantRegistry for
+ *                       health() and masterDb(), the one door to the
+ *                       control-plane pool outside the loader)
  *      lib/tenantDb   ← lib/platformDb.js, server.js, startup/init.js,
  *                       routes/pageLanding.js, routes/api.readonly.js,
  *                       services/reportService.js, lib/firmConfig.js,
@@ -103,8 +108,8 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 
 const REQUIRERS = {
   // T8c: lib/loopbackTenant.js (isTenant: who a self-call may be made for), routes/api.readonly.js (also the no-ambient probe)
-  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'services/platform/provisionTenant.js', 'startup/init.js'],
-  tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/roGrants.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/gcsDocumentProvider.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
+  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/admin.platform.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'services/platform/provisionTenant.js', 'startup/init.js'],
+  tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/roGrants.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/admin.platform.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/gcsDocumentProvider.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
   // T8c: lib/frontDoor.js raises one alert there (a name tenant 1 and another tenant both hold) — ids only
@@ -175,6 +180,10 @@ const PROP_READERS = {
   ],
   'lib/tenantDb.js': [
     'const named = opts && opts.tenant !== undefined && opts.tenant !== null ? opts.tenant : null;',
+  ],
+  // PC2: the platform operator's routes exist on tenant 1 alone — the one comparison of the request's tenant with the implicit one
+  'routes/admin.platform.js': [
+    'if (tenant.isTenant(req.tenant) && req.tenant === tenant.implicit()) return next();',
   ],
   'routes/admin.apiKeys.js': [
     'const out = await apiKeys.createKey(req.db, label, req.auth.userId, req.body?.scopes, req.body?.ttlMinutes, req.tenant);',
@@ -832,8 +841,16 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
     expect(where(/\b(?:tenant|tenants)\.active\(/)).toEqual({ 'lib/tickFanOut.js': ["if (mayFanOut(req)) return tenants.active();   // a suspended firm's jobs do not run (T8a)"] });
   });
 
-  test('lib/tenantRegistry is required by server.js and startup/init.js alone; boot() and enabled() are server.js\'s', () => {
-    expect(Object.keys(where(/require\(\s*['"`][^'"`]*\/tenantRegistry(?:\.js)?['"`]\s*\)/)).sort()).toEqual(['server.js', 'startup/init.js']);
+  test('lib/tenantRegistry is required by server.js, startup/init.js and the platform operator\'s route alone; boot() and enabled() are server.js\'s', () => {
+    expect(Object.keys(where(/require\(\s*['"`][^'"`]*\/tenantRegistry(?:\.js)?['"`]\s*\)/)).sort()).toEqual(['routes/admin.platform.js', 'server.js', 'startup/init.js']);
+    // PC2: the route reads the loader's health and takes the control-plane handle from it — nothing else of it
+    expect(codeLines('routes/admin.platform.js', /registry\(\)/)).toEqual([
+      'masterPool: registry().masterDb(),',
+      'registryHealth: registry().health,',
+      "if (!registry().health().enabled) return res.json({ registry: { enabled: false }, tenants: [] });",
+      'const out = registry().health().enabled ? await service().detail(slug) : null;',
+    ]);
+    expect(where(/\.masterDb\(/)).toEqual({ 'routes/admin.platform.js': ['masterPool: registry().masterDb(),'] });
     expect(Object.keys(where(/tenantRegistry\.(?:boot|enabled|refresh)\(/))).toEqual(['server.js']);
     expect(codeLines('server.js', /tenantRegistry\./)).toEqual([
       'tenantRegistry.onAdded((t) => require("./lib/publicHosts").prime(t));',

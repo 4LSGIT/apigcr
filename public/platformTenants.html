@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tenants</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="/themeSync.js"></script>
+<!--
+  The platform operator's Tenants page (tenancy PC2): every tenant of the
+  registry, read-only. Routes: routes/admin.platform.js — a stepped-up
+  superuser of tenant 1; any other tenant is answered "no such route" and no
+  data, and this page says one sentence.
+
+  Rules this page keeps:
+    - every value from the server is written with textContent, never as HTML
+      (a slug or a host name is another party's text);
+    - no inline handlers — listeners only;
+    - it asks only when the shell is its parent (the shell's apiSend carries
+      the session and the password step-up);
+    - nothing refreshes by itself: the Refresh button reads again;
+    - the wide table scrolls inside its own box, never the page.
+-->
+<style>
+  body { margin: 0; padding: 16px; background: var(--page-bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; }
+  .card { max-width: 1100px; margin: 0 auto 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px; box-sizing: border-box; overflow-wrap: anywhere; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  p { margin: 8px 0; }
+  .muted { color: var(--text-muted); font-size: 13px; }
+  .head { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .head h1 { margin: 0; }
+  /* the table is wider than a phone: it scrolls here, inside its own box */
+  .scroll { overflow-x: auto; max-width: 100%; margin: 12px 0 0; border: 1px solid var(--border); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { font-size: 12px; font-weight: 600; color: var(--text-muted); background: var(--surface-sunken, var(--page-bg)); }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr.tenant { cursor: pointer; }
+  tbody tr.tenant:hover { background: var(--hover); }
+  td.wrapok { white-space: normal; min-width: 180px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; font-weight: 600; }
+  .badge.active { border-color: var(--ok); color: var(--ok); }
+  .badge.suspended { border-color: var(--warn); color: var(--warn-text, var(--warn)); }
+  .badge.provisioning { color: var(--text-muted); }
+  .word { font-weight: 600; }
+  .word.bad { color: var(--danger); }
+  .word.good { color: var(--ok); }
+  .facts { margin: 8px 0 0; font-size: 14px; }
+  .facts div { margin: 2px 0; }
+  ul.plain { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+  button { min-height: var(--ctl-h-lg, 40px); padding: 0 16px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 15px; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  button.slug { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+  .status { min-height: 20px; margin-top: 10px; font-size: 14px; }
+  .status.err { color: var(--danger); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="card" id="listCard">
+  <div class="head">
+    <h1>Tenants</h1>
+    <button type="button" id="refresh">Refresh</button>
+  </div>
+  <p class="muted" id="intro">Every firm on this deployment, as the tenant registry holds it. Nothing here changes anything, and nothing refreshes by itself.</p>
+  <p id="registryLine" hidden></p>
+  <p id="notice" hidden></p>
+  <div class="scroll" id="tableBox" hidden>
+    <table id="tenants">
+      <thead>
+        <tr><th>Tenant</th><th>Status</th><th>Hosts</th><th>Schema</th><th>Document bucket</th><th>Job runner</th><th>Migrations</th><th>Provisioning</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <div class="status" id="status" role="status" aria-live="polite"></div>
+</div>
+
+<div class="card" id="detailCard" hidden>
+  <div class="head">
+    <h1 id="detailTitle"></h1>
+    <button type="button" id="detailClose">Close</button>
+  </div>
+  <div class="status" id="detailStatus" role="status" aria-live="polite"></div>
+  <div id="detailBody"></div>
+</div>
+
+<script>
+  const P = window.parent;
+  const E = (id) => document.getElementById(id);
+
+  const STALE_SEC = 5 * 60;     // a job runner heartbeat older than this is "stale"
+  const SENTENCE = {
+    notOperator: 'This page is for the platform operator.',
+    off: 'The tenant registry is switched off on this deployment: there is one firm and no list to show.',
+    unreadable: 'The tenant registry could not be read just now. Nothing is shown. Press Refresh to try again.',
+    empty: 'The registry holds no tenant.',
+    failed: 'The list could not be read.',
+    outside: 'Open this page from inside YisraCase.',
+    gone: 'This tenant is no longer on the registry. Press Refresh.',
+  };
+
+  let last = null;       // the last answer of GET /api/admin/platform/tenants
+  let busy = false;
+  let openSlug = null;   // the tenant whose detail is open
+  let asked = 0;         // which detail request is the current one
+
+  function say(id, text, bad) {
+    const el = E(id);
+    el.textContent = text || '';
+    el.className = 'status' + (bad ? ' err' : '');
+  }
+  function node(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  function empty(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function show(id, on) { E(id).hidden = !on; }
+  const text = (v) => (v === null || v === undefined || v === '' ? '—' : String(v));
+
+  function ago(sec) {
+    if (typeof sec !== 'number' || !isFinite(sec) || sec < 0) return null;
+    if (sec < 90) return Math.floor(sec) + ' s ago';
+    if (sec < 90 * 60) return Math.round(sec / 60) + ' min ago';
+    if (sec < 48 * 3600) return Math.round(sec / 3600) + ' h ago';
+    return Math.round(sec / 86400) + ' days ago';
+  }
+  // seconds between a time the server named and the server's own "now" (asOf); null when either is not a time
+  function since(iso, asOf) {
+    const a = Date.parse(iso); const b = Date.parse(asOf);
+    return isNaN(a) || isNaN(b) ? null : Math.max(0, (b - a) / 1000);
+  }
+  function when(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+
+  function registryWords(reg, asOf) {
+    if (!reg || reg.enabled !== true) return SENTENCE.off;
+    const parts = ['Registry: on.'];
+    const read = ago(since(reg.lastOkAt, asOf));
+    parts.push(read ? 'Last read ' + read + '.' : 'Not read yet.');
+    const n = Number(reg.consecutiveFailures) || 0;
+    parts.push(n === 0 ? 'No failed reads.' : n + (n === 1 ? ' read' : ' reads') + ' in a row failed' + (reg.lastErrorCode ? ' (' + reg.lastErrorCode + ')' : '') + '; the last good list is in use.');
+    if (reg.docBucketColumn === false) parts.push('The registry has no document bucket column yet.');
+    return parts.join(' ');
+  }
+
+  // → { word: 'ok' | 'stale' | …, tone: 'good' | 'bad' | '', rest }
+  function runnerWords(t) {
+    const h = t.health;
+    // a suspended tenant is not asked: its jobs do not run, and a view of this page builds no pool for it
+    if (t.status === 'suspended') return { word: 'suspended', tone: '', rest: '' };
+    if (!h) return { word: '—', tone: '', rest: '' };
+    if (h.ok !== true) return { word: 'no answer', tone: 'bad', rest: h.error ? ' (' + h.error + ')' : '' };
+    if (typeof h.heartbeatAgeSec !== 'number') return { word: 'no heartbeat yet', tone: '', rest: '' };
+    const stale = h.heartbeatAgeSec > STALE_SEC;
+    return { word: stale ? 'stale' : 'ok', tone: stale ? 'bad' : 'good', rest: ' · ' + ago(h.heartbeatAgeSec) };
+  }
+  function migrationWords(m) {
+    if (!m) return 'not recorded';
+    if (m.walked === false) return '—';
+    const n = Array.isArray(m.behind) ? m.behind.length : 0;
+    if (n > 0) return n + ' behind';
+    return Number(m.recorded) > 0 ? 'up to date' : 'not recorded';
+  }
+  function provisioningWords(p) {
+    return p && p.lastStep ? p.lastStep + ': ' + text(p.lastStatus) : '—';
+  }
+  function badge(status) {
+    const known = ['active', 'suspended', 'provisioning'].indexOf(status) >= 0;
+    return node('span', 'badge' + (known ? ' ' + status : ''), text(status));
+  }
+  function runnerCell(t) {
+    const w = runnerWords(t);
+    const cell = node('td');
+    cell.appendChild(node('span', 'word' + (w.tone ? ' ' + w.tone : ''), w.word));
+    if (w.rest) cell.appendChild(document.createTextNode(w.rest));
+    return cell;
+  }
+
+  function drawList(r) {
+    const rows = E('rows');
+    empty(rows);
+    const tenants = Array.isArray(r.tenants) ? r.tenants : [];
+    const on = r.registry && r.registry.enabled === true;
+    E('registryLine').textContent = registryWords(r.registry, r.asOf);
+    show('registryLine', true);
+    show('notice', on && tenants.length === 0);
+    E('notice').textContent = SENTENCE.empty;
+    show('tableBox', on && tenants.length > 0);
+    for (const t of tenants) {
+      const tr = node('tr', 'tenant');
+      const first = node('td');
+      const slugBtn = node('button', 'slug', text(t.slug));
+      slugBtn.type = 'button';
+      first.appendChild(slugBtn);
+      if (t.isImplicit === true) first.appendChild(node('span', 'muted', ' (this firm)'));
+      tr.appendChild(first);
+      const st = node('td'); st.appendChild(badge(t.status)); tr.appendChild(st);
+      const hosts = node('td', 'wrapok');
+      const list = Array.isArray(t.hosts) ? t.hosts : [];
+      if (!list.length) hosts.textContent = '—';
+      for (const h of list) hosts.appendChild(node('div', 'mono', text(h.hostname) + (h.status === 'active' ? '' : ' (' + text(h.status) + ')')));
+      tr.appendChild(hosts);
+      tr.appendChild(node('td', 'mono', text(t.dbName)));
+      tr.appendChild(node('td', 'mono', text(t.docBucket)));
+      tr.appendChild(runnerCell(t));
+      tr.appendChild(node('td', '', migrationWords(t.migrations)));
+      tr.appendChild(node('td', '', provisioningWords(t.provisioning)));
+      // the whole row opens the tenant; the slug is a real button for the keyboard (its click reaches the row)
+      tr.addEventListener('click', () => openDetail(t.slug));
+      rows.appendChild(tr);
+    }
+  }
+
+  function clearList() {
+    empty(E('rows'));
+    show('tableBox', false);
+    show('registryLine', false);
+    show('notice', false);
+  }
+
+  async function load() {
+    if (busy) return;
+    busy = true; E('refresh').disabled = true;
+    say('status', 'Loading…');
+    try {
+      const r = await P.apiSend('/api/admin/platform/tenants', 'GET');
+      if (!r || typeof r !== 'object' || !r.registry || !Array.isArray(r.tenants)) throw new Error(SENTENCE.failed);
+      last = r;
+      drawList(r);
+      say('status', '');
+    } catch (e) {
+      last = null;
+      clearList();
+      closeDetail();
+      if (e && e.status === 404) {
+        show('intro', false);
+        show('refresh', false);
+        E('notice').textContent = SENTENCE.notOperator;
+        show('notice', true);
+        say('status', '');
+      } else if (e && e.status === 503) {
+        const cause = e.body && typeof e.body.cause === 'string' ? ' (' + e.body.cause + ')' : '';
+        say('status', SENTENCE.unreadable + cause, true);
+      } else {
+        say('status', (e && e.message) || SENTENCE.failed, true);
+      }
+    } finally {
+      busy = false; E('refresh').disabled = false;
+    }
+  }
+
+  function fact(box, label, value) {
+    const row = node('div');
+    row.appendChild(node('span', 'muted', label + ' '));
+    row.appendChild(document.createTextNode(text(value)));
+    box.appendChild(row);
+  }
+  function section(body, title) {
+    body.appendChild(node('h2', '', title));
+    const box = node('div', 'facts');
+    body.appendChild(box);
+    return box;
+  }
+  function table(body, heads, lines) {
+    const wrap = node('div', 'scroll');
+    const tb = node('table');
+    const hr = node('tr');
+    for (const h of heads) hr.appendChild(node('th', '', h));
+    const thead = node('thead'); thead.appendChild(hr); tb.appendChild(thead);
+    const tbody = node('tbody');
+    for (const line of lines) {
+      const tr = node('tr');
+      for (const c of line) tr.appendChild(node('td', c && c.mono ? 'mono' : (c && c.wrap ? 'wrapok' : ''), text(c && typeof c === 'object' ? c.v : c)));
+      tbody.appendChild(tr);
+    }
+    tb.appendChild(tbody); wrap.appendChild(tb); body.appendChild(wrap);
+  }
+
+  function drawDetail(r) {
+    const t = r.tenant;
+    const body = E('detailBody');
+    empty(body);
+    E('detailTitle').textContent = text(t.slug);
+
+    const about = node('div', 'facts');
+    body.appendChild(about);
+    const st = node('div'); st.appendChild(node('span', 'muted', 'Status ')); st.appendChild(badge(t.status)); about.appendChild(st);
+    fact(about, 'Tenant number', t.id);
+    fact(about, 'Schema', t.dbName);
+    fact(about, 'Document bucket', r.docBucketColumn === false ? 'the registry has no document bucket column yet' : (t.docBucket || 'none'));
+    fact(about, 'Created', when(t.createdAt));
+    const w = runnerWords(t);
+    const run = node('div'); run.appendChild(node('span', 'muted', 'Job runner ')); run.appendChild(node('span', 'word' + (w.tone ? ' ' + w.tone : ''), w.word));
+    if (w.rest) run.appendChild(document.createTextNode(w.rest));
+    about.appendChild(run);
+    if (t.health) fact(about, 'Alert sweep last ran', when(t.health.alertSweepAt));
+
+    body.appendChild(node('h2', '', 'Hosts'));
+    const hosts = Array.isArray(t.hosts) ? t.hosts : [];
+    if (!hosts.length) body.appendChild(node('p', 'muted', 'No host name.'));
+    else table(body, ['Host name', 'Role', 'Kind', 'Status', 'Verified'], hosts.map((h) => [{ v: h.hostname, mono: true }, h.role, h.kind, h.status, when(h.verifiedAt)]));
+
+    const creds = section(body, 'Stored database credentials');
+    const roles = Array.isArray(t.credentialRoles) ? t.credentialRoles : [];
+    creds.appendChild(node('div', '', t.isImplicit === true
+      ? 'None: this firm uses the accounts of the service itself.'
+      : (roles.length ? 'Stored for: ' + roles.join(', ') + '.' : 'None stored.')));
+    creds.appendChild(node('div', 'muted', 'Which accounts are stored, never their passwords.'));
+
+    body.appendChild(node('h2', '', 'Provisioning'));
+    const steps = Array.isArray(t.provisioningSteps) ? t.provisioningSteps : [];
+    if (r.provisioningTable === false) body.appendChild(node('p', 'muted', 'The registry has no provisioning ledger.'));
+    else if (!steps.length) body.appendChild(node('p', 'muted', 'Nothing recorded.'));
+    else table(body, ['Step', 'Status', 'Started', 'Ended', 'What it left'], steps.map((s) => [s.step, s.status, when(s.startedAt), when(s.finishedAt), { v: s.detail === null || s.detail === undefined ? '—' : JSON.stringify(s.detail), mono: true }]));
+
+    body.appendChild(node('h2', '', 'Migrations'));
+    const m = t.migrations;
+    if (!m) body.appendChild(node('p', 'muted', 'Not recorded: the registry has no migration ledger yet.'));
+    else {
+      const behind = Array.isArray(m.behind) ? m.behind : [];
+      if (m.walked === false) body.appendChild(node('p', 'muted', 'Migrations are not run on a tenant that is ' + text(t.status) + '.'));
+      else if (behind.length) {
+        body.appendChild(node('p', '', 'Behind on ' + behind.length + (behind.length === 1 ? ' script:' : ' scripts:')));
+        const ul = node('ul', 'plain');
+        for (const s of behind) ul.appendChild(node('li', 'mono', s));
+        body.appendChild(ul);
+      } else body.appendChild(node('p', '', Number(m.recorded) > 0 ? 'Up to date with every script recorded as applied on another tenant.' : 'Nothing recorded for this tenant.'));
+      const recent = Array.isArray(t.recentMigrations) ? t.recentMigrations : [];
+      if (recent.length) table(body, ['Script', 'Outcome', 'Ended', 'Its last line'], recent.map((x) => [{ v: x.script, mono: true }, x.outcome, when(x.finishedAt), { v: x.lastLine, wrap: true }]));
+    }
+  }
+
+  function closeDetail() {
+    openSlug = null; asked += 1;
+    show('detailCard', false);
+    empty(E('detailBody'));
+    say('detailStatus', '');
+  }
+
+  async function openDetail(slug) {
+    if (typeof slug !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) return;   // never put anything else in a path
+    openSlug = slug;
+    const mine = ++asked;
+    empty(E('detailBody'));
+    E('detailTitle').textContent = slug;
+    show('detailCard', true);
+    say('detailStatus', 'Loading…');
+    try {
+      const r = await P.apiSend('/api/admin/platform/tenants/' + slug, 'GET');
+      if (mine !== asked) return;                       // another tenant was opened, or this one closed, meanwhile
+      if (!r || typeof r !== 'object' || !r.tenant) throw new Error(SENTENCE.failed);
+      drawDetail(r);
+      say('detailStatus', '');
+    } catch (e) {
+      if (mine !== asked) return;
+      empty(E('detailBody'));
+      if (e && e.status === 404) say('detailStatus', SENTENCE.gone, true);
+      else if (e && e.status === 503) say('detailStatus', SENTENCE.unreadable, true);
+      else say('detailStatus', (e && e.message) || SENTENCE.failed, true);
+    }
+  }
+
+  function init() {
+    let ready = false;
+    try { ready = !!P && P !== window && typeof P.apiSend === 'function'; } catch (_) { ready = false; }
+    if (!ready) { show('refresh', false); return say('status', SENTENCE.outside, true); }
+    E('refresh').addEventListener('click', () => { load().then(() => { if (openSlug && last) openDetail(openSlug); }); });
+    E('detailClose').addEventListener('click', closeDetail);
+    load();
+  }
+
+  (function waitForParent() {
+    if (!P || P === window) return init();
+    let ready = false;
+    try { ready = typeof P.apiSend === 'function'; } catch (_) { return; }   // a parent on another origin: do nothing
+    if (ready) return init();
+    setTimeout(waitForParent, 100);
+  })();
+</script>
+</body>
+</html>

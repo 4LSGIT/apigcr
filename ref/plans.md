@@ -224,6 +224,24 @@ MySQL-native).
    migrations or refuses one whose predecessor is missing; the drift check;
    the expand → deploy → migrate → contract discipline as something enforced
    rather than followed; `tenants.schema_version` is still read by nothing.
+   **The platform console (arc in progress).** PC1 (2026-12-29): the
+   migration runner and its ledger, above. PC2 (2026-12-29): a read-only
+   Tenants page for the operator (`routes/admin.platform.js`,
+   `public/platformTenants.html`; `ref/AI_CONTEXT.md` §40, "Seeing tenants in
+   the app"). **Owed next, in no ruled order:** registry writes from the page
+   (suspend / activate, a host, the document bucket — today `tenants.js`
+   only); entering a tenant as the operator from the page (today
+   `tenants.js operator-login`); provisioning from the web; operator
+   accounts of their own in `yc_master`. v1 lets a superuser of tenant 1 in:
+   that is the tenancy manager's default, **Fred has not ruled on it** — a
+   firm superuser of 4LSG who is not the platform operator sees every
+   tenant's schema and host names until operator accounts exist.
+   **Known and left (PC2):** (a) the health reads have no cap on how many
+   tenants are asked at once — one connection per active tenant per Refresh,
+   fine at today's count, a limiter when there are dozens; (b) the "Tenants
+   (SU)" item shows under More actions and Ctrl-K for superusers of EVERY
+   tenant (the page then says one sentence) — hiding it needs a
+   platform-firm signal in the shell, which has none today.
 8. **Provisioning requirements** (audit §E5): relaxed sql_mode (no
    STRICT_TRANS_TABLES / ONLY_FULL_GROUP_BY / NO_BACKSLASH_ESCAPES — MySQL 8.4
    defaults are strict and break `listCases` + `cases` inserts on day one);

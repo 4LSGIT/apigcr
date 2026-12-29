@@ -346,6 +346,7 @@ manual/08-Admin-Tools/11-tool-actions.md
 manual/08-Admin-Tools/12-shared-values.md
 manual/08-Admin-Tools/13-casey-admin.md
 manual/08-Admin-Tools/14-ai-connections.md
+manual/08-Admin-Tools/15-tenants.md
 manual/08-Admin-Tools/README.md
 manual/README.md
 package-lock.json
@@ -517,6 +518,7 @@ public/mcpConnect.html
 public/mcpConnections.html
 public/pageManager.html
 public/pipelineBoard.html
+public/platformTenants.html
 public/portal/callback.html
 public/portal/case.html
 public/portal/cases.html
@@ -917,6 +919,7 @@ routes/admin.apiKeys.js
 routes/admin.apiTester.js
 routes/admin.dbConsole.js
 routes/admin.elevate.js
+routes/admin.platform.js
 routes/admin.systemAlerts.js
 routes/admin.users.js
 routes/alert-test.js
@@ -1228,6 +1231,8 @@ scripts/mcpSnippetsS3Migrate.js
 scripts/migaduFk1SendCredential.js
 scripts/mobile-survey/README.md
 scripts/mobile-survey/commsDensity.js
+scripts/mobile-survey/fixtures/api/admin/platform/tenants.json
+scripts/mobile-survey/fixtures/api/admin/platform/tenants/a-firm-with-a-very-long-slug-that-holds-no-break-at-all-anywher.json
 scripts/mobile-survey/fixtures/api/admin/scratch.json
 scripts/mobile-survey/fixtures/api/admin/scratch/fred/demo_state.json
 scripts/mobile-survey/fixtures/api/admin/users.json
@@ -1345,6 +1350,7 @@ scripts/mobile-survey/wsurl.js
 scripts/optoutContactColumnsDrop.js
 scripts/pagesHostPathDrop.js
 scripts/phoneDeliveryS1DeliveryColumns.js
+scripts/platformTenantsAdminTile.snippet.js
 scripts/probe-db-connect.js
 scripts/readonlyQueryLogGrant.js
 scripts/reportGrantUserProvision.js
@@ -1618,6 +1624,7 @@ services/pipelineService.js
 services/platform/migrateTenants.js
 services/platform/provisionTenant.js
 services/platform/schemaTemplate.js
+services/platform/tenantOverview.js
 services/portalAuthService.js
 services/portalCallbackService.js
 services/portalCaseService.js
@@ -2683,6 +2690,9 @@ tests/pipelineRequirementsRoute.test.js
 tests/pipelineService.test.js
 tests/platformDb.provisioning.test.js
 tests/platformDb.test.js
+tests/platformTenants.page.test.js
+tests/platformTenants.route.test.js
+tests/platformTenantsAdminTile.snippet.test.js
 tests/portalAccessAdmin.test.js
 tests/portalAuth.test.js
 tests/portalBackLink.test.js
@@ -2877,6 +2887,8 @@ tests/tenantMigrate.mysql.test.js
 tests/tenantMigrate.rules.test.js
 tests/tenantNotices.test.js
 tests/tenantOperatorLogin.mysql.test.js
+tests/tenantOverview.mysql.test.js
+tests/tenantOverview.rules.test.js
 tests/tenantOwnerOfHost.test.js
 tests/tenantPools.mysql.test.js
 tests/tenantProvisioning.mysql.test.js

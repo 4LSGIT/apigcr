@@ -52,7 +52,9 @@ const dbStub = {
 
 const app = express();
 app.use(express.json());
-app.use((req, _res, next) => { req.db = dbStub; next(); });
+// the request is tenant 1's, as server.js makes every request of the one firm: the platform operator's routes
+// (routes/admin.platform.js) are no route at all to any other request, and would never reach their gate
+app.use((req, _res, next) => { req.db = dbStub; req.tenant = require('../lib/tenant').implicit(); next(); });
 app.use((req, _res, next) => { if (req.url === '/zz-grant-test/plain?to=reveal') req.url = '/zz-grant-test/reveal'; next(); });
 // routes of the test's own, registered first: one per gate, and one handler that asks about the superuser role
 app.get('/zz-grant-test/plain', jwtOrApiKey, (req, res) => res.json({ auth: req.auth, su: isSuperuser(req.auth) }));

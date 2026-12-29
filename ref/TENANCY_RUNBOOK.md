@@ -609,7 +609,9 @@ node scripts/tenants.js migrations                           # what is recorded;
 - **The record.** With `--apply`, one row per tenant per run goes to
   `<registry>.tenant_migrations` when the script has ended: the script's
   path, the sha256 of its file, what was handed on, `applied` / `failed` /
-  `timeout`, the exit code and the script's last line. A CHECK writes
+  `timeout`, the exit code and the script's last line. That last line is
+  shown as it was printed, in `status` and on the Tenants page: **a
+  migration script never prints a secret.** A CHECK writes
   nothing. Without the table the run goes on and one WARNING says that
   nothing is recorded. If the script ran and the row could not be written,
   the run stops with a NO-GO that says so; running the same command again
@@ -628,6 +630,40 @@ node scripts/tenants.js migrations                           # what is recorded;
   refused, not queued. A CHECK takes no lock: it can run beside either, and
   two CHECKs beside each other.
 - **Automates it:** the deploy pipeline running `migrate` as its SQL step.
+
+## Seeing tenants in the app
+
+The **Tenants** page shows what `tenants.js list`, `status` and `migrations`
+show, without a terminal: every tenant with its hosts, which credentials are
+stored (the roles, never a value or an account name), where provisioning and
+migrations stand, and whether its database answers. It changes nothing;
+every change is still a command above.
+
+- **Who sees it.** A superuser of tenant 1, after the password step-up. On
+  any other tenant's address the route answers the app's ordinary "no such
+  route", before any sign-in, and serves no data; the page says "This page
+  is for the platform operator." (That the route exists is not a secret —
+  the repository is public; what another tenant never gets is the list.)
+- **Opening it.** "Tenants (SU)" under More actions in All, or Ctrl-K
+  "Tenants".
+- **A tile in Admin.** Signed in as a superuser on tenant 1, paste
+  `scripts/platformTenantsAdminTile.snippet.js` into the main YisraCase
+  window's DevTools console. It checks that the page is deployed and that
+  this firm is the platform's, adds the tile last in the firm's Admin
+  layout, re-reads to prove it, and ends on one `GO` / `NO-GO` line. Run
+  again: nothing to do.
+- **Reading it.** "Registry" at the top is the loader's own state in this
+  instance: when it last read the registry, and how many reads in a row
+  failed. A tenant's health line is the age of its worker heartbeat; "no
+  answer" with a code means this instance could not read that tenant's
+  database in 2 seconds — the other rows are unaffected, and that tenant's
+  database is left with nothing of the page's waiting on it (the server ends
+  the question itself after 1.5 seconds). A suspended tenant reads
+  "suspended": its jobs do not run and its database is not asked. "Behind" counts
+  migrations recorded applied on another tenant and not on this one (the
+  rule of `tenants.js migrations`).
+- **The registry switch unset:** the page says so and lists nothing.
+- **Automates it:** nothing to automate; it is a view.
 
 ## When a run stops
 

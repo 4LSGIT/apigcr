@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-29T00:09:05.137Z_  
-_930 routes total — DELETE: 73, GET: 387, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_
+_Generated 2026-12-29T01:16:41.650Z_  
+_932 routes total — DELETE: 73, GET: 389, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -55,6 +55,8 @@ _930 routes total — DELETE: 73, GET: 387, PATCH: 61, POST: 362, PUT: 45, _ALL:
 | Method | Path | Middlewares | Handler |
 |--------|------|-------------|---------|
 | GET | `/api` | — | — |
+| GET | `/api/admin/platform/tenants` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
+| GET | `/api/admin/platform/tenants/:slug` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | GET | `/api/admin/scratch` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | DELETE | `/api/admin/scratch/:ns/:k` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | GET | `/api/admin/scratch/:ns/:k` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
@@ -1195,4 +1197,4 @@ _930 routes total — DELETE: 73, GET: 387, PATCH: 61, POST: 362, PUT: 45, _ALL:
 
 ---
 
-_930 routes total — DELETE: 73, GET: 387, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_
+_932 routes total — DELETE: 73, GET: 389, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_

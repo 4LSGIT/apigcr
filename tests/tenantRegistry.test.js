@@ -518,3 +518,79 @@ describe('boot', () => {
     expect(tenant.all()).toEqual([tenant.implicit()]);
   });
 });
+
+describe('health() and masterDb(): the platform operator\'s read side (PC2)', () => {
+  test('switch unset: { enabled: false } and nothing else; masterDb() throws REGISTRY_DISABLED', () => {
+    const { reg } = fresh();
+    expect(reg.health()).toEqual({ enabled: false });
+    expect(() => reg.masterDb()).toThrow(expect.objectContaining({ code: 'REGISTRY_DISABLED' }));
+  });
+
+  test('switch set, no load yet: nulls and zeros', () => {
+    process.env.MASTER_DATABASE = 'yc_master';
+    const { reg } = fresh();
+    expect(reg.health()).toEqual({ enabled: true, loads: 0, lastLoadAt: null, lastOkAt: null, consecutiveFailures: 0, lastErrorCode: null, liveCount: null, docBucketColumn: null });
+    expect(Object.isFrozen(reg.health())).toBe(true);
+  });
+
+  test('an installed load: its time, the live count, the column; then failures count up with the CODE only, and a good load clears them', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.useFakeTimers({ now: new Date('2026-12-29T10:00:00.000Z') });
+    process.env.MASTER_DATABASE = 'yc_master';
+    const { reg } = fresh();
+    const state = { tenants: [ONE, row(2, 'acme', 'yc_acme'), row(3, 'elm', 'yc_elm', 'provisioning')], hosts: [], noBucketColumn: true };
+    reg._test({ db: stubDb(state) });
+    expect(await reg.refresh()).toBe(true);
+    expect(reg.health()).toEqual({ enabled: true, loads: 1, lastLoadAt: '2026-12-29T10:00:00.000Z', lastOkAt: '2026-12-29T10:00:00.000Z', consecutiveFailures: 0, lastErrorCode: null, liveCount: 2, docBucketColumn: false });
+
+    jest.setSystemTime(new Date('2026-12-29T10:01:00.000Z'));
+    // an engine's text names a host and an account: only the code may be kept
+    state.fail = Object.assign(new Error("Access denied for user 'yc_master_ro'@'10.9.8.7' (using password: YES)"), { code: 'ER_ACCESS_DENIED_ERROR' });
+    expect(await reg.refresh()).toBe(false);
+    expect(await reg.refresh()).toBe(false);
+    const h = reg.health();
+    expect(h).toEqual({ enabled: true, loads: 1, lastLoadAt: '2026-12-29T10:01:00.000Z', lastOkAt: '2026-12-29T10:00:00.000Z', consecutiveFailures: 2, lastErrorCode: 'ER_ACCESS_DENIED_ERROR', liveCount: 2, docBucketColumn: false });
+    expect(JSON.stringify(h)).not.toMatch(/yc_master_ro|10\.9\.8\.7|Access denied/);
+
+    // a code that is not a short token is not shown at all
+    state.fail = Object.assign(new Error('x'), { code: "connect to db.internal.example.test as 'root' failed" });
+    expect(await reg.refresh()).toBe(false);
+    expect(reg.health().lastErrorCode).toBe('error');
+
+    jest.setSystemTime(new Date('2026-12-29T10:02:00.000Z'));
+    state.fail = null; state.noBucketColumn = false;
+    expect(await reg.refresh()).toBe(true);
+    expect(reg.health()).toEqual({ enabled: true, loads: 2, lastLoadAt: '2026-12-29T10:02:00.000Z', lastOkAt: '2026-12-29T10:02:00.000Z', consecutiveFailures: 0, lastErrorCode: null, liveCount: 2, docBucketColumn: true });
+  });
+
+  test('a boot load that fails is said too', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-29T10:00:00.000Z') });
+    process.env.MASTER_DATABASE = 'yc_master';
+    const { reg } = fresh();
+    reg._test({ db: stubDb({ tenants: [ONE], hosts: [], fail: Object.assign(new Error('down'), { code: 'ECONNREFUSED' }) }) });
+    const p = reg.boot().then(() => 'booted', (e) => e);
+    await jest.advanceTimersByTimeAsync(reg.BOOT_RETRY_MS * reg.BOOT_ATTEMPTS);
+    expect((await p).code).toBe('TENANT_REGISTRY_BOOT_FAILED');
+    expect(reg.health()).toMatchObject({ lastOkAt: null, lastErrorCode: 'ECONNREFUSED', loads: 0 });
+    expect(reg.health().lastLoadAt).not.toBeNull();
+  });
+
+  test('health() reads nothing: no connection is asked for', async () => {
+    process.env.MASTER_DATABASE = 'yc_master';
+    const { reg } = fresh();
+    const db = stubDb({ tenants: [ONE], hosts: [] });
+    reg._test({ db });
+    reg.health(); reg.health();
+    expect(db.getConnection).not.toHaveBeenCalled();
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('masterDb() is the handle the loader reads; under jest, with none injected, it opens no pool', () => {
+    process.env.MASTER_DATABASE = 'yc_master';
+    const { reg } = fresh();
+    expect(() => reg.masterDb()).toThrow(expect.objectContaining({ code: 'NO_HANDLE_UNDER_JEST' }));
+    const db = stubDb({ tenants: [ONE], hosts: [] });
+    reg._test({ db });
+    expect(reg.masterDb()).toBe(db);
+  });
+});

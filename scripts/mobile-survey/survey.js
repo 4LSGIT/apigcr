@@ -1307,6 +1307,30 @@ async function walk(page, W, record) {
       if (!asked) throw new Error('mcpConnectionsDiv: the End button did not ask for a second click');
       await record('panel:mcpConnectionsDiv:confirm', await measure(page, fr), await shot('panel_mcp_connections_confirm'));
     }
+    // Tenants (the platform operator's read-only registry page, tenancy PC2). In no layout: opened by
+    // its deep link. fixtures/api/admin/platform/tenants.json — four tenants: the firm itself, one
+    // with a 63-character slug, long unbroken host names and two migrations behind (one with a long
+    // unbroken script name), a suspended one whose database gives no answer, one being provisioned;
+    // a registry line with a failed read. Measured as the list (its table scrolls inside its own
+    // box), and with the long tenant's detail open (fixtures/api/admin/platform/tenants/<slug>.json:
+    // hosts, the provisioning ledger with a long unbroken detail, the last migrations).
+    {
+      if (!await page.evaluate(() => wsRestoreDrill('tabPanel', 'adminPlatformTenants'))) throw new Error('platformTenantsDiv: the deep link did not open the Tenants page');
+      await sleep(2500);
+      const fr = await frameOf(page, `document.querySelector('#platformTenantsDiv iframe')`);
+      const drawn = fr && await fr.evaluate(() => document.querySelectorAll('#rows tr.tenant').length === 4 && !document.getElementById('tableBox').hidden
+        && /1 read in a row failed/.test(document.getElementById('registryLine').textContent));
+      if (!drawn) throw new Error('platformTenantsDiv: the Tenants page did not draw the fixture');
+      await record('panel:platformTenantsDiv:list', await measure(page, fr), await shot('panel_platform_tenants_list'));
+      await fr.evaluate(() => { document.querySelectorAll('#rows tr.tenant')[1].querySelector('button.slug').click(); });
+      await sleep(1200);
+      const opened = await fr.evaluate(() => !document.getElementById('detailCard').hidden && document.querySelectorAll('#detailBody table').length === 3
+        && document.querySelectorAll('#detailBody ul.plain li').length === 2);
+      if (!opened) throw new Error('platformTenantsDiv: a click on a tenant did not open its detail');
+      await fr.evaluate(() => { document.getElementById('detailCard').scrollIntoView(); });
+      await sleep(300);
+      await record('panel:platformTenantsDiv:detail', await measure(page, fr), await shot('panel_platform_tenants_detail'));
+    }
   }
 
   if (ONLY.has('files')) {

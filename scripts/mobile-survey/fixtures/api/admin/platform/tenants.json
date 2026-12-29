@@ -1,0 +1,171 @@
+{
+ "asOf": "2026-12-29T12:00:00.000Z",
+ "registry": {
+  "enabled": true,
+  "loads": 412,
+  "lastLoadAt": "2026-12-29T11:59:40.000Z",
+  "lastOkAt": "2026-12-29T11:58:40.000Z",
+  "consecutiveFailures": 1,
+  "lastErrorCode": "REGISTRY_TIMEOUT",
+  "liveCount": 3,
+  "docBucketColumn": true
+ },
+ "ledgerTable": true,
+ "provisioningTable": true,
+ "docBucketColumn": true,
+ "tenants": [
+  {
+   "id": 1,
+   "slug": "first-firm",
+   "status": "active",
+   "isImplicit": true,
+   "dbName": "yc_first_firm",
+   "docBucket": "first-firm-documents-bucket-example",
+   "createdAt": "2026-01-05T09:00:00.000Z",
+   "hosts": [
+    {
+     "hostname": "app.first-firm.example.test",
+     "role": "app",
+     "kind": "custom",
+     "status": "active",
+     "verifiedAt": null
+    },
+    {
+     "hostname": "www.first-firm.example.test",
+     "role": "public",
+     "kind": "custom",
+     "status": "active",
+     "verifiedAt": null
+    },
+    {
+     "hostname": "portal.first-firm.example.test",
+     "role": "portal",
+     "kind": "custom",
+     "status": "off",
+     "verifiedAt": null
+    }
+   ],
+   "credentialRoles": [],
+   "provisioning": null,
+   "migrations": {
+    "recorded": 14,
+    "walked": true,
+    "behind": []
+   },
+   "health": {
+    "ok": true,
+    "heartbeatAt": "2026-12-29T11:59:20.000Z",
+    "heartbeatAgeSec": 40,
+    "alertSweepAt": "2026-12-29T11:05:00.000Z",
+    "error": null
+   }
+  },
+  {
+   "id": 2,
+   "slug": "a-firm-with-a-very-long-slug-that-holds-no-break-at-all-anywher",
+   "status": "active",
+   "isImplicit": false,
+   "dbName": "yc_t2_a_firm_with_a_long_schema",
+   "docBucket": null,
+   "createdAt": "2026-12-20T15:30:00.000Z",
+   "hosts": [
+    {
+     "hostname": "a-firm-with-a-very-long-slug-that-holds-no-break-at-all-anywher.platform.example.test",
+     "role": "app",
+     "kind": "platform",
+     "status": "active",
+     "verifiedAt": "2026-12-20T16:00:00.000Z"
+    },
+    {
+     "hostname": "clients.a-very-long-custom-domain-name-of-a-law-firm.example.test",
+     "role": "public",
+     "kind": "custom",
+     "status": "pending",
+     "verifiedAt": null
+    }
+   ],
+   "credentialRoles": [
+    "app",
+    "ro",
+    "report"
+   ],
+   "provisioning": {
+    "lastStep": "activate",
+    "lastStatus": "done",
+    "at": "2026-12-20T16:05:00.000Z"
+   },
+   "migrations": {
+    "recorded": 9,
+    "walked": true,
+    "behind": [
+     "scripts/leadsL3aMigrate.js",
+     "scripts/aMigrationScriptWithAVeryLongNameThatHoldsNoBreakAtAll2026.js"
+    ]
+   },
+   "health": {
+    "ok": false,
+    "heartbeatAt": null,
+    "heartbeatAgeSec": null,
+    "alertSweepAt": null,
+    "error": "TENANT_DB_UNAVAILABLE:no_credentials"
+   }
+  },
+  {
+   "id": 3,
+   "slug": "suspended-firm",
+   "status": "suspended",
+   "isImplicit": false,
+   "dbName": "yc_t3_suspended",
+   "docBucket": "suspended-firm-docs",
+   "createdAt": "2026-12-21T10:00:00.000Z",
+   "hosts": [
+    {
+     "hostname": "suspended-firm.platform.example.test",
+     "role": "app",
+     "kind": "platform",
+     "status": "active",
+     "verifiedAt": null
+    }
+   ],
+   "credentialRoles": [
+    "app",
+    "ro"
+   ],
+   "provisioning": {
+    "lastStep": "activate",
+    "lastStatus": "done",
+    "at": "2026-12-21T10:30:00.000Z"
+   },
+   "migrations": {
+    "recorded": 0,
+    "walked": true,
+    "behind": [
+     "scripts/leadsL3aMigrate.js"
+    ]
+   },
+   "health": null
+  },
+  {
+   "id": 4,
+   "slug": "new-firm",
+   "status": "provisioning",
+   "isImplicit": false,
+   "dbName": "yc_t4_new_firm",
+   "docBucket": null,
+   "createdAt": "2026-12-29T08:00:00.000Z",
+   "hosts": [],
+   "credentialRoles": [],
+   "provisioning": {
+    "lastStep": "schema",
+    "lastStatus": "running",
+    "at": "2026-12-29T08:10:00.000Z"
+   },
+   "migrations": {
+    "recorded": 0,
+    "walked": false,
+    "behind": []
+   },
+   "health": null
+  }
+ ]
+}

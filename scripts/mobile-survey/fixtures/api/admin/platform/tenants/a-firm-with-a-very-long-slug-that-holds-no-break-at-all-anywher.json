@@ -1,0 +1,127 @@
+{
+ "asOf": "2026-12-29T12:00:00.000Z",
+ "registry": {
+  "enabled": true,
+  "loads": 412,
+  "lastLoadAt": "2026-12-29T11:59:40.000Z",
+  "lastOkAt": "2026-12-29T11:58:40.000Z",
+  "consecutiveFailures": 1,
+  "lastErrorCode": "REGISTRY_TIMEOUT",
+  "liveCount": 3,
+  "docBucketColumn": true
+ },
+ "ledgerTable": true,
+ "provisioningTable": true,
+ "docBucketColumn": true,
+ "tenant": {
+  "id": 2,
+  "slug": "a-firm-with-a-very-long-slug-that-holds-no-break-at-all-anywher",
+  "status": "active",
+  "isImplicit": false,
+  "dbName": "yc_t2_a_firm_with_a_long_schema",
+  "docBucket": null,
+  "createdAt": "2026-12-20T15:30:00.000Z",
+  "hosts": [
+   {
+    "hostname": "a-firm-with-a-very-long-slug-that-holds-no-break-at-all-anywher.platform.example.test",
+    "role": "app",
+    "kind": "platform",
+    "status": "active",
+    "verifiedAt": "2026-12-20T16:00:00.000Z"
+   },
+   {
+    "hostname": "clients.a-very-long-custom-domain-name-of-a-law-firm.example.test",
+    "role": "public",
+    "kind": "custom",
+    "status": "pending",
+    "verifiedAt": null
+   }
+  ],
+  "credentialRoles": [
+   "app",
+   "ro",
+   "report"
+  ],
+  "provisioning": {
+   "lastStep": "activate",
+   "lastStatus": "done",
+   "at": "2026-12-20T16:05:00.000Z"
+  },
+  "migrations": {
+   "recorded": 9,
+   "walked": true,
+   "behind": [
+    "scripts/leadsL3aMigrate.js",
+    "scripts/aMigrationScriptWithAVeryLongNameThatHoldsNoBreakAtAll2026.js"
+   ]
+  },
+  "health": {
+   "ok": true,
+   "heartbeatAt": "2026-12-29T11:20:00.000Z",
+   "heartbeatAgeSec": 2400,
+   "alertSweepAt": null,
+   "error": null
+  },
+  "provisioningSteps": [
+   {
+    "step": "validate",
+    "status": "done",
+    "startedAt": "2026-12-20T15:30:00.000Z",
+    "finishedAt": "2026-12-20T15:30:01.000Z",
+    "detail": null
+   },
+   {
+    "step": "schema",
+    "status": "done",
+    "startedAt": "2026-12-20T15:31:00.000Z",
+    "finishedAt": "2026-12-20T15:40:00.000Z",
+    "detail": {
+     "statements": 412,
+     "template": "aTemplateNameThatIsLongAndHoldsNoBreakAtAllSoItMustWrapOrScroll",
+     "resumed": false
+    }
+   },
+   {
+    "step": "activate",
+    "status": "done",
+    "startedAt": "2026-12-20T16:04:00.000Z",
+    "finishedAt": "2026-12-20T16:05:00.000Z",
+    "detail": {
+     "hosts": 2
+    }
+   }
+  ],
+  "recentMigrations": [
+   {
+    "id": 31,
+    "script": "scripts/aMigrationScriptWithAVeryLongNameThatHoldsNoBreakAtAll2026.js",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": "timeout",
+    "exitCode": null,
+    "lastLine": null,
+    "startedAt": "2026-12-28T20:00:00.000Z",
+    "finishedAt": "2026-12-28T20:10:00.000Z"
+   },
+   {
+    "id": 30,
+    "script": "scripts/leadsL3aMigrate.js",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "outcome": "failed",
+    "exitCode": 1,
+    "lastLine": "NO-GO \u2014 the page_visits table could not be created: a long last line that says what went wrong and what to run next, as scripts do",
+    "startedAt": "2026-12-28T19:00:00.000Z",
+    "finishedAt": "2026-12-28T19:00:04.000Z"
+   },
+   {
+    "id": 22,
+    "script": "scripts/customFieldsS5bDrop.js",
+    "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "outcome": "applied",
+    "exitCode": 0,
+    "lastLine": "GO \u2014 nothing to do",
+    "startedAt": "2026-12-22T19:00:00.000Z",
+    "finishedAt": "2026-12-22T19:00:02.000Z"
+   }
+  ]
+ }
+}

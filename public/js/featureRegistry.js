@@ -431,6 +431,15 @@ window.FEATURE_REGISTRY = {
     label: 'AI connections', icon: 'plug', target: 'mcpConnectionsDiv', group: 'admin',
     gate: 'su',
   },
+  // The platform operator's Tenants page (tenancy PC2): every tenant of the
+  // registry, read-only. Its routes (routes/admin.platform.js) are
+  // superuserOnlyFor and exist on tenant 1 only — on any other tenant the page
+  // says one sentence. In no default layout: tenant 1's Admin page gets the
+  // tile by a data step (ref/TENANCY_RUNBOOK.md, "Seeing tenants in the app").
+  adminPlatformTenants: {
+    label: 'Tenants (SU)', icon: 'building', target: 'platformTenantsDiv', group: 'admin',
+    gate: 'su',
+  },
 
   // ── In no default layout: "More actions" (ui-custom S6b) ─────────────────
   // Launcher items for things the shell already does from fixed chrome, and

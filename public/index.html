@@ -7275,6 +7275,14 @@
     <iframe data-src="/mcpConnections.html"
             style="width:100%; height:80vh; border:1px solid var(--border); border-radius:6px; background:var(--page-bg);"></iframe>
   </div>
+
+  <!-- Tenants: the platform operator's read-only view of the tenant registry
+       (tenancy PC2, routes/admin.platform.js). Its routes exist on tenant 1
+       only; on any other tenant the page says so in one sentence. -->
+  <div id="platformTenantsDiv" style="display:none; margin-top:10px;">
+    <iframe data-src="/platformTenants.html"
+            style="width:100%; height:80vh; border:1px solid var(--border); border-radius:6px; background:var(--page-bg);"></iframe>
+  </div>
 </div>
 <style>
   /* Drill-in pill strip for big-button tabs */
