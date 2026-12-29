@@ -34,12 +34,12 @@ const lower = (list) => list.map((h) => h.toLowerCase());
 let upload;
 
 beforeAll(async () => {
+  const before = process.env.DOC_BUCKET;
+  process.env.DOC_BUCKET = 'lsg-yc-docs-one';   // tenant 1's bucket is the service's environment, read when lib/tenant.js loads
   const tenant = require('../lib/tenant');
-  const fc = require('../lib/firmConfig');
+  if (before === undefined) delete process.env.DOC_BUCKET; else process.env.DOC_BUCKET = before;
   const gcs = require('../services/gcsDocumentProvider');
   const A = tenant.implicit();
-  fc._test({ db: { query: async () => [[{ key: 'storage_gcs_bucket', value: 'lsg-yc-docs-one' }]] }, tenant: A });
-  await fc.ensureLoaded(A);
   gcs._test.setStorage({
     bucket: (name) => ({ file: (key) => ({ getSignedUrl: async (o) => [`https://storage.googleapis.com/${name}/${key}?X-Goog-Signature=fake&action=${o.action}`] }) }),
   });

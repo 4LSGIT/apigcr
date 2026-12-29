@@ -81,7 +81,7 @@ gated('gcsDocumentProvider against a real bucket', () => {
 
   const DB = { fake: 'db' };
   const made = [];           // keys to delete
-  let gcs, tenant, A, storage;
+  let gcs, tenant, A, NOWHERE, storage;
   const P = () => gcs.gcsProvider;
   const as = (fn) => tenant.run(A, fn);
   const put = (u, body, headers) => fetch(u.url, { method: u.method, headers: headers || u.headers, body, signal: net() });
@@ -96,12 +96,15 @@ gated('gcsDocumentProvider against a real bucket', () => {
     });
     storage = new Storage({ authClient });
 
+    // Tenant 1's bucket is the service's environment (DOC_BUCKET), read when lib/tenant.js loads; a registry
+    // tenant's is its record. NOWHERE names a bucket that does not exist.
+    const before = process.env.DOC_BUCKET;
+    process.env.DOC_BUCKET = G.bucket;
     tenant = require('../lib/tenant');
-    const fc = require('../lib/firmConfig');
+    if (before === undefined) delete process.env.DOC_BUCKET; else process.env.DOC_BUCKET = before;
     gcs = require('../services/gcsDocumentProvider');
     A = tenant.implicit();
-    fc._test({ db: { query: async () => [[{ key: gcs.BUCKET_KEY, value: G.bucket }]] }, tenant: A, resetCache: true });
-    await fc.ensureLoaded(A);
+    NOWHERE = tenant._test({ add: { id: 2, slug: 'nowhere', record: { docBucket: 'lsg-yc-docs-twin-absent-q7x2k9v4m1' } } });
     gcs._test.setStorage(storage);
   });
 
@@ -227,29 +230,39 @@ gated('gcsDocumentProvider against a real bucket', () => {
     expect(r.headers.get('access-control-allow-origin')).toBe(G.origin);
   });
 
-  // A fact for the slice that adds a size cap (the provider does not send this header yet):
-  // a signed x-goog-content-length-range is enforced by Google, and the bucket's rule allows it.
-  test('a signed x-goog-content-length-range refuses a body over the cap and takes one under it', async () => {
-    const key = gcs.mintKey();
-    made.push(key);
-    const range = { 'x-goog-content-length-range': '0,10', 'x-goog-if-generation-match': '0' };
-    const [url] = await storage.bucket(G.bucket).file(key).getSignedUrl({
-      version: 'v4', action: 'write', expires: Date.now() + 300000, contentType: 'text/plain', extensionHeaders: range,
-    });
-    const headers = { 'Content-Type': 'text/plain', ...range };
-    const big = await fetch(url, { method: 'PUT', headers, body: 'x'.repeat(11), signal: net() });
+  test('the size cap directUpload signs is enforced by Google: a body over it is refused with nothing stored, one at it is taken', async () => {
+    const u = await as(() => P().directUpload(DB, { path: '/twin', filename: 'cap.txt' }, { contentType: 'text/plain', maxBytes: 10 }));
+    made.push(u.externalId);
+    expect([u.maxBytes, u.headers['x-goog-content-length-range']]).toEqual([10, '0,10']);
+    const big = await put(u, 'x'.repeat(11));
     expect(big.status).toBe(400);
-    const absent = await as(() => P().stat(DB, key)).then(() => null, (x) => x);
+    const absent = await as(() => P().stat(DB, u.externalId)).then(() => null, (x) => x);
     expect(P().isNotFound(absent)).toBe(true);
-    const small = await fetch(url, { method: 'PUT', headers, body: 'x'.repeat(10), signal: net() });
+    // the cap is part of the signature: a browser that sends a larger one, or none, is refused
+    const { 'x-goog-content-length-range': _cap, ...without } = u.headers;
+    expect((await put(u, 'x', without)).status).toBe(400);
+    expect((await put(u, 'x', { ...u.headers, 'x-goog-content-length-range': '0,1000' })).status).toBe(403);
+    const small = await put(u, 'x'.repeat(10));
     expect(small.status).toBe(200);
 
-    const pre = await fetch(url, {
+    const pre = await fetch(u.url, {
       method: 'OPTIONS', signal: net(),
-      headers: { Origin: G.origin, 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': 'content-type,x-goog-content-length-range,x-goog-if-generation-match' },
+      headers: { Origin: G.origin, 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': Object.keys(u.headers).map((h) => h.toLowerCase()).join(',') },
     });
     const allowed = (pre.headers.get('access-control-allow-headers') || '').split(',').map((s) => s.trim().toLowerCase());
     expect(allowed).toContain('x-goog-content-length-range');
+  });
+
+  test('a bucket that does not exist answers 404 like a missing object, and is never taken for one', async () => {
+    const key = gcs.mintKey();
+    const there = (fn) => tenant.run(NOWHERE, fn);
+    for (const [name, op] of Object.entries({
+      stat: () => P().stat(DB, key), download: () => P().download(DB, key), remove: () => P().remove(DB, key),
+      tempViewUrl: () => P().tempViewUrl(DB, key), move: () => P().move(DB, key, '/a/b.pdf'), rename: () => P().rename(DB, key, 'b.pdf'), upload: () => P().upload(DB, { path: '/twin/x.txt' }, 'x'),
+    })) {
+      const e = await there(op).then(() => null, (x) => x);
+      expect([name, e && e.code, e && P().isNotFound(e), e && P().isTransient(e)]).toEqual([name, 'STORAGE_GCS_BUCKET_MISSING', false, false]);
+    }
   });
 
   test('a key that was never written: stat, download, move, rename and remove all fail as not-found', async () => {

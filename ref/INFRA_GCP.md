@@ -247,7 +247,7 @@ export command). Non-secret values inline.
   `DOC_BUCKET` (not a secret; unset in production) is the NAME of TENANT 1's document
   bucket: `lib/tenant.js` puts it on tenant 1's record (`docBucket`) when it has the
   shape `services/gcsDocumentProvider.js` exports; `tenantDb.docBucketFor()` answers it,
-  and nothing calls that yet.
+  and the document bucket provider is its one caller (not registered: no firm runs on it yet).
   Unset or blank, tenant 1 has no bucket there; a value of another shape is the same,
   with one log line and — when the registry is on — one `tenant_registry_bad_doc_bucket`
   alert, never a failed boot. Every other tenant's name is its registry row's

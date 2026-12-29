@@ -138,7 +138,7 @@ mutant m_v12 stages '^V13d ' 'case ",$PF_METHODS," in *,PUT,*) return 0;; esac; 
 mutant m_v13 stages '^V13c ' '[ "$PF_ORIGIN" = "$1" ] || return 1' 'true'
 mutant m_v25 stages '^V13f ' 'case ",$PF_HEADERS," in *",$h,"*) ;; *) return 1;; esac; done' 'case ",$PF_HEADERS," in *",$h,"*) ;; *) ;; esac; done'
 mutant m_v26 stages '^V1 ' '-H "Access-Control-Request-Headers: ${UPLOAD_HEADERS// /,}"' '-H "Access-Control-Request-Headers: content-type"'
-mutant m_v27 stages '^V13e ' 'UPLOAD_HEADERS="content-type x-goog-if-generation-match x-goog-meta-yc-name x-goog-meta-yc-path"' 'UPLOAD_HEADERS="content-type x-goog-if-generation-match x-goog-meta-yc-path"'
+mutant m_v27 stages '^V13e ' 'UPLOAD_HEADERS="content-type x-goog-content-length-range x-goog-if-generation-match x-goog-meta-yc-name x-goog-meta-yc-path"' 'UPLOAD_HEADERS="content-type x-goog-if-generation-match x-goog-meta-yc-path"'
 mutant m_v28 stages '^V13g ' "| tail -1 | tr -d ' ' | tr 'A-Z' 'a-z')" "| tail -1 | tr -d ' ')"
 mutant m_v14 stages '^V1 ' '-X OPTIONS -H "Origin: $1" \' '-X OPTIONS -H "Origin: https://app.4lsg.com" \'
 mutant m_v15 stages '^V5 ' '    [ "$cs" = 200 ] && cmp -s "$TMP/signed.out" "$TMP/probe.txt" && ok' '    true && ok'

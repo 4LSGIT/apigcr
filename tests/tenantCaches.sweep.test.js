@@ -94,8 +94,6 @@ describe('lib/tenantDb.tenantFor', () => {
         "const _who = (db, what) => require('../lib/tenantDb').tenantFor(db, 'fieldDefService.' + what, { from: __filename });",
         "const t = require('../lib/tenantDb').tenantFor(null, 'fieldDefService.bump', { tenant });",
       ],
-      // storage-seam D5a: whose BUCKET — the handle's tenant, else the ambient one, asked strictly; read before the first await of every provider call
-      'services/gcsDocumentProvider.js': ["const t = require('../lib/tenantDb').tenantFor(db, 'gcsDocumentProvider.bucket', { strict: true });"],
       'services/hostRouteService.js': ["try { t = require('../lib/tenantDb').tenantFor(db, 'hostRouteService.lookup'); }"],
       'services/oauthService.js': ["const slot = `${require('../lib/tenantDb').tenantFor(db, 'oauthService.refreshTokens').id}:${credentialId}`;"],
       'services/phoneIngestService.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'phoneIngest.firmNumbers').id;"],
@@ -112,12 +110,16 @@ describe('lib/tenantDb.tenantFor', () => {
     expect(fn.indexOf('tenantFor(')).toBeLessThan(fn.indexOf('(async () =>'));       // never inside the single-flight loader
   });
 
-  test('only strict callers skip the one-tenant answer: tenantDb.js (docBucketFor), gcsDocumentProvider.js, reportService.js', () => {
-    expect(Object.keys(callers(/tenantFor\([^\n]*strict:\s*true/))).toEqual(['lib/tenantDb.js', 'services/gcsDocumentProvider.js', 'services/reportService.js']);
+  test('only strict callers skip the one-tenant answer: tenantDb.js (docBucketFor) and reportService.js', () => {
+    expect(Object.keys(callers(/tenantFor\([^\n]*strict:\s*true/))).toEqual(['lib/tenantDb.js', 'services/reportService.js']);
   });
 
-  test('docBucketFor (a tenant\'s document bucket, from the registry) has no caller yet: the first one is added here', () => {
-    expect(callers(/docBucketFor\(/)).toEqual({ 'lib/tenantDb.js': ['function docBucketFor(handle, what) {'] });
+  test('docBucketFor (a tenant\'s document bucket, from the registry) has ONE caller: the bucket provider, before the first await of every call', () => {
+    // storage-seam D5c: whose BUCKET — the handle's tenant, else the ambient one, asked strictly inside docBucketFor
+    expect(callers(/docBucketFor\(/)).toEqual({
+      'lib/tenantDb.js': ['function docBucketFor(handle, what) {'],
+      'services/gcsDocumentProvider.js': ["const name = require('../lib/tenantDb').docBucketFor(db, 'gcsDocumentProvider.bucket');"],
+    });
   });
 });
 

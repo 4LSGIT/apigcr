@@ -10,9 +10,7 @@
  * answer. The slice that moves the writers onto keys (D5c) registers it and
  * adds 'gcs' to the storage_provider setting's options. Until then this file
  * is the provider contract (documentSourceService's header) implemented and
- * tested on its own. Known to be D5c's, not done here: telling a missing
- * BUCKET from a missing object (both answer 404), a size cap on the signed
- * upload, and whatever the real-bucket twin shows Google refuses.
+ * tested on its own.
  *
  * ── THE TRUTH MODEL ───────────────────────────────────────────────────────
  * Nobody touches the bucket out of band; the app is its only writer. So:
@@ -30,24 +28,26 @@
  * never read back as truth: after a move they are stale by design.
  *
  * ── ONE BUCKET PER TENANT ─────────────────────────────────────────────────
- * (Fred, 2026-12-24.) The bucket's name is the tenant's own setting
- * `storage_gcs_bucket`, written when the firm's bucket is created (the bucket
- * runbook). The tenant is named by the db handle the call was given, else by
- * the ambient tenant of the request or job — asked STRICTLY (lib/tenantDb.js
- * tenantFor), so a call nothing names is NO_TENANT even while the registry
- * holds one tenant. A tenant without the row is refused
- * (STORAGE_GCS_BUCKET_UNSET) and a value that is not a platform bucket name
- * (lsg-yc-docs-…) is refused (STORAGE_GCS_BUCKET_INVALID): there is no default
- * bucket and no environment fallback. No client and no bucket name is kept
- * between calls; a `bucket` a caller passes in is never read.
+ * (Fred, 2026-12-24.) The bucket's name is the platform REGISTRY's, never a
+ * setting: lib/tenantDb.js docBucketFor — a registry tenant's row
+ * (yc_master.tenants.doc_bucket, written by provisioning only, unique across
+ * tenants), tenant 1's from the service's env DOC_BUCKET. A firm cannot write
+ * either, and that is the point: one runtime service account holds every
+ * firm's bucket, so a name a firm's own superuser could set would let it name
+ * another firm's. The tenant is named by the db handle the call was given,
+ * else by the ambient tenant of the request or job — asked STRICTLY, so a call
+ * nothing names is NO_TENANT even while the registry holds one tenant. A
+ * tenant with no bucket is refused (STORAGE_GCS_BUCKET_UNSET); a name that is
+ * not a platform bucket name (lsg-yc-docs-…) is refused here too
+ * (STORAGE_GCS_BUCKET_INVALID), though the registry already drops one. There
+ * is no default bucket. No client and no bucket name is kept between calls; a
+ * `bucket` a caller passes in is never read.
  *
- * OPEN BEFORE D5c REGISTERS THIS (ref/DOCUMENTS_V3_DESIGN.md §9, D5 row): the
- * row is `edit: 'console'`, which a firm's own SU can write, and the runtime
- * service account holds every firm's bucket. So with two tenants a firm's SU
- * could name ANOTHER firm's bucket here, and nothing in this file would know.
- * The name has to move somewhere a tenant cannot write (the platform's
- * registry record), or be checked against the tenant, before any firm runs
- * on this provider.
+ * A bucket that does not exist answers 404 exactly as a missing object does.
+ * Only Google's own "No such object" is a missing object (isNotFound); any
+ * other 404 is refused as STORAGE_GCS_BUCKET_MISSING with no status, so a
+ * caller that treats not-found as "already gone" never takes a missing bucket
+ * for a deleted file.
  *
  * ── ENTRIES ───────────────────────────────────────────────────────────────
  * The seam's callers read Dropbox's entry fields, so this provider answers in
@@ -63,13 +63,14 @@
 
 const crypto = require('crypto');
 
-const BUCKET_KEY = 'storage_gcs_bucket';
 const KEY_PREFIX = 'doc/';
 const BUCKET_SHAPE = /^lsg-yc-docs-[a-z0-9-]{0,50}[a-z0-9]$/;   // the bucket runbook's prefix; GCS allows 63 characters in all
 const IO_TIMEOUT_MS = 60_000;
 const VIEW_URL_TTL_SEC = 4 * 60 * 60;        // Dropbox's temporary link lives 4 h; the callers assume no less
 const UPLOAD_URL_TTL_SEC = 2 * 60 * 60;      // dropboxService.getTemporaryUploadLink's default
 const UPLOAD_URL_MAX_TTL_SEC = 4 * 60 * 60;
+const UPLOAD_MAX_BYTES = 1024 * 1024 * 1024;   // one signed PUT stores at most this; a caller may ask for less, never more
+const NO_SUCH_OBJECT = /^No such object\b/;  // Google's words for a missing OBJECT; a missing bucket answers 404 too, in other words
 const MAX_SEGMENT_CHARS = 255;
 const DEFAULT_CONTENT_TYPE = 'application/octet-stream';
 const LABEL_MAX = 1024;
@@ -112,6 +113,12 @@ function _gcsStatus(err) {
 /** Wrap a library failure: keep its HTTP status (the predicates read it), name the operation. */
 function _wrap(err, what) {
   if (err && err.code && String(err.code).startsWith('STORAGE_GCS')) return err;
+  const status = _gcsStatus(err);
+  // 404 means "this object is not there" only when Google says so. Anything else answering 404 (the bucket itself) must
+  // never read as a deleted file: no status, so isNotFound is false.
+  if (status === 404 && !NO_SUCH_OBJECT.test(String(err && err.message || ''))) {
+    return _err('STORAGE_GCS_BUCKET_MISSING', `${what}: the document bucket did not answer for this object (${err && err.message ? err.message : err})`, { status: null, cause: err });
+  }
   return _err('STORAGE_GCS', `${what}: ${err && err.message ? err.message : err}`, { status: _gcsStatus(err), cause: err });
 }
 
@@ -136,11 +143,9 @@ function _bounded(promise, what, ms = IO_TIMEOUT_MS) {
  * it before its first await.
  */
 function bucketName(db) {
-  const t = require('../lib/tenantDb').tenantFor(db, 'gcsDocumentProvider.bucket', { strict: true });   // deferred require (convention)
-  const raw = require('../lib/firmConfig').cfgFor(t, BUCKET_KEY);
-  const name = raw == null ? '' : String(raw).trim();
-  if (!name) throw _err('STORAGE_GCS_BUCKET_UNSET', `${BUCKET_KEY} is not set for this firm — it has no document bucket`);
-  if (!BUCKET_SHAPE.test(name)) throw _err('STORAGE_GCS_BUCKET_INVALID', `${BUCKET_KEY} is not a document bucket name (lsg-yc-docs-…)`);
+  const name = require('../lib/tenantDb').docBucketFor(db, 'gcsDocumentProvider.bucket');   // deferred require (convention)
+  if (name == null || name === '') throw _err('STORAGE_GCS_BUCKET_UNSET', 'this firm has no document bucket in the platform registry');
+  if (typeof name !== 'string' || !BUCKET_SHAPE.test(name)) throw _err('STORAGE_GCS_BUCKET_INVALID', 'the registry\'s document bucket is not a document bucket name (lsg-yc-docs-…)');
   return name;
 }
 
@@ -416,11 +421,15 @@ const gcsProvider = {
     const key = mintKey();
     const labels = { 'x-goog-meta-yc-path': _label(path), 'x-goog-meta-yc-name': _label(_basename(path)) };
     const once = { 'x-goog-if-generation-match': '0' };   // the URL can create the object once, never replace it
+    // Signed, so Google refuses a larger body (400, nothing stored): the browser cannot raise it.
+    const asked = Number(opts.maxBytes);
+    const cap = Number.isSafeInteger(asked) && asked > 0 ? Math.min(asked, UPLOAD_MAX_BYTES) : UPLOAD_MAX_BYTES;
+    const size = { 'x-goog-content-length-range': `0,${cap}` };
     const [url] = await _bounded(bucket.file(key).getSignedUrl({
       version: 'v4', action: 'write', expires: Date.now() + ttl * 1000,
-      contentType, extensionHeaders: { ...labels, ...once },
+      contentType, extensionHeaders: { ...labels, ...once, ...size },
     }), 'directUpload');
-    return { url, method: 'PUT', headers: { 'Content-Type': contentType, ...labels, ...once }, path, externalId: key, expiresInSec: ttl };
+    return { url, method: 'PUT', headers: { 'Content-Type': contentType, ...labels, ...once, ...size }, path, externalId: key, expiresInSec: ttl, maxBytes: cap };
   },
 
   async listChanges() {
@@ -440,7 +449,8 @@ const gcsProvider = {
   normalizePath,
 
   isCursorReset: () => false,
-  isNotFound:    (err) => _gcsStatus(err) === 404,
+  // Only what _wrap judged a missing OBJECT: a raw library 404 (a missing bucket answers one too) is never "gone".
+  isNotFound:    (err) => !!err && err.code === 'STORAGE_GCS' && err.status === 404,
   isTransient:   (err) => {
     if (err && err.code === 'STORAGE_GCS_TIMEOUT') return true;
     if (_socketCode(err)) return true;
@@ -454,8 +464,8 @@ module.exports = {
   gcsNameRules,
   bucketName,
   mintKey,
-  BUCKET_KEY,
   BUCKET_SHAPE,
+  UPLOAD_MAX_BYTES,
   KEY_PREFIX,
   _test: { setStorage(s) { _storageOverride = s; } },
 };

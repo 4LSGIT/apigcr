@@ -71,8 +71,12 @@ const inTenant = (t, fn) => tenant.run(t, fn);
 const DB = { fake: 'db' };   // not a tenantDb handle (a transaction connection is not one either): the ambient tenant names whose call it is
 const KEY = /^doc\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+const ENV_BEFORE = process.env.DOC_BUCKET;
+afterAll(() => { if (ENV_BEFORE === undefined) delete process.env.DOC_BUCKET; else process.env.DOC_BUCKET = ENV_BEFORE; });
+
 beforeEach(async () => {
   jest.resetModules();
+  process.env.DOC_BUCKET = 'lsg-yc-docs-one';   // tenant 1's bucket is the service's environment, read when lib/tenant.js loads
   tenant = require('../lib/tenant');
   fc = require('../lib/firmConfig');
   gcs = require('../services/gcsDocumentProvider');
@@ -80,8 +84,10 @@ beforeEach(async () => {
   A = tenant.implicit();
   B = tenant._test({ add: { id: 2, slug: 'second' } });
   C = tenant._test({ add: { id: 3, slug: 'third' } });
-  fc._test({ db: settings([{ key: 'storage_gcs_bucket', value: 'lsg-yc-docs-one' }]), tenant: A });
-  fc._test({ db: settings([{ key: 'storage_gcs_bucket', value: '  lsg-yc-docs-two ' }]), tenant: B });
+  // The bucket is the REGISTRY's (lib/tenantDb.js docBucketFor): a record field, never a setting.
+  tenant._test({ setRecord: [B, { docBucket: 'lsg-yc-docs-two' }] });
+  fc._test({ db: settings([{ key: 'storage_gcs_bucket', value: 'lsg-yc-docs-from-a-setting' }]), tenant: A });   // a leftover row is never read
+  fc._test({ db: settings([]), tenant: B });
   fc._test({ db: settings([{ key: 'app_url', value: 'https://three.example.test' }]), tenant: C });
   await fc.ensureLoaded(A); await fc.ensureLoaded(B); await fc.ensureLoaded(C);
   world = fakeStorage();
@@ -144,8 +150,6 @@ describe('whose bucket — one per tenant, never a default', () => {
     jest.resetModules();
     const t1 = require('../lib/tenant'), fc1 = require('../lib/firmConfig'), g1 = require('../services/gcsDocumentProvider');
     const only = t1.implicit();
-    fc1._test({ db: settings([{ key: 'storage_gcs_bucket', value: 'lsg-yc-docs-one' }]), tenant: only });
-    await fc1.ensureLoaded(only);
     const w = fakeStorage(); g1._test.setStorage(w.storage);
     const e = await Promise.resolve().then(() => g1.gcsProvider.context(DB)).catch((x) => x);
     expect(e.code).toBe('NO_TENANT');
@@ -178,21 +182,30 @@ describe('whose bucket — one per tenant, never a default', () => {
     expect([...new Set(world.calls.map((c) => c.bucket))]).toEqual(['lsg-yc-docs-one']);
     const before = world.calls.length;
     for (const bad of ['some-other-bucket', 'lsg-yc-docs-', 'lsg-yc-docs-x-', 'LSG-YC-DOCS-ONE', 'lsg-yc-docs-a/b', 'gs://lsg-yc-docs-one', 'lsg-yc-docs-one\nx', `lsg-yc-docs-${'a'.repeat(52)}`]) {
-      fc._test({ db: settings([{ key: 'storage_gcs_bucket', value: bad }]), tenant: C, resetCache: true });
-      await fc.ensureLoaded(C);
+      tenant._test({ setRecord: [C, { docBucket: bad }] });
       const err = await inTenant(C, async () => P.context(DB)).catch((x) => x);
       expect([bad, err && err.code]).toEqual([bad, 'STORAGE_GCS_BUCKET_INVALID']);
     }
-    fc._test({ db: settings([{ key: 'storage_gcs_bucket', value: `lsg-yc-docs-${'a'.repeat(51)}` }]), tenant: C, resetCache: true });   // 63 in all: the longest GCS allows
-    await fc.ensureLoaded(C);
+    tenant._test({ setRecord: [C, { docBucket: `lsg-yc-docs-${'a'.repeat(51)}` }] });   // 63 in all: the longest GCS allows
     expect((await inTenant(C, () => P.context(DB))).bucket).toHaveLength(63);
     expect(world.calls.length).toBe(before);
   });
 
-  test('there is no environment fallback and the setting has no default', () => {
-    expect(fc.REGISTRY.storage_gcs_bucket).toEqual({});
-    const e = require('../lib/settingsRegistry').get('storage_gcs_bucket');
-    expect([e.kind, e.edit, e.env, e.default]).toEqual(['system', 'console', undefined, undefined]);
+  test('the name is the registry\'s alone: no setting of that name exists, a leftover row is never read, and a tenant with none is refused', async () => {
+    expect(fc.REGISTRY.storage_gcs_bucket).toBeUndefined();
+    expect(require('../lib/settingsRegistry').get('storage_gcs_bucket')).toBeFalsy();
+    const src = require('fs').readFileSync(require.resolve('../services/gcsDocumentProvider'), 'utf8');
+    expect(src).not.toMatch(/firmConfig|cfgFor|process\.env/);
+    expect(src.match(/docBucketFor\(/g)).toHaveLength(1);
+    // C has a record and no bucket; a tenant whose record is gone has none either; '' and a non-string are no name
+    for (const rec of [{ docBucket: null }, {}, { docBucket: '' }, null]) {
+      tenant._test({ setRecord: [C, rec] });
+      const err = await inTenant(C, async () => P.context(DB)).catch((x) => x);
+      expect([JSON.stringify(rec), err && err.code]).toEqual([JSON.stringify(rec), 'STORAGE_GCS_BUCKET_UNSET']);
+    }
+    tenant._test({ setRecord: [C, { docBucket: ['lsg-yc-docs-one'] }] });
+    expect((await inTenant(C, async () => P.context(DB)).catch((x) => x)).code).toBe('STORAGE_GCS_BUCKET_INVALID');
+    expect(world.calls).toEqual([]);
   });
 });
 
@@ -349,12 +362,12 @@ describe('directUpload — the browser sends the bytes', () => {
     const labels = { 'x-goog-meta-yc-path': encodeURIComponent('/  Cases/ Doe/Client Uploads/scan 1.pdf'), 'x-goog-meta-yc-name': encodeURIComponent('scan 1.pdf') };
     expect(r).toEqual({
       url: `https://storage.googleapis.com/lsg-yc-docs-one/${r.externalId}?X-Goog-Signature=fake&action=write`,
-      method: 'PUT', headers: { 'Content-Type': 'application/pdf', ...labels, 'x-goog-if-generation-match': '0' },
-      path: '/  Cases/ Doe/Client Uploads/scan 1.pdf', externalId: r.externalId, expiresInSec: 600,
+      method: 'PUT', headers: { 'Content-Type': 'application/pdf', ...labels, 'x-goog-if-generation-match': '0', 'x-goog-content-length-range': '0,1073741824' },
+      path: '/  Cases/ Doe/Client Uploads/scan 1.pdf', externalId: r.externalId, expiresInSec: 600, maxBytes: 1073741824,
     });
     const o = world.calls[0].o;
     expect([world.calls.length, world.calls[0].key, o.version, o.action, o.contentType]).toEqual([1, r.externalId, 'v4', 'write', 'application/pdf']);
-    expect(o.extensionHeaders).toEqual({ ...labels, 'x-goog-if-generation-match': '0' });
+    expect(o.extensionHeaders).toEqual({ ...labels, 'x-goog-if-generation-match': '0', 'x-goog-content-length-range': '0,1073741824' });
     expect(Math.round((o.expires - Date.now()) / 1000)).toBe(600);
     expect(world.buckets.get('lsg-yc-docs-one').size).toBe(0);   // nothing exists until the browser's PUT
   });
@@ -407,9 +420,43 @@ describe('what it declares and what it does not do', () => {
     expect(require('../lib/storageFolderCheck').problem({ case: { active: { default: '/  Cases/ {{lfm_name}}: {{number}} ' } }, contact: null }, r)).toBeNull();
   });
 
+  test('a bucket that is not there is never taken for a missing file: only Google\'s "No such object" is not-found', async () => {
+    const e = await inTenant(A, () => P.upload(DB, { path: '/x/a.pdf' }, 'hi'));
+    const gone = await inTenant(A, () => P.stat(DB, 'doc/00000000-0000-4000-8000-000000000000')).catch((x) => x);
+    expect([gone.code, gone.status, P.isNotFound(gone)]).toEqual(['STORAGE_GCS', 404, true]);
+    // what Google answers for every operation on a bucket that does not exist (read on the real service, 2026-12-29)
+    const noBucket = () => Object.assign(new Error('The specified bucket does not exist.'), { code: 404 });
+    const file = { getMetadata: async () => { throw noBucket(); }, download: async () => { throw noBucket(); }, delete: async () => { throw noBucket(); }, save: async () => { throw noBucket(); } };
+    gcs._test.setStorage({ bucket: () => ({ file: () => file }) });
+    const ops = { stat: () => P.stat(DB, e.id), tempViewUrl: () => P.tempViewUrl(DB, e.id), download: () => P.download(DB, e.id), remove: () => P.remove(DB, e.id), upload: () => P.upload(DB, { path: '/x/b.pdf' }, 'z'), move: () => P.move(DB, e.id, '/x/c.pdf'), rename: () => P.rename(DB, e.id, 'c.pdf') };
+    for (const [name, op] of Object.entries(ops)) {
+      const err = await inTenant(A, () => op()).then(() => 'no error', (x) => x);
+      expect([name, err.code, err.status, P.isNotFound(err), P.isTransient(err), P.isNotFound(err.cause)]).toEqual([name, 'STORAGE_GCS_BUCKET_MISSING', null, false, false, false]);
+      expect(err.message).toContain('The specified bucket does not exist.');
+    }
+    // a 404 in words this file does not know is not a missing object either
+    file.getMetadata = async () => { throw Object.assign(new Error('Not Found'), { code: 404 }); };
+    expect(P.isNotFound(await inTenant(A, () => P.stat(DB, e.id)).catch((x) => x))).toBe(false);
+  });
+
+  test('a signed upload carries a size cap the browser cannot raise: the default, or less when the caller asks', async () => {
+    const GB = 1024 * 1024 * 1024;
+    expect(gcs.UPLOAD_MAX_BYTES).toBe(GB);
+    for (const [asked, cap] of [[undefined, GB], [5000, 5000], ['5000', 5000], [GB * 4, GB], [0, GB], [-1, GB], [1.5, GB], ['x', GB], [null, GB]]) {
+      world.calls.length = 0;
+      const u = await inTenant(A, () => P.directUpload(DB, { path: '/x', filename: 'y.pdf' }, { maxBytes: asked }));
+      expect([String(asked), u.headers['x-goog-content-length-range'], u.maxBytes]).toEqual([String(asked), `0,${cap}`, cap]);
+      // the header is SIGNED: it is in what the library was asked to sign, with the same value
+      expect(world.calls.find((c) => c.op === 'sign').o.extensionHeaders['x-goog-content-length-range']).toBe(`0,${cap}`);
+    }
+  });
+
   test('error verdicts: 404 is not-found, 408/429/5xx and a timeout are transient, nothing is a cursor reset', async () => {
     const at = (code) => Object.assign(new Error('x'), { code });
-    expect([404, 403, 412].map((c) => P.isNotFound(at(c)))).toEqual([true, false, false]);
+    // not-found is only an error this provider wrapped as a missing OBJECT; a raw library 404 never is
+    expect([404, 403, 412].map((c) => P.isNotFound(at(c)))).toEqual([false, false, false]);
+    expect([404, 403, 412].map((c) => P.isNotFound(Object.assign(new Error('x'), { code: 'STORAGE_GCS', status: c })))).toEqual([true, false, false]);
+    expect([null, undefined, {}, { status: 404 }, { code: 'STORAGE_GCS_BUCKET_MISSING', status: 404 }].map((e) => P.isNotFound(e))).toEqual([false, false, false, false, false]);
     expect([408, 429, 500, 503, 404, 403, 412].map((c) => P.isTransient(at(c)))).toEqual([true, true, true, true, false, false, false]);
     expect(P.isCursorReset(at(410))).toBe(false);
     // a socket failure has a WORD for a code, on the error or on what caused it

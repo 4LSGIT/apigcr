@@ -182,12 +182,12 @@ describe('who names a task\'s tenant', () => {
     expect(src.match(/resolveConfig\(/g)).toHaveLength(3);          // the definition, put(t), warmup()
   });
 
-  test('firmConfig.cfgFor is called by the two task modules and the bucket provider alone — each names its tenant first', () => {
-    // storage-seam D5a: services/gcsDocumentProvider.js reads the bucket of the tenant tenantFor(db, …, { strict: true }) named
+  test('firmConfig.cfgFor is called by the two task modules and the front door alone — each names its tenant first', () => {
+    // storage-seam D5c: services/gcsDocumentProvider.js reads NO setting — its bucket is the registry's (tenantDb.docBucketFor)
     // lib/frontDoor.js kindOfHostFor(t, host): the app_url of the tenant its caller named, to tell that tenant's app host
-    expect(filesWhere(/cfgFor\(/)).toEqual(['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/taskQueue.js', 'services/gcsDocumentProvider.js']);
+    expect(filesWhere(/cfgFor\(/)).toEqual(['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/taskQueue.js']);
     expect(codeOf('lib/frontDoor.js').match(/cfgFor\(t, 'app_url'\)/g)).toHaveLength(1);
-    expect(codeOf('services/gcsDocumentProvider.js').match(/cfgFor\(t, BUCKET_KEY\)/g)).toHaveLength(1);
+    expect(codeOf('services/gcsDocumentProvider.js')).not.toMatch(/firmConfig|cfgFor/);
   });
 
   test('task names are built in lib/doorbellTenant.js alone: no other file spells a d-/de-/he-/hs- task id', () => {

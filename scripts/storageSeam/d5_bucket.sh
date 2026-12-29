@@ -44,7 +44,7 @@ PROBE_TEXT='YisraCase document storage D5 probe object. Not client data. Kept on
 # the two drift. x-goog-content-length-range is for an upload size cap the provider does not send yet.
 CORS_METHODS="PUT GET HEAD"; CORS_HEADERS="Content-Type x-goog-if-generation-match x-goog-meta-yc-path x-goog-meta-yc-name x-goog-content-length-range ETag"; CORS_AGE=3600
 # what a browser's preflight for that PUT asks for: the request's header names, lowercase, sorted
-UPLOAD_HEADERS="content-type x-goog-if-generation-match x-goog-meta-yc-name x-goog-meta-yc-path"
+UPLOAD_HEADERS="content-type x-goog-content-length-range x-goog-if-generation-match x-goog-meta-yc-name x-goog-meta-yc-path"
 APP_ORIGIN=https://app.4lsg.com; DENIED_ORIGIN=https://not-allowed.example
 CMD=${1:-}; B=${2:-}; if [ $# -ge 2 ]; then shift 2; else shift $#; fi
 # Harness seams (unset in Cloud Shell): where anonymous / signed-URL requests go, and wait lengths.
