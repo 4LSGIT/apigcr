@@ -167,11 +167,11 @@ function cleanField(field, raw) {
     }
     case 'public_url': {
       // The base that client links are minted on: an https origin, nothing after it.
-      const s = httpUrl(raw, 'Public URL', 255, { httpsOnly: true });
+      const s = httpUrl(raw, 'Address for client links', 255, { httpsOnly: true });
       if (s === null) return null;
       const u = new URL(s);
       if ((u.pathname && u.pathname !== '/') || u.search || u.hash || u.username || u.password) {
-        throw bad('Public URL must be the site address only, like https://example.com — no path, query or login.');
+        throw bad('Address for client links must be the address only, like https://example.com — no path, query or login.');
       }
       return u.origin;
     }
@@ -321,8 +321,8 @@ async function assertPublicHost(values, prior = null) {
     if (app) served.add(new URL(app).host.toLowerCase());
   } catch { /* no app address: the host rows decide */ }
   if (!served.has(new URL(v).host.toLowerCase())) {
-    throw bad('Public URL must be one of this firm\'s own addresses' + (served.size ? ' (' + [...served].map((h) => 'https://' + h).join(', ') + ')' : '')
-      + ', or blank. Client links are written on it, and another site cannot answer them.');
+    throw bad('Address for client links must be one of this firm\'s own addresses' + (served.size ? ' (' + [...served].map((h) => 'https://' + h).join(', ') + ')' : '')
+      + ', or blank. Booking, manage and video links are written on it, and another site cannot answer them. The brand\'s own website goes in Website.');
   }
 }
 

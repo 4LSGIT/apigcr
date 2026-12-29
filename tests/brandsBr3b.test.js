@@ -74,8 +74,8 @@ function world({ appt = { brand_id: 7 }, brand, fail = null, boxAppt = '41', val
       throw new Error('unexpected ' + url);
     },
   });
-  vm.runInContext([constSrc('APPT_CANCEL_MSG'), syncFnSrc('apptCancelFirmText'), fnSrc('apptCancelBrandMsg'),
-    'this.run = apptCancelBrandMsg; this.firmText = apptCancelFirmText; this.firm = apptCancelFirmText();'].join('\n'), ctx);
+  vm.runInContext([constSrc('APPT_CANCEL_MSG'), syncFnSrc('apptCancelFirmText'), fnSrc('apptCancelBrandText'), fnSrc('apptCancelBrandMsg'),
+    'this.run = apptCancelBrandMsg; this.brandText = apptCancelBrandText; this.firmText = apptCancelFirmText; this.firm = apptCancelFirmText();'].join('\n'), ctx);
   return { ctx, calls, box };
 }
 

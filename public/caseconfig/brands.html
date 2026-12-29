@@ -246,9 +246,9 @@
           <h3>Client links</h3>
           <div class="br-grid">
             <div class="br-field">
-              <label class="yc-flabel" for="br-public_url">Public site address</label>
+              <label class="yc-flabel" for="br-public_url">Address for client links</label>
               <input type="text" id="br-public_url" data-f="public_url" maxlength="255" autocomplete="off">
-              <span class="yc-hint">The address client links are built on, like https://example.com — no path.</span>
+              <span class="yc-hint">Booking, manage and video links are written on this, like https://example.com — no path. It must be an address YisraCase serves for this firm; the brand's own website goes in Website above.</span>
               <span class="yc-hint" data-inherit="public_url"></span>
             </div>
             <div class="br-field">
@@ -462,7 +462,7 @@ const OVERRIDES = [
   { f: 'manage_reschedule_template', firm: 'manage_reschedule_template' },
   { f: 'manage_fallback_url', firm: 'manage_fallback_url',
     show: (v) => (isObj(v) && v.url ? v.url + (v.button_text ? ` (button: ${v.button_text})` : '') : '') },
-  { f: 'public_url',  plain: "Blank = this brand's main public host if it has one, else the firm's site address." },
+  { f: 'public_url',  plain: "Blank = this brand's main public host if it has one, else the firm's address for client links." },
   { f: 'favicon_url', plain: "Blank = the pages' built-in icon." },
   { f: 'share_image_url', plain: "The picture shown when a link to one of this brand's booking pages is pasted into a text, a chat or a post. An https address of a PNG or JPG, 1200 × 630 — not an SVG. A booking view may set its own. Blank = the logo, unless the logo is an SVG: then no picture." },
   { f: 'accent_color', plain: "A # and six hex digits. Used on this brand's document-request page, its short links' unavailable page, and a booking or manage page whose view sets no colour of its own. Buttons on it carry white text, so pick a colour dark enough to read white on. Blank = each page's usual colour." },

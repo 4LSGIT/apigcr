@@ -6531,19 +6531,25 @@
       if (typeof u === 'string' && /^https?:\/\/\S+$/i.test(u)) return APPT_CANCEL_MSG + u;
       return APPT_CANCEL_MSG.replace(/ To book a new time: $/, '');
     }
-    async function apptCancelBrandMsg(appt) {
-      let text = null;
+    /* The brand's text for an appointment, or null (no brand, a brand with
+       neither a text nor a fallback link, a failed lookup). Never rejects.
+       The appointment form (apptform2.html) asks this too, so both cancel
+       dialogs suggest one text. */
+    async function apptCancelBrandText(appt) {
       try {
         const a = await apiSend(`/api/appts/${appt}`, 'GET');
         const brandId = a && a.data ? a.data.brand_id : null;
-        if (brandId == null) return;
+        if (brandId == null) return null;
         const b = await apiSend(`/api/brands/${brandId}`, 'GET');
         const brand = b && b.brand ? b.brand : null;
-        if (!brand) return;
+        if (!brand) return null;
         const own = typeof brand.manage_cancel_template === 'string' ? brand.manage_cancel_template.trim() : '';
         const fb = brand.manage_fallback_url && typeof brand.manage_fallback_url.url === 'string' ? brand.manage_fallback_url.url.trim() : '';
-        text = own || (fb ? APPT_CANCEL_MSG + fb : null);
-      } catch (_) { return; }
+        return own || (fb ? APPT_CANCEL_MSG + fb : null);
+      } catch (_) { return null; }
+    }
+    async function apptCancelBrandMsg(appt) {
+      const text = await apptCancelBrandText(appt);
       const box = E('cancelConfirmMessage');
       if (!text || !box || box.dataset.appt !== String(appt)) return;
       if (box.value !== apptCancelFirmText()) return;
@@ -8476,6 +8482,11 @@ async function loadFirmData() {
   // Panes that COPY a public link (/b/, /p/, /f/, /v/) build on it; '' makes
   // them fall back to their own origin, which the app host 302s.
   window.firmData.publicUrl   = (typeof data.publicUrl === 'string') ? data.publicUrl : '';
+  // Two firm settings written into text for clients: the office email (a new
+  // booking view's footer) and the link of "Manage fallback link" (the cancel
+  // confirmation's "To book a new time"). null = the firm has none.
+  window.firmData.firmEmail   = (typeof data.firmEmail === 'string' && data.firmEmail) ? data.firmEmail : null;
+  window.firmData.rebookUrl   = (typeof data.rebookUrl === 'string' && data.rebookUrl) ? data.rebookUrl : null;
   if (!window.firmData.currentUser) throw new Error("No user data returned");
 }
 

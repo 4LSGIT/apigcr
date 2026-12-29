@@ -33,7 +33,7 @@ function db(stored = {}) {
     },
   };
 }
-const refusal = { status: 400, message: expect.stringMatching(/^Public URL must be one of this firm's own addresses/) };
+const refusal = { status: 400, message: expect.stringMatching(/^Address for client links must be one of this firm's own addresses/) };
 
 beforeEach(() => seedPublicHosts(HOSTS));
 afterAll(() => resetPublicHosts());
@@ -62,7 +62,7 @@ describe('create', () => {
 
   test('the refusal names the addresses that would be accepted', async () => {
     await expect(brandService.create(db(), { slug: 'b', name: 'B', public_url: 'https://elsewhere.example' }, 6)).rejects.toMatchObject({
-      message: 'Public URL must be one of this firm\'s own addresses (https://firm.example, https://www.firm.example, https://brand.example, https://firm.yisracase.example, https://app.firm.example), or blank. Client links are written on it, and another site cannot answer them.',
+      message: 'Address for client links must be one of this firm\'s own addresses (https://firm.example, https://www.firm.example, https://brand.example, https://firm.yisracase.example, https://app.firm.example), or blank. Booking, manage and video links are written on it, and another site cannot answer them. The brand\'s own website goes in Website.',
     });
   });
 

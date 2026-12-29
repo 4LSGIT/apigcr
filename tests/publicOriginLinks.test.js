@@ -121,6 +121,36 @@ describe('index.html loadFirmData — the shell carries publicUrl to the panes',
     expect((await runLoader({ currentUser: { user: 6 } })).publicUrl).toBe('');
     expect((await runLoader({ currentUser: { user: 6 }, publicUrl: { x: 1 } })).publicUrl).toBe('');
   });
+  // The Cancel dialog showed no rebooking link on production (2026-12-29): the
+  // route sent rebookUrl, the dialog read firmData.rebookUrl, and the loader
+  // between them never copied it. Each test of the two ends had its own firmData.
+  test('firmEmail and rebookUrl land on window.firmData; absent, empty or not text is null', async () => {
+    const fd = await runLoader({ currentUser: { user: 6 }, firmEmail: 'office@firm.example', rebookUrl: 'https://firm.example/b/x' });
+    expect([fd.firmEmail, fd.rebookUrl]).toEqual(['office@firm.example', 'https://firm.example/b/x']);
+    for (const v of [undefined, null, '', 5, { url: 'https://x.example' }]) {
+      const none = await runLoader({ currentUser: { user: 6 }, firmEmail: v, rebookUrl: v });
+      expect([v, none.firmEmail, none.rebookUrl]).toEqual([v, null, null]);
+    }
+  });
+  test('end to end: what the route sends reaches the Cancel text and a new view\'s footer through the loader', async () => {
+    const fd = await runLoader({ currentUser: { user: 6 }, settings: { firm_phone: '5555550100' }, firmEmail: 'office@firm.example', rebookUrl: 'https://firm.example/b/x' });
+    const src = read('index.html');
+    const ctx = vm.createContext({ window: { firmData: fd } });
+    vm.runInContext(/^\s*const APPT_CANCEL_MSG = '[^'\n]*';$/m.exec(src)[0] + '\n' + fnSrc(src, 'apptCancelFirmText'), ctx);
+    expect(vm.runInContext('apptCancelFirmText()', ctx).endsWith('has been canceled. To book a new time: https://firm.example/b/x')).toBe(true);
+    const page = { window: { top: { firmData: fd } } };
+    vm.createContext(page);
+    expect(vm.runInContext(fnSrc(read('bookingviewsmanager.html'), 'defaultFooterHtml') + '\ndefaultFooterHtml()', page))
+      .toBe('For more information, contact our office at <a href="tel:+15555550100">(555) 555-0100</a> or <a href="mailto:office@firm.example">office@firm.example</a>.');
+  });
+  test('every field the route answers with is one the loader reads', () => {
+    const route = fs.readFileSync(path.join(__dirname, '..', 'routes', 'api.firmData.js'), 'utf8');
+    const body = route.slice(route.indexOf('res.json({', route.indexOf("status: 'success',") - 40), route.indexOf('} catch (err) {', route.indexOf("status: 'success',")));
+    const sent = [...body.matchAll(/^      ([A-Za-z]+)[,:\n]/gm)].map((m) => m[1]).filter((k) => k !== 'status');
+    expect(sent).toEqual(['currentUser', 'phoneLines', 'emailFrom', 'users', 'settings', 'denied', 'ui', 'firmTimezone', 'publicUrl', 'firmEmail', 'rebookUrl']);
+    const loader = fnSrc(read('index.html'), 'loadFirmData');
+    for (const k of sent) expect([k, loader.includes('data.' + k)]).toEqual([k, true]);
+  });
   test('end to end: the loaded firmData drives the booking manager link', async () => {
     const fd = await runLoader({ currentUser: { user: 6 }, publicUrl: 'https://4lsg.com' });
     const c = load('bookingviewsmanager.html', ['publicOrigin', 'publicUrl'], fd);

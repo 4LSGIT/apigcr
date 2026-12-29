@@ -896,14 +896,35 @@ async function doNoShow() {
 function toggleCancelMsg() {
   const show = document.getElementById('cancelSMS').checked || document.getElementById('cancelEmail').checked;
   document.getElementById('cancelMsgWrap').style.display = show ? '' : 'none';
-  if (show && !document.getElementById('cancelMsg').value) {
-    document.getElementById('cancelMsg').value =
-      `This is to confirm that I canceled our appointment on ${formatDateTime(apptData.appt_date)}.`;
+  const box = document.getElementById('cancelMsg');
+  if (show && !box.value) {
+    // The same suggestion as the Cancel dialog of an appointments list: the
+    // shell's sentence ending on the firm's rebooking link, then the
+    // appointment's brand's own text when it has one (apptCancelFirmText /
+    // apptCancelBrandText, index.html). The brand's text replaces only the
+    // untouched suggestion, for the appointment it was looked up for.
+    const firm = cancelFirmText();
+    const id = apptData.appt_id;
+    box.value = firm;
+    toggleCancelMsg.pending = cancelBrandText(id).then((text) => {
+      if (text && apptData && apptData.appt_id === id && box.value === firm) box.value = text;
+    });
   }
+}
+function cancelFirmText() {
+  try { if (typeof P.apptCancelFirmText === 'function') return P.apptCancelFirmText(); } catch (_) {}
+  return `This is to confirm that I canceled our appointment on ${formatDateTime(apptData.appt_date)}.`;   // no shell: the text this form wrote before
+}
+async function cancelBrandText(id) {
+  try { if (typeof P.apptCancelBrandText === 'function') return await P.apptCancelBrandText(id); } catch (_) {}
+  return null;
 }
 
 async function doCancel() {
   try {
+    // The brand lookup may still be out: wait for it, so a quick click never
+    // sends the firm's text for a brand's appointment. Bounded.
+    await Promise.race([toggleCancelMsg.pending, new Promise((r) => setTimeout(r, 4000))]);
     const r = await P.apiSend('/api/appts/cancel', 'POST', {
       appt: apptData.appt_id,
       note: document.getElementById('cancelNote').value,
