@@ -234,6 +234,7 @@ lib/uploadTicket.js
 lib/userKind.js
 lib/userRefs.js
 lib/userSecrets.js
+lib/usersLock.js
 lib/versionDiff.js
 lib/webhookExecutor.js
 lib/withTransaction.js
@@ -347,6 +348,7 @@ manual/08-Admin-Tools/12-shared-values.md
 manual/08-Admin-Tools/13-casey-admin.md
 manual/08-Admin-Tools/14-ai-connections.md
 manual/08-Admin-Tools/15-tenants.md
+manual/08-Admin-Tools/16-users.md
 manual/08-Admin-Tools/README.md
 manual/README.md
 package-lock.json
@@ -1676,6 +1678,11 @@ tests/aiUserA1.routes.test.js
 tests/aiUserA2a.actors.test.js
 tests/aiUserA2a.tasks.mysql.test.js
 tests/aiUserA2a.tasks.routes.test.js
+tests/aiUserA2b.alert.test.js
+tests/aiUserA2b.mysql.test.js
+tests/aiUserA2b.page.test.js
+tests/aiUserA2b.profile.test.js
+tests/aiUserA2b.routes.test.js
 tests/aimatch.service.test.js
 tests/alertDelivery.twoTenants.test.js
 tests/alertLastResort.tenants.test.js

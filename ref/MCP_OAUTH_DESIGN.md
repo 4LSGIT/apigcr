@@ -3623,8 +3623,10 @@ Deferred to those slices, and needed before filed code may be run at all
 
 An AI user is a `users` row that stands for an AI job, so that what the job
 does is recorded under its own name and not under a person's. This section is
-what is built: the server side of the row, the pages' pickers and the task
-rule. Nothing makes an AI user yet, and no connection acts as one (§14.7).
+what is built: the server side of the row, the pages' pickers, the task rule,
+and making and managing one on the Users page (§14.10). An AI user today is a
+name that can hold tasks when it is shown as staff. Nothing signs in as one
+and no connection acts as one (§14.7).
 
 ### 14.1 The row
 
@@ -3635,9 +3637,12 @@ rule. Nothing makes an AI user yet, and no connection acts as one (§14.7).
   refuses it on any other row.
 - An AI user has no password, no email, no recovery address, no default
   sender, no phone, no default phone line, no `allow_sms`, no `does_appts`,
-  no summary-only task mode, and none of the roles `su`, `it`, `admin`,
-  `attorney`, `form_dev`. It may hold `staff` and `automation`.
-- The kind is set when the row is made and never by an edit.
+  no `ringcentral`, no calendar (`user_gcal_id`), no summary-only task mode,
+  and none of the roles `su`, `it`, `admin`, `attorney`, `form_dev`. Its
+  roles are `staff`, set when it is made; no edit names them, whatever the
+  value. Its username, first, last and real name and its initials are the
+  server's and no edit names them either (§14.10).
+- The kind is set when the row is made (§14.10) and never by an edit.
 - Its name always shows for "who did this": no join that resolves an id to a
   name was changed, and the three user lists keep the row.
 
@@ -3645,7 +3650,11 @@ rule. Nothing makes an AI user yet, and no connection acts as one (§14.7).
 
 `lib/userKind.js` is the only place that knows the number. JavaScript:
 `isAi`, `isPerson`, `shownAsStaff`, `isHiddenAi`, `flagsOf` (the `ai` /
-`as_staff` booleans of a list row). SQL, each taking the statement's alias:
+`as_staff` booleans of a list row); and an AI user's name: `aiNameOf` (the
+rule of §14.10, and the normalised name to store), `nameKey`,
+`nameKeyLoose`, `nameKeysOf` and `nameHolder` (who already goes by a name),
+which the slice that lets a connection act as an AI user reuses. The lock on
+`users` and what is judged under it are `lib/usersLock.js` (§14.10). SQL, each taking the statement's alias:
 
 | Fragment | True for |
 |---|---|
@@ -3653,6 +3662,7 @@ rule. Nothing makes an AI user yet, and no connection acts as one (§14.7).
 | `staffSql` | a person, or an AI user shown as staff; never user-type 0 |
 | `shownSql` | everyone but a hidden AI user (for a statement with its own rule about automations) |
 | `notAiSql` | everyone but an AI user |
+| `aiSql` | an AI user, whatever its switch (for a statement that counts or lists them; nothing uses it yet: the cap is counted on the locked rows, §14.10) |
 
 A row read without `user_type` is not known to be an AI user, so every
 statement whose row is handed to `rowIsSuperuser` / `mayHoldDev` selects it.
@@ -3717,11 +3727,10 @@ grant or an entitlement deny.
   carries `ai` and `as_staff` as booleans. The stored column is not sent and
   nothing else about the lists changed.
 - `PATCH /api/admin/users/:id` takes `ai_as_staff` (true / false / 1 / 0) on
-  an AI user only. `POST /api/admin/users` refuses `user_type` 2.
+  an AI user only. A person's `POST /api/admin/users` refuses `user_type` 2;
+  an AI user is made by its own body (§14.10).
 - `lib/reportSchema/manifest.js` lists neither `user_type` nor `ai_as_staff`
-  yet: reports cannot tell an AI user from a person. The slice that creates
-  AI users adds both, with the report grants re-provisioned per tenant
-  before it deploys.
+  yet: reports cannot tell an AI user from a person (§14.7).
 - Migration: `scripts/aiUserA1AddColumn.js`
   (`ref/migrations/2026-12-28_ai_user_a1_ai_as_staff.sql`), one `ADD COLUMN …
   ALGORITHM=INSTANT`. It runs BEFORE the code deploys: the lists, the
@@ -3743,22 +3752,28 @@ No AI user sends anything yet.
 
 ### 14.7 Not built
 
-- Making an AI user (no route or script creates one), and removing one.
 - A connection acting as an AI user, and what such a connection may hold.
-- The Users page has no "show as staff" switch, and "User type" is still a
-  number box (§14.9).
+  Until then nothing acts as one: no token is issued for one and no route
+  takes one as the caller.
+- Removing an AI user. It is disabled, like a person.
+- The report columns: `lib/reportSchema/manifest.js` gains `user_type` and
+  `ai_as_staff`, with the report grants re-provisioned per tenant before
+  that deploys.
 - Owners that are not tasks: a checklist, a case's staff member, a CTA
   link's attribution, a sender's owner and an event's "Blocks calendar of"
   are held on the pages only (§14.9); their routes were not changed.
 - The follow-up question of §14.6.
-- `ringcentral` and `user_gcal_id` are not refused on an AI user.
-- A task that is refused because it names a hidden AI user raises no alert
-  where nobody is watching: an event's reminder (the event is made, the
-  reminder is not, one console line), and a task whose holder comes from a
-  setting (`portal_callback_task_to`, `default_task_assignee`,
-  `deadline_tasks_to`). The settings pages do not offer a hidden AI user
-  (§14.9), so this needs a row whose switch was turned off after it was
-  chosen. Owed by the slice that adds the switch.
+- The alert of §14.10 is raised for a task only. A hidden AI user named by
+  `updateTask`, `transferTask` or `update_db` is refused to its caller with
+  no alert, and an owner that is not a task has no refusal to alert on.
+- Turning "show as staff" off, or disabling an AI user, moves nothing: the
+  tasks it holds stay with it, and a setting, a reminder or an automation
+  that names it is not looked for. The page says how many open tasks it
+  holds; the alert says when a later task is refused.
+- An AI user's name is limited to plain English letters and digits
+  (§14.10). A wider alphabet needs a rule for which spellings look alike.
+- "One active user per name" is held between an AI user and everyone else.
+  Two PEOPLE may still share a name, as before.
 - "Lists for" on the checklists page leaves a hidden AI user out of both its
   groups, though the same control also finds lists that exist. Harmless
   while no route gives an AI user a list.
@@ -3852,9 +3867,206 @@ The pages read the two flags of the user lists (§14.5).
 - A name for an id resolves for every row, and the list filters that find
   records by user (the Log tab's By, the task list's Assigned By / Assigned
   To, the appointment filters by provider) list everyone, as before.
-- The Users page sends `user_type` with a new user, and with an edit only
-  when it was changed there; on an AI user's row the box cannot be typed in.
-  A number typed on a person's row still goes to the server, which refuses 2.
+- The Users page (§14.10) sends `user_type` with a new person, and with a
+  person's edit only when it was changed there. The control is a list of
+  two (a person, the automations kind); a row that holds another number
+  keeps it as its own option. 2 is not offered, and the form does not send
+  it whatever the control holds.
 - `tests/userKindPickers.test.js` finds every line under `public/` that reads
   the user list and holds it to a class (staff, people, name, find, source);
   its header says what the sweep cannot see.
+
+### 14.10 Making and managing one
+
+Making, changing, disabling and enabling one are `routes/admin.users.js`,
+superuser-only with the step-up, and each write leaves an `admin_audit_log`
+row (tool `users`). The lock and the judgement of names are
+`lib/usersLock.js`, which a person's own profile form
+(`routes/auth.profile.js`) uses too.
+
+**Making one.** `POST /api/admin/users` with the body
+`{ "kind": "ai", "user_name": "<name>", "as_staff": true | false }`. A body
+that has the key `kind` is this body or a 400 (`kind` must be the text
+`ai`); it never falls through to a person's create, and a person's create
+is as it was. Only those three keys are taken: any other key is a 400 that
+names it, so a role, a password or an address cannot ride along. The answer
+is `{ status, user, username, user_name, ai: true, as_staff }`.
+
+- The name is deliberately narrow for now: a name must not be mistakable
+  for a colleague's, and a wider alphabet has spellings that look the same
+  and are not (a zero-width character, a Cyrillic letter, a combining mark,
+  a right-to-left override). `userKind.aiNameOf`: the value is text and
+  holds no control character or line break; it is normalised (NFKC, every
+  run of whitespace one space, the ends trimmed); what is left is 1 to 20 of
+  ASCII letters, digits, single spaces and `. ' & ( ) _ -`, starting with a
+  letter or a digit and ending with a letter, a digit, a full stop or a
+  closing bracket. The NORMALISED name is the one stored. Each refusal is a
+  sentence a person reads and names no column.
+- The name is nobody else's (409): compared against every name an ACTIVE
+  user goes by — `user_name`, `user_real_name`, and `user_fname` +
+  `user_lname` — and against the Automations user's whatever its state
+  (`userKind.nameHolder`). It is judged in JavaScript on the locked rows,
+  not by a column's collation. A disabled user's name is free. Two names
+  are the same when either of two keys is:
+  - `userKind.nameKey`: no case; no accent (NFKD, combining marks dropped);
+    no invisible character (the format class: a zero-width space or joiner,
+    a soft hyphen, a direction mark); every apostrophe (’ ʼ ‘ `) one
+    apostrophe and every dash (‐ ‑ ‒ – — −) one hyphen; the letters NFKD
+    leaves whole folded (ø o, ł l, đ d, æ ae, œ oe, ß ss, ı i); runs of
+    whitespace one space; the ends trimmed. So "O'Neil" meets "O’Neil" and
+    "Soren" meets "Søren".
+  - `userKind.nameKeyLoose`: that key with every space and `. ' _ - ( ) &`
+    removed, so "Sam-Stone", "Sam_Stone", "Sam.Stone" and "SamStone" all
+    meet a person called "Sam Stone".
+  Letters that only look alike in some typefaces (a capital I and a small
+  l, a zero and a capital O) are different letters and are left alone. A
+  person's preferred name, title, initials and username are not among the
+  names compared.
+- `as_staff`: true / false / 1 / 0; left out, it is off.
+- What the server sets, the same way every time: `user_type` 2, `user_auth`
+  `authorized`, `roles` exactly `staff`, no email, phone, sender, line or
+  calendar, `allow_sms`, `does_appts` and `ringcentral` 0. `user_fname` and
+  `user_real_name` are the name, `user_lname` is empty, `user_initials` is
+  the first letter or digit of the name's first three words in upper case.
+  The username is `ai-<n>`, the lowest n no row holds (compared by
+  `nameKey`: no case, no accent).
+- Its `user_secrets` row is written with it, in the same transaction, like
+  every user's (the Automations user has one too), with no password and no
+  reset link in it: "one credentials row for every `users` row" holds for
+  an AI user too. No route stores a password for an AI user, and
+  `lib/userSecrets.js` refuses one.
+- The cap: at most `userKind.AI_USER_CAP` (10) AI users that are not
+  disabled, per firm → 409. A disabled one does not count; enabling one at
+  the cap is refused the same way, by the button and by an edit.
+- The id: `users.user` is a signed tinyint, ids are never used twice, and a
+  firm holds at most 127 users → 409 when none is left. A create that is
+  rolled back (a failure after its insert) has still used up its id: the
+  engine does not give an auto-increment value back.
+
+**The lock** (`lib/usersLock.js`). `users` has no unique key but its id, so
+whatever must hold across requests — the cap, an active AI user's name being
+nobody else's, a username being one row's — is judged on the rows of `users`
+read `FOR UPDATE` with no `WHERE` (`lockUsers`, one statement in one
+function) inside one transaction, before its first write, and written in
+that transaction on that connection. It is taken, the same way and so in one
+order, by:
+
+- an AI user's create and a person's create;
+- every enable;
+- an admin's edit that names a name column, a `username`, or a `user_auth`
+  that is an authorized value — whatever the row held when the route first
+  read it. That read is on the pool, before the transaction, and may be
+  stale: whether the edit enables, renames or changes the username is
+  decided on the LOCKED row;
+- a person's own profile form when its name or its username is new (below).
+
+Inside it nothing is read from the pool: with more requests waiting for the
+lock than the pool has connections, a statement on the pool would wait for a
+connection that only the holder's commit frees. Requests sent at once
+therefore cannot take the same username or the same name, pass the cap
+together (six enables at once with nine active enable one), or leave an
+active AI user sharing a name. `tests/aiUserA2b.mysql.test.js` shows each on
+the engine, with more requests at once than the pool has connections, and
+with a request held between its first read and its transaction.
+
+The wait for the lock is five seconds, not the server's fifty.
+`innodb_lock_wait_timeout` cannot be set for one statement (MySQL refuses it
+in a `SET_VAR` hint), so `lockUsers` sets it for the session, takes the
+lock, and puts the session back to the server's value in a `finally` on the
+same connection, before anything else runs on it. If putting it back fails,
+the request fails and the transaction is rolled back. A lock that is not
+given (or a deadlock) answers 503, "Another change to the users list is in
+progress. Try again in a moment.", with nothing written.
+
+**Usernames.** "Taken" is what it was before AI users: the engine's own
+equality on `users.username` (`utf8mb4_general_ci`: no case, no accent,
+trailing spaces not counted), against every row whatever its kind or state.
+A person's create, an admin's edit that changes the username and the profile
+form ask it on the connection that holds the lock (`usersLock.usernameTaken`),
+so two requests cannot both find it free; each also asks once before the
+transaction, which only keeps the order of the refusals as it was.
+
+**One active user per name, from both sides.** Under the lock:
+
+- an AI user that becomes active (Enable, or an edit that sets
+  `user_auth`) is refused at the cap, and refused when another active user
+  now goes by its name (409, naming that user);
+- an AI user's rename, active or disabled, is refused when an active user
+  goes by the new name;
+- a person who is made active, becomes active, or whose `user_name`,
+  `user_real_name`, `user_fname` or `user_lname` changes is refused when an
+  active AI user goes by one of their names (409: "An AI user is using this
+  name: "…" (user n). Rename or disable it first."). An edit that changes
+  no name and enables nobody is not judged, so a person who already shares
+  a name is not locked out of their other fields. "Changes" is by the
+  trimmed text: a stored leading or trailing space is not a change.
+- **My Settings.** `POST /api/auth/update-profile` writes `user_fname`,
+  `user_lname` and the `user_name` it derives from them. When any of the
+  three is new (trimmed), the write runs under the lock and is refused when
+  an active AI user goes by a name the person would have (409: "An AI user
+  is using this name. Ask an admin to rename or disable it first." — a staff
+  member cannot do either). A save that changes no name and no username
+  takes no lock and is not judged. Whether the name is new is read from the
+  row as the form first read it; a clash that needs another request to
+  rename the same person in the same instant is not closed by this.
+
+Every writer of the four name columns in `lib/`, `routes/` and `services/`
+is one of these: `routes/admin.users.js` (create, AI create, edit),
+`routes/auth.profile.js`, and `services/platform/provisionTenant.js` (the
+two seeded rows of a new tenant, before any AI user can exist).
+`tests/userKind.inventory.test.js` lists every statement that writes
+`users`. The SU database console writes what it is told.
+
+**Changing one.** `PATCH /api/admin/users/:id` on an AI user takes its name
+(the same rule; a changed name takes `user_fname`, `user_real_name` and
+`user_initials` with it, always) and `ai_as_staff`, beside what §14.1
+leaves it. It refuses, by name and whatever the value, `roles`, `username`,
+`user_real_name`, `user_fname`, `user_lname` and `user_initials`: the
+server's own. That refusal comes first, in its own sentence, before the
+general check of the fields. When `ai_as_staff` goes from 1 to 0 the answer also carries
+`open_tasks`: how many tasks it holds that are Pending, Due Today or
+Overdue. A count only; nothing is moved.
+
+**Disable and enable** are the person's routes. Disable ends connections
+(it has none) and clears credentials (there is no password to clear). Enable sets `user_auth`
+and nothing else, under the lock (above); its answer says "AI user enabled"
+and speaks of no password.
+
+**The page.** `public/users.html` has "+ Add AI user" and a form of its own:
+the name and "Show as staff". An AI user's row is marked "AI user" and says
+"shown as staff" or "not shown as staff"; it offers Edit (that form),
+Disable or Enable, and neither Set PW nor View as. After the switch is
+turned off the page says how many open tasks the AI user still holds. A
+viewer who is not a superuser gets the list from
+`GET /api/impersonation/users`, which carries the same `ai` / `as_staff`
+flags, so the row is marked there too and is offered no View as.
+
+**The alert.** A task that is not made because it names a hidden AI user
+raises one alert, in one place: `taskService.createTask`
+(`alertHiddenAiRefusal`), for the holder and for a sender someone else
+named, and only when nobody was told directly. That is a call with no
+`actor` — an automation, an internal function, a key's body, the tasks
+whose holder comes from a setting (`default_task_assignee`,
+`deadline_tasks_to`, `portal_callback_task_to`, `intake_review_assignee`,
+`office_alerts_to`, `consent_task_user_id` and the rest); the automations
+user 0 as actor is nobody — and an event's reminder whoever made the
+event, because that refusal is swallowed (the event is made, the reminder
+is not). "An event's reminder" is what `eventService.spawnReminderTask`
+says, through a third argument of `createTask` (`{ eventReminder: true }`)
+that is not among its options, so no route, internal function or request
+body can set it; it is never read off the task, whose `link_type` and
+`source` are a request's own values on `POST /api/tasks`. A call that
+carries an actor and is not an event's reminder (the task route for a
+person, key-tasks, a connection, follow-ups) raises none: its caller gets
+the 400 itself. Kind `task_hidden_ai_user`, severity
+`error` (a setting that names a hidden AI user does not mend itself; it is
+emailed as any error is), reference the user.
+One row a day for each site, user and role (`dedup_key`, UTC day), however
+many tasks were refused. The site is one of a closed list
+(`taskService.HIDDEN_AI_SITES`): `event_reminder`, a `source` this code
+base itself passes to `createTask` (its part before a colon; a test sweeps
+the callers), else `task`. No text a caller chose reaches the keys, so a
+caller that varies its source makes one row a day and not one per
+spelling. The message names a link only when it is a plain word and a
+number. It is awaited before the refusal is thrown; on a transaction's
+connection it is undone with the rest.

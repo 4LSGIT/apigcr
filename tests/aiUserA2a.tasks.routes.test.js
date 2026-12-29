@@ -51,7 +51,7 @@ const FOR = { status: 'error', message: 'That user cannot be given tasks.' };
 const FROM = { status: 'error', message: 'That user cannot be the sender of a task.' };
 
 describe('a hidden AI user is named on no task: the routes, with the real task service', () => {
-  let tasks; let writes; let kindReads; let nextId;
+  let tasks; let writes; let kindReads; let nextId; let alertRows;
   const db = {
     async query(sql, params = []) {
       const f = flat(sql);
@@ -75,6 +75,8 @@ describe('a hidden AI user is named on no task: the routes, with the real task s
       if (f.startsWith('SELECT COUNT(*) AS n FROM `tasks`')) return [[{ n: tasks[params[0]] ? 1 : 0 }], []];
       if (/^(UPDATE|INSERT|DELETE)\b/i.test(f)) {
         if (f.startsWith('INSERT INTO jwt_api_audit_log ')) return [{ affectedRows: 1, insertId: 1 }, []];
+        // A2b: a refused create records one alert (tests/aiUserA2b.alert.test.js holds it); "nothing is written" below is about the task
+        if (/^INSERT (IGNORE )?INTO (system_alerts|alert_state)\b/.test(f)) { if (/system_alerts/.test(f)) alertRows.push(params.filter((p) => typeof p === 'string' && /^task_hidden_ai_user:/.test(p))); return [{ affectedRows: 1, insertId: 1 }, []]; }
         writes.push([f, params]);
         if (f.startsWith('INSERT INTO tasks ')) {
           const id = nextId++;
@@ -109,7 +111,7 @@ describe('a hidden AI user is named on no task: the routes, with the real task s
   afterAll(async () => { await new Promise((resolve) => server.close(resolve)); });
   beforeEach(() => {
     for (const m of ['log', 'warn', 'error']) jest.spyOn(console, m).mockImplementation(() => {});
-    writes = []; kindReads = []; nextId = 100;
+    writes = []; kindReads = []; nextId = 100; alertRows = [];
     tasks = { 9: task(9, 6, 5), 10: task(10, 6, 20), 11: task(11, 20, 5) };
   });
   afterEach(async () => {
@@ -134,6 +136,28 @@ describe('a hidden AI user is named on no task: the routes, with the real task s
     expect(await send('POST', '/api/tasks', { to, title: 'A made-up task' })).toEqual({ status: 400, json: FOR });
     expect(writes).toEqual([]);
     expect(kindReads).toEqual([[20, 6]]);
+  });
+
+  // A2b: the alert for a refused task is for the cases where nobody was told. A signed-in person is told by
+  // this 400, whatever their body says the task is: a link to an event, a source, a key of the internal
+  // argument's own name (the route builds createTask's options field by field, and passes no third argument).
+  test.each([
+    [{}], [{ link_type: 'event', link_id: '70' }], [{ source: 'event_reminder' }], [{ source: 'event_reminder', link_type: 'event', link_id: '70' }],
+    [{ eventReminder: true }], [{ internal: { eventReminder: true } }], [{ link_type: 'event', link_id: '70', source: 'event_reminder', eventReminder: true, internal: { eventReminder: true } }],
+  ])('create by a signed-in person, body %j: the 400 and NO alert row', async (extra) => {
+    expect(await send('POST', '/api/tasks', { to: 20, title: 'A made-up task', ...extra })).toEqual({ status: 400, json: FOR });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(alertRows).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  test('create by an API key (nobody acting) with the same body: one alert row, filed as a task and never as an event\'s reminder', async () => {
+    const r = await fetch(base + '/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.INTERNAL_API_KEY },
+      body: JSON.stringify({ to: 20, from: 6, title: 'A made-up task', link_type: 'event', link_id: '70', source: 'event_reminder', eventReminder: true, internal: { eventReminder: true } }) });
+    expect([r.status, await r.json()]).toEqual([400, FOR]);
+    const day = new Date().toISOString().slice(0, 10);
+    expect(alertRows).toEqual([expect.arrayContaining(['task_hidden_ai_user:task:20', `task_hidden_ai_user:task:20:holder:${day}`])]);
+    expect(JSON.stringify(alertRows)).not.toMatch(/event_reminder/);
   });
 
   test('create: the AI user shown as staff is given the task', async () => {

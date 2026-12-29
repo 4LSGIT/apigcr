@@ -28,6 +28,11 @@
  *   user_title, user_pname  string | null         (each written only when present; lib/staffName)
  *   user_name_style       "first" | "preferred" | "formal" | "full"  (ditto)
  *
+ * A new name (first, last, or the display name they make) is refused when an
+ * active AI user goes by it, and a new username when another row holds it:
+ * both judged under the lock on users (lib/usersLock.js). A save that changes
+ * neither takes no lock.
+ *
  * Audited: a change of email (tool 'users': email_changed / email_change_refused).
  * TODO: audit-log the other profile changes via the upcoming jwtOrApiKey
  *       middleware logging once it lands.
@@ -44,6 +49,7 @@ const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
 const { personWithHash, clearResetLink } = require("../lib/userSecrets");
 const userKind = require("../lib/userKind");
 const { withTransaction } = require("../lib/withTransaction");
+const usersLock = require("../lib/usersLock");
 const { cfg } = require("../lib/firmConfig");
 const { staffEmailSendGate } = require("../services/mailboxService");
 
@@ -153,7 +159,8 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
   try {
     // ── Check username uniqueness (if changed) ──
     const currentUser = await personWithHash(req.db, { user: userId },
-      ["user", "username", "user_type", "task_email_mode", "user_auth", "roles", "email", "recovery_email", "default_email"]);
+      ["user", "username", "user_type", "task_email_mode", "user_auth", "roles", "email", "recovery_email", "default_email",
+       "user_name", "user_fname", "user_lname"]);
 
     if (!currentUser) {
       return res.status(404).json({ error: "User not found" });
@@ -306,8 +313,31 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
       `UPDATE users SET ${sets.join(", ")} WHERE user = ?`,
       vals
     );
+    // A new name or username is judged and written under THE LOCK
+    // (lib/usersLock.js): a person does not take a name an active AI user
+    // goes by, and a username is one row's. "New" is by the trimmed text, so
+    // a stored leading or trailing space is not a change; a save that changes
+    // neither is not judged and takes no lock.
+    const stored = (v) => String(v === null || v === undefined ? "" : v).trim();
+    const nameChanged = user_fname.trim() !== stored(currentUser.user_fname) || user_lname.trim() !== stored(currentUser.user_lname) ||
+      user_name !== stored(currentUser.user_name);
+    const usernameChanged = username !== currentUser.username;
     // A reset link already mailed to the old address dies with the change.
-    if (emailChanged) await withTransaction(req.db, async (conn) => { await write(conn); await clearResetLink(conn, currentUser.user); });
+    if (emailChanged || nameChanged || usernameChanged) {
+      const no = await withTransaction(req.db, async (conn) => {
+        if (nameChanged || usernameChanged) {
+          const rows = await usersLock.lockUsers(conn);
+          if (usernameChanged && await usersLock.usernameTaken(conn, username, userId)) return [409, "That username is already taken"];
+          if (nameChanged && usersLock.personNameClash(rows, userId, { user_fname, user_lname, user_name })) {
+            return [409, "An AI user is using this name. Ask an admin to rename or disable it first."];
+          }
+        }
+        await write(conn);
+        if (emailChanged) await clearResetLink(conn, currentUser.user);
+        return null;
+      });
+      if (no) return res.status(no[0]).json({ error: no[1] });
+    }
     else await write(req.db);
 
     if (emailChanged) {
@@ -329,6 +359,7 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     });
 
   } catch (err) {
+    if (usersLock.isBusy(err)) return res.status(503).json({ error: usersLock.BUSY_MESSAGE });
     console.error("update-profile error:", err);
     res.status(500).json({ error: "Failed to update profile" });
   }

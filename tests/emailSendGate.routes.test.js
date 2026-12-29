@@ -73,7 +73,7 @@ beforeEach(() => {
   sent = []; seen = [];
   T = {
     users: [[SS, 'staff,attorney'], [RENA, 'staff'], [SU, 'it,admin,su'], [SAM, 'admin']].map(([user, roles]) => ({
-      user, username: `u${user}`, user_fname: 'F', user_lname: 'L', user_auth: 'authorized', roles, email: `u${user}@home.test`, recovery_email: null, default_email: null, task_email_mode: null,
+      user, username: `u${user}`, user_fname: 'F', user_lname: 'L', user_name: 'F L', user_auth: 'authorized', roles, email: `u${user}@home.test`, recovery_email: null, default_email: null, task_email_mode: null,
     })),
     email_credentials: [{ id: 1, email: OFFICE, from_name: 'Office', bulk_ok: 0 }, { id: 2, email: PRINT, from_name: 'Print', bulk_ok: 0 }, { id: 3, email: NEWS, from_name: 'News', bulk_ok: 1 }],
     mailboxes: [{ id: 11, address: OFFICE, send_credential_id: 1 }, { id: 12, address: 'reader@firm.test', send_credential_id: null }],

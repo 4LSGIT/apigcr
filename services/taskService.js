@@ -1289,6 +1289,14 @@ async function getTaskHistory(db, taskId) {
  *                                               task it makes itself. Absent = nobody is acting,
  *                                               and a hidden AI user as sender is refused.
  *
+ * @param {object}  [internal=null]              NOT part of opts, so that no caller that builds
+ *                                               opts from a request, a step's settings or a
+ *                                               spread can set it. { eventReminder: true } is
+ *                                               passed by eventService.spawnReminderTask and by
+ *                                               nobody else: the task is an event's reminder
+ *                                               (alertHiddenAiRefusal). Anything but that exact
+ *                                               value is ignored.
+ *
  * @returns {Promise<{task_id:number, action_token:string, action_url:string}>}
  *
  * Length guards THROW rather than truncate: session sql_mode lacks
@@ -1313,7 +1321,7 @@ async function createTask(db, {
   mcp_grant_id          = null,
   log_extra             = null,
   actor                 = null
-}) {
+}, internal = null) {
   // These five are the CALLER's input, not a server fault: each carries
   // status 400 so POST /api/tasks answers 400. Answered as a 500 they raised
   // a route_500 alert (system_alerts 2201, 2026-11-10: a 1,010-char desc).
@@ -1325,6 +1333,9 @@ async function createTask(db, {
   // user id would insert as 0 (the automations user) WITHOUT an error — e.g. a
   // placeholder left unresolved ("{{setting.x.id}}", which a sequence step's
   // soft resolver leaves in place) or "5, 6" from a list setting.
+  // Only the exact value from the caller's own code (the `internal` param).
+  const eventReminder = !!internal && typeof internal === 'object' && internal.eventReminder === true;
+
   // Read ONCE into an integer (taskUserId), and that integer is what the
   // INSERT binds: the id judged below is the id stored.
   const toId = taskUserId(to);
@@ -1354,8 +1365,14 @@ async function createTask(db, {
   // As SENDER it is refused when someone else names it: a hidden AI user that
   // is itself the actor makes a task under its own name.
   const hidden = await hiddenAiAmong(db, [toId, fromId]);
-  if (hidden.has(toId)) throw badInput(NO_TASKS_FOR);
-  if (hidden.has(fromId) && fromId !== actingId(actor)) throw badInput(NO_TASKS_FROM);
+  if (hidden.has(toId)) {
+    await alertHiddenAiRefusal(db, { role: 'holder', userId: toId, actor, source, link_type, link_id, eventReminder });
+    throw badInput(NO_TASKS_FOR);
+  }
+  if (hidden.has(fromId) && fromId !== actingId(actor)) {
+    await alertHiddenAiRefusal(db, { role: 'sender', userId: fromId, actor, source, link_type, link_id, eventReminder });
+    throw badInput(NO_TASKS_FROM);
+  }
 
   // Hoisted (was minted inline in the param array and discarded) so the caller
   // can be handed the token / URL back.
@@ -1753,6 +1770,61 @@ function actingId(v) {
   return taskUserId(v, { list: false });
 }
 
+// A task NOT made because it named a hidden AI user: one alert a day per
+// (site, user, holder or sender), raised HERE and nowhere else, and only when
+// nobody was told directly. That is a call with no actor (an automation, a
+// task whose holder comes from a setting, an internal function, a key's
+// body; the automations user 0 is nobody), and an event's reminder whoever
+// made it, because that refusal is swallowed: the event is made, the
+// reminder is not. A call that carries an actor and is not an event's
+// reminder raises none: its caller gets the 400 itself. Severity error: the
+// row was chosen while it was shown as staff and its switch was turned off
+// later, which does not mend itself.
+//
+// "An event's reminder" is what eventService.spawnReminderTask SAYS, through
+// createTask's `internal` argument. It is never read off the task: link_type
+// and source are a request's own values on POST /api/tasks.
+//
+// The site is one of a CLOSED list: 'event_reminder', a `source` this code
+// base itself passes (its part before a colon), else 'task'. No text a caller
+// chose reaches group_key or dedup_key, so a caller that varies its source
+// makes one row a day, not one per spelling. A new internal source that
+// should be told apart joins HIDDEN_AI_SITES (tests/aiUserA2b.alert.test.js
+// sweeps the callers). The message names a link only when it is a plain word
+// and a number.
+// Awaited, so it is written before the refusal is thrown; on a
+// transaction's connection it is undone with the rest. Never throws.
+// updateTask, transferTask and update_db raise none: each answers its caller.
+const HIDDEN_AI_SITES = Object.freeze([
+  'client_upload', 'consent', 'consent_review', 'decision_request', 'doc_gen', 'email_attachment', 'esign',
+  'followups', 'form_pdf', 'intake_name_review', 'mcp_grant', 'portal_callback', 'session_key', 'trustee_validation',
+]);
+function hiddenAiSite(source, eventReminder) {
+  if (eventReminder === true) return 'event_reminder';
+  const slug = typeof source === 'string' ? source.split(':')[0] : '';
+  return HIDDEN_AI_SITES.includes(slug) ? slug : 'task';
+}
+async function alertHiddenAiRefusal(db, { role, userId, actor, source, link_type, link_id, eventReminder }) {
+  try {
+    const site = hiddenAiSite(source, eventReminder);
+    if (actingId(actor) > 0 && site !== 'event_reminder') return;   // its caller was told
+    const day = new Date().toISOString().slice(0, 10);   // UTC
+    const linked = typeof link_type === 'string' && /^[a-z_]{1,20}$/.test(link_type) &&
+      (typeof link_id === 'string' || typeof link_id === 'number') && /^[0-9]{1,12}$/.test(String(link_id))
+      ? ` It was linked to ${link_type} ${String(link_id)}.` : '';
+    await require('../lib/alerting').alert(db, {   // lazy require (convention)
+      source: 'app', kind: 'task_hidden_ai_user', severity: 'error',
+      group_key: `task_hidden_ai_user:${site}:${userId}`,
+      dedup_key: `task_hidden_ai_user:${site}:${userId}:${role}:${day}`,
+      title: `Task not created: user ${userId} is an AI user that is not shown as staff`,
+      message: `A task (${site}) named user ${userId} as its ${role} and was not created.${linked} ` +
+               'On the Users page, turn "Show as staff" on for that AI user, or change the setting, reminder or automation that names it. ' +
+               'This alert is raised once a day for each place and user, however many tasks were refused.',
+      ref_table: 'users', ref_id: userId,
+    });
+  } catch (_) { /* an alert must never change the refusal */ }
+}
+
 /** Which of these user ids are hidden AI users: a Set of numbers. */
 async function hiddenAiAmong(db, ids) {
   const list = [...new Set(ids)].filter((n) => Number.isSafeInteger(n) && n > 0);
@@ -1824,7 +1896,7 @@ module.exports = {
   transferTask,
   getSessionKeyTask,
   findAssignableStaff,
-  hiddenAiAmong, taskUserId, NO_TASKS_FOR, NO_TASKS_FROM,
+  hiddenAiAmong, taskUserId, NO_TASKS_FOR, NO_TASKS_FROM, hiddenAiSite, HIDDEN_AI_SITES,
   countRecentSessionKeyTasks,
   getMcpGrantTask,
   notifyAssignment, // Follow-ups F4: Make task sends it after its own commit

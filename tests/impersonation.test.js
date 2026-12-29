@@ -107,6 +107,17 @@ describe('IT View as — start', () => {
     expect(r.body.users[0]).not.toHaveProperty('has_hash');
   });
 
+  // AI user A2b: the Users page marks an AI user by `ai` / `as_staff`, and this list is the one an IT viewer gets.
+  test('the list carries ai and as_staff as booleans for every row, as /api/admin/users does, and not the stored column', async () => {
+    // 2 a person whose stray switch means nothing; 3 a hidden AI user; 8 an AI user shown as staff
+    const users = { 2: { ai_as_staff: 1 }, 3: { user_type: 2, ai_as_staff: 0, user_auth: 'authorized' }, 8: { user_type: 2, ai_as_staff: 1, roles: 'staff' } };
+    const r = await call('GET', '/api/impersonation/users', token(), { users });
+    expect(r.body.users.filter(u => [2, 3, 6, 8].includes(u.user)).map(u => [u.user, u.ai, u.as_staff, u.can_view_as, 'ai_as_staff' in u])).toEqual([
+      [2, false, false, true, false], [3, true, false, false, false], [6, false, false, false, false], [8, true, true, false, false],
+    ]);
+    expect(r.db.calls.find(c => /FROM users ORDER BY user ASC/.test(c.sql)).sql).toMatch(/ user_type, ai_as_staff, /);
+  });
+
   test('staff cannot list or start View as', async () => {
     const staff = token({ sub: 2, username: 'staff', roles: ['staff'] });
     expect((await call('GET', '/api/impersonation/users', staff)).status).toBe(403);

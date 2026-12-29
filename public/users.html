@@ -69,6 +69,7 @@
   <h2>
     Users
     <button id="addUserBtn" style="float:right;" onclick="openForm(null)">+ Add user</button>
+    <button id="addAiBtn" class="ghost" style="float:right;margin-right:8px;" onclick="openAiForm(null)">+ Add AI user</button>
     <button class="ghost small" style="float:right;margin-right:8px;margin-top:2px;" onclick="loadUsers()">Refresh</button>
   </h2>
   <div class="muted" id="usersHelp" style="margin-bottom:8px;">
@@ -118,7 +119,14 @@
     </div>
     <div class="wide"><label>Email</label><input id="f_email" maxlength="50"></div>
     <div><label>Phone (10 digits)</label><input id="f_phone" maxlength="14"></div>
-    <div><label>User type</label><input id="f_user_type" type="number" min="0" max="9" value="1"></div>
+    <!-- users.user_type for a person's row: 1 a person, 0 the automations kind. An AI user is
+         never made or chosen here (it has its own form below), so 2 is not among the options. -->
+    <div><label>User type</label>
+      <select id="f_user_type">
+        <option value="1">Person</option>
+        <option value="0">Automations (not a person)</option>
+      </select>
+    </div>
     <div class="wide"><label>Default email (send-as)</label><select id="f_default_email"><option value="">— none —</option></select></div>
     <div><label>Default phone (send-as)</label><select id="f_default_phone"><option value="">— none —</option></select></div>
     <div class="wide"><label>Google Calendar ID</label><input id="f_user_gcal_id" maxlength="255"></div>
@@ -143,6 +151,28 @@
   </div>
 </div>
 
+<!-- An AI user (lib/userKind.js): a name and one switch. The server sets everything else. -->
+<div class="panel" id="aiPanel" style="display:none;">
+  <h2 id="aiTitle">Add AI user</h2>
+  <div class="muted" style="margin-bottom:8px;">
+    An AI user is a name that can hold tasks when it is shown as staff. Nothing signs in as it:
+    it has no password, email or phone.
+  </div>
+  <div class="form-grid">
+    <div class="wide"><label for="ai_user_name">Name * (≤20)</label><input id="ai_user_name" maxlength="20">
+      <div class="muted">Plain English letters and digits for now, so that the name cannot be mistaken for a colleague's. It cannot be a name an active user goes by.</div></div>
+  </div>
+  <div class="check-row">
+    <label><input type="checkbox" id="ai_as_staff"> Show as staff</label>
+    <span class="muted">Offered wherever staff are picked, so it can be given tasks.</span>
+  </div>
+  <div class="row" style="display:flex;gap:8px;">
+    <button onclick="saveAiForm()">Save</button>
+    <button class="ghost" onclick="closeAiForm()">Cancel</button>
+    <span id="aiErr" class="err"></span>
+  </div>
+</div>
+
 <script>
   const P = window.parent;
 
@@ -161,7 +191,7 @@
   }
   function canViewAs(u) {
     const roles = rolesOf(u.roles);
-    return u.user !== 0 && u.user !== viewerId() &&
+    return u.user !== 0 && u.user !== viewerId() && !u.ai &&
       String(u.user_auth || "").startsWith("authorized") &&
       !roles.includes("it") && !roles.includes("su") && !roles.includes("automation");
   }
@@ -199,6 +229,7 @@
   }
 
   function flags(u) {
+    if (u.ai) return u.as_staff ? "shown as staff" : "not shown as staff";
     const f = [];
     if (u.does_appts)  f.push("appts");
     if (u.allow_sms)   f.push("sms");
@@ -207,6 +238,7 @@
   }
 
   function pwBadge(u) {
+    if (u.ai) return `<span class="muted">—</span>`;   // nothing signs in as an AI user
     if (u.has_hash === undefined) return `<span class="muted">—</span>`;
     if (u.has_hash) return `<span class="badge auth">set</span>` +
       (u.reset_pending ? ` <span class="badge other" title="reset link pending">reset</span>` : "");
@@ -230,6 +262,8 @@
 
       const canManage = viewerIsSU();
       document.getElementById("addUserBtn").style.display = canManage ? "" : "none";
+      document.getElementById("addAiBtn").style.display = canManage ? "" : "none";
+      if (!canManage) document.getElementById("aiPanel").style.display = "none";
       document.getElementById("formPanel").style.display = canManage
         ? document.getElementById("formPanel").style.display : "none";
       document.getElementById("usersHelp").textContent = canManage
@@ -250,8 +284,8 @@
         const actions = isAutomations
           ? `<span class="muted">system</span>`
           : (canManage ? `
-            <button class="ghost small" onclick="openForm(${u.user})">Edit</button>
-            <button class="ghost small" onclick="setPassword(${u.user})">Set PW</button>
+            <button class="ghost small" onclick="${u.ai ? "openAiForm" : "openForm"}(${u.user})">Edit</button>
+            ${u.ai ? "" : `<button class="ghost small" onclick="setPassword(${u.user})">Set PW</button>`}
             ${isDisabled
               ? `<button class="small" onclick="enableUser(${u.user})">Enable</button>`
               : `<button class="danger small" onclick="disableUser(${u.user})">Disable</button>`}
@@ -260,7 +294,7 @@
         return `
           <tr class="${isDisabled ? "disabled" : ""}">
             <td>${u.user}</td>
-            <td>${esc(u.user_name)}</td>
+            <td>${esc(u.user_name)}${u.ai ? ` <span class="badge other">AI user</span>` : ""}</td>
             <td>${esc(u.username)}</td>
             <td>${esc(u.user_initials)}</td>
             <td>${accessCell(u)}</td>
@@ -304,10 +338,28 @@
     }
   }
 
+  /** "User type" shows the row's stored number; one the list does not offer (3-9, read as a person) is kept as its own option. */
+  function setUserType(stored) {
+    const sel = F("user_type");
+    sel.querySelectorAll("option[data-stored]").forEach(o => o.remove());
+    const v = String(stored);
+    sel.value = v;
+    if (sel.value !== v) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = "Person (type " + v + ")";
+      opt.dataset.stored = "1";
+      sel.appendChild(opt);
+      sel.value = v;
+    }
+  }
+
   function openForm(userId) {
+    const u = userId != null ? USERS.find(x => x.user === userId) : null;
+    if (u && u.ai) return openAiForm(userId);   // an AI user has its own form: a name and the switch
+    closeAiForm();
     EDIT_ID = userId;
     document.getElementById("formErr").textContent = "";
-    const u = userId != null ? USERS.find(x => x.user === userId) : null;
     document.getElementById("formTitle").textContent =
       u ? `Edit user #${u.user} — ${u.user_name}` : "Add user";
     // Password field only in add mode; edits use the Set PW action.
@@ -341,8 +393,7 @@
     }
     F("email").value         = u ? (u.email || "") : "";
     F("phone").value         = u ? (u.phone || "") : "";
-    F("user_type").value     = u ? u.user_type : 1;
-    F("user_type").disabled  = !!(u && u.ai);   // an AI user's kind is fixed: the server refuses a change either way
+    setUserType(u ? u.user_type : 1);
     setSendAs("default_email", u ? u.default_email : "");
     setSendAs("default_phone", u ? u.default_phone : "");
     F("user_gcal_id").value  = u ? (u.user_gcal_id || "") : "";
@@ -385,6 +436,8 @@
     // here: an unchanged save never restates it.
     const type = Number(F("user_type").value || 1);
     const was = EDIT_ID != null ? USERS.find(x => x.user === EDIT_ID) : null;
+    // This form never makes or leaves an AI user, whatever the control holds.
+    if (type === 2 || (was && was.ai)) { errEl.textContent = "An AI user is added and edited with its own form."; return; }
     if (!was || Number(was.user_type) !== type) body.user_type = type;
     try {
       if (EDIT_ID == null) {
@@ -400,6 +453,54 @@
         await P.apiSend(`/api/admin/users/${EDIT_ID}`, "PATCH", body);
       }
       closeForm();
+      loadUsers();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  }
+
+  // ── AI user: add / edit ────────────────────────────────────────────────────
+
+  let AI_EDIT_ID = null;   // null = add mode
+  const A = id => document.getElementById("ai_" + id);
+
+  function openAiForm(userId) {
+    const u = userId != null ? USERS.find(x => x.user === userId && x.ai) : null;
+    if (userId != null && !u) return;
+    closeForm();
+    AI_EDIT_ID = u ? u.user : null;
+    document.getElementById("aiErr").textContent = "";
+    document.getElementById("aiTitle").textContent = u ? `Edit AI user #${u.user} — ${u.user_name}` : "Add AI user";
+    A("user_name").value  = u ? u.user_name : "";
+    A("as_staff").checked = u ? !!u.as_staff : false;
+    document.getElementById("aiPanel").style.display = "";
+    document.getElementById("aiPanel").scrollIntoView({ behavior: "smooth" });
+  }
+
+  function closeAiForm() {
+    document.getElementById("aiPanel").style.display = "none";
+    AI_EDIT_ID = null;
+  }
+
+  async function saveAiForm() {
+    const errEl = document.getElementById("aiErr");
+    errEl.textContent = "";
+    const name = A("user_name").value.trim();
+    const shown = A("as_staff").checked;
+    if (!name) { errEl.textContent = "A name is required."; return; }
+    try {
+      if (AI_EDIT_ID == null) {
+        const data = await P.apiSend("/api/admin/users", "POST", { kind: "ai", user_name: name, as_staff: shown });
+        alert(`AI user created (id ${data.user}).` + (shown ? "" : " It is not shown as staff, so it cannot be given tasks yet."));
+      } else {
+        const data = await P.apiSend(`/api/admin/users/${AI_EDIT_ID}`, "PATCH", { user_name: name, ai_as_staff: shown });
+        const held = Number(data && data.open_tasks) || 0;
+        if (held > 0) {
+          alert(`${name} is no longer shown as staff. It still holds ${held} open task${held === 1 ? "" : "s"}: ` +
+            `${held === 1 ? "it stays" : "they stay"} with it until someone moves ${held === 1 ? "it" : "them"}.`);
+        }
+      }
+      closeAiForm();
       loadUsers();
     } catch (err) {
       errEl.textContent = err.message;
@@ -438,8 +539,9 @@
 
   async function disableUser(id) {
     const u = USERS.find(x => x.user === id);
-    if (!confirm(
-      `Disable ${u ? u.user_name : "#" + id}?\n\n` +
+    if (!confirm(u && u.ai
+      ? `Disable ${u.user_name}?\n\nA disabled AI user is treated like a disabled person. Tasks it holds stay with it.`
+      : `Disable ${u ? u.user_name : "#" + id}?\n\n` +
       `This clears their passwords and blocks new logins immediately. ` +
       `A session they already have open can persist up to 24 hours.`
     )) return;
@@ -453,7 +555,9 @@
 
   async function enableUser(id) {
     const u = USERS.find(x => x.user === id);
-    if (!confirm(`Re-enable ${u ? u.user_name : "#" + id}? You'll need to set a new password before they can log in.`)) return;
+    if (!confirm(u && u.ai
+      ? `Re-enable ${u.user_name}?`
+      : `Re-enable ${u ? u.user_name : "#" + id}? You'll need to set a new password before they can log in.`)) return;
     try {
       await P.apiSend(`/api/admin/users/${id}/enable`, "POST");
       loadUsers();

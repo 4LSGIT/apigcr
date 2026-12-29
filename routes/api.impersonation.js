@@ -89,14 +89,19 @@ function bearerPayload(req) {
 router.get('/api/impersonation/users', canViewAs, async (req, res) => {
   try {
     const [rows] = await req.db.query(
-      `SELECT user, username, user_name, user_initials, user_auth, roles, user_type,
+      `SELECT user, username, user_name, user_initials, user_auth, roles, user_type, ai_as_staff,
               email, phone, does_appts, allow_sms, ringcentral
          FROM users
         ORDER BY user ASC`
     );
     res.json({
       status: 'success',
-      users: rows.map(row => ({ ...row, can_view_as: eligibleTarget(row) && Number(row.user) !== Number(req.auth.userId) })),
+      // ai / as_staff (lib/userKind): booleans, as /api/admin/users sends them;
+      // the page marks an AI user by them. The stored column is not sent.
+      users: rows.map(({ ai_as_staff, ...row }) => ({
+        ...row, ...userKind.flagsOf({ user_type: row.user_type, ai_as_staff }),
+        can_view_as: eligibleTarget(row) && Number(row.user) !== Number(req.auth.userId),
+      })),
       can_manage: isSuperuser(req.auth),
     });
   } catch (err) {

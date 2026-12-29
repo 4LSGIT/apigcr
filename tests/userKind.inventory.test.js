@@ -75,7 +75,7 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 69, byId: 49, staff: 17, person: 26, flags: 3, never: 11 };
+const CLASS_COUNTS = { who: 69, byId: 49, staff: 17, person: 25, flags: 4, never: 12 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
 const SQL_COUNT = 27;
 const JS_COUNT = 19;
@@ -126,8 +126,11 @@ const INVENTORY = {
     ['byId'],
     ['person', "user_type"],
   ],
+  'lib/usersLock.js': [
+    ['never', "THE LOCK (lockUsers): every row, FOR UPDATE, for every create, every enable, an admin's edit that names a name, a username or an authorized user_auth, and a person's own new name or username. The cap, an active AI user's name being nobody else's, the last id and a free username are judged over all of them (userKind.nameHolder, isAi), whatever their kind"],
+    ['never', "is this username taken, asked on the connection that holds the lock (and once before it, for the order of the refusals): every row counts, whatever its kind"],
+  ],
   'routes/admin.users.js': [
-    ['never', "is this username taken: every row counts, whatever its kind"],
     ['flags', "flagsOf("],
     ['person', "isAi("],
     ['person', "isAi("],
@@ -163,7 +166,7 @@ const INVENTORY = {
   ],
   'routes/api.impersonation.js': [
     ['person', "user_type"],
-    ['person', "eligibleTarget("],
+    ['flags', "flagsOf("],
   ],
   'routes/api.issueReports.js': [
     ['byId'],
@@ -435,15 +438,16 @@ const WRITERS = {
   ],
   'routes/admin.users.js': [
     ['INSERT', 'POST create: a person only — user_type 2 is refused before the insert; ai_as_staff is not among the columns'],
-    ['UPDATE', 'PATCH: the whitelist, after aiRowRefusal (no address, phone, sms, appointments, summary mode or refused role on an AI row) and the kind-change refusal'],
+    ['INSERT', "POST { kind: 'ai' } (createAiUser): an AI user. The caller sets its name and ai_as_staff and nothing else; user_auth 'authorized', roles 'staff', no address, phone, sender or calendar and every flag 0 are written in the statement itself, not bound"],
+    ['UPDATE', 'PATCH: the whitelist, after aiFixedRefusal (no roles, username, first, last or real name or initials named on an AI row), aiRowRefusal (no address, phone, sms, appointments, RingCentral, calendar or summary mode on one) and the kind-change refusal; an edit that names a name, a username or an authorized user_auth is judged under the lock first'],
     ['UPDATE', "disable: user_auth = 'disabled' only"],
-    ['UPDATE', "enable: user_auth = 'authorized' only"],
+    ['UPDATE', "enable: user_auth = 'authorized' only, under the lock (the cap and the name)"],
   ],
   'routes/api.users.js': [
     ['UPDATE', 'freebusy_calendar_ids only'],
   ],
   'routes/auth.profile.js': [
-    ['UPDATE', 'the own-profile form: an AI user is refused before it (400), so no address, phone or reminder setting is written for one'],
+    ['UPDATE', 'the own-profile form: an AI user is refused before it (400), so no address, phone or reminder setting is written for one. A new name or username is judged under the lock first (lib/usersLock.js): a person does not take a name an active AI user goes by'],
   ],
   'routes/auth.recovery.js': [
     ['UPDATE', 'recovery_email only, for the row ownRow handed back: ownRow refuses an AI user (403)'],
@@ -456,8 +460,9 @@ const WRITERS = {
 // What the text of a writer's statement must hold, where it is one fixed statement.
 const WRITER_TEXT = {
   'lib/userSecrets.js#1': /UPDATE users SET password_version = password_version \+ 1 WHERE user = \?/,
-  'routes/admin.users.js#3': /UPDATE users SET user_auth = 'disabled' WHERE user = \?/,
-  'routes/admin.users.js#4': /UPDATE users SET user_auth = 'authorized' WHERE user = \?/,
+  'routes/admin.users.js#2': /\(username, user_type, user_real_name, user_name, user_fname, user_lname, user_initials, user_auth, roles, email, phone, default_phone, default_email, allow_sms, ringcentral, does_appts, user_gcal_id, ai_as_staff\) VALUES \(\?, \?, \?, \?, \?, '', \?, 'authorized', 'staff', NULL, NULL, NULL, NULL, 0, 0, 0, NULL, \?\)/,
+  'routes/admin.users.js#4': /UPDATE users SET user_auth = 'disabled' WHERE user = \?/,
+  'routes/admin.users.js#5': /UPDATE users SET user_auth = 'authorized' WHERE user = \?/,
   'routes/api.users.js#1': /UPDATE users SET freebusy_calendar_ids = \? WHERE user = \?/,
   'routes/auth.recovery.js#1': /UPDATE users SET recovery_email = \? WHERE user = \?/,
   'services/platform/provisionTenant.js#2': /SET user_auth = \? WHERE/,
@@ -703,6 +708,8 @@ describe('every statement that reads users is classified', () => {
     expect(after('lib/auth.superuser.js', 'function rowIsSuperuser(row) {', 16)).toContain('require("./userKind").isAi(row)');
     expect(after('lib/mcpLevels.js', 'function mayHoldDev(row) {', 3)).toContain('rowIsSuperuser(row)');
     expect(after('routes/api.impersonation.js', 'function eligibleTarget(row) {', 5)).toContain('userKind.isAi(row)');
+    // its list carries the two flags AND still asks eligibleTarget for each row
+    expect(after('routes/api.impersonation.js', "router.get('/api/impersonation/users'", 16)).toContain('can_view_as: eligibleTarget(row) &&');
     expect(after('lib/internal_functions/users.js', 'function _isHiddenAi(u) {', 3)).toContain('userKind.isHiddenAi(u)');
     // list_users / lookup_user read every row once and drop the hidden AI user in JavaScript: the switch must be among the columns read
     expect(require('../lib/internal_functions/users').__USER_RETURNED_COLUMNS).toContain('ai_as_staff');
@@ -745,11 +752,25 @@ describe('every statement that writes users is on the list', () => {
     // POST: the kind is refused, then the insert; the insert does not name the switch
     expect(sorted(order(admin, "message: 'An AI user cannot be created here'", 'INSERT INTO users'))).toBe(true);
     expect(byFile(WROTE)['routes/admin.users.js'][0].statement).not.toMatch(/ai_as_staff/);
+    // POST { kind: 'ai' }: a body that names `kind` never reaches a person's create; the kind, the field list, the name and the switch are judged, then the lock, then the insert
+    expect(sorted(order(admin, "if (Object.prototype.hasOwnProperty.call(body, 'kind')) return createAiUser(req, res, body);", 'const { ok, errors, clean } = validateFields(body, { partial: false });'))).toBe(true);
+    expect(sorted(order(admin, 'async function createAiUser(req, res, body) {', "if (body.kind !== 'ai') return refuse(400,", 'if (!AI_CREATE_KEYS.includes(k)) return refuse(400,',
+      'const named = userKind.aiNameOf(body.user_name);', "if (asStaff === null) return refuse(400,", 'if (userKind.nameHolder(rows, [name])) return', "VALUES (?, ?, ?, ?, ?, '', ?, 'authorized', 'staff', NULL,"))).toBe(true);
+    expect(admin).toMatch(/const AI_CREATE_KEYS = \['kind', 'user_name', 'as_staff'\];/);
+    // the values the AI insert binds: the username, the kind, the three names, the initials, the switch, and nothing a body field reaches directly
+    expect(admin).toContain('[username, userKind.AI, cols.user_real_name, name, cols.user_fname, cols.user_initials, asStaff]');
     // PATCH: the kind change and aiRowRefusal, then the update
-    expect(sorted(order(admin, "router.patch('/api/admin/users/:id'", 'userKind.isAi(clean) !== ai', 'const no = aiRowRefusal(clean);', 'UPDATE users SET ${sets} WHERE user = ?'))).toBe(true);
+    expect(sorted(order(admin, "router.patch('/api/admin/users/:id'", 'const fixed = aiFixedRefusal(body);', 'userKind.isAi(clean) !== ai', 'const no = aiRowRefusal(clean);', 'const refused = lockedRefusal(rows, id, clean);', 'await write(conn);'))).toBe(true);
+    // a person's create: the lock, the username asked on its connection, the name, then the insert
+    expect(sorted(order(admin, "message: 'An AI user cannot be created here'", 'const rows = await lockUsers(conn);', 'if (await usernameTaken(conn, clean.username)) return', 'if (held) return { no: AI_HOLDS_NAME(held) };', 'INSERT INTO users'))).toBe(true);
+    expect(admin).toContain('return db.query(`UPDATE users SET ${keys.map(k => `\\`${k}\\` = ?`).join(\', \')} WHERE user = ?`, [...keys.map(k => clean[k]), id]);');
+    // enable: the lock and its judgement, then the one column
+    expect(sorted(order(admin, "router.post('/api/admin/users/:id/enable'", "lockedRefusal(await lockUsers(conn), id, { user_auth: 'authorized' })", "UPDATE users SET user_auth = 'authorized' WHERE user = ?"))).toBe(true);
     // the own-profile form: the refusal, then the update
     const profile = src('routes/auth.profile.js');
     expect(sorted(order(profile, 'if (userKind.isAi(currentUser)) {', 'UPDATE users SET ${sets.join(", ")} WHERE user = ?'))).toBe(true);
+    // and a new name or username: the lock, the two judgements, then the write on that connection
+    expect(sorted(order(profile, 'if (userKind.isAi(currentUser)) {', 'const rows = await usersLock.lockUsers(conn);', 'await usersLock.usernameTaken(conn, username, userId)', 'usersLock.personNameClash(rows, userId, { user_fname, user_lname, user_name })', 'await write(conn);'))).toBe(true);
   });
 });
 

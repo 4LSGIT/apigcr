@@ -554,28 +554,33 @@ describe('public/users.html: "User type" is not a way to change a row\'s kind', 
     expect(sent[0][2].user_name).toBe('Made Up Person Two');
   });
 
-  test('a type changed on a person is sent as typed (the server judges it)', async () => {
+  // A2b: "User type" is a list of two (a person, the automations kind), not a number box; 2 is not offered (tests/aiUserA2b.page.test.js)
+  test('a type changed on a person is sent as chosen (the server judges it)', async () => {
     const { w, sent, F } = await boot();
     click(w, editButton(w, PERSON));
     await wait(w);
-    F('user_type').value = '3';
+    expect([...F('user_type').options].map((o) => o.value)).toEqual(['1', '0']);
+    F('user_type').value = '0';
     click(w, saveButton(w));
     await wait(w);
-    expect(sent[0][2].user_type).toBe(3);
+    expect(sent[0][2].user_type).toBe(0);
   });
 
-  test('an AI user\'s row: the type cannot be typed over, and a save does not send it', async () => {
+  // A2b: an AI user's row no longer opens the person form at all; its own form has no "User type"
+  test('an AI user\'s row: Edit opens the AI form, which has no type, and a save does not send one', async () => {
     const { w, sent, F } = await boot();
-    click(w, editButton(w, HIDDEN));
+    expect(editButton(w, HIDDEN)).toBeUndefined();
+    click(w, [...w.document.querySelectorAll('button')].find((b) => b.getAttribute('onclick') === `openAiForm(${HIDDEN})`));
     await wait(w);
-    expect([F('user_type').value, F('user_type').disabled]).toEqual(['2', true]);
-    click(w, saveButton(w));
+    expect([w.document.getElementById('formPanel').style.display, w.document.getElementById('aiPanel').style.display]).toEqual(['none', '']);
+    expect(w.document.getElementById('aiPanel').querySelector('#f_user_type')).toBeNull();
+    click(w, [...w.document.querySelectorAll('button')].find((b) => b.getAttribute('onclick') === 'saveAiForm()'));
     await wait(w);
-    expect(Object.keys(sent[0][2])).not.toContain('user_type');
-    // and the box is free again for the next row opened
+    expect(Object.keys(sent[0][2]).sort()).toEqual(['ai_as_staff', 'user_name']);
+    // and the person form is free for the next row opened
     click(w, editButton(w, PERSON));
     await wait(w);
-    expect(F('user_type').disabled).toBe(false);
+    expect([F('user_type').disabled, F('user_type').value]).toEqual([false, '1']);
   });
 
   test('a new user still carries its type', async () => {

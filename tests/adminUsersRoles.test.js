@@ -70,12 +70,17 @@ function makeDb(seed) {
       const g = d.g.handle(s, params); if (g) return g;
       if (/^UPDATE users SET /.test(s)) d.order.push('users');
       if (/jwt_api_audit_log|admin_audit_log/.test(s)) return [{ affectedRows: 1 }];
-      if (/^SELECT user, username, user_type, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = \?$/.test(s) ||
+      if (/^SELECT user, username, user_name, user_type, ai_as_staff, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = \?$/.test(s) ||
           /^SELECT user, user_type, user_auth, roles, email, recovery_email FROM users WHERE user = \?$/.test(s)) {
         const u = users.get(Number(params[0]));
         return [u ? [{ ...u }] : []];
       }
       if (/^SELECT user FROM users WHERE username = \?/.test(s)) return [[]];
+      if (/^SET SESSION innodb_lock_wait_timeout = (5|DEFAULT)$/.test(s)) return [{}];   // lib/usersLock.js: the short wait around the lock
+      // AI user A2b: a create, an enable and an edit that enables or names a name read every row under a lock first (tests/aiUserA2b.routes.test.js holds it)
+      if (s === 'SELECT user, username, user_type, ai_as_staff, user_auth, user_name, user_real_name, user_fname, user_lname FROM users FOR UPDATE') {
+        return [[...users.values()].map(u => ({ user_type: 1, ai_as_staff: 0, user_real_name: null, user_fname: '', user_lname: '', ...u }))];
+      }
       // set-password asks the kind first (an AI user has no password), and lib/userSecrets asks it again under the lock
       if (s === 'SELECT user, user_type FROM users WHERE user = ?') { const u = users.get(Number(params[0])); return [u ? [{ user: u.user, user_type: u.user_type === undefined ? 1 : u.user_type }] : []]; }
       // lib/resetAddress.landsInside: a hosted mailbox's address, then its domain.
@@ -610,12 +615,17 @@ describe('an AI user through the Users routes', () => {
     [{ allow_sms: 1 }, 'An AI user cannot have text messages'],
     [{ does_appts: 1 }, 'An AI user cannot have appointments'],
     [{ task_email_mode: 'digest' }, 'An AI user is sent no task emails, so it has no summary'],
-    [{ roles: ['staff', 'su'] }, 'An AI user cannot hold the role su'],
-    [{ roles: ['it'] }, 'An AI user cannot hold the role it'],
-    [{ roles: ['admin'] }, 'An AI user cannot hold the role admin'],
-    [{ roles: ['attorney'] }, 'An AI user cannot hold the role attorney'],
-    [{ roles: ['form_dev'] }, 'An AI user cannot hold the role form_dev'],
-    [{ roles: 'staff,admin,it' }, 'An AI user cannot hold the roles it, admin'],
+    // AI user A2b: its roles are fixed at 'staff'; no edit names them, whatever the value (the earlier allowance of '' and automation is gone)
+    [{ roles: ['staff', 'su'] }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: ['it'] }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: ['admin'] }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: ['attorney'] }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: ['form_dev'] }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: 'staff,admin,it' }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: ['staff', 'automation'] }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: ['staff'] }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: '' }, 'An AI user\'s roles are fixed and cannot be changed'],
+    [{ roles: [] }, 'An AI user\'s roles are fixed and cannot be changed'],
     [{ user_type: 1 }, 'An AI user cannot be turned into a person'],
     [{ user_type: 0 }, 'An AI user cannot be turned into a person'],
   ])('PATCH %j on an AI user → 400 with the reason, nothing written', async (body, message) => {
@@ -626,12 +636,11 @@ describe('an AI user through the Users routes', () => {
     await refused(AI, { user_name: 'Helper', email: 'ai@home.example.test' }, 'An AI user cannot have an email address');
   });
 
-  test('what an AI user may be given is written: a name, the roles staff and automation, emptied fields, its own kind again', async () => {
-    const r = await patch(AI, { user_name: 'Helper', roles: ['staff', 'automation'], email: '', phone: '', allow_sms: 0, does_appts: 0, task_email_mode: 'all', user_type: 2 });
+  test('what an AI user may be given is written: a name, emptied fields, its own kind again; never its roles', async () => {
+    const r = await patch(AI, { user_name: 'Helper', email: '', phone: '', allow_sms: 0, does_appts: 0, task_email_mode: 'all', user_type: 2 });
     expect(r.status).toBe(200);
     expect(updates(r.db)).toHaveLength(1);
-    expect(updates(r.db)[0].sql).toMatch(/`roles` = \?/);
-    expect(updates(r.db)[0].params).toContain('staff,automation');
+    expect(updates(r.db)[0].sql).not.toMatch(/roles/);
   });
 
   test('show as staff: written 1 / 0 on an AI user, from true / false or 1 / 0 only', async () => {

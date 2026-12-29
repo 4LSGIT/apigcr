@@ -1025,7 +1025,7 @@ async function spawnReminderTask(db, event, reminder, actingUserId = 0, actor = 
     due:       reminder.date || null,
     link_type: 'event',
     link_id:   String(event.event_id),
-  });
+  }, { eventReminder: true });   // says so itself: a refused reminder is alerted (taskService alertHiddenAiRefusal)
   return result.task_id;
 }
 

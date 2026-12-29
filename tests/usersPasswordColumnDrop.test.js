@@ -300,7 +300,8 @@ describe('pins', () => {
   const OLD = [/(^|[^A-Za-z0-9_$.])password\s*=\s*(\?|NULL)/i, /\(\s*password\s+IS\s/i, /password_hash\s*,\s*password([^A-Za-z0-9_$]|$)/i,
     /SELECT[^;`'"]*[\s,(]password\s*(,|FROM)/i];
   // The hash itself is read and written in lib/userSecrets.js, held to the same rule.
-  test.each([['routes/admin.users.js', 3, 0], ['routes/auth.password.js', 0, 0], ['services/mcpOauthTokens.js', null, 0], ['lib/userSecrets.js', null, 0]])('%s: no SQL names the plaintext column', (rel, n, withHash) => {
+  // routes/admin.users.js: 4 since AI user A2b (the AI user's insert joined the three)
+  test.each([['routes/admin.users.js', 4, 0], ['routes/auth.password.js', 0, 0], ['services/mcpOauthTokens.js', null, 0], ['lib/userSecrets.js', null, 0]])('%s: no SQL names the plaintext column', (rel, n, withHash) => {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const stmts = src.match(/`\s*(?:SELECT|INSERT|UPDATE|DELETE)[\s\S]*?`/g) || [];
     expect([n === null ? null : stmts.length, stmts.filter((x) => /password_hash/.test(x)).length]).toEqual([n, withHash]);   // null: a file whose statement count is its own business

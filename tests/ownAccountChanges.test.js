@@ -41,8 +41,8 @@ function makeDb() {
   const d = {
     audits: [], updates: [], mailboxes: ['shared@mail.example.test'],
     users: {
-      6: { user: 6, username: 'root.person', user_fname: 'Root', user_lname: 'Person', user_auth: 'authorized', roles: 'it,admin,su', email: 'root.person@4lsg.com', recovery_email: null, password_hash: HASH, task_email_mode: null },
-      7: { user: 7, username: 'staff.person', user_fname: 'Staff', user_lname: 'Person', user_auth: 'authorized', roles: 'staff', email: 'staff.person@4lsg.com', recovery_email: null, password_hash: HASH, task_email_mode: null, reset_token: 'AnOutstandingLink00001' },
+      6: { user: 6, username: 'root.person', user_fname: 'Root', user_lname: 'Person', user_name: 'Root Person', user_auth: 'authorized', roles: 'it,admin,su', email: 'root.person@4lsg.com', recovery_email: null, password_hash: HASH, task_email_mode: null },
+      7: { user: 7, username: 'staff.person', user_fname: 'Staff', user_lname: 'Person', user_name: 'Staff Person', user_auth: 'authorized', roles: 'staff', email: 'staff.person@4lsg.com', recovery_email: null, password_hash: HASH, task_email_mode: null, reset_token: 'AnOutstandingLink00001' },
     },
     async query(sql, params = []) {
       const f = String(sql).replace(/\s+/g, ' ').trim();
@@ -50,6 +50,9 @@ function makeDb() {
       const row = (id) => (d.users[id] ? [{ ...d.users[id] }] : []);
       if (f === `SELECT ${PROFILE_COLUMNS.join(', ')} FROM users WHERE user = ?`) return [row(params[0]).map((u) => Object.fromEntries(PROFILE_COLUMNS.map((c) => [c, u[c] ?? null]))), []];
       if (f === 'SELECT user FROM users WHERE username = ? AND user != ?') return [[], []];
+      // a changed name is judged under the lock on users (lib/usersLock.js): no AI user here, so nothing is refused
+      if (/^SET SESSION innodb_lock_wait_timeout = (5|DEFAULT)$/.test(f)) return [{}, []];
+      if (/ FROM users FOR UPDATE$/.test(f)) return [Object.values(d.users).map((u) => ({ user_type: 1, ai_as_staff: 0, user_real_name: null, ...u })), []];
       const s = answerSenderGate(f, params, { email_credentials: [{ id: 1, email: 'ops@4lsg.com', bulk_ok: 0 }], mailboxes: [], channel_grants: [], users: [] });
       if (s) return s;                                 // the default email must be a sender this person may use (E1b)
       if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];

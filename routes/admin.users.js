@@ -6,7 +6,8 @@
  *
  *   GET   /api/admin/users                    — list all users (secrets stripped,
  *                                               has_password / has_hash / reset_pending flags)
- *   POST  /api/admin/users                    — create user (optional initial password)
+ *   POST  /api/admin/users                    — create user (optional initial password);
+ *                                               { kind: 'ai', user_name, as_staff? } makes an AI user
  *   PATCH /api/admin/users/:id                — edit whitelisted fields (incl. user_auth, roles)
  *   POST  /api/admin/users/:id/set-password   — set/reset a user's password
  *   POST  /api/admin/users/:id/disable        — user_auth='disabled', wipe passwords + reset token
@@ -54,11 +55,32 @@
  * AI USERS (lib/userKind.js; ref/MCP_OAUTH_DESIGN.md §14): a row whose
  *   user_type is 2 stands for an AI job. The kind is set when the row is made
  *   and never by an edit: PATCH refuses a user_type that would turn a person
- *   into an AI user or back, and POST refuses to make one (making one is a
- *   later slice). An AI user is refused a password, an email, a default
- *   sender, a phone, allow_sms, does_appts, the summary-only task mode and
- *   the roles su / it / admin / attorney / form_dev (aiRowRefusal). Its one
- *   own field is ai_as_staff ("show as staff"), refused on any other row.
+ *   into an AI user or back, and a person's POST refuses user_type 2. An AI
+ *   user is made by its own body, POST { kind: 'ai', user_name, as_staff? }
+ *   (createAiUser): the caller gives a name and the switch, the server sets
+ *   everything else, and any other field in the body is a 400 that names it.
+ *   An AI user is refused a password, an email, a default sender, a phone,
+ *   allow_sms, does_appts, RingCentral, a calendar and the summary-only task
+ *   mode (aiRowRefusal). Its roles are 'staff' and no edit names them; its
+ *   username, first, last and real name and its initials are the server's
+ *   (they follow its name) and no edit names them either (aiFixedRefusal).
+ *   Its one own field is ai_as_staff ("show as staff"), refused on any other
+ *   row. At most userKind.AI_USER_CAP AI users are not disabled at once.
+ *   Its user_secrets row is made with it, like everyone's, and holds no
+ *   password: nothing signs in as it.
+ *   Its NAME is narrow on purpose (userKind.aiNameOf) and is no active
+ *   user's, by any of the names that user goes by (userKind.nameHolder): a
+ *   name must not be mistakable for a colleague's.
+ *
+ * THE LOCK (lib/usersLock.js): users has no unique key but its id, so
+ *   whatever must hold across requests — the cap, an active AI user's name
+ *   being nobody else's, a username being one row's — is judged on the rows
+ *   of users read FOR UPDATE in ONE transaction and written in that
+ *   transaction, on that connection: every create, every enable, and every
+ *   edit that names a name column, a username, or an authorized user_auth
+ *   (whatever an earlier read said the row held: what the edit changes is
+ *   decided on the locked row). Inside it nothing reads the pool. The wait
+ *   for the lock is a few seconds; one that is not given answers 503.
  */
 
 const express = require('express');
@@ -69,6 +91,7 @@ const { norm, superuserResetInside } = require('../lib/resetAddress');
 const { endConnections, setPassword } = require('../lib/mcpOauthUserRevoke');
 const { credentialFlags, createCredentials, clearCredentials, clearResetLink } = require('../lib/userSecrets');
 const { withTransaction } = require('../lib/withTransaction');
+const usersLock = require('../lib/usersLock');
 
 const TOOL = 'users';
 const BCRYPT_ROUNDS = 12;
@@ -101,20 +124,59 @@ const AI_NO_VALUE = [
   ['email', 'an email address'], ['default_email', 'a default sender'],
   ['phone', 'a phone number'], ['default_phone', 'a default phone line'],
   ['allow_sms', 'text messages'], ['does_appts', 'appointments'],
+  ['ringcentral', 'RingCentral'], ['user_gcal_id', 'a calendar'],
 ];
 function aiRowRefusal(clean) {
   for (const [k, what] of AI_NO_VALUE) {
     if (clean[k]) return `An AI user cannot have ${what}`;
   }
   if (clean.task_email_mode === 'digest') return 'An AI user is sent no task emails, so it has no summary';
-  if (clean.roles !== undefined) {
-    const bad = rolesOf(clean.roles).filter(r => userKind.AI_REFUSED_ROLES.includes(r));
-    if (bad.length) return `An AI user cannot hold the role${bad.length > 1 ? 's' : ''} ${bad.join(', ')}`;
+  return null;
+}
+
+// What no edit of an AI user may NAME, whatever the value: its roles are
+// fixed at 'staff', and these columns are the server's (the username is
+// chosen when it is made; the rest follow its name). `body` is the request
+// as it came.
+const AI_FIXED = [
+  ['roles', 'An AI user\'s roles are fixed and cannot be changed'],
+  ['username', 'An AI user\'s username is set by YisraCase and cannot be changed'],
+  ['user_real_name', 'An AI user\'s real name follows its name and cannot be changed by itself'],
+  ['user_fname', 'An AI user\'s first name follows its name and cannot be changed by itself'],
+  ['user_lname', 'An AI user has no last name'],
+  ['user_initials', 'An AI user\'s initials follow its name and cannot be changed by themselves'],
+];
+function aiFixedRefusal(body) {
+  for (const [k, message] of AI_FIXED) {
+    if (Object.prototype.hasOwnProperty.call(body, k)) return message;
   }
   return null;
 }
 
+/** true / false / 1 / 0 → 1 / 0; anything else → null (a string would be truthy whatever it says). */
+function switchValue(v) {
+  if (v === true || v === 1) return 1;
+  if (v === false || v === 0) return 0;
+  return null;
+}
+
+// The whole body of an AI user's create. Anything else is refused by name.
+const AI_CREATE_KEYS = ['kind', 'user_name', 'as_staff'];
+// users.user is a signed tinyint.
+const USER_ID_MAX = 127;
+// 'ai-<n>' is tried for n = 1 … this; the table cannot hold that many rows.
+const AI_USERNAME_TRIES = 200;
+// THE LOCK and what is judged under it: lib/usersLock.js.
+const { lockUsers, lockedRefusal, activeAiAmong, aiNameColumns, NAME_KEYS, CAP_MESSAGE, NAME_TAKEN, AI_HOLDS_NAME } = usersLock;
+
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+// A lock that was not given (lib/usersLock.js): 503 and a plain sentence. true when answered.
+function busyAnswer(err, res) {
+  if (!usersLock.isBusy(err)) return false;
+  res.status(503).json({ status: 'error', message: usersLock.BUSY_MESSAGE });
+  return true;
+}
 
 function reqMeta(req) {
   return {
@@ -298,9 +360,9 @@ function validateFields(fields, { partial = false } = {}) {
   // string would be truthy whatever it says.
   if (has('ai_as_staff')) {
     const v = fields.ai_as_staff;
-    if (v === true || v === 1) clean.ai_as_staff = 1;
-    else if (v === false || v === 0) clean.ai_as_staff = 0;
-    else errors.push('ai_as_staff must be true or false');
+    const sw = switchValue(v);
+    if (sw === null) errors.push('ai_as_staff must be true or false');
+    else clean.ai_as_staff = sw;
   }
 
   // user_title / user_pname / user_name_style (lib/staffName) — edit only, like
@@ -345,13 +407,7 @@ function parseId(req, res) {
   return id;
 }
 
-async function usernameTaken(db, username, excludeId = null) {
-  const [rows] = await db.query(
-    'SELECT user FROM users WHERE username = ?' + (excludeId != null ? ' AND user != ?' : '') + ' LIMIT 1',
-    excludeId != null ? [username, excludeId] : [username]
-  );
-  return rows.length > 0;
-}
+const { usernameTaken } = usersLock;
 
 // ── GET list ─────────────────────────────────────────────────────────────────
 
@@ -383,6 +439,9 @@ router.get('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
 
 router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
   const body = req.body || {};
+  // An AI user is made by its own body and nothing else: a body that names
+  // `kind` is that body or a 400, and never falls through to a person's create.
+  if (Object.prototype.hasOwnProperty.call(body, 'kind')) return createAiUser(req, res, body);
   const { ok, errors, clean } = validateFields(body, { partial: false });
   if (!ok) return res.status(400).json({ status: 'error', message: errors.join('; ') });
 
@@ -425,6 +484,17 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
     // One transaction with the person's credentials row: a create that fails
     // leaves nobody behind, so it can simply be tried again.
     const r = await withTransaction(req.db, async (conn) => {
+      // THE LOCK (header). The username is asked again here, where no other
+      // create or edit can take it in between (the read above keeps the
+      // order of the refusals and is not what decides). A person made active
+      // is not given a name an active AI user goes by.
+      const rows = await lockUsers(conn);
+      if (await usernameTaken(conn, clean.username)) return { no: `Username "${clean.username}" already exists` };
+      if (authStatus(clean.user_auth) === 'authorized') {
+        const held = userKind.nameHolder(rows,
+          [clean.user_name, clean.user_real_name, `${clean.user_fname} ${clean.user_lname}`], { only: userKind.isAi });
+        if (held) return { no: AI_HOLDS_NAME(held) };
+      }
       const [ins] = await conn.query(
         `INSERT INTO users
          (username, user_type, user_real_name, user_name, user_fname, user_lname,
@@ -442,6 +512,7 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
       await createCredentials(conn, ins.insertId, hash);
       return ins;
     });
+    if (r.no) return res.status(409).json({ status: 'error', message: r.no });
 
     audit(req, 'user_created', {
       new_user_id: r.insertId,
@@ -452,10 +523,104 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
     });
     res.json({ status: 'success', user: r.insertId, username: clean.username });
   } catch (err) {
+    if (busyAnswer(err, res)) return;
     console.error('POST /api/admin/users error:', err);
     res.status(500).json({ status: 'error', message: 'Failed to create user' });
   }
 });
+
+// POST { kind: 'ai', user_name, as_staff? } — an AI user (AI USERS in the header).
+//
+// The caller gives the name and the switch. The server sets the rest:
+// user_type AI, user_auth 'authorized', roles 'staff', no address, no phone,
+// no sender, no calendar, every flag 0, a credentials row with no password;
+// the name columns by aiNameColumns; the username 'ai-<n>', the lowest n no
+// row holds.
+//
+// users.username has no unique key (the person's create checks, then
+// inserts), so "free" is decided under THE LOCK (header): the only way two
+// creates cannot both pick the same username, both pass the name check or
+// both take the last place under the cap. The name, the cap, the id and the
+// username are all judged on the locked rows, with no further read. The
+// table holds at most 127 rows and the transaction is three statements. A
+// create that is rolled back has still used up its id.
+async function createAiUser(req, res, body) {
+  const refuse = (status, message) => res.status(status).json({ status: 'error', message });
+  if (body.kind !== 'ai') return refuse(400, "kind must be 'ai'");
+  for (const k of Object.keys(body)) {
+    if (!AI_CREATE_KEYS.includes(k)) return refuse(400, `An AI user cannot be given ${JSON.stringify(k.slice(0, 40))}: only user_name and as_staff`);
+  }
+  const named = userKind.aiNameOf(body.user_name);
+  if (named.error) return refuse(400, named.error);
+  const name = named.name;
+  const asStaff = Object.prototype.hasOwnProperty.call(body, 'as_staff') ? switchValue(body.as_staff) : 0;
+  if (asStaff === null) return refuse(400, 'as_staff must be true or false');
+  const cols = aiNameColumns(name);
+
+  try {
+    const r = await withTransaction(req.db, async (conn) => {
+      const rows = await lockUsers(conn);
+      if (userKind.nameHolder(rows, [name])) return { no: [409, NAME_TAKEN(name)] };
+      if (activeAiAmong(rows) >= userKind.AI_USER_CAP) return { no: [409, CAP_MESSAGE] };
+      const NO_ID = { no: [409, `No user id is left: a firm holds at most ${USER_ID_MAX} users, and ids are not used twice`] };
+      if (rows.some(u => Number(u.user) >= USER_ID_MAX)) return NO_ID;
+
+      // The lowest 'ai-<n>' no row holds, by the same folding as a name (no
+      // case, no accent), read off the locked rows.
+      const taken = new Set(rows.map(u => userKind.nameKey(u.username)));
+      let username = null;
+      for (let n = 1; n <= AI_USERNAME_TRIES && !username; n++) {
+        if (!taken.has(`ai-${n}`)) username = `ai-${n}`;
+      }
+      if (!username) return { no: [409, 'No username is free for an AI user'] };
+
+      let ins;
+      try {
+        [ins] = await conn.query(
+          `INSERT INTO users
+           (username, user_type, user_real_name, user_name, user_fname, user_lname,
+            user_initials, user_auth, roles, email, phone, default_phone, default_email,
+            allow_sms, ringcentral, does_appts, user_gcal_id, ai_as_staff)
+         VALUES (?, ?, ?, ?, ?, '', ?, 'authorized', 'staff', NULL, NULL, NULL, NULL, 0, 0, 0, NULL, ?)
+        `,
+          [username, userKind.AI, cols.user_real_name, name, cols.user_fname, cols.user_initials, asStaff]
+        );
+      } catch (err) {
+        // The engine's own answer when the id counter is at the column's end:
+        // a duplicate PRIMARY, or no value to read. The check above (a row at
+        // 127, under the lock) is expected to answer first; users has no
+        // other unique key, so a duplicate here can only be the id.
+        if (err && (err.errno === 1062 || err.errno === 1467)) return NO_ID;
+        throw err;
+      }
+      if (!Number.isInteger(ins.insertId) || ins.insertId <= 0 || ins.insertId > USER_ID_MAX) {
+        throw new Error(`AI user insert returned id ${ins.insertId}`);
+      }
+      // The credentials row every user has, with no password in it (null is
+      // written here, never a value from the request): nothing signs in as
+      // an AI user, and lib/userSecrets.js stores no hash for one.
+      await createCredentials(conn, ins.insertId, null);
+      return { id: ins.insertId, username };
+    });
+    if (r.no) return refuse(r.no[0], r.no[1]);
+
+    audit(req, 'user_created', {
+      new_user_id: r.id,
+      username: r.username,
+      user_name: name,
+      user_auth: 'authorized',
+      roles: DEFAULT_ROLES,
+      with_password: false,
+      ai: true,
+      as_staff: !!asStaff,
+    });
+    res.json({ status: 'success', user: r.id, username: r.username, user_name: name, ai: true, as_staff: !!asStaff });
+  } catch (err) {
+    if (busyAnswer(err, res)) return;
+    console.error('POST /api/admin/users (AI user) error:', err);
+    res.status(500).json({ status: 'error', message: 'Failed to create user' });
+  }
+}
 
 // ── PATCH edit ───────────────────────────────────────────────────────────────
 
@@ -473,17 +638,29 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
   }
 
   const { ok, errors, clean } = validateFields(fields, { partial: true });
-  if (!ok) return res.status(400).json({ status: 'error', message: errors.join('; ') });
+  const invalid = () => res.status(400).json({ status: 'error', message: errors.join('; ') });
 
   try {
     const [[existing]] = await req.db.query(
-      'SELECT user, username, user_type, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = ?', [id]
+      'SELECT user, username, user_name, user_type, ai_as_staff, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = ?', [id]
     );
-    if (!existing) return res.status(404).json({ status: 'error', message: 'User not found' });
+    // What the general check refuses is a 400 whether or not the row exists.
+    if (!existing) return ok ? res.status(404).json({ status: 'error', message: 'User not found' }) : invalid();
 
-    // AI USERS (header): the kind never changes by an edit, and an AI user is
-    // refused what only a person has.
+    // AI USERS (header). What no edit of an AI user may name is refused
+    // first, in its own sentence, before the general check's (which names
+    // columns). An AI user's name has its own rule and its own sentences
+    // (below): when the name is the ONLY thing the general check refused,
+    // that refusal is left to them. A person's is answered as before.
     const ai = userKind.isAi(existing);
+    if (ai) {
+      const fixed = aiFixedRefusal(body);
+      if (fixed) return res.status(400).json({ status: 'error', message: fixed });
+    }
+    if (!ok && !(ai && errors.every(e => e.startsWith('user_name ')))) return invalid();
+
+    // The kind never changes by an edit, and an AI user is refused what only
+    // a person has.
     if (clean.user_type !== undefined && userKind.isAi(clean) !== ai) {
       return res.status(400).json({ status: 'error', message: ai
         ? 'An AI user cannot be turned into a person'
@@ -492,6 +669,15 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
     if (ai) {
       const no = aiRowRefusal(clean);
       if (no) return res.status(400).json({ status: 'error', message: no });
+      // Its name: the create's own rule, read from the body as it came
+      // (validateFields would read a list as its text); the normalised name
+      // is the one stored. Whether it is free, and the columns that follow
+      // it, are decided under the lock (lockedRefusal).
+      if (Object.prototype.hasOwnProperty.call(body, 'user_name')) {
+        const named = userKind.aiNameOf(body.user_name);
+        if (named.error) return res.status(400).json({ status: 'error', message: named.error });
+        clean.user_name = named.name;
+      }
     } else if (clean.ai_as_staff) {
       return res.status(400).json({ status: 'error', message: 'Only an AI user can be shown as staff' });
     }
@@ -516,6 +702,7 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
       if (refusal) return res.status(refusal.status).json({ status: 'error', message: refusal.message });
     }
 
+    // Asked here to keep the order of the refusals; decided under the lock.
     if (clean.username !== undefined && clean.username !== existing.username) {
       if (await usernameTaken(req.db, clean.username, id)) {
         return res.status(409).json({ status: 'error', message: `Username "${clean.username}" already exists` });
@@ -543,25 +730,59 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
       await endConnections(req, id, 'user_disabled');
     }
 
-    const keys = Object.keys(clean);
-    const sets = keys.map(k => `\`${k}\` = ?`).join(', ');
-    const vals = keys.map(k => clean[k]);
     // A reset link already mailed to the old staff address dies with the
     // change — moving someone off an address is often WHY it is changed.
     const clearsReset = disabling || (clean.email !== undefined && norm(clean.email) !== norm(existing.email));
-    const write = (db) => db.query(`UPDATE users SET ${sets} WHERE user = ?`, [...vals, id]);
-    if (clearsReset) {
-      await withTransaction(req.db, async (conn) => {
+    // An edit that names a name, a username or an authorized user_auth is
+    // judged and written under THE LOCK (header), whatever `existing` held:
+    // that row was read before the lock and may have changed since. `clean`
+    // may gain an AI user's name columns there, so the statement is built
+    // when it is run.
+    const locked = NAME_KEYS.some(k => clean[k] !== undefined) || clean.username !== undefined ||
+      (clean.user_auth !== undefined && authStatus(clean.user_auth) === 'authorized');
+    const write = (db) => {
+      const keys = Object.keys(clean);
+      return db.query(`UPDATE users SET ${keys.map(k => `\`${k}\` = ?`).join(', ')} WHERE user = ?`, [...keys.map(k => clean[k]), id]);
+    };
+    if (locked || clearsReset) {
+      const no = await withTransaction(req.db, async (conn) => {
+        if (locked) {
+          const rows = await lockUsers(conn);
+          const refused = lockedRefusal(rows, id, clean);
+          if (refused) return refused;
+          const me = rows.find(u => Number(u.user) === id);
+          if (clean.username !== undefined && clean.username !== me.username && await usernameTaken(conn, clean.username, id)) {
+            return [409, `Username "${clean.username}" already exists`];
+          }
+        }
         await write(conn);
         if (disabling) await clearCredentials(conn, id);
-        else await clearResetLink(conn, id);
+        else if (clearsReset) await clearResetLink(conn, id);
+        return null;
       });
+      if (no) return res.status(no[0]).json({ status: 'error', message: no[1] });
     }
     else await write(req.db);
+    const keys = Object.keys(clean);
 
     audit(req, 'user_updated', { target_user_id: id, changed: clean });
-    res.json({ status: 'success', user: id, updated: keys });
+    // "Show as staff" turned off: how many open tasks it still holds (a count
+    // only). Nothing is moved; the page says so. The edit is already written,
+    // so a count that cannot be read is left out, not an error.
+    const out = { status: 'success', user: id, updated: keys };
+    if (ai && clean.ai_as_staff === 0 && Number(existing.ai_as_staff) === 1) {
+      try {
+        const [[held]] = await req.db.query(
+          "SELECT COUNT(*) AS n FROM tasks WHERE task_to = ? AND task_status IN ('Pending', 'Due Today', 'Overdue')", [id]
+        );
+        out.open_tasks = Number(held && held.n) || 0;
+      } catch (err) {
+        console.error(`PATCH /api/admin/users/${id}: open-task count failed:`, err.message);
+      }
+    }
+    res.json(out);
   } catch (err) {
+    if (busyAnswer(err, res)) return;
     console.error(`PATCH /api/admin/users/${id} error:`, err);
     res.status(500).json({ status: 'error', message: 'Failed to update user' });
   }
@@ -647,15 +868,24 @@ router.post('/api/admin/users/:id/enable', ...superuserOnlyFor(TOOL), async (req
       audit(req, 'user_enable_refused', { reason: rule.code, target_user_id: id });
       return res.status(rule.status).json({ status: 'error', code: rule.code, message: ENABLE_RULE });
     }
-
-    const [r] = await req.db.query(
-      "UPDATE users SET user_auth = 'authorized' WHERE user = ?", [id]
-    );
-    if (!r.affectedRows) return res.status(404).json({ status: 'error', message: 'User not found' });
+    const ai = userKind.isAi(existing);
+    // Under THE LOCK (header): the cap and the name for an AI user, and for a
+    // person that no active AI user goes by one of their names.
+    const no = await withTransaction(req.db, async (conn) => {
+      const refused = lockedRefusal(await lockUsers(conn), id, { user_auth: 'authorized' });
+      if (refused) return refused;
+      const [r] = await conn.query(
+        "UPDATE users SET user_auth = 'authorized' WHERE user = ?", [id]
+      );
+      return r.affectedRows ? null : [404, 'User not found'];
+    });
+    if (no) return res.status(no[0]).json({ status: 'error', message: no[1] });
 
     audit(req, 'user_enabled', { target_user_id: id });
-    res.json({ status: 'success', user: id, message: 'User enabled — set a password before they can log in' });
+    // An AI user gets no password by this or any route: nothing signs in as it.
+    res.json({ status: 'success', user: id, message: ai ? 'AI user enabled' : 'User enabled — set a password before they can log in' });
   } catch (err) {
+    if (busyAnswer(err, res)) return;
     console.error(`POST /api/admin/users/${id}/enable error:`, err);
     res.status(500).json({ status: 'error', message: 'Failed to enable user' });
   }

@@ -223,6 +223,7 @@ describe('every write goes through the helper, inside a transaction', () => {
       'routes/admin.users.js clearCredentials',        // the Disable button
       'routes/admin.users.js clearResetLink',          // another staff address
       'routes/admin.users.js createCredentials',       // a new person
+      'routes/admin.users.js createCredentials',       // a new AI user (AI user A2b): null, no password
       'routes/auth.password.js setResetLink',          // a reset asked for
       'routes/auth.profile.js clearResetLink',         // one's own new address
       'routes/auth.recovery.js clearResetLink',        // writeAddress: the recovery address removed, confirmed
@@ -247,7 +248,16 @@ describe('every write goes through the helper, inside a transaction', () => {
   });
 
   test('a users row is inserted in one place, with its credentials row after it', () => {
-    expect(tally(OUTSIDE, inserts)).toEqual({ 'routes/admin.users.js': 1, [PROVISION]: 1 });
+    // routes/admin.users.js has two: a person's, and an AI user's (AI user A2b), whose credentials row is written with no password: nothing signs in as one
+    expect(tally(OUTSIDE, inserts)).toEqual({ 'routes/admin.users.js': 2, [PROVISION]: 1 });
+    const admin = SRC['routes/admin.users.js'];
+    const ai = admin.indexOf('async function createAiUser(');
+    const aiEnd = admin.indexOf("router.patch('/api/admin/users/:id'");
+    expect(ai > 0 && aiEnd > ai).toBe(true);
+    expect(admin.slice(0, ai).match(/createCredentials\([^)]*\)/g)).toEqual(['createCredentials(conn, ins.insertId, hash)']);
+    expect(admin.slice(ai, aiEnd).match(/INSERT INTO users/g)).toHaveLength(1);
+    expect(admin.slice(ai, aiEnd).match(/createCredentials\([^)]*\)/g)).toEqual(['createCredentials(conn, ins.insertId, null)']);
+    expect(admin.slice(ai, aiEnd)).not.toMatch(/setPasswordHash\(|setPassword\(|bcrypt\./);
     // provisioning writes the row with no password, and only for a seeded user that has none: this call, once
     expect(SRC[PROVISION].match(/createCredentials\([^)]*\)/g)).toEqual(['createCredentials(conn, id, null)']);
     expect(SRC[PROVISION]).toContain('for (const id of secrets) await createCredentials(conn, id, null);');

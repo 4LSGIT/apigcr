@@ -1354,7 +1354,9 @@ is the PK (tinyint; NOT user_id); user 0 = automation actor (`task_from`,
 booleans (`does_appts`, …) — add with DEFAULT 1. `user_type` is the KIND of
 row: 0 the Automations pseudo-user, 1 a person, 2 an AI user (a row that
 stands for an AI job; no password, address, phone or admin role; never signs
-in; left out of staff pickers unless `ai_as_staff` = 1). `lib/userKind.js` is
+in; left out of staff pickers unless `ai_as_staff` = 1; made on the Users
+page, `POST /api/admin/users { kind: 'ai', user_name, as_staff }`, at most
+10 not disabled). `lib/userKind.js` is
 the only place that knows the number — use its functions and SQL fragments,
 never a literal. Contract and what is not built: `ref/MCP_OAUTH_DESIGN.md` §14.
 

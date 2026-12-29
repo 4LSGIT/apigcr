@@ -716,6 +716,11 @@ async function walk(page, W, record) {
       if (id === 'usersDiv' && fr) {
         await fr.evaluate(() => openForm(3)); await sleep(1000);
         await record('panel:usersDiv:edit-form', await measure(page, fr), await shot('panel_users_edit_form'));
+        // Users → Edit on an AI user (row 6 of the fixture, the 20-character name, not shown as staff): its own
+        // form, the hint under the name and the switch. A form that did not open fails.
+        if (!await fr.evaluate(() => { closeForm(); openAiForm(6); const p = document.getElementById('aiPanel'); return getComputedStyle(p).display !== 'none' && document.getElementById('ai_user_name').value.length === 20 && !document.getElementById('ai_as_staff').checked; })) throw new Error('usersDiv: the AI user form did not open on row 6 of the fixture');
+        await sleep(500);
+        await record('panel:usersDiv:ai-form', await measure(page, fr), await shot('panel_users_ai_form'));
       }
       // Mailboxes → Edit on each mailbox a provider driver serves (the "own login" block under
       // Login / Secret), fixtures/api/mailboxes.json — one with its own login, one long address
