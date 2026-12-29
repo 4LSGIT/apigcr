@@ -135,6 +135,33 @@ describe('the registry rules are keyed on the wired tenant\'s id, and row 1 is a
     expect(port.apply({ tenants: [AFTER[1], AFTER[2]], hosts: [] }).left.map((t) => t.id)).toEqual([1]);
   });
 
+  // T8d-5. A refusal at load of a row that exists is that tenant down, so the slugs production holds are named here.
+  test('a slug ending -portal is set aside, never the wired tenant\'s; today\'s and the renumbered registry load whole', () => {
+    // today: the firm is id 1
+    let tenant = world({})('../lib/tenant');
+    let res = tenant.claimRegistry().apply({ tenants: [row(1, '4lsg', 'yc_firm'), row(2, 'demo', 'yc_demo')], hosts: [] });
+    expect(res.quarantined).toEqual([]);
+    expect(tenant.active().map((t) => t.slug)).toEqual(['4lsg', 'demo']);
+    // after the renumber: the platform tenant at 1, the firm at 3
+    tenant = world(W3)('../lib/tenant');
+    res = tenant.claimRegistry().apply({ tenants: [row(1, 'platform', 'yc_plat'), row(2, 'demo', 'yc_demo'), row(3, '4lsg', 'yc_firm')], hosts: [] });
+    expect(res.quarantined).toEqual([]);
+    expect(tenant.active().map((t) => t.slug)).toEqual(['platform', 'demo', '4lsg']);
+    // the rule, and its near-misses
+    tenant = world(W3)('../lib/tenant');
+    expect(tenant.rules.RESERVED_SLUG_SUFFIX).toBe('-portal');
+    res = tenant.claimRegistry().apply({ tenants: [row(1, 'acme-portal', 'yc_plat'), row(2, 'demo-portal', 'yc_demo'), row(3, '4lsg', 'yc_firm'),
+      row(4, 'acme-portals', 'yc_four'), row(5, 'acmeportal', 'yc_five'), row(6, 'portal-acme', 'yc_six'), row(7, 'acme-portal-east', 'yc_seven')], hosts: [] });
+    expect(res.quarantined).toEqual([{ id: 1, rule: 'reserved_slug' }, { id: 2, rule: 'reserved_slug' }]);
+    expect(tenant.active().map((t) => t.id)).toEqual([3, 4, 5, 6, 7]);
+    expect(tenant.byId(2)).toBeNull();                                    // no object is made under a reserved slug
+    // the wired tenant keeps whatever slug its environment gives it, as with a reserved name
+    tenant = world({ ...W3, TENANT_SLUG: 'firm-portal' })('../lib/tenant');
+    res = tenant.claimRegistry().apply({ tenants: [row(1, 'platform', 'yc_plat'), row(3, 'firm-portal', 'yc_firm')], hosts: [] });
+    expect(res.quarantined).toEqual([]);
+    expect(tenant.implicit().slug).toBe('firm-portal');
+  });
+
   test('a reserved slug is refused to row 1 and kept by the wired tenant; `platform` is tenant 1\'s alone', () => {
     let tenant = world({ ...W3, TENANT_SLUG: 'admin' })('../lib/tenant');
     expect(tenant.rules.RESERVED_SLUGS).toContain('admin');

@@ -234,6 +234,7 @@ describe('classification snapshot', () => {
     "manage_horizon_days": "firm firm booking ui number",
     "manage_reschedule_template": "firm firm booking ui template",
     "marketing_ad_label": "firm firm consent ui string",
+    "marketing_ad_label_off": "firm firm consent ui bool",
     "marketing_debt_relief_statement": "firm firm consent ui string",
     "marketing_reply_to": "firm firm consent ui email",
     "marketing_send_enabled": "system system switches console bool",

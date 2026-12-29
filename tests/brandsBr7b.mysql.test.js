@@ -106,7 +106,8 @@ d('a campaign sent as a brand, on real MySQL', () => {
   beforeEach(async () => {
     for (const t of ['campaigns', 'campaign_contacts', 'campaign_results', 'scheduled_jobs', 'job_results', 'admin_audit_log', 'brands', 'app_settings']) await q(`DELETE FROM ${t}`);
     brandService.invalidate();
-    await primeFirm();
+    // no night hours: with none set the default (21:00 to 08:00 firm time) defers every executeSend as firm_closed for 11 hours a day
+    await primeFirm({ ...FIRM_CONFIG, firm_night: '[]' });
     await q("INSERT INTO app_settings (`key`, `value`) VALUES ('firm_default_staff', ?)", [String(STUART)]);
     await q(`INSERT INTO brands (id, slug, name, active, phone, staff_user) VALUES
       (?, 'vmc', 'Mediation Brand', 1, '2487832000', ?), (?, 'old', 'Old Brand', 0, NULL, NULL)`, [VMC, FRED, RETIRED]);

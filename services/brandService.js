@@ -459,12 +459,15 @@ function mergeTemplateIdentity(brand, fields = null) {
  * sets it: the firm's (no entry), the brand's own text, or left out.
  * → { firm, omit } — `firm` is firmValues()-shaped (an omitted line is null, so
  * a body that names it does not resolve and is not sent); `omit` is what
- * buildComplianceFooter leaves out. No brand: { firm: firmValues(), omit: [] }.
+ * buildComplianceFooter leaves out. No brand: { firm: firmValues(), omit: firmOmit() }.
  * Sync, no query.
  */
 function marketingValues(brand) {
-  const firm = { ...require('../lib/complianceFooter').firmValues() };
-  const omit = [];
+  const footerLib = require('../lib/complianceFooter');
+  const firm = { ...footerLib.firmValues() };
+  // What the firm's own settings leave out (the ad label switched off): a brand
+  // on "the firm's" for that line leaves it out too; its own text puts it back.
+  const omit = footerLib.firmOmit();
   if (!brand) return { firm, omit };
   if (has(brand.name)) firm.name = brand.name;
   if (has(brand.phone)) firm.phone = brand.phone;
@@ -474,8 +477,8 @@ function marketingValues(brand) {
   for (const key of Object.keys(FOOTER_FIELDS)) {
     const e = footer[key];
     if (!e || typeof e !== 'object') continue;
-    if (e.mode === 'none') { firm[key] = null; omit.push(key); }
-    else if (e.mode === 'own' && has(e.text)) firm[key] = String(e.text);
+    if (e.mode === 'none') { firm[key] = null; if (!omit.includes(key)) omit.push(key); }
+    else if (e.mode === 'own' && has(e.text)) { firm[key] = String(e.text); if (omit.includes(key)) omit.splice(omit.indexOf(key), 1); }
   }
   return { firm, omit };
 }

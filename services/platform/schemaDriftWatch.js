@@ -5,10 +5,13 @@
 // at the end of the platform tenant's error sweep (lib/alerting.js, every 15
 // minutes); compares at most once in CHECK_EVERY_MS.
 //
-// "TENANT 1" in this file's texts is the REFERENCE: the implicit tenant
-// (lib/tenant.js implicit()), whose handle the caller passes as `db`. Nothing
-// here compares an id with 1 — when the implicit tenant gets another id (ruled:
-// a platform tenant takes id 1), only the words change.
+// THE REFERENCE in this file's texts is the implicit tenant (lib/tenant.js
+// implicit()), whose handle the caller passes as `db`, said by its id as
+// schemaDrift.js says it (REFERENCE_NAME: "tenant 1" while that id is 1).
+// Nothing here compares an id with 1, and no key holds the reference's id:
+// its own subject is the word `reference`, every other key is the COMPARED
+// tenant's id. So when the implicit tenant gets another id (ruled: a platform
+// tenant takes id 1) the words follow and no alert row or state entry moves.
 //
 //   run(db, { tenants, poolFor, now }) → { ran, reason?, checked, behind, raised, unread, skipped, reference? }
 //       db        the reference tenant's handle: the reference schema, the
@@ -84,6 +87,8 @@ const BUDGET_MS = 60 * 1000;
 const MAX_NAMED = 10;
 const MAX_TENANTS_KEPT = 500;
 const REFERENCE = 'reference';
+const REF = drift.REFERENCE_NAME;                                  // 'tenant <the implicit id>'
+const REF_CAPITAL = REF.charAt(0).toUpperCase() + REF.slice(1);
 const CODE_SHAPE = /^[A-Za-z0-9_:.-]{1,80}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // A failure that does not pass by itself: an error at once. Anything else (a timeout, a lost connection, a code
@@ -156,7 +161,7 @@ function behindText(slug, summary, findings) {
   const named = findings.filter((f) => drift.BEHIND.includes(f.class)).slice(0, MAX_NAMED).map((f) => `${f.class} ${f.object}`);
   const left = summary.behind - named.length;
   return [
-    `${slug}: ${summary.behind} behind, ${summary.ahead} ahead of tenant 1's schema.`,
+    `${slug}: ${summary.behind} behind, ${summary.ahead} ahead of ${REF}'s schema.`,
     `${named.join('; ')}${left > 0 ? `; … and ${left} more` : ''}.`,
     `Every difference: node scripts/tenants.js drift --only ${slug}`,
     'What was run through the migration runner: node scripts/tenants.js migrations',
@@ -213,7 +218,7 @@ async function run(db, { tenants = [], poolFor, now = Date.now() } = {}) {
       Object.assign(after, { behind: before.behind, unread: { ...before.unread, [REFERENCE]: { since } }, next: before.next });
       if (await raise(db, alert, {
         kind: 'schema_drift_unread', group_key: `schema_drift:unread:${REFERENCE}`, severity: unreadSeverity(out.reference, since, today),
-        title: 'Tenant 1\'s schema could not be read: no tenant\'s schema was compared with it',
+        title: `${REF_CAPITAL}'s schema could not be read: no tenant's schema was compared with it`,
         message: `${out.reference}. Nothing is concluded from this about any tenant. Try: node scripts/tenants.js drift`,
         context: { code: out.reference, since },
         dedup_key: `schema_drift:unread:${REFERENCE}:${today}`,
@@ -250,7 +255,7 @@ async function run(db, { tenants = [], poolFor, now = Date.now() } = {}) {
         after.unread[key] = { since };
         if (await raise(db, alert, {
           kind: 'schema_drift_unread', group_key: `schema_drift:unread:${t.id}`, severity: unreadSeverity(code, since, today),
-          title: `Tenant ${t.slug}'s schema could not be compared with tenant 1's`,
+          title: `Tenant ${t.slug}'s schema could not be compared with ${REF}'s`,
           message: `${code}. Nothing is concluded from this. Try: node scripts/tenants.js drift --only ${t.slug}`,
           context: { tenant_id: t.id, code, since },
           dedup_key: `schema_drift:unread:${t.id}:${today}`,
@@ -265,7 +270,7 @@ async function run(db, { tenants = [], poolFor, now = Date.now() } = {}) {
       if (await raise(db, alert, {
         kind: 'schema_drift', group_key: `schema_drift:${t.id}`,
         severity: since === today ? 'warning' : 'error',
-        title: `Tenant ${t.slug}'s schema is behind tenant 1's (${res.summary.behind} difference${res.summary.behind === 1 ? '' : 's'})`,
+        title: `Tenant ${t.slug}'s schema is behind ${REF}'s (${res.summary.behind} difference${res.summary.behind === 1 ? '' : 's'})`,
         message: behindText(t.slug, res.summary, res.findings),
         context: { tenant_id: t.id, behind: res.summary.behind, ahead: res.summary.ahead, since },
         dedup_key: `schema_drift:${t.id}:${today}`,

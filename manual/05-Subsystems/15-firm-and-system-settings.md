@@ -117,13 +117,15 @@ first.
 | **Follow-ups** | What the follow-ups list reads: the mailboxes swept, the firm lines left out, the mail labels and sender patterns that never open a follow-up, and how long an outgoing call must last to count as an answer; how the AI sorts the list (firm context, model, limits, the categories it may close) and who owns each kind of question; the daily digest's subject and its default days and time. The list itself is being built; until its page ships, these settings only shape what the sweep records (below) |
 | **Automation variables** | Settings the firm made for its own workflows (below) |
 
-**Marketing email & consent** holds six settings: *Consent follow-up
+**Marketing email & consent** holds seven settings: *Consent follow-up
 assignee* (a staff picker — unset, or a user who is no longer active, means
 no task is created and IT is warned once a day), *Advertisement label*
-(blank = "Advertisement"), *Marketing reply-to address* (where replies to
+(blank = "Advertisement"), *Leave out the advertisement label* (ticked =
+marketing email carries no such line), *Marketing
+reply-to address* (where replies to
 marketing email go; blank = the firm email; a campaign keeps the value it
-started with), *Debt-relief agency statement* (blank = the
-statutory wording; the firm's attorney confirms it before the first
+started with), *Debt-relief agency statement* (blank = none, unless the
+firm has built-in statutory wording; the firm's attorney confirms it before the first
 marketing send), *Operational campaign recipient cap* and *Paced send rate*
 ([Campaign Manager](../01-YisraCase-overview/11-campaign-manager.md)). The
 marketing footer also reads the firm's name, mailing address, phone and

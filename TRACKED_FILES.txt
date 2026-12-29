@@ -1831,6 +1831,7 @@ tests/calendarEvents.event.test.js
 tests/calendarEvents.registry.test.js
 tests/calendarTypeService.test.js
 tests/calendarUi.sync.test.js
+tests/campaignAdLabelOff.test.js
 tests/campaignBody.pane.test.js
 tests/campaignC1.mysql.test.js
 tests/campaignC1.routes.test.js
@@ -2002,6 +2003,7 @@ tests/consentGapDeadlock.mysql.test.js
 tests/consentGapRetry.test.js
 tests/consentReads.mysql.test.js
 tests/consentRoutes.test.js
+tests/consentSurveyFixture.test.js
 tests/consentUi.test.js
 tests/contactColumns.c2.test.js
 tests/contactColumns.s1.test.js

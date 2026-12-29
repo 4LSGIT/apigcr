@@ -816,6 +816,14 @@ time-limited), never a bypass account.
   `dropbox_unsorted_*` keys is the implicit tenant's path; nothing serves it
   to a page today — if a settings editor ever shows it as a hint, it must
   ask `storageDefault`.
+- **Left by tenancy T8d-5 (the advertisement label can be left out).** (a)
+  `public/caseconfig/brands.html`'s hint for a brand on "the firm's" reads
+  "The firm's: <label>" from `marketing_ad_label` alone, also when the firm
+  has `marketing_ad_label_off` = `'1'` and nothing is sent: the page would
+  have to read that key too. (b) A marketing body that names
+  `{{firm.ad_label}}` while the label is left out fails as unresolved, like
+  a brand's "none", without saying why (`renderMarketing`'s two
+  "Unresolved placeholders" details).
 - **Platform tenant: the duties (after tenancy R0).** R0 (2026-12-29) made
   the environment-wired tenant's id configurable (env `IMPLICIT_TENANT_ID`),
   made "the platform tenant" (id 1, slug `platform`) a notion of its own and
@@ -835,9 +843,7 @@ time-limited), never a bypass account.
     `machineKeyScopes`).
   - **R5 — the front door.** The fallback tenant for a name nobody claims
     and the `run.app` address (`lib/frontDoor.js`).
-  Also open from R0: the texts of `services/platform/schemaDrift.js` and
-  `schemaDriftWatch.js` say "tenant 1" for the reference tenant (true while
-  the wired tenant is 1); token kinds `JWT_VERSION` does not end (the runbook
+  Also open from R0: token kinds `JWT_VERSION` does not end (the runbook
   lists them); no tool removes a tenant (the way back after a platform tenant
   exists is by hand).
 - **A port for the main, tenant-app and registry pool roles.** They pass no

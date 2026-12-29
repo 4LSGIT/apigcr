@@ -717,6 +717,58 @@ describe('the source', () => {
   test('it opens nothing, writes nothing, and names no schema of its own', () => {
     const code = SOURCE.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
     expect(code).not.toMatch(/createPool|createConnection|startup\/|\bINSERT\b|\bUPDATE\b|\bDELETE\b|\bALTER\b|\bDROP\b|process\.env/);
-    expect(code.match(/require\('[^']+'\)/g).sort()).toEqual(["require('../fieldDefReconciler')", "require('../fieldDefService')", "require('./schemaTemplate')", "require('crypto')"]);
+    expect(code.match(/require\('[^']+'\)/g).sort()).toEqual(["require('../../lib/tenant')", "require('../fieldDefReconciler')", "require('../fieldDefService')", "require('./schemaTemplate')", "require('crypto')"]);
+  });
+});
+
+// T8d-5: the reference is the implicit tenant, and the texts say its id — 1 today, another after the renumber.
+describe('the reference is named by the implicit tenant\'s id', () => {
+  const KEYS = ['IMPLICIT_TENANT_ID', 'TENANT_SLUG', 'database'];
+  const saved = {};
+  beforeAll(() => { for (const k of KEYS) saved[k] = process.env[k]; });
+  afterEach(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } jest.resetModules(); });
+  // every text of diff() that names the reference, built in a world where the implicit tenant has `id`
+  function texts(id) {
+    for (const k of KEYS) delete process.env[k];
+    if (id !== null) process.env.IMPLICIT_TENANT_ID = String(id);
+    jest.resetModules();
+    const d = require('../services/platform/schemaDrift');
+    const f = require('./helpers/schemaDriftFake');
+    const run = (change, custom = {}) => { const ref = f.base(); const ten = f.base(); change(ref, ten); return d.diff(ref, ten, { refCustom: CUSTOM(), tenantCustom: CUSTOM(), ...custom }).map((x) => x.detail.replace(/[0-9a-f]{8}/g, 'H')); };
+    return {
+      name: d.REFERENCE_NAME,
+      missingTable: run((ref, ten) => { delete ten.tables.log; delete ten.columns.log; delete ten.indexes.log; }),
+      extraTable: run((ref) => { delete ref.tables.log; delete ref.columns.log; delete ref.indexes.log; }),
+      missingColumn: run((ref, ten) => { delete ten.columns.log.log_data; }),
+      extraColumn: run((ref) => { delete ref.columns.log.log_data; }),
+      onlyThere: run((ref, ten) => { delete ten.triggers.after_case_insert; }),
+      onlyHere: run((ref) => { delete ref.triggers.after_case_insert; }),
+      body: run((ref, ten) => { ten.triggers.after_case_insert.body += ' -- x'; }),
+      orphanColumn: run((ref) => { ref.columns.cases.cf_left_behind = { ...ref.columns.cases.case_name }; }),
+      // a custom column the reference's fields account for, under an index they do not
+      orphanIndex: run((ref) => { ref.columns.cases.cf_court = { ...ref.columns.cases.case_name }; ref.indexes.cases.idx_cf_court = f.index(['cf_court']); },
+        { refCustom: CUSTOM(['cases.cf_court'], []) }),
+    };
+  }
+  const expected = (n) => ({
+    name: `tenant ${n}`,
+    missingTable: [`tenant ${n} has it, this tenant does not`],
+    extraTable: [`this tenant has it, tenant ${n} does not`],
+    missingColumn: [`tenant ${n} has it, this tenant does not`],
+    extraColumn: [`this tenant has it, tenant ${n} does not`],
+    onlyThere: [`only on tenant ${n}`],
+    onlyHere: ['only on this tenant'],
+    body: [`body differs (tenant ${n} H, this tenant H)`],
+    orphanColumn: [`on tenant ${n}: no active field definition accounts for this column`],
+    orphanIndex: [`on tenant ${n}: no active field definition accounts for this index`],
+  });
+  test('unset, and 1: "tenant 1", as it always read', () => {
+    expect(texts(null)).toEqual(expected(1));
+    expect(texts(1)).toEqual(expected(1));
+  });
+  test('3 (the firm after the renumber): "tenant 3" in every text, and "tenant 1" in none', () => {
+    const t = texts(3);
+    expect(t).toEqual(expected(3));
+    expect(JSON.stringify(t)).not.toMatch(/tenant 1/);
   });
 });

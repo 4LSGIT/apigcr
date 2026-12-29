@@ -102,7 +102,8 @@ d('C2 marketing send path on real MySQL', () => {
 
   async function setSettings(map) {
     await q('DELETE FROM app_settings');
-    for (const [k, v] of Object.entries({ firm_closed_days: '[]', ...map })) await q('INSERT INTO app_settings (`key`, `value`) VALUES (?, ?)', [k, v]);
+    // firm_night '[]': with no row the default night hours defer every send as firm_closed between 21:00 and 08:00 firm time
+    for (const [k, v] of Object.entries({ firm_closed_days: '[]', firm_night: '[]', ...map })) await q('INSERT INTO app_settings (`key`, `value`) VALUES (?, ?)', [k, v]);
     firmConfig._test({ db: pool, resetCache: true });
     await firmConfig.prime();
   }
@@ -631,6 +632,34 @@ d('C2 marketing send path on real MySQL', () => {
         expect(snap.firm).toEqual(complianceFooter.firmValues());
         expect([snap.sender, snap.reply_to, o.from]).toEqual(['news@news.test', 'office@firm.test', 'news@news.test']);
       } finally { await q('DELETE FROM brands'); }
+    });
+
+    // T8d-5: the firm's own switch. Off is frozen as a brand's "none" always was: null beside the omit.
+    test('the ad label left out (marketing_ad_label_off = 1): no label is mailed, the snapshot holds the omit, and a setting change mid-send does not bring it back', async () => {
+      await ON({ marketing_ad_label_off: '1' });
+      try {
+        await seedCampaign({ id: 95, contacts: [2, 3], body: BODY });
+        expect(await send(95, 2)).toMatchObject({ sent: true });
+        const o = direct.mock.calls[0][2];
+        expect(o.html).toContain('data-yc-compliance-footer');
+        expect(o.html + o.text).not.toMatch(/Advertisement|text-transform:uppercase/);
+        expect(o.text).toContain("--\nYou're receiving this");
+        const snap = await snapOf(95);
+        expect(Object.keys(snap).sort()).toEqual(['firm', 'html', 'list_id', 'omit', 'reply_to', 'sender', 'subject', 'taken_at', 'text', 'token_placeholder', 'topic', 'v']);
+        expect([snap.firm.ad_label, snap.omit]).toEqual([null, ['ad_label']]);
+        expect(snap.html + snap.text).not.toMatch(/Advertisement/);
+        // switched back on mid-send: the second recipient gets the campaign's footer, not today's
+        await ON();
+        direct.mockClear();
+        expect(await send(95, 3)).toMatchObject({ sent: true });
+        expect(direct.mock.calls[0][2].html + direct.mock.calls[0][2].text).not.toMatch(/Advertisement/);
+        // and a campaign that starts now carries it
+        await seedCampaign({ id: 96, body: BODY });
+        direct.mockClear();
+        expect(await send(96, 2)).toMatchObject({ sent: true });
+        expect(direct.mock.calls[0][2].text).toContain('--\nAdvertisement\n');
+        expect(Object.keys(await snapOf(96))).not.toContain('omit');
+      } finally { await ON(); }
     });
 
     test('preview and the test send read the brand now; a retired brand is refused', async () => {

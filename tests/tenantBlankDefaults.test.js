@@ -96,6 +96,76 @@ function implicitFooter(inside) {
   });
 }
 
+// T8d-5 (the owner, 2026-12-29: "it should be optional, each tenant will do what they want. we set the defaults."):
+// the ad label is left out by marketing_ad_label_off, only when exactly '1' — one rule for every tenant. `as(fn)` runs
+// fn as the tenant, `who()` is the tenant, `own` its other settings, `lines` its footer text with the label.
+function adLabelSwitch(who, as, own, lines) {
+  const WITH_AD = lines.join('\n');
+  const NO_AD = lines.filter((l, i) => i !== 1).join('\n');
+  const brandService = require('../services/brandService');
+  const SNAP = () => JSON.parse(JSON.stringify(footer.firmValues()));
+  test.each([[undefined], [null], [''], ['0'], [' 1'], ['1 '], ['01'], ['on'], ['true'], ['yes']])('marketing_ad_label_off %j: the label is sent, blank or not, as before', async (v) => {
+    for (const label of [undefined, null, '', '   ']) {
+      await settings(who(), { ...own, ...(v === undefined ? {} : { marketing_ad_label_off: v }), ...(label === undefined ? {} : { marketing_ad_label: label }) });
+      as(() => {
+        expect(footer.firmValues().ad_label).toBe('Advertisement');
+        expect(footer.firmOmit()).toEqual([]);
+        expect(build().text).toBe(WITH_AD);
+        expect(build({ firm: SNAP(), omit: footer.firmOmit() }).text).toBe(WITH_AD);
+        expect(brandService.marketingValues(null).omit).toEqual([]);
+      });
+    }
+    await settings(who(), { ...own, ...(v === undefined ? {} : { marketing_ad_label_off: v }), marketing_ad_label: ' Paid notice ' });
+    as(() => expect(build().text.split('\n')[1]).toBe('Paid notice'));
+  });
+  test('marketing_ad_label_off \'1\': no label — read now, and from the snapshot a campaign freezes (null beside the omit)', async () => {
+    for (const label of [undefined, '', 'Paid notice']) {
+      await settings(who(), { ...own, marketing_ad_label_off: '1', ...(label === undefined ? {} : { marketing_ad_label: label }) });
+      as(() => {
+        expect(footer.firmValues().ad_label).toBeNull();
+        expect(footer.firmOmit()).toEqual(['ad_label']);
+        const f = build();
+        expect(f.text).toBe(NO_AD);
+        expect(f.html).not.toMatch(/Advertisement|Paid notice|text-transform:uppercase/);
+        expect(build({ firm: SNAP(), omit: footer.firmOmit() })).toEqual(f);
+        // an opt-in topic never had the line
+        expect(build({ topic: { ...NEWS, consent_model: 'opt_in' } }).text).toBe(NO_AD);
+      });
+    }
+  });
+  test('a snapshot is read by the rule it always had: off only through its omit, whatever the setting says now', async () => {
+    await settings(who(), { ...own, marketing_ad_label_off: '1' });
+    as(() => {
+      const snap = { ...SNAP(), ad_label: 'Advertisement' };               // what a snapshot stored before the setting existed holds
+      expect(build({ firm: snap }).text).toBe(WITH_AD);
+      expect(build({ firm: { ...snap, ad_label: 'Old wording' } }).text.split('\n')[1]).toBe('Old wording');
+      for (const blank of [undefined, null, '', '  ']) expect(build({ firm: { ...snap, ad_label: blank } }).text).toBe(WITH_AD);   // a brand's whitespace text included
+      expect(build({ firm: { ...snap, ad_label: null }, omit: ['ad_label'] }).text).toBe(NO_AD);
+    });
+  });
+  test('a brand, with the firm\'s label left out: "the firm\'s" is no line, "none" is no line, its own text is shown', async () => {
+    await settings(who(), { ...own, marketing_ad_label_off: '1' });
+    as(() => {
+      const of = (marketing_footer) => brandService.marketingValues({ id: 9, name: 'Side Door', marketing_footer });
+      const text = (mv) => build(mv).text;
+      expect([of(null).firm.ad_label, of(null).omit]).toEqual([null, ['ad_label']]);
+      expect(text(of(null)).split('\n')[1]).toBe("You're receiving this Newsletter email from Side Door.");
+      expect(of({ ad_label: { mode: 'none' } }).omit).toEqual(['ad_label']);
+      const own2 = of({ ad_label: { mode: 'own', text: 'Sponsored' } });
+      expect([own2.firm.ad_label, own2.omit]).toEqual(['Sponsored', []]);
+      expect(text(own2).split('\n')[1]).toBe('Sponsored');
+      // firmOmit() hands out a new list each time: a brand's push never reaches the next caller
+      of({ attorney_name: { mode: 'none' } });
+      expect(footer.firmOmit()).toEqual(['ad_label']);
+    });
+    await settings(who(), { ...own });
+    as(() => {
+      const mv = brandService.marketingValues({ id: 9, name: 'Side Door', marketing_footer: { ad_label: { mode: 'none' }, attorney_name: { mode: 'none' } } });
+      expect(mv.omit).toEqual(['attorney_name', 'ad_label']);            // as brandService always listed them
+    });
+  });
+}
+
 const IMPLICIT_STORAGE = {
   dropbox_unsorted_uploads_path: '/  Law Office/   Cases/  Unsorted Client Uploads',
   dropbox_unsorted_forms_path: '/  Law Office/   Cases/  Unsorted Form Submissions',
@@ -122,6 +192,7 @@ function implicitStorage(inside) {
 
 describe('one tenant, no ambient — the implicit tenant, as every older suite runs', () => {
   implicitFooter(false);
+  describe('leaving the ad label out', () => adLabelSwitch(() => A, (fn) => fn(), { ...BASE, firm_attorney_name: 'Ann Smith' }, IMPLICIT_TEXT.split('\n')));
   implicitStorage(false);
 });
 
@@ -135,6 +206,7 @@ describe('two tenants', () => {
 
   describe('the implicit tenant is as before', () => {
     implicitFooter(true);
+    describe('leaving the ad label out', () => adLabelSwitch(() => A, (fn) => tenant.run(A, fn), { ...BASE, firm_attorney_name: 'Ann Smith' }, IMPLICIT_TEXT.split('\n')));
     implicitStorage(true);
   });
 
@@ -153,6 +225,7 @@ describe('two tenants', () => {
       // a line this tenant does not have is not a failure: nothing is logged as "failing closed"
       expect(console.warn.mock.calls.filter((c) => /tenantDefaults|failing closed/.test(String(c[0])))).toEqual([]);
     });
+    describe('leaving the ad label out', () => adLabelSwitch(() => B, (fn) => tenant.run(B, fn), { ...BASE }, IMPLICIT_TEXT.split('\n').slice(0, 6)));
     test('its own statement and its own attorney are shown as written', async () => {
       await settings(B, { ...BASE, firm_attorney_name: 'Pat Lee', marketing_debt_relief_statement: 'Licensed in two states.' });
       tenant.run(B, () => {

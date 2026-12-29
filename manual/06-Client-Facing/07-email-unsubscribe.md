@@ -138,7 +138,8 @@ consent ledger until someone looks.
 |---|---|
 | Consent follow-up assignee | Who gets the task for an unsubscribe-page note, and the text opt-out tasks ([Text opt-outs](../01-YisraCase-overview/17-text-opt-outs.md)). |
 | Advertisement label | The first line of the marketing footer when the topic has no affirmative consent. Blank = "Advertisement". |
-| Debt-relief agency statement | The bankruptcy-law statement every marketing footer carries. Blank = the statutory wording. The firm's attorney confirms it before the first send. |
+| Leave out the advertisement label | Ticked, marketing email carries no such first line. Marketing email sent without affirmative consent normally identifies itself as an advertisement. A campaign keeps the choice it started sending with. A brand set to "the firm's" for the line follows it; a brand's own text is shown either way. A message that names `{{firm.ad_label}}` in its body is then not sent (the field is empty), as with a brand's "None". |
+| Debt-relief agency statement | The bankruptcy-law statement every marketing footer carries. Blank = none, unless the firm has built-in statutory wording. The firm's attorney confirms it before the first send. |
 
 The footer also uses the firm's name, mailing address, phone and signing
 attorney from **Firm identity** — a marketing email will not go out while

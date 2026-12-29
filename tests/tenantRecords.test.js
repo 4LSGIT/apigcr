@@ -210,6 +210,7 @@ describe('apply: a fault of ONE other tenant\'s own row or hosts sets that tenan
     ['bad_slug', row(2, '', 'yc_acme'), [H2], false],
     ['reserved_slug', row(2, 'www', 'yc_acme'), [H2], false],
     ['reserved_slug', row(2, 'autoconfig', 'yc_acme'), [H2], false],
+    ['reserved_slug', row(2, 'acme-portal', 'yc_acme'), [H2], false],  // T8d-5: `<slug>-portal.<zone>` is a tenant's client portal
     ['bad_db_name', row(2, 'acme', 'YC_ONE'), [H2], true],            // the case-variant of tenant 1's
     ['bad_db_name', row(2, 'acme', 'yc:acme'), [H2], true],
     ['bad_db_name', row(2, 'acme', 'yc-acme'), [H2], true],

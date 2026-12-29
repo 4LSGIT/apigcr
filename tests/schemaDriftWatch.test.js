@@ -462,3 +462,46 @@ describe('it never throws', () => {
     expect(errors).toEqual(['[schemaDriftWatch] the check did not finish (ER_LOCK_WAIT_TIMEOUT)']);
   });
 });
+
+// T8d-5: the reference is the implicit tenant. Its id is in the WORDS; no key holds it.
+describe('the reference is named by the implicit tenant\'s id', () => {
+  const KEYS = ['IMPLICIT_TENANT_ID', 'TENANT_SLUG', 'database'];
+  const saved = {};
+  beforeAll(() => { for (const k of KEYS) saved[k] = process.env[k]; });
+  afterEach(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } jest.resetModules(); });
+  // the three alerts that name the reference, raised by a watch loaded where the implicit tenant has `id`
+  async function alerts(id) {
+    for (const k of KEYS) delete process.env[k];
+    if (id !== null) process.env.IMPLICIT_TENANT_ID = String(id);
+    jest.resetModules();
+    const w = require('../services/platform/schemaDriftWatch');
+    const a = require('../lib/alerting').alert;
+    const said = () => a.mock.calls.map(([, o]) => [o.kind, o.group_key, o.dedup_key, o.title, o.message.split('\n')[0]]);
+    // a compared tenant with id 1 (the platform tenant after the renumber) and one that cannot be read
+    const db = tenantOne();
+    await w.run(db, { tenants: [{ id: 1, slug: 'platform' }, ACME], poolFor: pools({ 1: behindSnap(), 2: Object.assign(new Error('x'), { code: 'ECONNRESET' }) }).poolFor, now: NOW });
+    const first = said();
+    a.mockClear();
+    const blind = tenantOne();
+    blind.schema.query = async () => { throw Object.assign(new Error('x'), { code: 'ER_QUERY_TIMEOUT' }); };
+    await w.run(blind, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW });
+    return { text: w.behindText('acme', { behind: 2, ahead: 1 }, []).split('\n')[0], rows: [...first, ...said()], state: stateOf(db) };
+  }
+  const expected = (n) => ({
+    text: `acme: 2 behind, 1 ahead of tenant ${n}'s schema.`,
+    rows: [
+      ['schema_drift', 'schema_drift:1', 'schema_drift:1:2026-12-29', `Tenant platform's schema is behind tenant ${n}'s (1 difference)`, `platform: 1 behind, 0 ahead of tenant ${n}'s schema.`],
+      ['schema_drift_unread', 'schema_drift:unread:2', 'schema_drift:unread:2:2026-12-29', `Tenant acme's schema could not be compared with tenant ${n}'s`, 'ECONNRESET. Nothing is concluded from this. Try: node scripts/tenants.js drift --only acme'],
+      ['schema_drift_unread', 'schema_drift:unread:reference', 'schema_drift:unread:reference:2026-12-29', `Tenant ${n}'s schema could not be read: no tenant's schema was compared with it`, 'DRIFT_TIMEOUT. Nothing is concluded from this about any tenant. Try: node scripts/tenants.js drift'],
+    ],
+    // keyed by the COMPARED tenant's id, the reference by its word: nothing here moves when the reference's id does
+    state: { at: '2026-12-29T12:00:00.000Z', next: null, behind: { 1: { since: '2026-12-29' } }, unread: { 2: { since: '2026-12-29' } } },
+  });
+  test('unset, and 1: "tenant 1", as it always read', async () => {
+    expect(await alerts(null)).toEqual(expected(1));
+    expect(await alerts(1)).toEqual(expected(1));
+  });
+  test('3 (the firm after the renumber): the words say tenant 3; every group key, dedup key and state entry is the same', async () => {
+    expect(await alerts(3)).toEqual(expected(3));
+  });
+});

@@ -406,8 +406,11 @@ const short = (v) => {
   return s.length > DETAIL_MAX ? `${s.slice(0, DETAIL_MAX - 1)}…` : s;
 };
 const mark = (text) => crypto.createHash('sha256').update(String(text)).digest('hex').slice(0, 8);
+// The REFERENCE in every text below: the implicit tenant (every caller's reference is its schema), said by its id —
+// which follows lib/tenant.js, read once at load. "tenant 1" while the implicit tenant is 1; never a literal.
+const REFERENCE_NAME = `tenant ${require('../../lib/tenant').rules.IMPLICIT_ID}`;
 const HERE = 'only on this tenant';
-const THERE = 'only on tenant 1';
+const THERE = `only on ${REFERENCE_NAME}`;
 
 // What differs between two records, attribute by attribute: 'type: a → b; …', or '' when nothing does. An attribute
 // in `hashed` is long text (a body, a definition): its two values are named by a short hash, never quoted.
@@ -417,7 +420,7 @@ function differing(a, b, attrs, hashed = []) {
     const x = typeof a[k] === 'object' && a[k] !== null ? JSON.stringify(a[k]) : a[k];
     const y = typeof b[k] === 'object' && b[k] !== null ? JSON.stringify(b[k]) : b[k];
     if (x === y) continue;
-    out.push(hashed.includes(k) ? `${k} differs (tenant 1 ${mark(x)}, this tenant ${mark(y)})` : `${k}: ${short(x)} → ${short(y)}`);
+    out.push(hashed.includes(k) ? `${k} differs (${REFERENCE_NAME} ${mark(x)}, this tenant ${mark(y)})` : `${k}: ${short(x)} → ${short(y)}`);
   }
   return out.join('; ');
 }
@@ -473,17 +476,17 @@ function diff(reference, tenant, { refCustom = null, tenantCustom = null } = {})
   const names = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].sort();
   const ref = withoutCustom(reference, refCustom);
   const ten = withoutCustom(tenant, tenantCustom);
-  for (const o of ref.orphans) if (!ignored.has(o.split('.')[0])) add('orphan_custom', o, 'on tenant 1: no active field definition accounts for this column');
+  for (const o of ref.orphans) if (!ignored.has(o.split('.')[0])) add('orphan_custom', o, `on ${REFERENCE_NAME}: no active field definition accounts for this column`);
   for (const o of ten.orphans) if (!ignored.has(o.split('.')[0])) add('orphan_custom', o, 'on this tenant: no active field definition accounts for this column');
-  for (const o of ref.orphanIndexes) if (!ignored.has(o.split('.')[0])) add('orphan_custom', o, 'on tenant 1: no active field definition accounts for this index');
+  for (const o of ref.orphanIndexes) if (!ignored.has(o.split('.')[0])) add('orphan_custom', o, `on ${REFERENCE_NAME}: no active field definition accounts for this index`);
   for (const o of ten.orphanIndexes) if (!ignored.has(o.split('.')[0])) add('orphan_custom', o, 'on this tenant: no active field definition accounts for this index');
 
   // by name within a table: only on one side, or differing
   const within = (t, a, b, classes, attrs, hashed) => {
     for (const n of names(a, b)) {
       const object = `${t}.${n}`;
-      if (!b || !(n in b)) { add(classes.missing, object, classes.missing === classes.differs ? THERE : 'tenant 1 has it, this tenant does not'); continue; }
-      if (!a || !(n in a)) { add(classes.extra, object, classes.extra === classes.differs ? HERE : 'this tenant has it, tenant 1 does not'); continue; }
+      if (!b || !(n in b)) { add(classes.missing, object, classes.missing === classes.differs ? THERE : `${REFERENCE_NAME} has it, this tenant does not`); continue; }
+      if (!a || !(n in a)) { add(classes.extra, object, classes.extra === classes.differs ? HERE : `this tenant has it, ${REFERENCE_NAME} does not`); continue; }
       const d = differing(a[n], b[n], attrs, hashed);
       if (d) add(classes.differs, object, d);
       if (classes.comment && a[n].comment !== b[n].comment) add('comment_differs', object, `comment: ${short(a[n].comment)} → ${short(b[n].comment)}`);
@@ -492,8 +495,8 @@ function diff(reference, tenant, { refCustom = null, tenantCustom = null } = {})
   const one = (cls) => ({ missing: cls, extra: cls, differs: cls });
 
   for (const t of names(reference.tables, tenant.tables).filter((n) => !ignored.has(n))) {     // the ignored TABLE, and nothing else of that name
-    if (!(t in tenant.tables)) { add('missing_table', t, 'tenant 1 has it, this tenant does not'); continue; }
-    if (!(t in reference.tables)) { add('extra_table', t, 'this tenant has it, tenant 1 does not'); continue; }
+    if (!(t in tenant.tables)) { add('missing_table', t, `${REFERENCE_NAME} has it, this tenant does not`); continue; }
+    if (!(t in reference.tables)) { add('extra_table', t, `this tenant has it, ${REFERENCE_NAME} does not`); continue; }
     const d = differing(reference.tables[t], tenant.tables[t], ['engine', 'collation']);
     if (d) add('table_differs', t, d);
     if (reference.tables[t].comment !== tenant.tables[t].comment) add('comment_differs', t, `comment: ${short(reference.tables[t].comment)} → ${short(tenant.tables[t].comment)}`);
@@ -575,5 +578,5 @@ async function check(refQ, tenantQ, { refSchema = null, tenantSchema = null } = 
 
 module.exports = Object.freeze({
   snapshot, expectedCustomColumns, customOf, diff, summary, cap, read, check, grantLine, patternFits, triggerSight,
-  IGNORED_TABLES, CLASSES, BEHIND, AHEAD, STATEMENT_SERVER_MS, STATEMENT_MS, READ_MS, CHECK_MS, OWN_SQL, NAMED_SQL, DEFS_SQL,
+  REFERENCE_NAME, IGNORED_TABLES, CLASSES, BEHIND, AHEAD, STATEMENT_SERVER_MS, STATEMENT_MS, READ_MS, CHECK_MS, OWN_SQL, NAMED_SQL, DEFS_SQL,
 });

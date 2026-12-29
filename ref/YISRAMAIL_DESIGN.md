@@ -581,9 +581,11 @@ live and was smoke-tested ahead of it (gate G1).
   firm name · address · phone, responsible attorney, the §528 statement;
   inline styles, no tables, every value escaped. Throws on a missing firm
   name, postal address or attorney name, or a non-http(s) URL. Settings
-  `marketing_ad_label` (blank = "Advertisement") and
-  `marketing_debt_relief_statement` (blank = the statutory sentence; SS
-  confirms the wording, P0).
+  `marketing_ad_label` (blank = "Advertisement"), `marketing_ad_label_off`
+  (`'1'` = no ad line at all: `firmValues().ad_label` null, `firmOmit()`
+  names the line and the senders pass it as `omit`; anything else = sent) and
+  `marketing_debt_relief_statement` (blank = the statutory sentence for the
+  implicit tenant, no statement for any other; SS confirms the wording, P0).
 - **Resolver:** `PSEUDO_TABLES` = `trigger_data`, `send`, `firm`. `firm.*`
   (name, postal_address, phone, attorney_name, debt_relief_statement,
   ad_label) is computed from `firmConfig` unless the caller passes `refs.firm`

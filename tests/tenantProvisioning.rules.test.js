@@ -29,6 +29,12 @@ describe('validateRequest and lib/tenant.js apply() judge a row alike', () => {
     ['slug: reserved www', { slug: 'www' }],
     ['slug: reserved admin', { slug: 'admin' }],
     ['slug: reserved autoconfig', { slug: 'autoconfig' }],
+    // T8d-5: `<slug>-portal.<zone>` is a tenant's client portal, so no slug ends `-portal`
+    ['slug: ends -portal', { slug: 'acme-portal' }],
+    ['slug: ends -portal twice', { slug: 'a-portal-portal' }],
+    ['slug: -portal in the middle', { slug: 'acme-portal-east' }],
+    ['slug: ends portal with no hyphen', { slug: 'acmeportal' }],
+    ['slug: ends -portals', { slug: 'acme-portals' }],
     ['db: 32 characters', { dbName: 'a'.repeat(32) }],
     ['db: 33 characters', { dbName: 'a'.repeat(33) }],
     ['db: upper case', { dbName: 'Yc_acme' }],
@@ -75,10 +81,23 @@ describe('validateRequest and lib/tenant.js apply() judge a row alike', () => {
     expect(v.request === null).toBe(!accepted);
   });
 
+  // T8d-5: each tenant's client portal is `<slug>-portal.<platform zone>`.
+  test('a slug ending -portal is refused by name; a reserved word keeps its own message; near-misses pass', () => {
+    jest.resetModules();
+    const { validateRequest } = require('../services/platform/provisionTenant');
+    const ask = (slug) => validateRequest({ slug, dbName: 'yc_acme', hosts: [{ hostname: 'acme.platform.example.test', role: 'app' }], timezone: 'America/Chicago' }, { platformZone: ZONE });
+    const v = ask('acme-portal');
+    expect(v.request).toBeNull();
+    expect(v.problems).toEqual(['the slug "acme-portal" ends in "-portal": on the platform\'s zone that name is a tenant\'s client portal (<slug>-portal), never a tenant\'s own name — choose a slug that does not end so']);
+    expect(ask('x-portal-portal').problems).toHaveLength(1);
+    expect(ask('portal').problems).toEqual(['the slug "portal" is reserved (lib/tenant.js RESERVED_SLUGS)']);
+    for (const ok of ['acme-portals', 'acmeportal', 'portal-acme', 'acme-portal-east', 'demo', '4lsg']) expect([ok, ask(ok).problems]).toEqual([ok, []]);
+  });
+
   test('it reads the loader\'s own rule objects, not copies', () => {
     jest.resetModules();
     const tenant = require('../lib/tenant');
-    expect(Object.keys(tenant.rules).sort()).toEqual(['DB_NAME_MAX', 'DB_NAME_RE', 'HOST_KINDS', 'HOST_RE', 'HOST_ROLES', 'HOST_STATUSES', 'IMPLICIT_ID', 'LIVE_STATUSES', 'PLATFORM_ID', 'PLATFORM_SLUG', 'RESERVED_SLUGS', 'SLUG_RE', 'STATUSES']);
+    expect(Object.keys(tenant.rules).sort()).toEqual(['DB_NAME_MAX', 'DB_NAME_RE', 'HOST_KINDS', 'HOST_RE', 'HOST_ROLES', 'HOST_STATUSES', 'IMPLICIT_ID', 'LIVE_STATUSES', 'PLATFORM_ID', 'PLATFORM_SLUG', 'RESERVED_SLUGS', 'RESERVED_SLUG_SUFFIX', 'SLUG_RE', 'STATUSES', 'isReservedSlug']);
     expect(Object.isFrozen(tenant.rules)).toBe(true);
     const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'platform', 'provisionTenant.js'), 'utf8');
     // no rule is spelt again in the service: no slug / schema / host pattern of its own

@@ -1715,14 +1715,15 @@ async function renderMarketing(db, { body, subject, contactId, unsubscribeUrl, p
 /**
  * Who a marketing email is from: { firm, omit } — the firm's footer values,
  * or a brand's laid over them (brandService.marketingValues). brandId null →
- * exactly complianceFooter.firmValues() and nothing omitted, with no query. A
+ * exactly complianceFooter.firmValues() and what the firm's own settings leave
+ * out (complianceFooter.firmOmit — nothing, unless it switched the ad label off), with no query. A
  * brand id with no row reads the firm (a campaign's brand is never deleted).
  * `fresh` reads the row past the 60 s brand cache: what ensureSendSnapshot
  * freezes for a whole campaign must not be a footer an admin fixed a moment ago
  * on another instance.
  */
 async function marketingSender(db, brandId, { fresh = false } = {}) {
-  if (brandId == null) return { firm: complianceFooter.firmValues(), omit: [] };
+  if (brandId == null) return { firm: complianceFooter.firmValues(), omit: complianceFooter.firmOmit() };
   const brandService = require('./brandService'); // lazy require (convention)
   return brandService.marketingValues(fresh ? await brandService.get(db, brandId) : await brandService.getCached(db, brandId));
 }
@@ -1765,7 +1766,8 @@ async function ensureSendSnapshot(db, campaign) {
   if (!t) return { error: `topic "${campaign.topic_key}" does not exist` };
   const topic = { topic_key: String(t.topic_key), label: String(t.label), consent_model: String(t.consent_model) };
   // The campaign's brand (BR9), frozen with everything else: an unbranded
-  // campaign's snapshot is the one it always was — no omit, no brand_id key.
+  // campaign's snapshot is the one it always was — no brand_id key, and no omit
+  // key either unless the firm's own settings leave a line out (firmOmit).
   const snapBrand = campaign.brand_id == null ? null : campaign.brand_id;
   const { firm, omit } = await marketingSender(db, snapBrand, { fresh: true });
   // BR14: the transport is still this sender's own at send start — a brand may
@@ -1790,7 +1792,7 @@ async function ensureSendSnapshot(db, campaign) {
     v: 1,
     taken_at: new Date().toISOString(),
     firm,
-    ...(campaign.brand_id == null ? {} : { brand_id: Number(campaign.brand_id), omit }),
+    ...(campaign.brand_id == null ? (omit.length ? { omit } : {}) : { brand_id: Number(campaign.brand_id), omit }),
     ...(unsubBase ? { unsub_base: unsubBase } : {}),
     topic,
     reply_to: replyTo,

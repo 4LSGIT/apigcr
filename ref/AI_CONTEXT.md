@@ -6064,7 +6064,10 @@ COMMENTs are the schema's documentation).
     for a known id or a new id under a known object's slug.
   - **One tenant set aside** (quarantined; the rest of the load is installed):
     a fault of that tenant's own row or hosts — a slug that is not one or is
-    reserved (`RESERVED_SLUGS` in `lib/tenant.js`), a `db_name` that is not
+    reserved (`RESERVED_SLUGS` in `lib/tenant.js`, or any slug ending
+    `-portal`: `<slug>-portal.<zone>` is a tenant's client portal;
+    `rules.isReservedSlug`, refused at provisioning too, never to the
+    implicit tenant), a `db_name` that is not
     lower-case `[a-z0-9_]` of ≤ 32 characters (lock names are suffixed with
     the schema — `lib/dbLock.js`), an unknown status, a host of its own not in
     normal form or of an unknown role / kind / status. It is not live for
@@ -6312,8 +6315,12 @@ the Tenants page's "Schema check", and the daily watch
   first. No drift code compares an id with a literal 1: the route passes
   `tenant.implicit().id`, the hook filters on `tenants.implicit()`, the
   command reads `lib/tenant.js` `rules.IMPLICIT_ID`. When a platform tenant
-  takes id 1 (ruled 2026-12-29; `ref/plans.md`), the words in the texts and
-  docs change and the code follows the implicit tenant.
+  takes id 1 (ruled 2026-12-29; `ref/plans.md`), the words in the docs
+  change and the code follows the implicit tenant — its texts too: every
+  finding's detail and every alert title says `schemaDrift.REFERENCE_NAME`
+  (`tenant <rules.IMPLICIT_ID>`). No alert or state key holds the
+  reference's id (its own subject is the word `reference`; every other key
+  is the compared tenant's id), so the renumber moves no alert row.
 - **Tests.** `tests/schemaDrift.rules.test.js`, `tests/schemaDriftWatch.test.js`,
   and on a real engine `tests/schemaDrift.mysql.test.js`
   (`YC_TEN_DRIFT_MYSQL_URL`; it loads the whole dump — a database prefix of
@@ -6791,7 +6798,20 @@ host list's time limit are per tenant and unchanged.
   wording when `marketing_debt_relief_statement` is blank, and the refusal
   over a missing `firm_attorney_name`, are the implicit tenant's; another
   tenant gets its own text or no such line, and is still refused without a
-  sender name, a postal address or an unsubscribe link. Storage
+  sender name, a postal address or an unsubscribe link. The "Advertisement"
+  line is the one default every tenant has, and every tenant can leave it
+  out (T8d-5): the setting `marketing_ad_label_off`, only when exactly
+  `'1'` — the flag is named for the exception, so a box never ticked reads
+  true on the settings page and a value restored to never-set (the page
+  writes `''`; no route deletes a row) sends the label. A blank
+  `marketing_ad_label` is still "Advertisement". Left out:
+  `firmValues().ad_label` is null and `complianceFooter.firmOmit()` is
+  `['ad_label']`, which `campaignService.marketingSender` and
+  `brandService.marketingValues` hand on as `omit` and the send-start
+  snapshot keeps (an unbranded snapshot has an `omit` key only then) — the
+  mechanism of a brand's "none", so the snapshot reader has no new rule. A
+  brand on "the firm's" for that line follows the setting; its own text is
+  shown whatever the setting says. Storage
   (`lib/storageDefaults.js`): writers ask `storageDefault(key)` at the point of
   use — the implicit tenant's `STORAGE_DEFAULTS`, any other tenant's
   `PLATFORM_STORAGE_DEFAULTS` (`/Unsorted/…`, `/Cases/{{number}} -

@@ -134,7 +134,9 @@ is who does it now.
   second row the CHECK prints a WARNING and still shows the whole plan.
 - **What it checks:** the slug, database name and host names by the rules
   `lib/tenant.js` enforces at every registry load (its exported `rules` — the
-  same objects, not a copy); a reserved slug; a server-owned schema name; a
+  same objects, not a copy); a reserved slug, or one ending `-portal`
+  (`<slug>-portal` on the platform's zone is a tenant's client portal); a
+  server-owned schema name; a
   database name, id or host another tenant holds; a real IANA zone (there is
   no default zone) that the database server also knows; a host name tenant
   1's own `hosts` table holds, in any status, or that is the host of

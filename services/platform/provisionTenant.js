@@ -214,6 +214,7 @@ function validateRequest(input, { platformZone } = {}) {
   const slug = r.slug;
   if (typeof slug !== 'string' || !rules.SLUG_RE.test(slug)) problems.push('the slug is not one DNS label of lower-case [a-z0-9-] starting with a letter or digit');
   else if (rules.RESERVED_SLUGS.includes(slug)) problems.push(`the slug "${slug}" is reserved (lib/tenant.js RESERVED_SLUGS)`);
+  else if (rules.isReservedSlug(slug)) problems.push(`the slug "${slug}" ends in "${rules.RESERVED_SLUG_SUFFIX}": on the platform's zone that name is a tenant's client portal (<slug>${rules.RESERVED_SLUG_SUFFIX}), never a tenant's own name — choose a slug that does not end so`);
   const dbName = r.dbName;
   if (typeof dbName !== 'string' || !rules.DB_NAME_RE.test(dbName)) problems.push('the database name is not lower-case [a-z0-9_]');
   else if (dbName.length > rules.DB_NAME_MAX) problems.push(`the database name is longer than ${rules.DB_NAME_MAX} characters`);

@@ -182,7 +182,10 @@ not the program's: it sends what the brand is set to.
 - A message body that uses `{{firm.attorney_name}}`,
   `{{firm.debt_relief_statement}}` or `{{firm.ad_label}}` gets the brand's
   line. If the brand leaves that line out, the field has no value and the
-  message is not sent — the preview shows it as unresolved.
+  message is not sent — the preview shows it as unresolved. The same holds
+  for `{{firm.ad_label}}` when the firm itself leaves the advertisement label
+  out (Config → Firm → Marketing email & consent) and the brand is on "the
+  firm's" for that line.
 - What a campaign says is fixed when its first email goes out. Change the
   brand's footer mid-send and the rest of that campaign still goes out as it
   started; the next campaign reads the new footer.
