@@ -16,6 +16,7 @@
 <script src="/js/ycNoTranscribe.js"></script>  <!-- admin-tools slot: the do-not-transcribe dialog -->
 <script src="/js/ycSubTab.js"></script>  <!-- the shell's workspace URL: this pane's tab (wsurl S3) -->
 <script src="/js/optoutAck.js"></script>  <!-- opted-out recipient: confirm, then resend acknowledged -->
+<script src="/js/yc-upload.js"></script>  <!-- the browser's half of a direct upload (saveToCase) -->
 <style>
   /* Comms hub — mailbox-system arc, slices S2 (read) + S3 (compose / reply /
      Sent) + S-PH (the Phone tab: per-line texts + calls). Spec:
@@ -2139,28 +2140,13 @@ function viewerNewTab() {
  * path stays for the one file that engine cannot carry: one too large for the
  * server (the dialog's "Upload … directly" link). It is NOT recorded as filed.
  * The documents upload flow, unchanged (public/documents.html): /upload-link
- * picks the case's folder (or the shared no-folder ladder) and mints a Dropbox
- * temporary upload link; the browser POSTs the bytes straight to Dropbox
- * (Cloud Run never holds them); /upload-commit registers what landed and links
- * it to the case — and, through apiSend, tells every open Documents tab.
+ * picks the case's folder (or the shared no-folder ladder) and mints an upload
+ * link at the storage provider; the browser sends the bytes straight there
+ * (Cloud Run never holds them) through public/js/yc-upload.js (YCUpload.send,
+ * which reads the link response and sends the way that provider needs);
+ * /upload-commit registers what landed and links it to the case — and,
+ * through apiSend, tells every open Documents tab.
  */
-function putToDropbox(url, blob, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', url);
-    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100)); };
-    xhr.onload = () => {
-      if (xhr.status !== 200) return reject(new Error(`Upload to Dropbox failed (${xhr.status})`));
-      let meta = null;
-      try { meta = JSON.parse(xhr.responseText); } catch (_) { /* the bytes landed; commit falls back to the path */ }
-      resolve(meta);
-    };
-    xhr.onerror = () => reject(new Error('Network error uploading to Dropbox'));
-    xhr.send(blob);
-  });
-}
-
 async function saveToCase(m, a, c) {
   const label = c.case_number_full || c.case_number || c.case_id;
   const name = a.filename || `attachment-${a.part}`;
@@ -2169,8 +2155,9 @@ async function saveToCase(m, a, c) {
     const blob = await api(partUrl(m, a), 'GET', null, {}, { responseType: 'blob' });
     const issued = await api('/api/documents/upload-link', 'POST', { case_id: c.case_id, filename: name });
     if (!issued || !issued.link || !issued.ticket) throw new Error('the server did not return an upload link');
-    const meta = await putToDropbox(issued.link, blob, (pct) => toast(`Saving ${name} to ${label}… ${pct}%`));
-    await api('/api/documents/upload-commit', 'POST', { ticket: issued.ticket, external_id: (meta && meta.id) || undefined });
+    const sent = await window.YCUpload.send(issued, blob, (pct) => toast(`Saving ${name} to ${label}… ${pct}%`));
+    // Storage that hands out a key: the ticket names the object, so the ticket is the whole commit.
+    await api('/api/documents/upload-commit', 'POST', sent.keyed ? { ticket: issued.ticket } : { ticket: issued.ticket, external_id: sent.external_id });
     toast(`Saved ${name} to ${label}${issued.note ? ` — ${issued.note}` : ''}`);
   } catch (err) {
     toast(`Couldn't save ${name}: ${err.message}`);

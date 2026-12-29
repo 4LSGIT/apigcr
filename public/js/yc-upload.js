@@ -30,9 +30,8 @@
 // is its own permission; no header of this app's sign-in is set, and this file
 // never reads the app's session. XMLHttpRequest, not fetch: upload progress.
 //
-// A plain script (no build step). public/documents.html loads it;
-// public/comms.html and public/entityCommunications.html still carry their own
-// copy of the Dropbox request.
+// A plain script (no build step). public/documents.html, public/comms.html and
+// public/entityCommunications.html load it.
 
 (function (root) {
   'use strict';

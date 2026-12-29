@@ -214,6 +214,25 @@ gated('gcsDocumentProvider against a real bucket', () => {
     expect(Buffer.compare(dl.buffer, body)).toBe(0);
   });
 
+  // D5c-2d: a client door's URL carries no path label.
+  test('directUpload with pathLabel: false: Google takes the upload with the headers given, stores no yc-path, and refuses one that adds it', async () => {
+    const body = Buffer.from('%PDF-1.4 twin, no path label');
+    const u = await as(() => P().directUpload(DB, { path: '/Cases/Doe', filename: 'scan 2.pdf' }, { contentType: 'application/pdf', pathLabel: false }));
+    made.push(u.externalId);
+    expect(Object.keys(u.headers).map((h) => h.toLowerCase())).not.toContain('x-goog-meta-yc-path');
+
+    const added = await put(u, body, { ...u.headers, 'x-goog-meta-yc-path': encodeURIComponent('/Cases/Doe/scan 2.pdf') });
+    expect(REFUSED).toContain(added.status);               // a header that was not signed is not accepted
+
+    const ok = await put(u, body);
+    expect(ok.status).toBe(200);
+    const st = await as(() => P().stat(DB, u.externalId));
+    expect([st.size, st.content_type]).toEqual([body.length, 'application/pdf']);
+    const [meta] = await storage.bucket(G.bucket).file(u.externalId).getMetadata();
+    expect(meta.metadata['yc-path']).toBeUndefined();
+    expect(decodeURIComponent(meta.metadata['yc-name'])).toBe('scan 2.pdf');
+  });
+
   test("the bucket's CORS rule answers the browser's preflight for that upload, and the upload's own answer is readable by the page", async () => {
     const u = await as(() => P().directUpload(DB, { path: '/Cases/Doe', filename: 'c.pdf' }, { contentType: 'application/pdf' }));
     made.push(u.externalId);

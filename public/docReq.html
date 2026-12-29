@@ -304,6 +304,8 @@ uploadForm.addEventListener('submit', async (e) => {
 
 async function startUpload(files, comment) {
   const successFiles = [];
+  // Storage that hands out a key: each sent file's ticket, for the final call.
+  const tickets = [];
   let completed = 0;
   // One key per run ("Upload More Documents" starts a new one). Each landed
   // file is reported under it as it lands; if this tab closes before the end,
@@ -354,13 +356,26 @@ async function startUpload(files, comment) {
         throw new Error(errData.message || 'Failed to get upload link');
       }
 
-      const { link } = await linkRes.json();
+      const issued = await linkRes.json();
 
-      // Upload directly to Dropbox with real progress
-      await uploadWithProgress(link, file, (percent) => {
+      // Upload directly to the storage with real progress
+      const sent = await uploadWithProgress(issued, file, (percent) => {
         row.barEl.style.width = percent + '%';
         row.percentEl.textContent = percent + '%';
       });
+
+      if (sent.keyed) {
+        // The server records the file by its ticket, and the file is shown as
+        // uploaded only once the server has said so: the report is waited for
+        // (LANDED_WAIT_MS), tried once more when it is not accepted, and a
+        // file still not accepted is shown as failed. So two files of one
+        // name are also recorded in the order they were sent. The final call
+        // carries every sent file's ticket again, this one's included.
+        tickets.push(issued.ticket);
+        if (!(await recorded(() => reportLanded(caseId, batch, file, comment, issued.ticket)))) {
+          throw new Error('the upload was not recorded');
+        }
+      }
 
       // Success
       row.nameEl.innerHTML = `✓ ${escapeHtml(file.name)}`;
@@ -368,7 +383,7 @@ async function startUpload(files, comment) {
       row.percentEl.textContent = '100%';
       row.barEl.style.background = '#4caf50';
       successFiles.push(file.name);
-      reportLanded(caseId, batch, file, comment);
+      if (!sent.keyed) reportLanded(caseId, batch, file, comment);
 
     } catch (err) {
       console.error(`Upload failed for ${file.name}:`, err);
@@ -386,7 +401,7 @@ async function startUpload(files, comment) {
 
   // Notify team (only for successfully uploaded files)
   if (successFiles.length) {
-    await notifyTeam(caseId, successFiles, comment, batch);
+    await notifyTeam(caseId, successFiles, comment, batch, tickets);
   }
 
   // Final result
@@ -410,11 +425,35 @@ async function startUpload(files, comment) {
 }
 
 // ── Upload with real per-file progress ──────────────
-function uploadWithProgress(url, file, onProgress) {
+// `issued` is the get-upload-link answer, as it came. Two shapes:
+//   no `method`            a Dropbox temporary upload link: POST, octet-stream,
+//                          200 only — the request this page has always made;
+//   `method` + `headers`   storage that hands out a key: that method, with
+//                          EXACTLY those headers (they are part of the URL's
+//                          signature), any 2xx; a file over `max_bytes` is not
+//                          sent at all.
+// The same rule as public/js/yc-upload.js, which this page cannot load (a
+// brand's own host serves only the paths on its list);
+// tests/storageSeamD5c2dSenders.test.js holds the copies together.
+function uploadWithProgress(issued, file, onProgress) {
   return new Promise((resolve, reject) => {
+    const signed = !!issued.method;
+    if (signed) {
+      if (!issued.headers || typeof issued.headers !== 'object') {
+        return reject(new Error('the server did not say how to send this file'));
+      }
+      const max = Number(issued.max_bytes);
+      if (max > 0 && file && file.size > max) {
+        return reject(new Error('This file is larger than the upload limit'));
+      }
+    }
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', url);
-    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.open(signed ? String(issued.method) : 'POST', issued.link);
+    if (signed) {
+      Object.keys(issued.headers).forEach((name) => xhr.setRequestHeader(name, String(issued.headers[name])));
+    } else {
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    }
 
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) {
@@ -423,7 +462,8 @@ function uploadWithProgress(url, file, onProgress) {
     };
 
     xhr.onload = () => {
-      if (xhr.status === 200) resolve();
+      const ok = signed ? (xhr.status >= 200 && xhr.status <= 299) : xhr.status === 200;
+      if (ok) resolve({ keyed: signed });
       else reject(new Error(`Upload failed (${xhr.status})`));
     };
 
@@ -432,14 +472,32 @@ function uploadWithProgress(url, file, onProgress) {
   });
 }
 
+// How long one report of a keyed file is waited for.
+const LANDED_WAIT_MS = 15000;
+// Did the server accept `p` (a report's fetch) within `ms`? Never rejects:
+// no answer in time, a failed request and an answer that is not a 2xx are false.
+function accepted(p, ms) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), ms);
+    Promise.resolve(p).then((res) => { clearTimeout(t); resolve(!!(res && res.ok)); }, () => { clearTimeout(t); resolve(false); });
+  });
+}
+// A keyed file's report, sent at most twice: true once the server accepted it.
+async function recorded(report) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (await accepted(report(), LANDED_WAIT_MS)) return true;
+  }
+  return false;
+}
+
 // ── Per-file report (docs intake S3) ────────────────
 // Fire-and-forget, keepalive: the request outlives a tab or phone that closes
 // right after the file lands — that flag is the point. The server appends the
 // file to the run's batch and, if upload-complete never arrives, reports the
 // batch itself ~10 minutes after the last file.
-function reportLanded(caseId, batch, file, comment) {
+function reportLanded(caseId, batch, file, comment, ticket) {
   try {
-    fetch('/api/public/upload-landed', {
+    return fetch('/api/public/upload-landed', {
       method: 'POST',
       keepalive: true,
       headers: { 'Content-Type': 'application/json' },
@@ -447,7 +505,8 @@ function reportLanded(caseId, batch, file, comment) {
         case_id: caseId,
         batch,
         file: { name: file.name, size: file.size },
-        comment: comment || null
+        comment: comment || null,
+        ticket
       })
     }).catch(() => {});
   } catch (e) { /* best-effort — upload-complete still reports the file */ }
@@ -467,7 +526,7 @@ function mintBatchKey() {
 }
 
 // ── Notify Team ─────────────────────────────────────
-async function notifyTeam(caseId, files, comment, batch) {
+async function notifyTeam(caseId, files, comment, batch, tickets) {
   try {
     await fetch('/api/public/upload-complete', {
       method: 'POST',
@@ -476,7 +535,8 @@ async function notifyTeam(caseId, files, comment, batch) {
         case_id: caseId,
         files,
         comment: comment || null,
-        batch
+        batch,
+        tickets: tickets && tickets.length ? tickets : undefined
       })
     });
   } catch (e) {

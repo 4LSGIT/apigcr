@@ -79,6 +79,7 @@
  *
  * Exports:
  *   registerWritten(db, opts)       -> { document, links }        THROWS
+ *                                      opts.atomic: the row and its links in one transaction
  *   registerWrittenSafe(db, opts)   -> { ok, document, links }    NEVER THROWS
  *   registerLandedInFolder(db, o)   -> { registered, documents }  NEVER THROWS
  *   RELATION_UPLOAD
@@ -210,13 +211,15 @@ function _normalizeLinks(links) {
  * @param {number} [o.createdBy]    acting user id, or null for client/automation
  * @param {string} [o.eventSource]  envelope `source` ('upload', 'automation', …)
  * @param {number} [o.credentialId]
+ * @param {boolean}[o.atomic]       the row and ALL its links in one transaction, or none of them
+ *                                  (see _registerAtomic). Off for every caller but the one that asks.
  * @returns {Promise<{document: object, links: Array}>}
  * @throws on a stat failure, a folder, or a malformed entry
  */
 async function registerWritten(db, o = {}) {
   const {
     entry: given, path, source = SOURCE(), links, createdBy = null,
-    eventSource = 'upload', credentialId,
+    eventSource = 'upload', credentialId, atomic = false,
   } = o;
 
   let entry = given;
@@ -234,10 +237,22 @@ async function registerWritten(db, o = {}) {
     throw new Error('documentIngestService: refusing to register a folder');
   }
 
+  if (atomic) return _registerAtomic(db, { source, entry, links, createdBy, eventSource });
+  return _writeRowAndLinks(db, { source, entry, links, createdBy, eventSource });
+}
+
+/**
+ * The row, then each link. `events` (a list) is handed to documentService so
+ * the events are held on it and not emitted; without one every call is the one
+ * it always was.
+ */
+async function _writeRowAndLinks(db, { source, entry, links, createdBy, eventSource }, events) {
+  const held = events ? { events } : {};
   const { row } = await documents.upsertFromEntry(db, source, entry, {
     emit: true,                       // WRITE-TIME EVENTS ARE REAL — see header
     eventSource,
     actorUserId: createdBy,
+    ...held,
   });
 
   const pathLower = row && row.path_lower ? String(row.path_lower) : null;
@@ -248,11 +263,46 @@ async function registerWritten(db, o = {}) {
       relation,
       createdBy,
       eventSource,
+      ...held,
     });
     written.push({ link_type: l.type, link_id: l.id, relation, created: out.created });
   }
 
   return { document: row, links: written };
+}
+
+/**
+ * registerWritten's row and links as ONE transaction (storage-seam D5c-2d).
+ *
+ * For a caller that treats "a row of this (source, external_id) exists" as
+ * "this file was handled" and then writes nothing more
+ * (services/clientUploadKeyService.js: a ticket presented again must not undo
+ * what staff did since). Written as separate statements, a link that threw —
+ * or an instance that died between them — left a row with no link, and the
+ * next try found the row and called the file filed, on no case. Here a row
+ * never exists without its links.
+ *
+ * The events are held until the commit and then emitted on the POOL: none is
+ * queued for a row that was rolled back, and lib/domainEvents' queue row is
+ * committed before its doorbell rings. A pure-DB span (three reads, the
+ * upsert, the binding read and one insert a link) — retries: 1; the list of
+ * held events belongs to one run of the callback, so a retried run emits once.
+ */
+async function _registerAtomic(db, what) {
+  const run = async (conn) => {
+    const events = [];
+    const out = await _writeRowAndLinks(conn, what, events);
+    return { out, events };
+  };
+  const done = typeof db.withTransaction === 'function'
+    ? await db.withTransaction(run, { retries: 1 })
+    : await require('../lib/withTransaction').withTransaction(db, run, { retries: 1 });   // deferred (convention): a bare mysql2 pool
+  // The registration is committed: an event that cannot be built must not
+  // report it as failed, nor take the events after it along.
+  for (const fire of done.events) {
+    try { fire(db); } catch (err) { console.error('[DOC INGEST] event after commit failed:', err && err.message); }
+  }
+  return done.out;
 }
 
 /**

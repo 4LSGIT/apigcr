@@ -1508,7 +1508,9 @@ lib/capabilities routeAllowed / can). Everything requires it except the public s
 `POST /api/public/get-upload-link` (30/min),
 `POST /api/public/upload-landed` (60/min; docs intake S3 — one call per file
 as it lands in Dropbox, appended to the run's `client_upload_batches` row;
-answers AFTER the upsert; 404 for an unknown case),
+answers AFTER the upsert; 404 for an unknown case; on storage that hands out a
+key it takes the link's `ticket` and registers the file by that key first —
+a ticket of another case, door or tenant is a 400 and the storage is not asked),
 `POST /api/public/upload-complete` (10/min; trusts only the body's
 `case_id` — nothing ties it to an issued link; `files[]`/`comment` capped and
 HTML-escaped; answers first, then the shared post-upload phase
@@ -4075,6 +4077,41 @@ notice's frame with upload nouns, per-file `preview=` links on the listed
 folder's shared link, the Docs Needed block — → the reviewer → docsIntakeLog →
 the unsorted task). Subject "Client upload — <client> (N files) — filed to
 case X | UNSORTED, needs a case".
+**On storage that hands out a key (storage-seam D5c-2d)** nothing is listed:
+both link routes answer `method` / `headers` / `max_bytes` / `ticket` beside
+`link`, the page sends the ticket back on `upload-landed` and all of them on
+`upload-complete`, and `services/clientUploadKeyService.js` registers each file
+by the ticket's key. Invariants: a client's ticket carries `door` and never a
+path (it is readable, and the folder is the client's name — the folder is
+worked out again from the case's binding); a door accepts only its own door's
+ticket for this case (and, at the portal, this contact), checked before the
+storage is asked; the staff commit refuses a door ticket; a key is registered
+ONCE — a ticket presented again finds a row (deleted included) and asks,
+writes and links nothing, so it cannot undo what staff did since — and
+therefore the row and its links are written in ONE transaction
+(`documentIngestService.registerWritten` with `atomic`, this caller only; the
+events are emitted on the pool after the commit), so a row never exists
+without them — and a registration that fails re-reads the key, because one
+presented twice at the same moment is written by one transaction and the row
+found afterwards is the other's, links included; the entry's `placement` is the rung the file was filed on, which
+is the unsorted folder when the case lost its folder since the link was
+issued; a file is
+CLAIMED in the notice and the log row only when its registry row is read back
+(a read that fails throws before anything is claimed, sent or raised, and the
+batch is run again),
+and what is not registered is raised — a "NOT filed" line, `failed` in the log
+row, one `client_upload_unregistered` alert per batch and set of objects
+(`dedup_key`: the batch's key and a hash of the objects' keys; always
+`error`) with the key — never swallowed, and every keyed entry of the batch row
+is judged (only the notice's lines are capped at fifty, filed files first to
+go); a page names a file by its raw name and the entry holds the name its
+ticket was issued under, so the two are matched through the doors' one
+sanitiser (`clientUploadKeyService.ticketName`); the page shows a file as uploaded only once `upload-landed` accepted it —
+that route answers 503 for a file that is neither registered nor held in the
+batch row, and the page tries once more, then shows "Failed". The two
+pages carry the send rule inline (their hosts serve only their own paths), held
+to `public/js/yc-upload.js` by `tests/storageSeamD5c2dSenders.test.js`. Detail:
+`ref/DOCUMENTS_V3_DESIGN.md`, the D5 row.
 **Per-file reporting + lost-batch recovery (S3, 2026-11-19):** both upload
 pages mint a batch key per run and report each file as it lands
 (`upload-landed`, fetch keepalive) into `client_upload_batches`

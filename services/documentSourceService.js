@@ -45,7 +45,7 @@
  *       Idempotent: an existing folder is adopted, never duplicated.
  *   directUpload(db, dest, opts?)           -> { url, method, headers, path, expiresInSec, externalId?, maxBytes? }
  *       dest: { path, filename } | { folder: externalId, filename, subfolder? }
- *           | { humanLink, filename, subfolder? };  opts: { durationSec?, contentType?, maxBytes? }
+ *           | { humanLink, filename, subfolder? };  opts: { durationSec?, contentType?, maxBytes?, pathLabel? }
  *       A pre-authorized target the BROWSER sends the bytes to; the app never
  *       sees them. The `path` is the destination the commit step verifies.
  *   listChanges(db, { root, cursor?, limit? }, opts?) -> { entries, cursor, hasMore }

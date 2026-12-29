@@ -636,6 +636,8 @@ router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
  * committed twice keeps the row it made. A stat failure the provider does not
  * call not-found (its bucket missing, a timeout) is passed on as it is, never
  * answered "the upload did not complete".
+ *
+ * A ticket issued at a client upload door (`door`, D5c-2d) is refused here.
  */
 router.post('/api/documents/upload-commit', jwtOrApiKey, async (req, res) => {
   try {
@@ -644,6 +646,13 @@ router.post('/api/documents/upload-commit', jwtOrApiKey, async (req, res) => {
 
     const b = req.body || {};
     const claim = tickets.verify(b.ticket, req.tenant);   // throws 400 on anything wrong
+    // A client door's ticket (D5c-2d) is committed at that door and nowhere
+    // else: it names no path, and what it may be linked to is that door's rule.
+    if (claim.door !== undefined) {
+      return res.status(400).json({
+        status: 'error', message: 'the upload ticket is invalid or has expired — start the upload again',
+      });
+    }
 
     const source = claim.source || DEFAULT_SOURCE();
     if (b.source && b.source !== source) {

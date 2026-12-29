@@ -243,6 +243,20 @@ function _attribution({ eventSource = null, actorUserId = null } = {}) {
   };
 }
 
+/**
+ * Emit now on `db` — or, when the caller handed a list (`opts.events`), hold
+ * the emission there for the caller to run. The second form is for a write on
+ * a TRANSACTION's connection: no event may be queued for a row that can still
+ * be rolled back, and lib/domainEvents wants the pool, not the connection
+ * (its queue row must be committed before the doorbell rings). `fire` takes
+ * the handle to emit on; without a list it is called at once with `db`, which
+ * is what every emit site here always did.
+ */
+function _emitOrHold(db, events, fire) {
+  if (Array.isArray(events)) { events.push(fire); return; }
+  fire(db);
+}
+
 // ─────────────────────────────────────────────────────────────
 // Reads
 // ─────────────────────────────────────────────────────────────
@@ -303,18 +317,25 @@ async function freeLogicalPath(db, source, path, name, { exceptExternalId } = {}
   const ext  = dot > 0 ? base.slice(dot) : '';
   const mine = exceptExternalId == null ? null : _col('external_id', exceptExternalId);
 
+  // ONE statement, whatever the folder holds: every candidate's hash in one IN
+  // list (FREE_NAME_TRIES + 1 of them), and the first candidate no live row
+  // holds is the answer. A search by one SELECT a candidate was up to 501
+  // statements for a name a public door can repeat at will.
+  const cands = [];
   for (let n = 0; n <= FREE_NAME_TRIES; n++) {
     const candName = n === 0 ? base : `${stem} (${n})${ext}`;
     const candPath = n === 0 ? full : folder + candName;
-    const [rows] = await db.query(
-      `SELECT id FROM documents
-        WHERE source = ? AND path_hash = ? AND status <> 'deleted'
-          AND (? IS NULL OR external_id <> ?)
-        LIMIT 1`,
-      [src, _sha1(candPath.toLowerCase()), mine, mine],
-    );
-    if (!rows.length) return { path: candPath, name: candName };
+    cands.push({ name: candName, path: candPath, hash: _sha1(candPath.toLowerCase()) });
   }
+  const [rows] = await db.query(
+    `SELECT path_hash FROM documents
+      WHERE source = ? AND path_hash IN (?) AND status <> 'deleted'
+        AND (? IS NULL OR external_id <> ?)`,
+    [src, cands.map((c) => c.hash), mine, mine],
+  );
+  const held = new Set((rows || []).map((r) => String(r.path_hash)));
+  const free = cands.find((c) => !held.has(c.hash));
+  if (free) return { path: free.path, name: free.name };
   const e = new Error(`too many documents named "${base}" in this folder — rename the file and upload it again`);
   e.status = 409;
   throw e;
@@ -454,6 +475,11 @@ const DOC_UPSERT_ON_DUP = `
  * @param {object} entry               provider metadata (Dropbox-shaped)
  * @param {object} [opts]
  * @param {boolean}[opts.emit=true]    false = suppress domain events (backfill)
+ * @param {Array}  [opts.events]       a list: the event this call would emit is NOT emitted — a
+ *                                     function (handle) => emit is pushed onto it, for a caller that
+ *                                     runs this on a transaction's connection and emits on the pool
+ *                                     once it has committed (documentIngestService.registerWritten
+ *                                     `atomic`). See _emitOrHold.
  * @param {string} [opts.eventSource]  envelope `source` (e.g. 'manual', 'system')
  * @param {number} [opts.actorUserId]  envelope actor.user_id
  * @returns {Promise<{row: object|null, created: boolean, changes: object}>}
@@ -504,17 +530,17 @@ async function upsertFromEntry(db, source, entry, opts = {}) {
     if (created) {
       // POST-COMMIT (the INSERT above is the commit — no wrapping transaction).
       // domainEvents.emit never throws and never rejects; call it bare.
-      domainEvents.emit(db, 'document.created', {
+      _emitOrHold(db, opts.events, (h) => domainEvents.emit(h, 'document.created', {
         ..._attribution(opts),
         data: _eventData(row),
-      });
+      }));
     } else if (Object.keys(changes).length) {
-      domainEvents.emit(db, 'document.updated', {
+      _emitOrHold(db, opts.events, (h) => domainEvents.emit(h, 'document.updated', {
         ..._attribution(opts),
         data: _eventData(row),
         changes,
         extra: { updated_fields: Object.keys(changes), via: 'sync' },
-      });
+      }));
     }
   }
 
@@ -1411,7 +1437,7 @@ async function setSharedLink(db, id, url) {
  * @param {number} documentId
  * @param {string} linkType     'case' | 'contact' | …
  * @param {string|number} linkId
- * @param {object} [opts] — { relation?, createdBy?, eventSource? }
+ * @param {object} [opts] — { relation?, createdBy?, eventSource?, events? (as upsertFromEntry's: held, not emitted) }
  * @returns {Promise<{linked: boolean, created: boolean, row: object|null}>}
  *          linked = the link exists after this call; created = it is new.
  */
@@ -1451,14 +1477,14 @@ async function link(db, documentId, linkType, linkId, opts = {}) {
     // and so trigger_executions carries the attribution. document.created and
     // document.updated cannot do this: at registration time nothing knows
     // which case a file belongs to. THIS is where a document acquires an owner.
-    domainEvents.emit(db, 'document.linked', {
+    _emitOrHold(db, opts.events, (h) => domainEvents.emit(h, 'document.linked', {
       ...(type === 'case'    ? { case_id: lid } : {}),
       ...(type === 'contact' ? { contact_id: _toIntOrNull(lid) } : {}),
       ...(eventSource != null ? { source: eventSource } : {}),
       ...(by != null ? { actor: { user_id: by } } : {}),
       data:  _eventData(row),
       extra: { link_type: type, link_id: lid, relation: rel },
-    });
+    }));
   }
 
   return { linked: true, created, row };

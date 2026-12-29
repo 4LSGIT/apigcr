@@ -594,6 +594,44 @@ describe('link / unlink', () => {
     expect(p.extra).toEqual({ link_type: 'case', link_id: 'aB3xY9', relation: 'petition' });
   });
 
+  test('`events` (a list): nothing is emitted — the emission is HELD on the list and runs on the handle its caller gives it, with the payload it would have had', async () => {
+    const pool = { the: 'pool' };
+    // the row
+    const db = makeDb({ row: null, after: docRow() });
+    const events = [];
+    await documentSvc.upsertFromEntry(db, 'dropbox', entry(), { eventSource: 'client_upload', events });
+    expect(emit).not.toHaveBeenCalled();
+    expect(events).toHaveLength(1);
+    // a changed row, and one with nothing changed
+    await documentSvc.upsertFromEntry(makeDb({ row: docRow({ rev: 'OLD' }), after: docRow() }), 'dropbox', entry(), { events });
+    await documentSvc.upsertFromEntry(makeDb({ row: docRow(), after: docRow() }), 'dropbox', entry(), { events });
+    expect(events).toHaveLength(2);
+    // the link; a repeat link holds nothing
+    await documentSvc.link(makeDb({ row: docRow(), insertResult: { affectedRows: 1 } }), 7, 'case', 'aB3xY9', { relation: 'path', eventSource: 'client_upload', events });
+    await documentSvc.link(makeDb({ row: docRow(), linkDuplicate: true }), 7, 'case', 'aB3xY9', { events });
+    expect(events).toHaveLength(3);
+    expect(emit).not.toHaveBeenCalled();
+
+    for (const fire of events) fire(pool);
+    expect(emit.mock.calls.map((c) => [c[0], c[1]])).toEqual([[pool, 'document.created'], [pool, 'document.updated'], [pool, 'document.linked']]);
+    const held = emit.mock.calls.map((c) => c[2]);
+
+    // …which is what each emits at once, on its own handle, when no list is given
+    emit.mockClear();
+    const db2 = makeDb({ row: null, after: docRow() });
+    await documentSvc.upsertFromEntry(db2, 'dropbox', entry(), { eventSource: 'client_upload' });
+    const db3 = makeDb({ row: docRow({ rev: 'OLD' }), after: docRow() });
+    await documentSvc.upsertFromEntry(db3, 'dropbox', entry(), {});
+    const db4 = makeDb({ row: docRow(), insertResult: { affectedRows: 1 } });
+    await documentSvc.link(db4, 7, 'case', 'aB3xY9', { relation: 'path', eventSource: 'client_upload' });
+    expect(emit.mock.calls.map((c) => c[0])).toEqual([db2, db3, db4]);
+    expect(emit.mock.calls.map((c) => c[2])).toEqual(held);
+    // { emit: false } holds nothing either
+    const none = [];
+    await documentSvc.upsertFromEntry(makeDb({ row: null, after: docRow() }), 'dropbox', entry(), { emit: false, events: none });
+    expect(none).toEqual([]);
+  });
+
   test('a contact link promotes contact_id as a NUMBER', async () => {
     const db = makeDb({ row: docRow(), insertResult: { affectedRows: 1 } });
     await documentSvc.link(db, 7, 'contact', '22');
@@ -1907,17 +1945,23 @@ describe('list — related_targets (the bus address set)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe('freeLogicalPath', () => {
   const sha1 = (s) => crypto.createHash('sha1').update(s, 'utf8').digest('hex');
-  const taken = (n) => { let left = n; return { query: jest.fn(async () => [left-- > 0 ? [{ id: 1 }] : []]) }; };
+  // A folder where the first `n` candidate names are held by live rows: the
+  // statement is answered with the hashes it asked about that are taken.
+  const taken = (n, extra = []) => ({ query: jest.fn(async (sql, params) => [[...params[1].slice(0, n), ...extra].map((h) => ({ path_hash: h }))]) });
 
-  test('asks by source + the path\'s hash, live rows only, never the row being written', async () => {
+  test('ONE statement: by source and every candidate\'s hash, live rows only, never the row being written', async () => {
     const db = taken(0);
     expect(await documentSvc.freeLogicalPath(db, 'gcs', '/Cases/Doe/Statement.pdf', 'Statement.pdf', { exceptExternalId: 'doc/k1' }))
       .toEqual({ path: '/Cases/Doe/Statement.pdf', name: 'Statement.pdf' });
     expect(db.query).toHaveBeenCalledTimes(1);
     const [sql, params] = db.query.mock.calls[0];
     expect(sql.replace(/\s+/g, ' ').trim()).toBe(
-      "SELECT id FROM documents WHERE source = ? AND path_hash = ? AND status <> 'deleted' AND (? IS NULL OR external_id <> ?) LIMIT 1");
-    expect(params).toEqual(['gcs', sha1('/cases/doe/statement.pdf'), 'doc/k1', 'doc/k1']);
+      "SELECT path_hash FROM documents WHERE source = ? AND path_hash IN (?) AND status <> 'deleted' AND (? IS NULL OR external_id <> ?)");
+    expect(params).toEqual(['gcs', expect.any(Array), 'doc/k1', 'doc/k1']);
+    // the candidates, in order: the name itself, then (1) … (FREE_NAME_TRIES)
+    expect(params[1]).toHaveLength(documentSvc.FREE_NAME_TRIES + 1);
+    expect(params[1].slice(0, 3)).toEqual([sha1('/cases/doe/statement.pdf'), sha1('/cases/doe/statement (1).pdf'), sha1('/cases/doe/statement (2).pdf')]);
+    expect(params[1][500]).toBe(sha1('/cases/doe/statement (500).pdf'));
     // no row named: both parameters NULL, so every live row counts
     const any = taken(0);
     await documentSvc.freeLogicalPath(any, 'gcs', '/a/b.pdf', 'b.pdf');
@@ -1928,23 +1972,27 @@ describe('freeLogicalPath', () => {
     const db = taken(2);
     expect(await documentSvc.freeLogicalPath(db, 'gcs', '/Cases/Doe/Statement.pdf', 'Statement.pdf'))
       .toEqual({ path: '/Cases/Doe/Statement (2).pdf', name: 'Statement (2).pdf' });
-    expect(db.query.mock.calls.map((c) => c[1][1])).toEqual([
-      sha1('/cases/doe/statement.pdf'), sha1('/cases/doe/statement (1).pdf'), sha1('/cases/doe/statement (2).pdf'),
-    ]);
+    expect(db.query).toHaveBeenCalledTimes(1);
     expect(await documentSvc.freeLogicalPath(taken(1), 'gcs', 'loose.pdf', 'loose.pdf')).toEqual({ path: 'loose (1).pdf', name: 'loose (1).pdf' });
     expect(await documentSvc.freeLogicalPath(taken(1), 'gcs', '/x/.profile', '.profile')).toEqual({ path: '/x/.profile (1)', name: '.profile (1)' });
   });
 
-  test('FREE_NAME_TRIES names all taken: a 409 that says what to do, after exactly that many renames', async () => {
+  test('the FIRST free name wins, whatever order the rows come back in and whatever is taken after it', async () => {
+    // (0) and (2) and (7) are held, (1) is free
+    const db = { query: jest.fn(async (sql, params) => [[params[1][7], params[1][2], params[1][0]].map((h) => ({ path_hash: h }))]) };
+    expect(await documentSvc.freeLogicalPath(db, 'gcs', '/a/b.pdf', 'b.pdf')).toEqual({ path: '/a/b (1).pdf', name: 'b (1).pdf' });
+    // a hash that is none of the candidates' changes nothing
+    expect(await documentSvc.freeLogicalPath(taken(1, ['f'.repeat(40)]), 'gcs', '/a/b.pdf', 'b.pdf')).toEqual({ path: '/a/b (1).pdf', name: 'b (1).pdf' });
+  });
+
+  test('FREE_NAME_TRIES names all taken: a 409 that says what to do — still one statement', async () => {
     const db = taken(Infinity);
     let err = null;
     try { await documentSvc.freeLogicalPath(db, 'gcs', '/a/b.pdf', 'b.pdf'); } catch (e) { err = e; }
     expect(err && err.status).toBe(409);
     expect(err.message).toBe('too many documents named "b.pdf" in this folder — rename the file and upload it again');
-    expect(db.query).toHaveBeenCalledTimes(documentSvc.FREE_NAME_TRIES + 1);
+    expect(db.query).toHaveBeenCalledTimes(1);
     expect(documentSvc.FREE_NAME_TRIES).toBe(500);
-    // the last name tried
-    expect(db.query.mock.calls[500][1][1]).toBe(sha1('/a/b (500).pdf'));
     // one fewer taken: the last name is free
     expect(await documentSvc.freeLogicalPath(taken(500), 'gcs', '/a/b.pdf', 'b.pdf')).toEqual({ path: '/a/b (500).pdf', name: 'b (500).pdf' });
   });

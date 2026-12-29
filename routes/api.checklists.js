@@ -89,6 +89,9 @@ const uploadTarget = require('../services/uploadTargetService');
 // Docs intake S3: per-file reporting + lost-batch recovery (the batch row the
 // landed route appends to and upload-complete closes).
 const uploadBatches = require('../services/clientUploadBatchService');
+// Storage-seam D5c-2d: on storage that hands out a key, the link answer says
+// how to send and carries a ticket, and each file is registered by its key.
+const uploadKeys = require('../services/clientUploadKeyService');
 const { escapeLike } = require('../lib/escapeLike');
 const { withTransaction } = require('../lib/withTransaction');
 // R1.5: services/pipelineService and lib/alerting were required here ONLY for
@@ -1311,6 +1314,12 @@ const landedRateLimit = rateLimit({
  *
  * Returns a Dropbox temporary upload link so the client browser
  * can upload directly — file bytes never touch our server.
+ *
+ * On storage that hands out a key (D5c-2d) the answer adds { method, headers,
+ * max_bytes, ticket }: the browser sends with that method and exactly those
+ * headers, the 50 MB limit is signed into the URL, and the ticket comes back
+ * with upload-landed / upload-complete. No path and no key are answered — this
+ * route is not signed in. On Dropbox the answer is { link }, as ever.
  */
 router.post('/api/public/get-upload-link', uploadRateLimit, async (req, res) => {
   try {
@@ -1322,9 +1331,7 @@ router.post('/api/public/get-upload-link', uploadRateLimit, async (req, res) => 
  
     // Sanitize: public callers must not steer the Dropbox path. Strip path
     // separators and leading dots; '..' without a separator is just a filename.
-    const safeFilename =
-      String(filename).replace(/[\/\\]/g, '_').replace(/^\.+/, '').slice(0, 200)
-      || 'upload.dat';
+    const safeFilename = uploadKeys.ticketName(filename);
 
     // ── Server-side upload limits (parity with the authenticated portal
     // path — same ALLOWED_EXTENSIONS / MAX_FILE_SIZE, imported above).
@@ -1373,11 +1380,17 @@ router.post('/api/public/get-upload-link', uploadRateLimit, async (req, res) => 
     // to this case" dead end is gone. Total failure (Dropbox unreachable)
     // throws into the catch-all 500 below.
     let link;
+    let issued;
+    // Whose ticket (storage that hands out a key; null otherwise) — settled
+    // before anything is asked of the storage.
+    const ticketOwner = uploadKeys.ticketOwner(req);
     try {
-      ({ link } = await uploadTarget.issueClientUploadLink(req.db, {
+      issued = await uploadTarget.issueClientUploadLink(req.db, {
         caseId: case_id,
         filename: safeFilename,
-      }));
+        ...(ticketOwner ? { client: { maxBytes: MAX_FILE_SIZE } } : {}),
+      });
+      ({ link } = issued);
     } catch (err) {
       if (err.code === 'CASE_NOT_FOUND') {
         return res.status(404).json({ status: 'error', message: 'Case not found' });
@@ -1385,7 +1398,10 @@ router.post('/api/public/get-upload-link', uploadRateLimit, async (req, res) => 
       throw err;
     }
 
-    res.json({ link });
+    res.json({
+      link,
+      ...uploadKeys.linkAnswer(ticketOwner, { door: 'docreq', out: issued, name: safeFilename, caseId: issued.case_id }),
+    });
   } catch (err) {
     console.error('POST /api/public/get-upload-link error:', err);
     res.status(500).json({ status: 'error', message: 'Failed to create upload link' });
@@ -1405,10 +1421,21 @@ router.post('/api/public/get-upload-link', uploadRateLimit, async (req, res) => 
  * and a write lost behind an early 200 would defeat the slice. A refused call
  * (the batch already closed, or the key names another case's batch) still
  * answers success: the page has nothing to do about it.
+ *
+ * `ticket` (D5c-2d, storage that hands out a key): the file is registered by
+ * the ticket's key before the batch row is written — never looked for by its
+ * name. A ticket that is not this case's, this door's or this tenant's is a
+ * 400 and nothing is asked of the storage. A file that could not be registered
+ * is still recorded, with its error, and tried again at upload-complete — and
+ * the answer is still a success, because the server holds it and will file it
+ * or raise it. The answer is a 503 only when the page must NOT show the file as
+ * uploaded: the object is not in the storage, or the file is neither
+ * registered nor in the batch row (the row is full or closed), so nothing
+ * would ever come back for it. The page tries once more, then shows it failed.
  */
 router.post('/api/public/upload-landed', landedRateLimit, async (req, res) => {
   try {
-    const { case_id, batch, file, comment } = req.body || {};
+    const { case_id, batch, file, comment, ticket } = req.body || {};
     const name = file && typeof file === 'object' ? String(file.name ?? '').slice(0, MAX_UPLOAD_FILENAME) : '';
     if (!case_id || !uploadBatches.isBatchKey(batch) || !name.trim()) {
       return res.status(400).json({ status: 'error', message: 'case_id, batch and file.name are required' });
@@ -1417,13 +1444,28 @@ router.post('/api/public/upload-landed', landedRateLimit, async (req, res) => {
     const [[kase]] = await req.db.query('SELECT case_id FROM cases WHERE case_id = ?', [String(case_id)]);
     if (!kase || !onHost) return res.status(404).json({ status: 'error', message: 'Case not found' });
 
-    await uploadBatches.landed(req.db, {
+    // A ticket: the file is the ticket's key, for the ticket's case (which must
+    // be this one — checked against the host above).
+    let keyedFile = null;
+    if (ticket !== undefined && ticket !== null) {
+      try {
+        ({ entry: keyedFile } = await uploadKeys.presented(req.db, req.tenant, ticket, { door: 'docreq', caseId: kase.case_id }));
+      } catch (err) {
+        if (err && err.status === 400) return res.status(400).json({ status: 'error', message: err.message });
+        throw err;
+      }
+    }
+
+    const taken = await uploadBatches.landed(req.db, {
       source:  'docreq',
       batchKey: batch,
       caseId:  kase.case_id,   // canonical
-      file:    { name },
+      file:    keyedFile || { name },
       comment: comment == null ? null : String(comment).slice(0, MAX_UPLOAD_COMMENT),
     });
+    if (keyedFile && uploadKeys.unrecorded(keyedFile, taken)) {
+      return res.status(503).json({ status: 'error', message: 'The upload could not be recorded' });
+    }
     res.json({ status: 'success' });
   } catch (err) {
     console.error('POST /api/public/upload-landed error:', err);
@@ -1434,7 +1476,13 @@ router.post('/api/public/upload-landed', landedRateLimit, async (req, res) => {
 
 /**
  * POST /api/public/upload-complete
- * Body: { case_id, files: string[], comment?: string, batch?: string }
+ * Body: { case_id, files: string[], comment?: string, batch?: string, tickets?: string[] }
+ *
+ * `tickets` (D5c-2d, storage that hands out a key): the tickets of the files
+ * the page sent, so a file whose upload-landed call was lost is still
+ * registered by its key. Read after the answer; one that is not this case's is
+ * dropped. On such storage a name in `files` with no ticket behind it is
+ * reported to the reviewer as NOT filed.
  *
  * Called after client finishes uploading. Answers first; then the shared
  * completion phase (services/clientUploadCompletionService): the reviewer's
@@ -1448,7 +1496,7 @@ router.post('/api/public/upload-landed', landedRateLimit, async (req, res) => {
  */
 router.post('/api/public/upload-complete', notifyRateLimit, async (req, res) => {
   try {
-    const { case_id, files, comment, batch } = req.body;
+    const { case_id, files, comment, batch, tickets } = req.body;
  
     if (!case_id || !files || !Array.isArray(files) || !files.length) {
       return res.status(400).json({ status: 'error', message: 'case_id and files array are required' });
@@ -1479,13 +1527,22 @@ router.post('/api/public/upload-complete', notifyRateLimit, async (req, res) => 
     // Another brand's case through a brand's host: the answer above, and
     // nothing done - what a case id that does not exist gets.
     if (!(await caseOnThisHost(req, case_id))) return;
+    // D5c-2d: the files the tickets name, registered by key, ahead of the
+    // page's names. Only when tickets came: otherwise the list is as it was.
+    let reported = safeFiles;
+    if (Array.isArray(tickets) && tickets.length) {
+      const [[kase]] = await req.db.query('SELECT case_id FROM cases WHERE case_id = ?', [String(case_id)]);
+      if (!kase) return;
+      const keyedFiles = await uploadKeys.presentedAll(req.db, req.tenant, tickets, { door: 'docreq', caseId: kase.case_id });
+      reported = [...keyedFiles, ...safeFiles];
+    }
     if (uploadBatches.isBatchKey(batch)) {
       // S3: close the batch row, merge, complete once, stamp notified_at.
       await uploadBatches.finishByClient(req.db, {
         source:   'docreq',
         batchKey: batch,
         caseId:   case_id,
-        files:    safeFiles,
+        files:    reported,
         fileCount,
         comment:  safeComment || null,
       });
@@ -1494,7 +1551,7 @@ router.post('/api/public/upload-complete', notifyRateLimit, async (req, res) => 
     await require('../services/clientUploadCompletionService').completeClientUpload(req.db, {   // lazy (convention)
       source:    'docreq',
       caseId:    case_id,
-      files:     safeFiles,
+      files:     reported,
       fileCount,
       comment:   safeComment || null,
     });

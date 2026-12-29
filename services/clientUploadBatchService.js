@@ -47,6 +47,15 @@
  * row on every call, else the call is refused (landed) or ignored (close —
  * the page's own list is reported as before batches existed).
  *
+ * ON STORAGE THAT HANDS OUT KEYS (storage-seam D5c-2d) a landed file arrives
+ * with the entry services/clientUploadKeyService.js made of its ticket: the
+ * object's key, its storage, the rung, the name it was registered under and
+ * its document id — or the error that kept it unregistered. Those fields ride
+ * in the row's `files` beside the name, and only for such a file: an entry
+ * without a key is stored and read exactly as before. The row is written by
+ * the server after the ticket verified, so the completion and the sweep may
+ * try an unregistered entry again from it.
+ *
  * TIMES are UTC_TIMESTAMP() throughout — the quiet and stale clocks are SQL's,
  * never the instance's (tests age rows in SQL; no fake timers).
  */
@@ -64,6 +73,10 @@ const MAX_FILES = 200;
 const NOTICE_FILES = 50;
 const MAX_NAME = 255;
 const MAX_COMMENT = 2000;
+/** A keyed file's fields (D5c-2d): documents.external_id, documents.source, a clipped error. */
+const MAX_KEY = 191;
+const MAX_SOURCE = 20;
+const MAX_ERROR = 300;
 /** An unclosed row quiet this long after its last file is lost. */
 const QUIET_MIN = 10;
 /** A claim this old without notified_at died with its instance. Same window as hookDrain / mail_attachment_filings. */
@@ -75,6 +88,8 @@ const T = 'client_upload_batches';
 
 // Lazy (convention: reached from route side-effect phases and the cron).
 const completion = () => require('./clientUploadCompletionService');
+/** The name a file's ticket was issued under (both doors' sanitiser) — what a keyed entry's `orig` is. */
+const ticketName = (name) => require('./clientUploadKeyService').ticketName(name);
 
 /** The app pool carries db.withTransaction (startup/db.js); a bare mysql2 pool gets the lib's. Pure-DB spans → retries:1. */
 function tx(db, fn) {
@@ -99,6 +114,39 @@ function normFile(f) {
     name,
     item_id: itemId,
     item_name: itemId != null && o.item_name != null ? String(o.item_name).slice(0, MAX_NAME) : null,
+    ...keyFields(o),
+    // not stored (closeByClient strips it): this entry failed in the request that is running
+    ...(o.tried && typeof o.key === 'string' && o.key && o.document_id == null ? { tried: true } : {}),
+  };
+}
+
+/** Entries as the row stores them: without what belongs to one request. */
+const storable = (files) => files.map(({ tried, ...f }) => f);
+
+/**
+ * What the completion phase is handed. Names: the first NOTICE_FILES, as ever.
+ * A list that holds a keyed entry (D5c-2d): ALL of it — every such entry has to
+ * be read back from the registry, tried again or raised, and the completion
+ * caps only the notice's lines.
+ */
+const handed = (files) => (files.some((f) => f && f.key) ? files : files.slice(0, NOTICE_FILES));
+
+/**
+ * The fields of a file registered by its key (D5c-2d): {} for any other file,
+ * so its entry keeps the three keys it always had.
+ */
+function keyFields(o) {
+  if (!o || typeof o !== 'object' || typeof o.key !== 'string' || !o.key || typeof o.source !== 'string' || !o.source) return {};
+  const doc = Number(o.document_id);
+  return {
+    key: o.key.slice(0, MAX_KEY),
+    source: o.source.slice(0, MAX_SOURCE),
+    placement: o.placement === 'unsorted' ? 'unsorted' : 'case',
+    orig: String(o.orig == null ? o.name : o.orig).slice(0, MAX_NAME),
+    ...(o.document_id != null && Number.isInteger(doc) && doc > 0
+      ? { document_id: doc }
+      : { error: String(o.error == null ? 'not registered' : o.error).slice(0, MAX_ERROR),
+        ...(o.gone ? { gone: true } : {}), ...(o.transient ? { transient: true } : {}) }),
   };
 }
 
@@ -107,11 +155,24 @@ function parseFiles(text) {
   let arr;
   try { arr = typeof text === 'string' ? JSON.parse(text) : text; } catch (_) { return []; }
   if (!Array.isArray(arr)) return [];
-  return arr.map((f) => {
+  const out = [];
+  const byKey = new Map();
+  for (const f of arr) {
     const n = normFile(f);
-    if (n && f && f.landed_at) n.landed_at = String(f.landed_at);
-    return n;
-  }).filter(Boolean);
+    if (!n) continue;
+    delete n.tried;
+    if (f && f.landed_at) n.landed_at = String(f.landed_at);
+    // One entry per key: a report sent twice (the page tries a report that was
+    // not accepted once more) is one file, registered if either report was.
+    if (n.key && byKey.has(n.key)) {
+      const i = byKey.get(n.key);
+      if (out[i].document_id == null && n.document_id != null) out[i] = { ...n, ...(out[i].landed_at ? { landed_at: out[i].landed_at } : {}) };
+      continue;
+    }
+    if (n.key) byKey.set(n.key, out.length);
+    out.push(n);   // normFile keeps a keyed file's fields (keyFields)
+  }
+  return out;
 }
 
 /**
@@ -123,15 +184,41 @@ function parseFiles(text) {
 function mergeFiles(landed, client) {
   const out = landed.map((f) => ({ ...f }));
   const unmatched = new Map();
-  out.forEach((f, i) => {
-    const k = lower(f.name);
+  const byKey = new Map();
+  // A file registered by its key (D5c-2d) is one file per key. A page names it
+  // by the name the client's file had (`orig`) — its `name` here is the
+  // registered one, which a page never reports — so a bare name from the page
+  // stands for one keyed file of that `orig`, and is not a second file. The
+  // page sends the file's RAW name and `orig` is the name its ticket was issued
+  // under (ticketName: leading dots gone, 200 characters), so a bare name that
+  // matches nothing as it stands is looked for once more as its ticket would
+  // have named it — among keyed files only.
+  const keyedAs = (name) => {
+    const q = unmatched.get(lower(ticketName(name)));
+    const j = q ? q.findIndex((i) => out[i].key) : -1;
+    return j < 0 ? null : q.splice(j, 1)[0];
+  };
+  const waiting = (f, i) => {
+    const k = lower(f.key ? f.orig : f.name);
     if (!unmatched.has(k)) unmatched.set(k, []);
     unmatched.get(k).push(i);
+  };
+  out.forEach((f, i) => {
+    if (f.key) { if (byKey.has(f.key)) return; byKey.set(f.key, i); }
+    waiting(f, i);
   });
   for (const c of client) {
+    if (c.key) {
+      const i = byKey.get(c.key);
+      if (i == null) { byKey.set(c.key, out.length); waiting(c, out.length); out.push({ ...c }); continue; }
+      // the same object reported twice: one entry, registered if either was
+      if (out[i].document_id == null && c.document_id != null) out[i] = { ...c, ...(out[i].landed_at ? { landed_at: out[i].landed_at } : {}) };
+      else if (out[i].document_id == null && c.tried) out[i].tried = true;   // it just failed again, in this request
+      continue;
+    }
     const q = unmatched.get(lower(c.name));
-    if (q && q.length) {
-      const i = q.shift();
+    const i = q && q.length ? q.shift() : keyedAs(c.name);
+    if (i != null) {
       if (out[i].item_id == null && c.item_id != null) {
         out[i].item_id = c.item_id;
         out[i].item_name = c.item_name;
@@ -146,12 +233,30 @@ function mergeFiles(landed, client) {
 /** Client entries with no counterpart in `reported` (multiset difference by name). */
 function subtractFiles(client, reported) {
   const left = new Map();
-  for (const f of reported) left.set(lower(f.name), (left.get(lower(f.name)) || 0) + 1);
+  const keys = new Set();
+  // A keyed file is known by its key; a page names it by the name the client's
+  // file had (`orig`), never by the one it was registered under.
+  const keyedLeft = new Map();   // of `left`, how many are keyed files
+  for (const f of reported) {
+    if (f.key) keys.add(f.key);
+    const k = lower(f.key ? f.orig : f.name);
+    left.set(k, (left.get(k) || 0) + 1);
+    if (f.key) keyedLeft.set(k, (keyedLeft.get(k) || 0) + 1);
+  }
+  const take = (k) => {
+    const n = left.get(k) || 0;
+    left.set(k, n - 1);
+    // the files of one name are spent plain ones first, so a keyed one is left for the raw-name match below
+    if (n <= (keyedLeft.get(k) || 0)) keyedLeft.set(k, (keyedLeft.get(k) || 0) - 1);
+  };
   const out = [];
   for (const c of client) {
+    if (c.key) { if (!keys.has(c.key)) out.push(c); continue; }
     const k = lower(c.name);
-    const n = left.get(k) || 0;
-    if (n > 0) left.set(k, n - 1);
+    if ((left.get(k) || 0) > 0) { take(k); continue; }
+    // the page's raw name, as its ticket would have named it (mergeFiles): keyed files only
+    const k2 = lower(ticketName(c.name));
+    if ((keyedLeft.get(k2) || 0) > 0) { left.set(k2, left.get(k2) - 1); keyedLeft.set(k2, keyedLeft.get(k2) - 1); }
     else out.push(c);
   }
   return out;
@@ -175,7 +280,8 @@ function subtractFiles(client, reported) {
  * @param {number} [o.contactId]     portal: the authenticated uploader
  * @param {object} o.file            { name, item_id?, item_name? } — item_name from the DB, never the client
  * @param {string} [o.comment]
- * @returns {Promise<{accepted:true, id:number, opened:boolean}|{accepted:false, reason:'invalid'|'closed'|'mismatch'}>}
+ * @returns {Promise<{accepted:true, id:number, opened:boolean, stored?:boolean}|{accepted:false, reason:'invalid'|'closed'|'mismatch'}>}
+ *   `stored` only for a keyed file (one more read): false = the row is full and holds no entry for it.
  *   Throws only on a DB error.
  */
 async function landed(db, { source, batchKey, caseId, contactId = null, file, comment } = {}) {
@@ -187,11 +293,17 @@ async function landed(db, { source, batchKey, caseId, contactId = null, file, co
   const note = comment == null ? '' : String(comment).slice(0, MAX_COMMENT);
   const OK = `${T}.closed_at IS NULL AND ${T}.notified_at IS NULL
               AND ${T}.source = new.source AND ${T}.case_id = new.case_id AND ${T}.contact_id <=> new.contact_id`;
+  // A file registered by its key (D5c-2d) stores its key fields too, as one
+  // JSON text merged into the entry; for any other file the statement and its
+  // parameters are the ones they always were.
+  const { name: _n, item_id: _i, item_name: _m, tried: _t, ...extra } = f;
+  const hasExtra = Object.keys(extra).length > 0;
+  const entrySql = `JSON_OBJECT('name', ?, 'item_id', ?, 'item_name', ?,
+                                    'landed_at', DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ'))`;
   const [r] = await db.query(
     `INSERT INTO ${T} (batch_key, source, case_id, contact_id, comment, files, file_count, opened_at, last_landed_at)
      VALUES (?, ?, ?, ?, NULLIF(?, ''),
-             JSON_ARRAY(JSON_OBJECT('name', ?, 'item_id', ?, 'item_name', ?,
-                                    'landed_at', DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ'))),
+             JSON_ARRAY(${hasExtra ? `JSON_MERGE_PATCH(${entrySql}, CAST(? AS JSON))` : entrySql}),
              1, UTC_TIMESTAMP(), UTC_TIMESTAMP()) AS new
      ON DUPLICATE KEY UPDATE
        id             = IF(${OK}, LAST_INSERT_ID(${T}.id), ${T}.id),
@@ -200,11 +312,23 @@ async function landed(db, { source, batchKey, caseId, contactId = null, file, co
        file_count     = IF(${OK}, ${T}.file_count + 1, ${T}.file_count),
        comment        = IF(${OK}, COALESCE(new.comment, ${T}.comment), ${T}.comment),
        last_landed_at = IF(${OK}, UTC_TIMESTAMP(), ${T}.last_landed_at)`,
-    [batchKey, source, String(caseId), cid, note, f.name, f.item_id, f.item_name]
+    [batchKey, source, String(caseId), cid, note, f.name, f.item_id, f.item_name, ...(hasExtra ? [JSON.stringify(extra)] : [])]
   );
   if (Number(r.insertId) > 0) {
     // affectedRows: 1 = the row was opened, 2 = appended (mysql2 sets FOUND_ROWS)
-    return { accepted: true, id: Number(r.insertId), opened: r.affectedRows === 1 };
+    const out = { accepted: true, id: Number(r.insertId), opened: r.affectedRows === 1 };
+    if (hasExtra) {
+      // A keyed file only: is its entry IN the row? A row that already holds
+      // MAX_FILES takes the count and not the entry, and an entry that is not
+      // there can be neither tried again nor raised — the caller must know.
+      // (JSON_SEARCH matches as LIKE does: the key's wildcards are escaped.)
+      const [[h]] = await db.query(
+        `SELECT JSON_SEARCH(files, 'one', ?, NULL, '$[*].key') IS NOT NULL AS held FROM ${T} WHERE id = ?`,
+        [extra.key.replace(/[\\%_]/g, '\\$&'), out.id]
+      );
+      out.stored = !!(h && Number(h.held));
+    }
+    return out;
   }
 
   // Refused — say why (the rare path; one read).
@@ -267,9 +391,13 @@ async function closeByClient(db, { source, batchKey, caseId, contactId = null, f
     // with what landed, so a file whose landed call was lost still counts, and
     // one the page dropped from its list (but landed) does too.
     const merged = mergeFiles(landedFiles, client);
+    // What the page SAID it sent is its list of names. A keyed entry (D5c-2d)
+    // is the same file told a second way, by its ticket: it is not counted
+    // again. With no keyed entry this is client.length, as it always was.
+    const said = client.filter((c) => !c.key).length;
     const count = Math.max(
       Number(row.file_count) || 0,
-      Number.isInteger(fileCount) && fileCount >= client.length ? fileCount : client.length,
+      Number.isInteger(fileCount) && fileCount >= said ? fileCount : said,
       merged.length
     );
     const finalComment = note || row.comment || null;
@@ -279,7 +407,7 @@ async function closeByClient(db, { source, batchKey, caseId, contactId = null, f
               closed_at = COALESCE(closed_at, UTC_TIMESTAMP()), closed_by = 'client',
               claimed_at = UTC_TIMESTAMP()
         WHERE id = ?`,
-      [JSON.stringify(merged.slice(0, MAX_FILES)), count, finalComment, row.id]
+      [JSON.stringify(storable(merged.slice(0, MAX_FILES))), count, finalComment, row.id]
     );
     return { status: 'owned', id: Number(row.id), files: merged, fileCount: count, comment: finalComment };
   });
@@ -339,7 +467,7 @@ async function finishByClient(db, o = {}) {
   if (closed.status === 'owned') {
     const res = await completion().completeClientUpload(db, {
       ...base,
-      files: closed.files.slice(0, NOTICE_FILES),
+      files: handed(closed.files),
       fileCount: closed.fileCount,
       comment: closed.comment,
       closedBy: 'client',
@@ -354,7 +482,7 @@ async function finishByClient(db, o = {}) {
   console.warn(`[UPLOAD BATCH] ${closed.lateFiles.length} file(s) reported after the batch was swept — ${source} case ${caseId}; sending them on their own`);
   const res = await completion().completeClientUpload(db, {
     ...base,
-    files: closed.lateFiles.slice(0, NOTICE_FILES),
+    files: handed(closed.lateFiles),
     fileCount: closed.lateFiles.length,
     comment,
     closedBy: 'client',
@@ -437,7 +565,7 @@ async function sweepLostBatches(db, { quietMin = QUIET_MIN, staleClaimMin = STAL
       const o = {
         source: row.source,
         caseId: row.case_id,
-        files: files.slice(0, NOTICE_FILES),
+        files: handed(files),
         fileCount,
         comment: row.comment || null,
         // closed_by as it stood BEFORE this claim: 'client' = the page finished and
@@ -476,4 +604,6 @@ module.exports = {
   _subtractFiles: subtractFiles,
   _parseFiles: parseFiles,
   _normFile: normFile,
+  _handed: handed,
+  _storable: storable,
 };

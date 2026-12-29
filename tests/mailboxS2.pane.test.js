@@ -67,6 +67,7 @@ const HTML = fs.readFileSync(path.join(ROOT, 'public/comms.html'), 'utf8');
 const PURIFY = fs.readFileSync(path.join(ROOT, 'public/js/vendor/purify-3.4.16.min.js'), 'utf8');
 const RENDER = fs.readFileSync(path.join(ROOT, 'public/js/mailRender.js'), 'utf8');
 const COLOR = fs.readFileSync(path.join(ROOT, 'public/js/mailboxColor.js'), 'utf8');
+const YCUPLOAD = fs.readFileSync(path.join(ROOT, 'public/js/yc-upload.js'), 'utf8');   // D5c-2d: saveToCase's transfer lives there
 const MC = require('../public/js/mailboxColor');
 
 const DOMS = [];
@@ -139,7 +140,7 @@ async function boot({ handler, width = 1024, storage = null, before = null } = {
   const errors = [];
   window.addEventListener('error', (e) => errors.push(String(e.error || e.message)));
   window.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
-  for (const src of [PURIFY, RENDER, COLOR, inline[0]]) {
+  for (const src of [PURIFY, RENDER, COLOR, YCUPLOAD, inline[0]]) {
     const sc = window.document.createElement('script');
     sc.textContent = src;
     window.document.body.appendChild(sc);
@@ -536,6 +537,69 @@ describe('comms hub pane', () => {
     expect(doc.getElementById('toast').textContent).toBe('Saved Untitled.pdf to 26-22222');
     // and nothing was case-LINKED or filed by a direct upload
     expect(calls.some((c) => /case-link|attachments\/file/.test(c.url))).toBe(false);
+  });
+
+  // D5c-2d: the same link, on storage that hands out a key — the page sends as the link response says.
+  const directUpload = async ({ issued, xhrStatus = 200 }) => {
+    const thread = withAtts([{ part: '2', filename: 'Untitled.pdf', size: 5, mime: 'application/pdf', cid: 'f_1', inline: false }],
+      { case: { case_id: 'CaseA1', case_number: '26-11111' } });
+    const xhrs = [];
+    const { window, doc, calls } = await boot({
+      handler: standard({
+        'GET /api/mail/threads/root%40x.test': () => fresh(thread),
+        'POST /api/mail/attachments/preview': () => ({
+          case: { case_id: 'CaseB2', case_number: '26-22222', case_type: 'BK', case_stage: 'Open' }, suggested: true, candidates: [],
+          messages: [{ id: 11, mailbox_id: 1, from: 'Jane Doe <jane@client.test>', subject: 'Plan objection', date: '2026-10-08T14:00:00.000Z',
+            match: { case_id: 'CaseB2' }, move: null,
+            parts: [{ part: '2', filename: 'Untitled.pdf', mime: 'application/pdf', bytes: 60e6, kind: 'skip', reason: 'too_large', confirm: null, filed: null, duplicate: null, checked: false }] }],
+          reviewer: null, policy: { confirm_mb: 15, confirm_types: null }, max_messages: 50,
+        }),
+        'GET /api/mailboxes/1/messages/11/parts/2': () => new window.Blob(['%PDF-1.7'], { type: 'application/pdf' }),
+        'POST /api/documents/upload-link': () => issued,
+        'POST /api/documents/upload-commit': () => ({ document: { id: 9 }, link_type: 'case', link_id: 'CaseB2' }),
+      }),
+    });
+    window.XMLHttpRequest = class {
+      constructor() { this.upload = {}; this.headers = {}; xhrs.push(this); }
+      open(method, url) { this.method = method; this.url = url; }
+      setRequestHeader(k, v) { this.headers[k] = v; }
+      send(body) { this.body = body; this.status = xhrStatus; this.responseText = ''; setTimeout(() => this.onload(), 0); }
+    };
+    doc.querySelector('#msg-list .msg').click();
+    await tick(window, 80);
+    doc.querySelector('.att .att-save').click();
+    await tick(window, 80);
+    [...doc.querySelectorAll('#fd-body .fd-note .linkish')].find((b) => /directly/.test(b.textContent)).click();
+    await tick(window, 80);
+    return { doc, calls, xhrs };
+  };
+  const KEYED = { link: 'https://storage.googleapis.com/b/doc/k1?sig', path: '/Cases/B2/Untitled.pdf', ticket: 'tkt', placement: 'case',
+    method: 'PUT', headers: { 'Content-Type': 'application/pdf', 'x-goog-if-generation-match': '0' }, key: 'doc/k1', max_bytes: 1000 };
+
+  test('the page loads the shared uploader and carries no transfer of its own', () => {
+    expect(HTML).toContain('<script src="/js/yc-upload.js"></script>');
+    expect(HTML).not.toMatch(/function putToDropbox/);
+  });
+
+  test('save to case on storage that hands out a key: the method and exactly the headers of the link response, and the commit is the ticket alone', async () => {
+    const { doc, calls, xhrs } = await directUpload({ issued: KEYED });
+    expect(xhrs.map((x) => [x.method, x.url, x.headers, x.body && x.body.size])).toEqual([
+      ['PUT', 'https://storage.googleapis.com/b/doc/k1?sig', { 'Content-Type': 'application/pdf', 'x-goog-if-generation-match': '0' }, 8]]);
+    expect(calls.find((c) => c.url === '/api/documents/upload-commit').payload).toEqual({ ticket: 'tkt' });
+    expect(doc.getElementById('toast').textContent).toBe('Saved Untitled.pdf to 26-22222');
+  });
+
+  test('a file over the size the link allows is not sent, and nothing is committed', async () => {
+    const { doc, calls, xhrs } = await directUpload({ issued: { ...KEYED, max_bytes: 4 } });
+    expect(xhrs).toHaveLength(0);
+    expect(calls.some((c) => c.url === '/api/documents/upload-commit')).toBe(false);
+    expect(doc.getElementById('toast').textContent).toMatch(/larger than the 1 KB upload limit/);
+  });
+
+  test('a refused transfer commits nothing and the toast says the upload failed', async () => {
+    const { doc, calls } = await directUpload({ issued: KEYED, xhrStatus: 403 });
+    expect(calls.some((c) => c.url === '/api/documents/upload-commit')).toBe(false);
+    expect(doc.getElementById('toast').textContent).toMatch(/Upload failed \(403\)/);
   });
 
   test('images: "Always show from <sender>" trusts for this reader and re-renders; Stop hides them again', async () => {

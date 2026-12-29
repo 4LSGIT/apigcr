@@ -11,6 +11,7 @@
 <script src="/js/mailRender.js"></script>
 <script src="/js/optoutAck.js"></script>
 <script src="/js/yc-sync.js"></script>
+<script src="/js/yc-upload.js"></script>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; background: var(--page-bg); color: var(--text); font-family: var(--ui); }
@@ -359,20 +360,6 @@ async function downloadMailPart(message, attachment, button) {
   }
 }
 
-function putToDropbox(url, blob) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', url);
-    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    xhr.onload = () => {
-      if (xhr.status !== 200) return reject(new Error(`Upload to Dropbox failed (${xhr.status})`));
-      try { resolve(JSON.parse(xhr.responseText)); } catch (_) { resolve(null); }
-    };
-    xhr.onerror = () => reject(new Error('Network error uploading to Dropbox'));
-    xhr.send(blob);
-  });
-}
-
 async function saveMailPart(message, attachment, caseId, button) {
   if (!caseId) throw new Error('Choose a case first');
   if (button) { button.disabled = true; button.textContent = 'Adding…'; }
@@ -381,8 +368,10 @@ async function saveMailPart(message, attachment, caseId, button) {
     const blob = await api(partUrl(message, attachment), 'GET', null, {}, { responseType: 'blob' });
     const issued = await api('/api/documents/upload-link', 'POST', { case_id: caseId, filename: name });
     if (!issued || !issued.link || !issued.ticket) throw new Error('The server did not return an upload link');
-    const meta = await putToDropbox(issued.link, blob);
-    await api('/api/documents/upload-commit', 'POST', { ticket: issued.ticket, external_id: meta && meta.id || undefined });
+    // public/js/yc-upload.js reads the link response and sends the way that provider needs.
+    const sent = await window.YCUpload.send(issued, blob);
+    // Storage that hands out a key: the ticket names the object, so the ticket is the whole commit.
+    await api('/api/documents/upload-commit', 'POST', sent.keyed ? { ticket: issued.ticket } : { ticket: issued.ticket, external_id: sent.external_id });
     if (button) button.textContent = 'Added';
   } catch (error) {
     if (button) { button.disabled = false; button.textContent = `Failed: ${error.message}`; }

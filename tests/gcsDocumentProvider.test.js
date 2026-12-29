@@ -393,6 +393,25 @@ describe('directUpload — the browser sends the bytes', () => {
     expect(world.buckets.get('lsg-yc-docs-one').size).toBe(0);   // nothing exists until the browser's PUT
   });
 
+  // D5c-2d: a client's page reads these headers, and the folder's name is the client's own.
+  test('pathLabel: false leaves the path label out of the headers AND of what is signed; the name label, the once-only rule and the size cap stay', async () => {
+    const r = await inTenant(A, () => P.directUpload(DB, { path: '/Cases/Doe, Jane 24-12345', subfolder: 'Client Uploads', filename: 'scan 1.pdf' }, { pathLabel: false, maxBytes: 50 * 1024 * 1024 }));
+    const want = { 'x-goog-meta-yc-name': encodeURIComponent('scan 1.pdf'), 'x-goog-if-generation-match': '0', 'x-goog-content-length-range': '0,52428800' };
+    expect(r.headers).toEqual({ 'Content-Type': 'application/pdf', ...want });
+    expect(world.calls[0].o.extensionHeaders).toEqual(want);
+    expect(JSON.stringify([r.headers, r.url, world.calls[0].o.extensionHeaders])).not.toMatch(/Doe|Client%20Uploads|yc-path/);
+    expect(r.path).toBe('/Cases/Doe, Jane 24-12345/Client Uploads/scan 1.pdf');   // the caller's own answer still names it
+  });
+
+  test('the path label is left out only by pathLabel === false: unset, true and any other value keep it', async () => {
+    for (const pathLabel of [undefined, true, null, 0, 'false']) {
+      world.calls.length = 0;
+      const r = await inTenant(A, () => P.directUpload(DB, { path: '/x', filename: 'y.pdf' }, { pathLabel }));
+      expect([String(pathLabel), r.headers['x-goog-meta-yc-path'], world.calls[0].o.extensionHeaders['x-goog-meta-yc-path']])
+        .toEqual([String(pathLabel), encodeURIComponent('/x/y.pdf'), encodeURIComponent('/x/y.pdf')]);
+    }
+  });
+
   test('the type the browser must send is chosen by the file\'s NAME when the caller gives none, and signed', async () => {
     for (const [filename, want] of [['scan.pdf', 'application/pdf'], ['photo.JPG', 'image/jpeg'], ['page.html', 'application/octet-stream'], ['notes', 'application/octet-stream']]) {
       world.calls.length = 0;

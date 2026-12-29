@@ -321,6 +321,7 @@
     });
 
     var successes = [];
+    var tickets = [];   // storage that hands out a key: each sent file's ticket, for the final call
     for (var i = 0; i < files.length; i++) {
       var file = files[i];
       var row = rows[i];
@@ -339,16 +340,29 @@
           throw new Error((linkData && linkData.message) || 'Could not start the upload.');
         }
 
-        await postToDropbox(linkData.link, file, function (percent) {
+        var sent = await postToDropbox(linkData, file, function (percent) {
           row.bar.style.width = percent + '%';
           row.pct.textContent = percent + '%';
         });
+
+        if (sent.keyed) {
+          // The server records the file by its ticket, and the file is shown
+          // as uploaded only once the server has said so: the report is waited
+          // for (LANDED_WAIT_MS), tried once more when it is not accepted, and
+          // a file still not accepted is shown as failed. So two files of one
+          // name are also recorded in the order they were sent. The final call
+          // carries every sent file's ticket again, this one's included.
+          tickets.push(linkData.ticket);
+          if (!(await recorded(reportLanded.bind(null, batch, file, itemId, comment, linkData.ticket)))) {
+            throw new Error('the upload was not recorded');
+          }
+        }
 
         row.wrap.className = 'prog ok';
         row.pct.textContent = '100%';
         row.bar.style.width = '100%';
         successes.push({ name: file.name, item_id: itemId });
-        reportLanded(batch, file, itemId, comment);
+        if (!sent.keyed) reportLanded(batch, file, itemId, comment);
       } catch (err) {
         row.wrap.className = 'prog err';
         row.pct.textContent = 'Failed';
@@ -362,7 +376,7 @@
       try {
         await Portal.fetch(apiBase() + '/upload-complete', {
           method: 'POST',
-          body: JSON.stringify({ files: successes, comment: comment || null, batch: batch }),
+          body: JSON.stringify({ files: successes, comment: comment || null, batch: batch, tickets: tickets.length ? tickets : undefined }),
         });
       } catch (_) { /* best-effort — the files themselves already landed */ }
       if (commentEl && itemId == null) commentEl.value = '';
@@ -400,15 +414,16 @@
   // request outlives a tab or phone that closes right after the file lands —
   // that flag is the point. The server appends it to the batch and reports the
   // batch itself ~10 minutes after the last file if upload-complete never comes.
-  function reportLanded(batch, file, itemId, comment) {
+  function reportLanded(batch, file, itemId, comment, ticket) {
     try {
-      Portal.fetch(apiBase() + '/upload-landed', {
+      return Portal.fetch(apiBase() + '/upload-landed', {
         method: 'POST',
         keepalive: true,
         body: JSON.stringify({
           batch: batch,
           file: { name: file.name, item_id: itemId },
           comment: comment || null,
+          ticket: ticket,
         }),
       }).catch(function () {});
     } catch (_) { /* best-effort — upload-complete still reports the file */ }
@@ -428,23 +443,65 @@
     return k;
   }
 
-  // Dropbox temporary upload links take a POST with octet-stream bytes
-  // (same mechanics as public/docReq.html — XHR for real progress events).
-  function postToDropbox(url, file, onProgress) {
+  // `issued` is the upload-link answer, as it came. Two shapes:
+  //   no `method`            a Dropbox temporary upload link: POST, octet-stream,
+  //                          200 only — the request this page has always made
+  //                          (XHR for real progress events);
+  //   `method` + `headers`   storage that hands out a key: that method, with
+  //                          EXACTLY those headers (they are part of the URL's
+  //                          signature), any 2xx; a file over `max_bytes` is
+  //                          not sent at all.
+  // The same rule as public/js/yc-upload.js, which this page cannot load (a
+  // portal host serves only /portal/ files);
+  // tests/storageSeamD5c2dSenders.test.js holds the copies together.
+  function postToDropbox(issued, file, onProgress) {
     return new Promise(function (resolve, reject) {
+      var signed = !!issued.method;
+      if (signed) {
+        if (!issued.headers || typeof issued.headers !== 'object') {
+          return reject(new Error('the server did not say how to send this file'));
+        }
+        var max = Number(issued.max_bytes);
+        if (max > 0 && file && file.size > max) {
+          return reject(new Error('This file is larger than the upload limit'));
+        }
+      }
       var xhr = new XMLHttpRequest();
-      xhr.open('POST', url);
-      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.open(signed ? String(issued.method) : 'POST', issued.link);
+      if (signed) {
+        Object.keys(issued.headers).forEach(function (name) { xhr.setRequestHeader(name, String(issued.headers[name])); });
+      } else {
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      }
       xhr.upload.onprogress = function (e) {
         if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
       };
       xhr.onload = function () {
-        if (xhr.status === 200) resolve();
+        var ok = signed ? (xhr.status >= 200 && xhr.status <= 299) : xhr.status === 200;
+        if (ok) resolve({ keyed: signed });
         else reject(new Error('Upload failed (' + xhr.status + ')'));
       };
       xhr.onerror = function () { reject(new Error('Network error')); };
       xhr.send(file);
     });
+  }
+
+  // How long one report of a keyed file is waited for.
+  var LANDED_WAIT_MS = 15000;
+  // Did the server accept `p` (a report's fetch) within `ms`? Never rejects:
+  // no answer in time, a failed request and an answer that is not a 2xx are false.
+  function accepted(p, ms) {
+    return new Promise(function (resolve) {
+      var t = setTimeout(function () { resolve(false); }, ms);
+      Promise.resolve(p).then(function (res) { clearTimeout(t); resolve(!!(res && res.ok)); }, function () { clearTimeout(t); resolve(false); });
+    });
+  }
+  // A keyed file's report, sent at most twice: true once the server accepted it.
+  async function recorded(report) {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (await accepted(report(), LANDED_WAIT_MS)) return true;
+    }
+    return false;
   }
 
   load();

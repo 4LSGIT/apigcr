@@ -233,6 +233,15 @@ const PROP_READERS = {
   'routes/portal.auth.js': [
     'identifier, pin, trustDevice, ip, tenant: req.tenant,',
   ],
+  // storage-seam D5c-2d: a client's upload ticket is checked against the request's tenant (lib/uploadTicket.js verify)
+  'routes/api.checklists.js': [
+    "({ entry: keyedFile } = await uploadKeys.presented(req.db, req.tenant, ticket, { door: 'docreq', caseId: kase.case_id }));",
+    "const keyedFiles = await uploadKeys.presentedAll(req.db, req.tenant, tickets, { door: 'docreq', caseId: kase.case_id });",
+  ],
+  'routes/portal.docs.js': [
+    'ticket === undefined ? { batch, file, comment } : { batch, file, comment, ticket, tenant: req.tenant },',
+    '(ctx.tickets ? portalDocs.sendUploadNotifications(req.db, ctx, { tenant: req.tenant }) : portalDocs.sendUploadNotifications(req.db, ctx))',
+  ],
   'services/casey/loop.js': [
     'const cb = contextBlock({ auth, headers: ctx.headers, tenant: ctx.tenant, now: now(), context: sanitizeContext(context) });',
   ],

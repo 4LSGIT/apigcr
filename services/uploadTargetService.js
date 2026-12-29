@@ -14,8 +14,9 @@
  *      <case folder>/Client Uploads (unchanged legacy behavior). On storage
  *      without human links (D5c-2c) the binding is its stored path, and a
  *      case folder made by rung 2 raises no task. The two client surfaces
- *      still POST to the link and send no key to their completion routes:
- *      they work on Dropbox only.
+ *      pass `client` (D5c-2d): there the size limit is signed into the URL
+ *      and the folder's path is left out of what the browser is handed
+ *      (services/clientUploadKeyService.js registers the file by its key).
  *   2. case with NO folder link → caseService.ensureCaseDropboxFolder (the
  *      same stage-aware creator that intake, the case-page repair button and
  *      the e-sign filing ladder use), then (1). A successful auto-create
@@ -216,7 +217,11 @@ async function _raiseTask(db, { title, desc, caseId }) {
  * calling — this module never sees raw client path input).
  *
  * @param {object} db
- * @param {object} o — { caseId, filename }
+ * @param {object} o — { caseId, filename, client? }
+ *        client: { maxBytes } — a CLIENT door's link (D5c-2d). Read only on
+ *        storage without human links, where the provider is asked to sign the
+ *        size limit and to leave the path out of the headers the browser
+ *        reads; on Dropbox the provider call is the one it always was.
  * @returns {Promise<{case_id:string, link:string,
  *                    placement:'case'|'created'|'unsorted', path?:string, upload:object}>}
  *          `upload` is the provider's whole directUpload answer (D5c-2c).
@@ -224,9 +229,13 @@ async function _raiseTask(db, { title, desc, caseId }) {
  *         only when every rung failed (Dropbox unreachable) — callers keep
  *         their existing error responses.
  */
-async function issueClientUploadLink(db, { caseId, filename }) {
+async function issueClientUploadLink(db, { caseId, filename, client }) {
   if (!caseId)   throw new Error('issueClientUploadLink requires caseId');
   if (!filename) throw new Error('issueClientUploadLink requires filename');
+  // A second argument only where it means something: the Dropbox call keeps one.
+  const asked = client && entityFolders().noHumanLink()
+    ? [{ ...(client.maxBytes ? { maxBytes: client.maxBytes } : {}), pathLabel: false }]
+    : [];
 
   const [[caseRow]] = await db.query(
     'SELECT case_id FROM cases WHERE case_id = ?',
@@ -288,7 +297,7 @@ async function issueClientUploadLink(db, { caseId, filename }) {
       // its method, headers, key and size cap on storage that hands out keys.
       const upload = await storage().directUpload(db, sharedLink
         ? { humanLink: sharedLink, filename, subfolder: SUBFOLDER }
-        : { path: folder, filename, subfolder: SUBFOLDER });
+        : { path: folder, filename, subfolder: SUBFOLDER }, ...asked);
       return { case_id: cid, link: upload.url, placement, path: upload.path, upload };
     } catch (err) {
       ladderNote = `case folder ${sharedLink ? 'link ' : ''}unusable (${err.message})`;
@@ -299,7 +308,7 @@ async function issueClientUploadLink(db, { caseId, filename }) {
   // ── rung 3: the unsorted client-uploads folder ────────────────────────────
   try {
     const path = await unsortedCaseFolderPath(db, cid);
-    const upload = await storage().directUpload(db, { path, filename });
+    const upload = await storage().directUpload(db, { path, filename }, ...asked);
     return { case_id: cid, link: upload.url, placement: 'unsorted', path, upload };
   } catch (err) {
     // ── rung 4: nothing worked ──────────────────────────────────────────────
@@ -307,6 +316,25 @@ async function issueClientUploadLink(db, { caseId, filename }) {
                   (ladderNote ? `; earlier: ${ladderNote}` : '');
     throw err;
   }
+}
+
+/**
+ * The folder a client's file belongs in, worked out again from the case
+ * (D5c-2d). A client door's ticket carries no path (lib/uploadTicket.js), only
+ * the rung the link was issued on: 'unsorted' is the per-case unsorted folder;
+ * anything else is the case folder's "Client Uploads" — and the unsorted
+ * folder when the case has no folder now. Storage without human links only:
+ * the binding is read as a path, and no provider is asked.
+ *
+ * @returns {Promise<{folder: string, placement: 'case'|'unsorted'}>}
+ */
+async function clientUploadFolder(db, caseId, placement) {
+  if (placement !== 'unsorted') {
+    const bound = await entityFolders().caseFolderLink(db, String(caseId));
+    const path = bound && !bound.link && bound.bound ? (bound.path || bound.pathLower) : null;
+    if (path) return { folder: storage().joinPath(String(path), SUBFOLDER), placement: 'case' };
+  }
+  return { folder: await unsortedCaseFolderPath(db, caseId), placement: 'unsorted' };
 }
 
 /**
@@ -372,6 +400,7 @@ async function raiseUnsortedUploadTask(db, { caseId, clientName, fileCount, path
 module.exports = {
   issueClientUploadLink,
   inspectUploadDestination,
+  clientUploadFolder,
   raiseUnsortedUploadTask,
   unsortedCaseFolderPath,
   // The BARE bin, no per-case subfolder. S4's staff upload uses it for the two

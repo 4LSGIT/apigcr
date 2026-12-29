@@ -147,7 +147,7 @@ describe('the claim has one owner', () => {
       'lib/mcpInternalToken.js',   // MCP OAuth P1b-5: the 120-second token of a connection's own loopback read
       'lib/rateLimiter.js',        // T4: ofHolder only — tenantKey(req, key), the tenant of a throttle bucket
       'lib/uploadTicket.js',
-      'routes/api.documents.js', 'routes/api.impersonation.js', 'routes/auth.login.js', 'routes/booking.js', 'services/portalAuthService.js',
+      'routes/api.documents.js', 'routes/api.impersonation.js', 'routes/auth.login.js', 'routes/booking.js', 'services/clientUploadKeyService.js', 'services/portalAuthService.js',
     ]);
   });
 

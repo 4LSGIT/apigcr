@@ -899,6 +899,7 @@ ref/migrations/2026-12-28_migadu_fk1_mailbox_send_credential.sql
 ref/migrations/2026-12-28_yc_master_doc_bucket.sql
 ref/migrations/2026-12-29_ai_user_b1_grant_approved_by.sql
 ref/migrations/2026-12-29_billing_b1a_ledger.sql
+ref/migrations/2026-12-29_client_upload_batches_files_comment.sql
 ref/migrations/2026-12-29_leads_l3c_appt_attribution.sql
 ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql
 ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
@@ -1135,6 +1136,7 @@ scripts/cfCourtBackfill.js
 scripts/channelEveryoneComment.js
 scripts/checkThemePresets.js
 scripts/cleanup_court_event_dupes_2026_07.js
+scripts/clientUploadBatchFilesComment.js
 scripts/clioBackfill.js
 scripts/closedDaysEditorMigrate.js
 scripts/codeRunConfirmS2cMigrate.js
@@ -1492,6 +1494,7 @@ services/casey/tools/web_lookup.js
 services/casey/tools/whoami.js
 services/clientUploadBatchService.js
 services/clientUploadCompletionService.js
+services/clientUploadKeyService.js
 services/closedDaysService.js
 services/closedHours.js
 services/commsArchiveAdmin.js
@@ -1925,6 +1928,7 @@ tests/checklists.s1notes.test.js
 tests/checklistsItemsOrder.mysql.test.js
 tests/checklistsViewBrowse.sync.test.js
 tests/clientLinkDefaults.test.js
+tests/clientUploadBatchFilesComment.mysql.test.js
 tests/clientUploadBatchService.mysql.test.js
 tests/clientUploadCompletion.test.js
 tests/clientUploadPages.landed.test.js
@@ -2913,6 +2917,10 @@ tests/storageSeamD5c2bPathBinding.mysql.test.js
 tests/storageSeamD5c2bPathBinding.test.js
 tests/storageSeamD5c2cKeyUpload.mysql.test.js
 tests/storageSeamD5c2cKeyUpload.routes.test.js
+tests/storageSeamD5c2dClientUpload.mysql.test.js
+tests/storageSeamD5c2dClientUpload.routes.test.js
+tests/storageSeamD5c2dCompletion.test.js
+tests/storageSeamD5c2dSenders.test.js
 tests/storageService.putStream.tenant.test.js
 tests/su.stepup.test.js
 tests/systemAlertStatusFn.test.js

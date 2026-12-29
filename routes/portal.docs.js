@@ -90,6 +90,8 @@ router.get(
 
 // ── POST /api/portal/cases/:caseId/docs/upload-link ─────────────────────────
 // Body: { item_id?, filename, size, content_type? }
+// Storage that hands out a key (D5c-2d): the answer adds { method, headers,
+// max_bytes, ticket }; upload-landed takes `ticket`, upload-complete `tickets`.
 
 router.post(
   '/api/portal/cases/:caseId/docs/upload-link',
@@ -100,6 +102,10 @@ router.post(
     }
     try {
       const { item_id, filename, size, content_type } = req.body || {};
+      // D5c-2d: whose ticket (storage that hands out a key; null otherwise),
+      // settled before anything is asked of the storage.
+      const uploadKeys = require('../services/clientUploadKeyService');   // lazy (convention)
+      const ticketOwner = uploadKeys.ticketOwner(req);
       const result = await portalDocs.createUploadLink(
         req.db, req.auth.contactId, req.params.caseId,
         { itemId: item_id, filename, size, contentType: content_type },
@@ -108,7 +114,13 @@ router.post(
       if (!result) return res.status(404).json(NOT_FOUND);
 
       req.portalCaseId = result.case_id;
-      res.json({ status: 'success', link: result.link });
+      // D5c-2d: on storage that hands out a key the answer also says how to
+      // send and carries the ticket — never the key or a path.
+      res.json({
+        status: 'success',
+        link: result.link,
+        ...(result.keyed ? uploadKeys.linkAnswer(ticketOwner, { door: 'portal', ...result.keyed }) : {}),
+      });
     } catch (err) {
       respondError(res, req, err, 'upload-link');
     }
@@ -132,12 +144,19 @@ router.post(
       return res.status(429).json(RATE_LIMITED);
     }
     try {
-      const { batch, file, comment } = req.body || {};
+      const { batch, file, comment, ticket } = req.body || {};
       const result = await portalDocs.recordLanded(
-        req.db, req.auth.contactId, req.params.caseId, { batch, file, comment },
+        req.db, req.auth.contactId, req.params.caseId,
+        ticket === undefined ? { batch, file, comment } : { batch, file, comment, ticket, tenant: req.tenant },
         portalBrand.brandIdOf(req)
       );
       if (!result) return res.status(404).json(NOT_FOUND);
+      // D5c-2d, a keyed file only: neither registered nor held for another try
+      // (or its object is not there) — the page must not show it as uploaded.
+      if (result.recorded === false) {
+        req.portalCaseId = result.case_id;
+        return res.status(503).json({ status: 'error', message: 'The upload could not be recorded' });
+      }
 
       req.portalCaseId = result.case_id;
       res.json({ status: 'success' });
@@ -162,9 +181,10 @@ router.post(
       return res.status(429).json(RATE_LIMITED);
     }
     try {
-      const { files, comment, batch } = req.body || {};
+      const { files, comment, batch, tickets } = req.body || {};
       const ctx = await portalDocs.completeUpload(
-        req.db, req.auth.contactId, req.params.caseId, { files, comment, batch },
+        req.db, req.auth.contactId, req.params.caseId,
+        tickets === undefined ? { files, comment, batch } : { files, comment, batch, tickets },
         portalBrand.brandIdOf(req)
       );
       if (!ctx) return res.status(404).json(NOT_FOUND);
@@ -172,7 +192,7 @@ router.post(
       req.portalCaseId = ctx.case_id;
       res.json({ status: 'success', message: 'Notification received. Thank you!' });
 
-      portalDocs.sendUploadNotifications(req.db, ctx)
+      (ctx.tickets ? portalDocs.sendUploadNotifications(req.db, ctx, { tenant: req.tenant }) : portalDocs.sendUploadNotifications(req.db, ctx))
         .catch(err => console.error('[portal] upload-complete side effects error:', err.message));
     } catch (err) {
       respondError(res, req, err, 'upload-complete');

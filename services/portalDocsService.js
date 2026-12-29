@@ -70,6 +70,7 @@
 const uploadTarget = require('./uploadTargetService');
 // Lazy (convention: the batch service lazy-requires the completion phase).
 const uploadBatches = () => require('./clientUploadBatchService');
+const uploadKeys = () => require('./clientUploadKeyService');   // deferred (convention); storage-seam D5c-2d
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LIMITS (S3 — proposed values, enforced server-side; see slice report)
@@ -124,12 +125,11 @@ function httpError(status, message, portalCaseId) {
   return err;
 }
 
-/** Filename sanitizer — same rules as the public get-upload-link route
- *  (api.checklists.js:409-413): strip path separators and leading dots,
- *  cap at 200. Keep in sync. */
+/** Filename sanitizer — the public get-upload-link route's too, one function
+ *  (clientUploadKeyService.ticketName): strip path separators and leading
+ *  dots, cap at 200. */
 function sanitizeFilename(filename) {
-  return String(filename).replace(/[\/\\]/g, '_').replace(/^\.+/, '').slice(0, 200)
-    || 'upload.dat';
+  return uploadKeys().ticketName(filename);
 }
 
 /** Lowercased extension of a filename ('' when none). */
@@ -265,8 +265,12 @@ async function _caseItemMap(db, canonicalCaseId, itemIds) {
  *   filename     required — sanitized; extension must be allowlisted.
  *   size         required — declared byte size, 1..MAX_FILE_SIZE.
  *   contentType  optional, advisory (extension is the canonical check).
- * @returns {Promise<{case_id:string, link:string} | null>}
+ * @returns {Promise<{case_id:string, link:string, keyed?:object} | null>}
  *   null = out of scope. Throws .status 400/404 errors otherwise.
+ *   `keyed` (D5c-2d) only on storage that hands out a key: what the route's
+ *   answer is built from (services/clientUploadKeyService.linkAnswer) — the
+ *   ladder's whole answer, the sanitised name, the validated item. There the
+ *   50 MB limit is signed into the URL.
  */
 async function createUploadLink(db, contactId, caseId, opts = {}, brandId = null) {
   const caseRow = await _scopedCaseRow(db, contactId, caseId, brandId);
@@ -311,11 +315,14 @@ async function createUploadLink(db, contactId, caseId, opts = {}, brandId = null
   // client always has a way to upload. Only a total failure (Dropbox
   // unreachable) still throws — route → 500 'Server error'.
   let link;
+  let issued;
   try {
-    ({ link } = await uploadTarget.issueClientUploadLink(db, {
+    issued = await uploadTarget.issueClientUploadLink(db, {
       caseId: cid,
       filename: safeFilename,
-    }));
+      ...(uploadKeys().keyed() ? { client: { maxBytes: MAX_FILE_SIZE } } : {}),
+    });
+    ({ link } = issued);
   } catch (err) {
     if (err.code === 'CASE_NOT_FOUND') {
       // Scope passed above but the row vanished mid-request — uniform 404.
@@ -325,7 +332,20 @@ async function createUploadLink(db, contactId, caseId, opts = {}, brandId = null
     throw err;
   }
 
-  return { case_id: cid, link };
+  const hasKey = issued && issued.upload && issued.upload.externalId != null && issued.upload.externalId !== '';
+  return {
+    case_id: cid,
+    link,
+    ...(hasKey ? {
+      keyed: {
+        out: issued,
+        name: safeFilename,
+        caseId: cid,
+        contactId,
+        itemId: itemId !== undefined && itemId !== null ? Number(itemId) : null,
+      },
+    } : {}),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -340,11 +360,16 @@ async function createUploadLink(db, contactId, caseId, opts = {}, brandId = null
  * completeUpload way — the bytes already landed, rejecting would only lose the
  * report.
  *
- * @param {object} opts  { batch, file: { name, item_id? }, comment? }
+ * @param {object} opts  { batch, file: { name, item_id? }, comment?, ticket?, tenant? }
+ *   ticket (D5c-2d, storage that hands out a key): the file is registered by
+ *   the ticket's key, for the ticket's case and contact — which must be this
+ *   case and this client, else .status 400 and the storage is not asked. Its
+ *   item is the ticket's (validated when the link was issued), never the
+ *   body's. `tenant` is the request's, for the ticket's check.
  * @returns {Promise<{case_id:string, accepted:boolean}|null>} null = out of scope.
  *   Throws .status 400 for a bad body.
  */
-async function recordLanded(db, contactId, caseId, { batch, file, comment } = {}, brandId = null) {
+async function recordLanded(db, contactId, caseId, { batch, file, comment, ticket, tenant } = {}, brandId = null) {
   const caseRow = await _scopedCaseRow(db, contactId, caseId, brandId);
   if (!caseRow) return null;
   const cid = caseRow.case_id;
@@ -353,10 +378,21 @@ async function recordLanded(db, contactId, caseId, { batch, file, comment } = {}
   const name = file && typeof file === 'object' ? String(file.name ?? '').slice(0, MAX_UPLOAD_FILENAME) : '';
   if (!name.trim()) throw httpError(400, 'file.name is required', cid);
 
+  let keyedFile = null;
+  if (ticket !== undefined && ticket !== null) {
+    try {
+      ({ entry: keyedFile } = await uploadKeys().presented(db, tenant, ticket, { door: 'portal', caseId: cid, contactId }));
+    } catch (err) {
+      if (err && err.status === 400) throw httpError(400, err.message, cid);
+      throw err;
+    }
+  }
+
   let itemId = null;
   let itemName = null;
-  const idNum = Number(file.item_id);
-  if (file.item_id != null && Number.isInteger(idNum) && idNum > 0) {
+  const asked = keyedFile ? keyedFile.item_id : file.item_id;
+  const idNum = Number(asked);
+  if (asked != null && Number.isInteger(idNum) && idNum > 0) {
     const map = await _caseItemMap(db, cid, [idNum]);
     if (map.has(idNum)) { itemId = idNum; itemName = map.get(idNum); }
   }
@@ -366,10 +402,15 @@ async function recordLanded(db, contactId, caseId, { batch, file, comment } = {}
     batchKey: batch,
     caseId: cid,
     contactId,
-    file: { name, item_id: itemId, item_name: itemName },
+    file: keyedFile ? { ...keyedFile, item_id: itemId, item_name: itemName } : { name, item_id: itemId, item_name: itemName },
     comment: comment == null ? null : String(comment).slice(0, MAX_UPLOAD_COMMENT),
   });
-  return { case_id: cid, accepted: !!r.accepted };
+  return {
+    case_id: cid,
+    accepted: !!r.accepted,
+    // D5c-2d: a keyed file the page must not show as uploaded (the route's 503)
+    ...(keyedFile && uploadKeys().unrecorded(keyedFile, r) ? { recorded: false } : {}),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -399,7 +440,7 @@ async function recordLanded(db, contactId, caseId, { batch, file, comment } = {}
  * @returns {Promise<object|null>} null = out of scope; else the
  *   notification context for sendUploadNotifications.
  */
-async function completeUpload(db, contactId, caseId, { files, comment, batch } = {}, brandId = null) {
+async function completeUpload(db, contactId, caseId, { files, comment, batch, tickets } = {}, brandId = null) {
   const caseRow = await _scopedCaseRow(db, contactId, caseId, brandId);
   if (!caseRow) return null;
   const cid = caseRow.case_id;
@@ -450,6 +491,9 @@ async function completeUpload(db, contactId, caseId, { files, comment, batch } =
     files: safeFiles,             // [{ name, item_id, item_name }]
     comment: safeComment,
     batch: uploadBatches().isBatchKey(batch) ? batch : null,
+    // D5c-2d: the tickets of the files the page sent (storage that hands out a
+    // key), read after the 200 by sendUploadNotifications. Absent otherwise.
+    ...(Array.isArray(tickets) && tickets.length ? { tickets: tickets.slice(0, MAX_UPLOAD_FILES) } : {}),
   };
 }
 
@@ -467,8 +511,20 @@ async function completeUpload(db, contactId, caseId, { files, comment, batch } =
  * ctx.batch (S3): close the batch row and complete ONCE on the landed list
  * merged with this one (clientUploadBatchService.finishByClient).
  */
-async function sendUploadNotifications(db, ctx) {
-  const { case_id, contact_id, clientName, fileCount, files, comment } = ctx;
+async function sendUploadNotifications(db, ctx, { tenant } = {}) {
+  const { case_id, contact_id, clientName, fileCount, comment } = ctx;
+  let { files } = ctx;
+  if (ctx.tickets) {
+    // D5c-2d: the files the tickets name, registered by key, ahead of the
+    // page's names; each takes its Docs Needed item's name from the database.
+    const keyedFiles = await uploadKeys().presentedAll(db, tenant, ctx.tickets, { door: 'portal', caseId: case_id, contactId: contact_id });
+    const itemMap = await _caseItemMap(db, case_id, keyedFiles.map(f => f.item_id).filter(Boolean));
+    for (const f of keyedFiles) {
+      f.item_name = f.item_id != null && itemMap.has(f.item_id) ? itemMap.get(f.item_id) : null;
+      if (f.item_name === null) f.item_id = null;
+    }
+    files = [...keyedFiles, ...files];
+  }
   if (ctx.batch) {
     return uploadBatches().finishByClient(db, {
       source: 'portal',

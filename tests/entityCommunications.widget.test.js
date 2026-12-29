@@ -7,6 +7,8 @@ const { JSDOM } = require('jsdom');
 const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'entityCommunications.html'), 'utf8');
 // JSDOM loads no <script src>: the page's opt-out helper is evaluated by hand.
 const OPTOUT = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'optoutAck.js'), 'utf8');
+// D5c-2d: Add to Documents sends through the shared uploader.
+const YCUPLOAD = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'yc-upload.js'), 'utf8');
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function boot(items = [], { type = 'contact', id = '42', contacts = [], responder = null, parentReady = true } = {}) {
@@ -23,6 +25,7 @@ function boot(items = [], { type = 'contact', id = '42', contacts = [], responde
     url: `https://example.test/entityCommunications.html?link_type=${type}&link_id=${id}`,
     beforeParse(window) {
       window.eval(OPTOUT);
+      window.eval(YCUPLOAD);
       if (parentReady) window.apiSend = apiSend;
       window.firmData = { id: 1 };
       window.entityData = { contact: { contact_id: 42 } };
@@ -191,6 +194,99 @@ describe('entity communications widget', () => {
     }));
     expect(details.textContent).toContain('Add case tag');
     dom.window.close();
+  });
+});
+
+// ── Add to Documents: the direct upload (storage-seam D5c-2d) ──────────────
+describe('entity communications — Add to Documents sends through YCUpload.send', () => {
+  const item = {
+    id: 5, kind: 'email', direction: 'incoming', at: '2026-10-19T10:00:00Z',
+    participant: 'client@example.com', email: { id: 5, subject: 'Question', mailbox_id: 2 },
+  };
+  const DROPBOX = { link: 'https://content.dropboxapi.com/apitul/1/abc', path: '/Cases/C1/proof.pdf', ticket: 'tkt', placement: 'case' };
+  const KEYED = { link: 'https://storage.googleapis.com/b/doc/k1?sig', path: '/Cases/C1/proof.pdf', ticket: 'tkt', placement: 'case',
+    method: 'PUT', headers: { 'Content-Type': 'application/pdf', 'x-goog-if-generation-match': '0' }, key: 'doc/k1', max_bytes: 1000 };
+
+  async function add({ issued, xhrStatus = 200, responseText = '' }) {
+    const xhrs = [];
+    const { dom, apiSend } = boot([item], { responder: async (url, method) => {
+      if (url === '/api/mail/messages/5' && method === 'GET') return { messages: [{
+        id: 5, mailbox_id: 2, body_text: 'Hello', attachments: [{ part: '2', filename: 'proof.pdf', mime: 'application/pdf', inline: false }],
+      }] };
+      if (url === '/api/contacts/42/cases') return { cases: [{ case_id: 'C1', case_number: '24-1' }] };
+      if (/\/parts\/2/.test(url)) return new dom.window.Blob(['%PDF-1.7'], { type: 'application/pdf' });
+      if (url === '/api/documents/upload-link') return issued;
+      if (url === '/api/documents/upload-commit') return { document: { id: 9 } };
+      return undefined;
+    } });
+    dom.window.XMLHttpRequest = class {
+      constructor() { this.upload = {}; this.headers = {}; xhrs.push(this); }
+      open(method, url) { this.method = method; this.url = url; }
+      setRequestHeader(k, v) { this.headers[k] = v; }
+      send(body) { this.body = body; this.status = xhrStatus; this.responseText = responseText; setTimeout(() => this.onload(), 0); }
+    };
+    await settle(); await settle();
+    dom.window.document.querySelector('.card-head').click();
+    await settle(); await settle(); await settle();
+    const save = [...dom.window.document.querySelectorAll('.details button')].find(x => x.textContent === 'Add to Documents');
+    // On a contact the case is chosen in the select beside the button (no case chosen is 'Choose a case first').
+    dom.window.document.querySelector('.details .attachment select').value = 'C1';
+    save.click();
+    for (let i = 0; i < 8; i++) await settle();
+    const commit = apiSend.mock.calls.find(c => c[0] === '/api/documents/upload-commit');
+    const out = { save, xhrs, commit: commit ? commit[2] : null, link: apiSend.mock.calls.find(c => c[0] === '/api/documents/upload-link') };
+    dom.window.close();
+    return out;
+  }
+
+  test('the page loads the shared uploader and carries no transfer of its own', () => {
+    expect(html).toContain('<script src="/js/yc-upload.js"></script>');
+    expect(html).not.toMatch(/function putToDropbox|XMLHttpRequest/);
+  });
+
+  test('Dropbox: the POST it always made, and the commit carries the id Dropbox answered', async () => {
+    const r = await add({ issued: DROPBOX, responseText: JSON.stringify({ id: 'id:dbx9' }) });
+    expect(r.link[2]).toEqual({ case_id: 'C1', filename: 'proof.pdf' });
+    expect(r.xhrs.map(x => [x.method, x.url, x.headers, x.body && x.body.size])).toEqual([
+      ['POST', 'https://content.dropboxapi.com/apitul/1/abc', { 'Content-Type': 'application/octet-stream' }, 8]]);
+    expect(r.commit).toEqual({ ticket: 'tkt', external_id: 'id:dbx9' });
+    expect(Object.keys(r.commit)).toEqual(['ticket', 'external_id']);
+    expect(r.save.textContent).toBe('Added');
+  });
+
+  test('Dropbox answering a body that does not parse: still committed, by the ticket\'s path', async () => {
+    const r = await add({ issued: DROPBOX, responseText: 'not json' });
+    expect(r.commit).toEqual({ ticket: 'tkt', external_id: undefined });
+    expect(r.save.textContent).toBe('Added');
+  });
+
+  test('storage that hands out a key: that method, exactly those headers, and the commit is the ticket alone', async () => {
+    const r = await add({ issued: KEYED });
+    expect(r.xhrs.map(x => [x.method, x.url, x.headers, x.body && x.body.size])).toEqual([
+      ['PUT', 'https://storage.googleapis.com/b/doc/k1?sig', { 'Content-Type': 'application/pdf', 'x-goog-if-generation-match': '0' }, 8]]);
+    expect(r.commit).toEqual({ ticket: 'tkt' });
+    expect(Object.keys(r.commit)).toEqual(['ticket']);
+    expect(r.save.textContent).toBe('Added');
+  });
+
+  test('a refused transfer commits nothing and the button says so', async () => {
+    const r = await add({ issued: KEYED, xhrStatus: 403 });
+    expect(r.commit).toBeNull();
+    expect(r.save.textContent).toBe('Failed: Upload failed (403)');
+    expect(r.save.disabled).toBe(false);
+  });
+
+  test('a file over the size the link allows is not sent', async () => {
+    const r = await add({ issued: { ...KEYED, max_bytes: 4 } });
+    expect(r.xhrs).toHaveLength(0);
+    expect(r.commit).toBeNull();
+    expect(r.save.textContent).toMatch(/^Failed: This file is larger than the 1 KB upload limit/);
+  });
+
+  test('a link response with no link or no ticket sends nothing', async () => {
+    const r = await add({ issued: { link: 'https://x', placement: 'case' } });
+    expect(r.xhrs).toHaveLength(0);
+    expect(r.commit).toBeNull();
   });
 });
 

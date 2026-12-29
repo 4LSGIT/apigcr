@@ -5003,6 +5003,79 @@ appointment came from"). The rest:
   mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
   `storage_folders` (the default path gives `Potential - Mediation`).
 
+## From the storage-seam arc — D5c-2d client uploads by key (2026-12-29) — deferred
+
+- **A client's object nobody reported stays in the bucket with no row.** The file is
+  registered when the page reports it (`upload-landed`) or finishes
+  (`upload-complete`), and a batch the page abandoned is retried by the sweep from
+  the key stored in its row. A browser that closes after the PUT and before either
+  call leaves `doc/<uuid>` behind with no row and no batch entry: the same hole as
+  the staff upload's below, with the same two ways to close it.
+- **A file that still fails at the completion is raised once and never retried.**
+  The alert (`client_upload_unregistered`, always `error`, one per batch and set
+  of objects by `dedup_key`) carries the key; the batch is stamped notified, so no sweep comes
+  back for it. A retry queue for these, or a button on the alert that registers a
+  key, is the fix.
+- **When every file of a run failed its `upload-landed` report, the page sends no
+  final call.** Both pages leave a file whose report was not accepted out of the
+  final call's list, and with no file left they send none. An object whose PUT
+  succeeded and whose report was refused twice (a 503 for a full or closed row, a
+  network fault) then has no row, no batch entry, no alert and no sweep: the first
+  bullet's hole, reached with the page still open. The page could send the final
+  call with its tickets alone.
+- **One ticket can be landed into many batch keys of its own case.** A batch key is
+  minted by the page and is no capability, so a client holding one ticket can call
+  `upload-landed` with a new key each time: one batch row a call, and — while the
+  key has no row — one stat of the storage a call, behind the route's limiter only.
+  A registered key asks nothing. Recording the batch a ticket was first landed into
+  (in the ticket, or beside the key) would close it.
+- **A page's raw name is matched to a keyed file in the order the page lists
+  them.** A bare name is tried as it stands and then as its ticket would have
+  named it (`ticketName`), one name at a time (`mergeFiles`, `subtractFiles`, the
+  completion's `names` loop). With one keyed file `x.pdf` and a page list of
+  `.x.pdf` then `x.pdf`, where one of the two has no ticket, the keyed file is
+  spent on `.x.pdf` and the "no upload was recorded" line names `x.pdf`: the
+  right number of lines, the wrong name on one. Two passes (exact names first)
+  would remove it.
+- **The rung a keyed file was filed on is known only to the request that
+  registered it.** A key handled before (a replayed ticket, a sweep rerun after
+  the registry read failed, the report that lost a same-moment race) keeps the
+  ticket's rung, so a file that went to the unsorted folder can be reported as
+  in the case folder with no unsorted task. Deriving the rung from the row's
+  path would close it.
+- **A completion whose registry read failed is run again only where a batch row
+  is.** It throws before it claims or sends anything, so a batch the page or the
+  sweep owns stays unnotified and the sweep runs it again. A final call with no
+  batch key, or the late files of a batch the sweep already took
+  (`finishByClient`'s `lateFiles`), has no row to come back to: its notice is not
+  sent (the files themselves are registered or held in their own row).
+- **A file past the 200th of one run is registered and not in the batch row**, so
+  it is on the case and not in the reviewer's notice or the `docs` log row. One that
+  does NOT register there is the page's "Failed" row (`upload-landed` answers 503).
+- **The final call reads fifty tickets** (`MAX_TICKETS`). They are a backstop for a
+  lost `upload-landed` call, and since a file is shown as uploaded only after that
+  call was accepted, a ticket past the fiftieth has nothing left to do.
+- **A replayed final call WITHOUT a batch key sends the reviewer another notice**
+  (the alert is one, by its `dedup_key`; the notice is not deduplicated). As on
+  Dropbox, and behind the route's limiter; both pages always send a batch key.
+- **A batch whose every file failed writes no `docs` log row.** `docsIntakeLog`
+  writes nothing when no file was filed, so `failed` has no row to sit in; the
+  notice and the alert still say it. One line there (`a row when anything failed`)
+  changes the email doors too.
+- **The notice and the unsorted task speak Dropbox.** On keys the notice has no
+  folder link and no per-file link (there is no human link), and
+  `raiseUnsortedUploadTask` writes "Dropbox path: …". D5c-2e, with the other wording.
+- **A landed call sent twice for one ticket appends two entries** to the batch row
+  and counts two (`file_count`); read back they are one entry, the registry holds
+  one row and the reviewer is told of one file. The pages do it when the first
+  answer was not a success. `landed` could refuse a key the row already holds.
+- **On a contact's page with exactly one case, "Add to Documents" in the
+  Communications tab always says "Choose a case first"**: the case select is hidden
+  with no value. Older than this slice; found writing its tests.
+- **Two staff error texts are shorter** since Comms and the Communications tab send
+  through `YCUpload`: "Upload failed (N)" and "Network error". They ride in the next
+  UI bundle's survey.
+
 ## From the storage-seam arc — D5c-2c the staff upload by key (2026-12-29) — deferred
 
 - **An object uploaded and never committed stays in the bucket with no row.** The
@@ -5017,20 +5090,6 @@ appointment came from"). The rest:
   reads a row of such storage by its path today. Closing it: a `dbLock` named for
   the source and the folder's hash around the read and the upsert, or a unique key
   (which Dropbox rows, with their pending-delete twins, would have to be exempt from).
-- **The client upload pages on keys (D5c-2d).** `issueClientUploadLink` now issues
-  into a path binding and returns the provider's whole answer, but
-  `POST /api/public/get-upload-link` and the portal's link route still answer
-  `{ link }` alone, `public/docReq.html` and `public/portal/docs.html` POST
-  octet-stream to it, and both completion routes find the files by LISTING a folder
-  (`documentIngestService.registerLandedInFolder`, `inspectUploadDestination`),
-  which such storage refuses. They need the key signed to the client and a commit by
-  key, as the staff route has.
-- **`public/comms.html` and `public/entityCommunications.html` keep their own copy
-  of the Dropbox POST** (`putToDropbox`) in front of the same two routes, so saving
-  an attachment or a recording to a case fails on keys: the PUT's method and headers
-  are ignored. Adopting `public/js/yc-upload.js` there is one script tag and the
-  page's call (`YCUpload.send(issued, file, onProgress)`, then `{ ticket }` alone when
-  `keyed`).
 - **Wording.** The 404 of a commit whose object is not there says "that file is not
   in Dropbox"; the placement notes of `upload-link` say "Dropbox folder"; a key
   upload shows them as they are.

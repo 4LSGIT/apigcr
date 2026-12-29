@@ -431,6 +431,10 @@ const gcsProvider = {
    * the headers returned (they are part of the signature). The object appears
    * under `externalId` only when the PUT completes; the commit step stats that
    * key — never the path.
+   *
+   * `opts.pathLabel: false` (D5c-2d) leaves the `yc-path` label out: the
+   * headers are read by the browser, and a client's page must not learn the
+   * folder's name. The name label stays (it is the client's own file name).
    */
   async directUpload(db, dest = {}, opts = {}) {
     const bucket = _bucket(db);
@@ -439,7 +443,10 @@ const gcsProvider = {
     const ttl = want > 0 ? Math.min(Math.floor(want), UPLOAD_URL_MAX_TTL_SEC) : UPLOAD_URL_TTL_SEC;
     const contentType = opts.contentType || _typeFor(_basename(path));
     const key = mintKey();
-    const labels = { 'x-goog-meta-yc-path': _label(path), 'x-goog-meta-yc-name': _label(_basename(path)) };
+    const labels = {
+      ...(opts.pathLabel === false ? {} : { 'x-goog-meta-yc-path': _label(path) }),
+      'x-goog-meta-yc-name': _label(_basename(path)),
+    };
     const once = { 'x-goog-if-generation-match': '0' };   // the URL can create the object once, never replace it
     // Signed, so Google refuses a larger body (400, nothing stored): the browser cannot raise it.
     const asked = Number(opts.maxBytes);
