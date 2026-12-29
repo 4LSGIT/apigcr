@@ -3,8 +3,9 @@
 Living document. It describes what is built and what is decided; figures about
 any firm's money do not belong here (the repository is public).
 
-**Built so far:** B1a, the schema below, applied on every tenant. Nothing reads
-or writes it yet.
+**Built so far:** B1a, the schema below, applied on every tenant; B1b part 1,
+the writer (`services/billing/ledger.js`) and the merge refusal. No route, page
+or job calls the writer yet.
 
 ## What this is
 
@@ -160,18 +161,137 @@ What it does not refuse, and who must:
   case, currency, the amount of a posting entry, and that the charge it posts
   is posted in the same transaction. That a refund is no larger than what its
   payment still holds, in the same currency, and is not a refund of a refund.
-  That a payment with no ledger entry is voided, not deleted. The one writer
-  module (B1b onward) is where these hold; nothing else writes these tables.
+  That a payment with no ledger entry is voided, not deleted. The writer
+  (below) is where these hold; nothing else writes these tables.
 - `cases` and `contacts` are referenced by convention, without a foreign key,
   as elsewhere in the schema. So **a case or contact that has ledger entries
   is not merged into another, and not deleted**: the ledger cannot be
   re-pointed (it is append-only), and a merge that left it behind would strand
-  the balance. The merge and delete paths refuse such a record from B1b, the
-  first slice that writes entries.
+  the balance. `mergeCases` refuses to absorb a case that any billing row names
+  (`MERGE_BILLING`, in the preview too; `force` does not override it) — merge
+  the other way round when the other case has none; two cases that both have
+  billing stay two cases. The refusal holds against a billing write made at
+  the same moment: inside its transaction the merge locks the case row
+  `FOR UPDATE` (the writer holds it `FOR SHARE`) and asks again with a locking
+  read; a write that begins later finds no case. Nothing else deletes a case, and nothing merges or
+  deletes a contact; a path that ever does asks `caseHasBilling` or its contact
+  twin first.
 
 The triggers are created by the account that runs the migration (root, through
 the tenant runner), which is their definer. The app account needs no extra
 privilege for them to fire.
+
+## The writer
+
+`services/billing/ledger.js` is the only code that INSERTs or UPDATEs the
+invoice, charge, payment and ledger tables. Its functions take a connection
+that is inside the caller's `withTransaction`, make no call outside the
+database, and refuse (`err.code` `BILLING_*`) before they write. Every one,
+the three setters included, is one fact or nothing: it runs inside a
+SAVEPOINT, so a caller that catches a refusal and goes on (an import, row by
+row) commits no half of it. It refuses outside a transaction
+(`BILLING_NO_TX`) and while another call runs on the same connection
+(`BILLING_BUSY`). A caller opens its transaction with
+`ledger.transaction(db, fn)` (below, deadlocks):
+
+| Function | What it writes |
+|---|---|
+| `createInvoice`, `setInvoiceState` | A document; its state |
+| `createDraftCharge`, `postCharge`, `addCharge` | A draft; its posting entry; both at once |
+| `setChargeInvoice` | The one change a posted charge allows |
+| `recordPayment` | An attempt and, when it succeeded, its applications and the money held |
+| `setPaymentState` | An attempt's status. It moves no money |
+| `adjust` | A credit or a write-off |
+| `applyHeld` | Held money onto what is owed: two entries, one group key |
+| `reverseEntry` | The mirror of one entry |
+
+- A number is a JS whole number; a date is `YYYY-MM-DD` text and a time
+  `YYYY-MM-DD HH:MM:SS` UTC text. Anything else is `BILLING_INVALID`, and so is
+  a value larger or longer than its column (the relaxed mode would store the
+  column's largest number, or cut the text). A charge's `external_id` is at
+  most 184 characters: its posting entry's is `charge:` + that.
+- The case and the payer a write names must exist (`BILLING_NOT_FOUND`), and
+  the writer holds both rows `FOR SHARE` until the caller's transaction ends.
+  The case id is stored as the case table spells it.
+- An entry that names a charge or an invoice has that row's payer, currency
+  and case (an invoice with no case takes any case of its payer). Nothing is
+  applied to a draft charge or to a void invoice (`BILLING_VOID`).
+- A fund not in use takes no payment (`BILLING_FUND_INACTIVE`). Money paid
+  into a trust fund is held, never applied directly (`BILLING_TRUST`);
+  `applyHeld` applies it.
+- A payment's applications and held money never exceed the payment. What is
+  left over is simply not applied; the writer invents no application.
+- `applyHeld` reads what is held with a locking read, so two applications at
+  once cannot both spend the same money. A plain read answers from the
+  transaction's snapshot and let both through — the real-engine test holds it.
+  It is native only (no `source`), and its group key names the one
+  application: a key already in the ledger is refused (`BILLING_DUPLICATE`),
+  so a repeated call does not apply the money twice.
+- What is held is counted per payer and fund. The case on a held entry is a
+  note of what the money was paid for, and `applyHeld` may apply it to another
+  case of the same payer.
+- `reverseEntry` does not reverse a reversal, an entry already reversed, or one
+  leg of a transfer alone (`BILLING_TRANSFER`: held again and still off the
+  debt would be money made). Reversing a deposit that was already applied
+  leaves what is held below zero — the true state after a bank return, and
+  for the firm to settle.
+- A write that carries `source` + `external_id` (at one `external_rev`) is
+  repeatable: when that row exists AND says the same thing, nothing changes and
+  it is returned with `existing: true`; when it says something else the write
+  is refused (`BILLING_DIFFERS`, naming what differs), so a different fact is
+  never hidden behind an id seen before. Every ledger entry shares one id
+  space per source — an import prefixes its ids by kind (`charge:` is the
+  writer's own). What is compared:
+
+  | Row | Compared | Not compared |
+  |---|---|---|
+  | Invoice | payer, case, currency | state (returned as stored; `setInvoiceState` moves it), number, dates, attributes |
+  | Charge | payer, case, currency, amount, kind, date, description; the invoice while it is a draft | a posted charge's invoice (`setChargeInvoice` moves it), quantity, unit amount, staff, minutes, attributes |
+  | Payment | payer, case, fund, amount, currency, and where the money went: every entry's account, case, charge, invoice, amount, id and date | state (returned as stored; `setPaymentState` moves it), method, received time, attributes |
+  | Credit, write-off | type, payer, case, currency, amount, charge, invoice, date | memo, group key |
+  | Reversal | the entry it reverses | date, memo, group key |
+
+  `addCharge` posts a matching charge that is stored as a draft. A payment
+  imported while pending holds no entries, so the same id cannot later carry
+  its applications: the import writes the succeeded payment at the next
+  `external_rev` and voids the pending row.
+- The row an id names is looked up with a plain read, then read again under a
+  lock when it is there. A locking read of a row that is not there would lock
+  the gap, and two imports of different new rows then deadlock on their
+  inserts. A row committed by another transaction after this one began is met
+  by the INSERT as a duplicate key, read under a lock and compared as above.
+- Errors that come from the database (a duplicate `idempotency_key`, invoice
+  `number` or application id; an `item_id` that does not exist; a lock wait
+  that timed out; the reversal trigger) leave that call unwritten and the
+  transaction usable. A **deadlock** is different: the server has rolled the
+  whole transaction back, earlier rows included. The writer then closes the
+  connection, so every later call on it is refused (`BILLING_TX_LOST`) and
+  the caller's commit fails. `ledger.transaction(db, fn)` is `withTransaction`
+  that runs the whole callback again once after a deadlock — also when the
+  callback caught the error and went on, which a bare `retryOnDeadlock` does
+  not see. `fn` therefore does nothing outside the database. Known sources:
+  `applyHeld` on two funds at once (its group-key check locks a gap), the
+  same new id imported by several transactions at once, and a billing write
+  on the kept case while another case is merged into it. Nothing is left
+  half-written by any of them.
+- `reverseEntry` asks whether an entry is already reversed with a plain read
+  (a locking read of a reversal that is not there locks the gap, and
+  reversals of different entries then deadlocked); the unique key on
+  `reverses_entry_id` holds the rule, and the writer answers it as
+  `BILLING_ALREADY_REVERSED`.
+- The writer holds the case and payer rows `FOR SHARE` until the caller
+  commits, and a staff edit of that case waits for it: a caller keeps its
+  transaction short — one bill, never one import.
+- Not held by the writer: that an application's charge is on the invoice the
+  same application names, and the order of an invoice's states.
+- Owed before the import (B1b part 2): an invoice's number and dates have no
+  setter and are not compared, so a bill imported as a draft and issued later
+  would keep its first number and due date with no signal. The import slice
+  adds the setter or the comparison.
+- Not written yet, and the slice that first needs each adds it here: a refund
+  (B3), applying the unapplied rest of a payment (B3), plans (B5).
+
+Readers: `owedOnCase` (receivable only, per currency), `caseHasBilling`.
 
 ## Drivers
 
@@ -224,7 +344,7 @@ codes and LEDES export (item attributes), one invoice split between payers
 | Slice | What ships |
 |---|---|
 | B1a | This schema |
-| B1b | The one writer module; the `clio_mirror` import, which flags any invoice where the derived figure and the source system's disagree; the merge and delete refusal for a case or contact with ledger entries |
+| B1b | The one writer module and the merge refusal for a case with billing (built); the `clio_mirror` import, which flags any invoice where the derived figure and the source system's disagree |
 | B1c | A Billing tab on the case page: balance, charges, payments, failures |
 | B2 | Events from mirrored data; reader functions and template placeholders |
 | B3 | Catalog and funds pages; add, waive and write off a charge; manual payments; statements and receipts |

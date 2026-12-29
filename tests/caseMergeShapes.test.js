@@ -48,6 +48,13 @@
 
 'use strict';
 
+// mergeCases asks the billing writer whether the absorbed case has billing. These cases have none; the refusal
+// itself is proven on a real engine in tests/billingLedger.mysql.test.js.
+jest.mock('../services/billing/ledger', () => ({
+  ...jest.requireActual('../services/billing/ledger'),
+  caseHasBilling: jest.fn(async () => false),
+}));
+
 process.env.CREDENTIALS_ENCRYPTION_KEY =
   require('crypto').randomBytes(32).toString('base64');
 

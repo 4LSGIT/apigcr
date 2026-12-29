@@ -7853,3 +7853,34 @@ Design contract: `ref/BRANDS_DESIGN.md`; operator view and set-up checklist: man
   `send_snapshot.unsub_base` (absent = the firm's); a switch turned OFF mid-campaign
   moves the remaining sends to the firm's host. A new marketing send path passes both
   the brand and the base — `tests/brandsBr14b.test.js` block D pins the sites.
+
+## ═══════════════════════════════════════════════════════════════
+## 43. BILLING (billing arc, Dec 2026)
+## ═══════════════════════════════════════════════════════════════
+
+A tenant charging its own clients. Design, seams and slice list: `ref/BILLING_DESIGN.md`
+(living). Built: the schema (six `billing_*` tables, seven triggers — column facts in
+their COMMENTs) and the writer. No route, page or job yet.
+
+- **One writer.** `services/billing/ledger.js` is the only code that writes the
+  invoice, charge, payment and ledger tables. A new billing write is a function there,
+  called inside the caller's `withTransaction` — never SQL in a route or another service.
+  Open the transaction with `ledger.transaction(db, fn)`: `withTransaction` that runs
+  the callback again once after a deadlock (the writer closes a deadlocked connection,
+  so nothing later on it is written). Each function is one fact or nothing (its own
+  SAVEPOINT), locks the case and payer it names `FOR SHARE`, and answers a repeated
+  import `existing: true` only when the stored row says the same thing
+  (`BILLING_DIFFERS` otherwise; what is compared is tabled in the design doc). Keep the
+  transaction short — one bill, never one import.
+- **The ledger is append-only** (triggers refuse UPDATE and DELETE). A correction is
+  `reverseEntry`. Balances are never stored: what is owed is the sum of `receivable`
+  entries, what is held the sum of `held` entries, and the two are never added.
+- **Money is a whole number of minor units** beside a currency code. The writer refuses
+  text and fractions (the relaxed sql_mode would store text as 0).
+- **No card number, CVV, expiry or bank account number is stored**, anywhere: only a
+  processor's method id, kind, brand, last four and holder name.
+- **A case that any billing row names is not merged away** (`mergeCases` →
+  `MERGE_BILLING`, 409; asked again inside the merge's transaction under a lock on the
+  case row, so a write made at the same moment is seen). Nothing deletes a contact; a path that ever does asks first.
+- Real-engine proof: `tests/billingB1aSchema.mysql.test.js` (the rules the database
+  holds), `tests/billingLedger.mysql.test.js` (the rules the writer holds).

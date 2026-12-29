@@ -210,6 +210,7 @@ router.post('/api/cases/:id/merge', jwtOrApiKey, async (req, res) => {
       MERGE_NOT_FOUND: 404,
       MERGE_SELF: 409,
       MERGE_DOCKET: 409,
+      MERGE_BILLING: 409,
       MERGE_CONFLICT: 409,
     };
     const status = codes[err.code] || 500;

@@ -2228,6 +2228,7 @@ async function listCaseWorkflows(db, caseId, {
  *   'MERGE_SELF'       — survivor === loser
  *   'MERGE_DOCKET'     — both hold differing non-empty values in the same
  *                        docket column, OR adopt collision with a third case
+ *   'MERGE_BILLING'    — the loser has billing rows; force does not override
  *   'MERGE_CONFLICT'   — blocking field conflicts and !force
  *                        (err.conflicts carries the list)
  */
@@ -2250,6 +2251,20 @@ async function mergeCases(db, survivorId, loserId, { dryRun = false, force = fal
     e.code = 'MERGE_NOT_FOUND';
     throw e;
   }
+  // Billing: the ledger is append-only and a posted charge keeps its case, so
+  // the absorbed case's billing cannot follow it to the survivor — and deleting
+  // the case would strand what is owed on it. Refused in the preview too, and
+  // not something `force` overrides (ref/BILLING_DESIGN.md).
+  const billingRefusal = () => {
+    const e = new Error(
+      `Case ${loserId} has billing (charges, payments or a balance) and cannot be merged into another case. ` +
+      `If the other case has no billing, merge the other way round, so that this case is the one that is kept. ` +
+      `When both cases have billing they stay two cases.`
+    );
+    e.code = 'MERGE_BILLING';
+    return e;
+  };
+  if (await require('./billing/ledger').caseHasBilling(db, loserId)) throw billingRefusal();
   // D3d-2: the folder link rides the rows under its API name, from the binding
   // (the loser's snapshot in the merge log keeps it; the plan below reads it).
   survivor.case_dropbox = await _folderLink(db, survivorId);
@@ -2768,6 +2783,15 @@ async function mergeCases(db, survivorId, loserId, { dryRun = false, force = fal
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
+
+    // 0. Billing, asked again where it holds. The check above read before this
+    //    transaction began; a billing write made since would be stranded by the
+    //    DELETE below. The billing writer holds the case row FOR SHARE until it
+    //    commits, so FOR UPDATE here waits for a write in flight, and the
+    //    locking read then sees it; a write that starts later waits for this
+    //    transaction and finds no case.
+    await conn.query('SELECT case_id FROM cases WHERE case_id = ? FOR UPDATE', [loserId]);
+    if (await require('./billing/ledger').caseHasBilling(conn, loserId, { lock: true })) throw billingRefusal();
 
     // 1. case_relate dedupe-delete (trigger would 45000 on the UPDATE otherwise)
     const [dedupeRes] = await conn.query(DEDUPE_DELETE_SQL, [survivorId, loserId]);

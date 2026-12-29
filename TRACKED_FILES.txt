@@ -1460,6 +1460,7 @@ services/aiService.js
 services/apptService.js
 services/assetService.js
 services/availabilityService.js
+services/billing/ledger.js
 services/bookingConsentService.js
 services/bookingFieldService.js
 services/bookingStatsService.js
@@ -1773,6 +1774,7 @@ tests/autoGrow.test.js
 tests/automationRecordLinks.test.js
 tests/availabilityFirmTab.test.js
 tests/billingB1aSchema.mysql.test.js
+tests/billingLedger.mysql.test.js
 tests/bookShell.test.js
 tests/bookingAddressNote.test.js
 tests/bookingBrandPicker.test.js
