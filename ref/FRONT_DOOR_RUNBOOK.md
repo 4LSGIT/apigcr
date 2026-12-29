@@ -1321,7 +1321,11 @@ client's own hostname is ("A client's own hostname (Cloudflare for SaaS)"):
 that section's "Once: the platform zone" must be done (`node
 scripts/frontDoor.js platform` reads GO), and the stages below use its API
 token (`FRONT_DOOR_CF_API_TOKEN`). Rehearsed against the stand-in API
-(`stubRun.js`, step 15b); NOT yet run against the real accounts.
+(`stubRun.js`, step 15b), and run against the real accounts on the firm's
+own portal host (2026-12-30): attached, the certificate issued by HTTP
+validation about a minute after the record was added, `check` and the
+keyless `prove` GO over IPv4 and IPv6. `hostname release` of a portal row
+has not been run for real.
 
 The row is the portal row of (a), made with `--allow-other-zone`. It is
 ATTACHED as it stands — the same two columns an adopted public host gets,
@@ -2074,9 +2078,10 @@ answers there are invented and marked so in
 - the answer for a fallback origin that was never set, and the envelope of
   the quota and DELETE answers beyond the documented `result`;
 - the dashboard wording of steps 2 to 6 beyond what is quoted;
-- that the zone's Cache Rule applies to a custom hostname's requests;
-- everything about a PORTAL row attached as a custom hostname beyond the
-  rehearsal: no such host has been run against the real accounts.
+- `hostname release` of a PORTAL row attached as a custom hostname, beyond
+  the rehearsal. (That the platform zone's Cache Rule applies to a custom
+  hostname's requests is shown: `prove` read `/portal/portal.js` uncached
+  through such a host.)
 
 ### The firm's own hosts (4lsg.com, www)
 

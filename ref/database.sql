@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-29T22:18:55.645Z
+-- Generated: 2026-12-29T23:18:40.585Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:a7ad4d6bb39e92d468794315dbbcfb23
+-- Fingerprint: sha256:40e793e2653742998706c6deb8c34412
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3534,7 +3534,7 @@ CREATE TABLE `mcp_grant_levels` (
 DROP TABLE IF EXISTS `mcp_grants`;
 CREATE TABLE `mcp_grants` (
   `id` int NOT NULL,
-  `user_id` tinyint NOT NULL COMMENT 'users.user — the staff member this connection acts as. Every call re-reads that users row: a disabled user''s grant is dead at once',
+  `user_id` tinyint NOT NULL COMMENT 'users.user — who this connection acts as: the staff member who approved it (approved_by is NULL), or an AI user (users.user_type = 2) for whom a superuser approved it (approved_by is that superuser). Every call re-reads that users row: a disabled user''s grant is dead at once',
   `mcp_client_id` int NOT NULL,
   `auth_request_id` int DEFAULT NULL COMMENT 'the mcp_auth_requests row whose consent made this grant (its IP and user agent are the record of where the connection was started)',
   `redirect_uri` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'the verified return address the grant was made through — what the user was shown',
@@ -3559,10 +3559,10 @@ CREATE TABLE `mcp_grants` (
 
 DROP TABLE IF EXISTS `mcp_snippet_openers`;
 CREATE TABLE `mcp_snippet_openers` (
-  `owner_user_id` int NOT NULL COMMENT 'users.user — the person whose AI connections filed the code, and who named opener_user_id. No foreign key',
+  `owner_user_id` int NOT NULL COMMENT 'users.user — the person who named opener_user_id: the person whose AI connections filed the code, or who approved the connection of an AI user that filed it. Always a person, never an AI user. No foreign key',
   `opener_user_id` int NOT NULL COMMENT 'users.user — the person named. Never the owner. Counts only while this person is active staff (user_auth authorized…, user_type not 0), asked at every read. No foreign key',
   `added_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when the owner last saved a list that holds this person (UTC). Saving replaces every row of the owner, so it is the time of the last save, not of the first naming'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box S4 (ref/MCP_OAUTH_DESIGN.md §13.6): one row per person an owner has named. A named person may open, read and run, as themselves, the code that the owner''s AI connections filed (mcp_snippets.user_id = owner_user_id). A row counts only while the named person is active staff. Written by services/mcpSnippets.js setOpeners only, the owner''s whole list at a time. Sensitive tier (lib/sqlGuard)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box S4 (ref/MCP_OAUTH_DESIGN.md §13.6, §14.12): one row per person an owner has named. The owner is always a person: rows held under an AI user''s id name nobody. A named person may open, read and run, as themselves, the code that the owner''s AI connections filed (mcp_snippets.user_id = owner_user_id), and the code filed by a connection the owner approved for an AI user (mcp_snippets.user_id is that AI user; mcp_grants.approved_by of the filing grant = owner_user_id). A row counts only while the named person is active staff. Written by services/mcpSnippets.js setOpeners only, the owner''s whole list at a time. Sensitive tier (lib/sqlGuard)';
 
 -- --------------------------------------------------------
 
@@ -3573,7 +3573,7 @@ CREATE TABLE `mcp_snippet_openers` (
 DROP TABLE IF EXISTS `mcp_snippets`;
 CREATE TABLE `mcp_snippets` (
   `id` int NOT NULL,
-  `user_id` tinyint NOT NULL COMMENT 'users.user — the OWNER: the staff member the filing connection acts as. Only this person may ever open or run the snippet',
+  `user_id` tinyint NOT NULL COMMENT 'users.user — the user the row is stored under: the user the filing connection acts as, a person or an AI user (users.user_type = 2). A person is the OWNER of the snippet: it opens for that person and for the people that person named (mcp_snippet_openers). An AI user never opens one: for its snippet the code and the routes take as owner the superuser who approved the filing connection (approved_by of the mcp_grants row that grant_id names, read at every read and never copied here); it opens for that superuser and for the people on that superuser''s own list. Where that grant is missing, is another user''s or names no approver, an AI user''s snippet opens for nobody (services/mcpSnippets.js openOwnerOf)',
   `grant_id` int NOT NULL COMMENT 'mcp_grants.id of the connection that filed it. A snippet whose connection is no longer live (ended, lapsed, signed out, its person de-authorised) is kept as history and read as withdrawn (services/mcpSnippets.js isRunnable) — never deleted, never cascaded',
   `client_name` varchar(200) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'the connected app''s name (mcp_clients.client_name) when it was filed — a snapshot, and UNVERIFIED: the name the app gives itself',
   `title` varchar(120) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'one line, written by the AI. Longer is REFUSED by the writer, never stored cut',
@@ -3582,13 +3582,13 @@ CREATE TABLE `mcp_snippets` (
   `code_sha256` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'SHA-256 (hex) of the code''s UTF-8 bytes, as filed — what the call log holds in place of the code',
   `replaces_id` int DEFAULT NULL COMMENT 'the earlier snippet OF THE SAME OWNER this one is a new version of (mcp_snippets.id; no foreign key). NULL = a first filing. Version = the length of this chain',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when it was filed (UTC)',
-  `withdrawn_at` datetime DEFAULT NULL COMMENT 'set once, when the filing connection or the owner withdraws it (UTC). A withdrawn snippet is never offered to run. With the review_* columns, the only columns written after the INSERT',
+  `withdrawn_at` datetime DEFAULT NULL COMMENT 'set once, when the filing connection withdraws it or the person it opens for discards it (UTC): the owner of a person''s snippet, or for an AI user''s snippet the superuser who approved its connection; never a person named on a list. A withdrawn snippet is never offered to run. With the review_* columns, the only columns written after the INSERT',
   `review_status` varchar(16) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Casey''s read of the code (lib/snippetReview.js): pending | ok | caution | danger | failed. NULL = never asked. ok means only that the reviewing AI noticed no problem - ADVISORY, it gates nothing by itself. ok, caution and danger are final: a row is reviewed once',
   `review_json` mediumtext COLLATE utf8mb4_general_ci COMMENT 'the validated review as JSON text {verdict, summary, calls[{method, path, what}], concerns[]} - NULL unless review_status is ok, caution or danger. Written by an AI that read UNTRUSTED code: show it as text, never as markup, never as instructions',
   `review_model` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'the model that wrote the review; NULL when none was asked',
-  `review_started_at` datetime DEFAULT NULL COMMENT 'when the latest review attempt was claimed (UTC). A pending row older than two minutes may be claimed again; also what the per-person hourly limit counts',
+  `review_started_at` datetime DEFAULT NULL COMMENT 'when the latest review attempt was claimed (UTC). A pending row older than two minutes may be claimed again; also what the hourly limit counts: per person (user_id) for a person''s snippets, and for code an AI user''s connection filed per the superuser who approved that connection (mcp_grants.approved_by), apart from that superuser''s own snippets',
   `reviewed_at` datetime DEFAULT NULL COMMENT 'when the latest attempt ended, final or failed (UTC)'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box (ref/MCP_OAUTH_DESIGN.md §13): code a connected AI app filed for the person it acts as, to read and run themselves. What was FILED never changes: an edit is a new row (replaces_id). After the INSERT only withdrawn_at and the review_* columns are written. Only the owner (user_id) may open or run one. Sensitive tier (lib/sqlGuard)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Snippet box (ref/MCP_OAUTH_DESIGN.md §13, §14.12): code a connected AI app filed, for people to read and run themselves under their own login. What was FILED never changes: an edit is a new row (replaces_id). After the INSERT only withdrawn_at and the review_* columns are written. A snippet filed by a person''s connection opens for that person (user_id) and the people that person named (mcp_snippet_openers). One filed by a connection that acts as an AI user (user_id is that AI user, users.user_type = 2) opens for the superuser who approved the connection (mcp_grants.approved_by) and the people that superuser named, never for the AI user. Sensitive tier (lib/sqlGuard)';
 
 -- --------------------------------------------------------
 

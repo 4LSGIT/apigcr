@@ -7386,8 +7386,8 @@ open work: `ref/plans.md` "Front door, hosts and routes".
   is `scripts/frontDoor.js` `host --portal` / `check` / `prove` and the runbook's "A portal host"
   (the rollout tooling, below). A portal host goes to the Worker one of three ways: a Custom Domain or a route
   `<host>/*` when its zone is in the platform's Cloudflare account, or — a firm's own domain, whose zone is not — as a
-  custom hostname on the platform zone, the portal row attached as it stands by `hostname add --adopt` (rehearsed, not
-  yet run against the real accounts; the rollout tooling, below, "A PORTAL row"). The app reads neither
+  custom hostname on the platform zone, the portal row attached as it stands by `hostname add --adopt` (run against the real
+  accounts on the firm's portal host, 2026-12-30; the rollout tooling, below, "A PORTAL row"). The app reads neither
   `cf_custom_hostname_id` nor `cf_adopted_at`: it serves a portal row the same whichever way the name arrives.
 - **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08) + the Worker
   `cloudflare/front-door/` (S4b1, 12-08; deployed as `yc-front-door` by the rollout tooling, below):** the one place that decides
@@ -7618,7 +7618,7 @@ open work: `ref/plans.md` "Front door, hosts and routes".
   `remove` asks gcloud nothing. `hostname status` never changes an adopted row's status or primary; attached-and-not-yet-pointed
   is a GO in `status` (the stage that says what to do next) and a NO-GO "nothing proven yet, and nothing wrong" in `check` and
   "nothing to prove yet" in `prove` (exit 1 both); after the tenant's DNS change the row is proven as any client row;
-  A PORTAL row (hosts-s12; rehearsed in `stubRun.js` step 15b, not yet run against the real accounts; runbook, "A portal host",
+  A PORTAL row (hosts-s12; rehearsed in `stubRun.js` step 15b; add, status, check and prove run against the real accounts 2026-12-30, release not; runbook, "A portal host",
   (c), the third way): `hostname add --adopt` takes an ACTIVE portal row as well as an active public one (`L.ADOPTABLE_ROLES`)
   and writes the same two columns, nothing else — the row is made first by `host --portal --allow-other-zone`, and there is
   no born-pending portal row and no flag: the row's role says what the host is. Differences from a public row, all read from

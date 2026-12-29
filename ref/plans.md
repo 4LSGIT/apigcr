@@ -1018,13 +1018,14 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   domain (a zone outside the platform's account) is attached as a custom
   hostname — the portal row adopted as it stands by `hostname add --adopt`,
   keyless `prove` (hosts-s12; runbook "A portal host", (c), the third way;
-  AI_CONTEXT §41 rollout tooling, "A PORTAL row"). Built and rehearsed, not
-  yet run against the real accounts. Still open:
-  - **The first real portal host on a tenant's own domain** settles what the
-    rehearsal cannot: that Cloudflare validates over HTTP once the tenant's
-    `CNAME` exists, and that the platform zone's Cache Rule keeps
-    `/portal/portal.js` — a file cached by extension — out of the cache on a
-    custom hostname (`prove` fails `cache` if not). The keyless `prove` of
+  AI_CONTEXT §41 rollout tooling, "A PORTAL row"). Built, rehearsed, and
+  run against the real accounts on the firm's own portal host (2026-12-30):
+  Cloudflare validated over HTTP once the `CNAME` existed, and the platform
+  zone's Cache Rule keeps `/portal/portal.js` out of the cache on a custom
+  hostname (`prove` GO). Still open:
+  - `hostname release` of a portal row has not been run for real. The
+    comment of `hosts.cf_adopted_at` still speaks of "a host the app already
+    served": a comment-only migration should say a portal row too. The keyless `prove` of
     such a host does not make the keyed proofs (the host and kind the app
     derived, the tenant entered, the client address, uploads, the path
     forms) and does not ask `/p`.
