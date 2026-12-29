@@ -6117,14 +6117,32 @@ the Tenants page's "Schema check", and the daily watch
   report). The template leaves tenant 1's custom columns out of a new
   tenant (below, "Creating a tenant"); a tenant built before 2026-12-29
   holds them and reports them until its first reconcile drops them.
-- **An account that cannot see is refused, not believed.** Without TRIGGER
-  on the schema `information_schema.TRIGGERS` is empty, and without SHOW
-  VIEW a view's definition is `''` (measured on 8.4): the snapshot reads the
-  account's own privileges first (`USER_PRIVILEGES`, `SCHEMA_PRIVILEGES` —
-  whose `TABLE_SCHEMA` holds the GRANT's pattern, hence `LIKE`) and throws
-  `DRIFT_BLIND`. The account provisioning creates holds both, and reads the
+- **An account that cannot see is refused, not believed — judged by
+  evidence, not by privilege tables.** Without TRIGGER
+  on a table `information_schema.TRIGGERS` leaves its triggers out, and
+  without SHOW VIEW a view's definition is `''` (measured on 8.4).
+  `USER_PRIVILEGES` / `SCHEMA_PRIVILEGES` list nothing held through a role,
+  and Cloud SQL's root holds everything through one, so the snapshot asks
+  `SHOW GRANTS` for the session instead (it includes ACTIVE roles; a role
+  on `*.*` is written as the full privilege list, not `ALL PRIVILEGES`;
+  the one statement with no server-side time limit, since SHOW takes no
+  hint) and `triggerSight` wants TRIGGER or ALL on `*.*` or at the
+  schema's database level — else `DRIFT_BLIND:triggers`. A database-level
+  name is read as the server reads it (`@@partial_revokes`, asked with the
+  first statement): ON, as production runs, it is the schema's name as
+  written; OFF it is a LIKE pattern, and the server goes by the ONE most
+  specific fitting grant, never the union (rows on the exact name hide
+  TRIGGER on a wider pattern: 0 triggers shown, measured), so every fitting
+  line must carry it. Table-level
+  TRIGGER is refused on purpose: that account is shown 3 of 13 triggers
+  with nothing to say ten are hidden; beside database-level sight it is
+  refused too. Grants that see + a `contacts` table
+  + no trigger back = `DRIFT_BLIND:triggers_none_seen` (the two disagree);
+  a view with empty text = `DRIFT_BLIND:views`. A REVOKE line naming
+  TRIGGER on the schema, or a line the parser cannot read, refuses. The
+  account provisioning creates passes, and reads the
   same snapshot as root. **Tenant 1's own app account has not been measured**
-  (a dev machine cannot ask production): if it lacks either, every check
+  (a dev machine cannot ask production): if it cannot see, every check
   reads `DRIFT_BLIND` with side `reference` and the command line — which
   reads everything on the admin connection — is unaffected.
 - **One class per kind for FK / CHECK / trigger / view** (`*_differs`),

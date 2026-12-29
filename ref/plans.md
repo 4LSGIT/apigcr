@@ -255,10 +255,14 @@ MySQL-native).
    tenant (the page then says one sentence) — hiding it needs a
    platform-firm signal in the shell, which has none today.
    **Known and left (PC2.5):** (a) tenant 1's production app account has not
-   been shown to hold TRIGGER and SHOW VIEW on its schema — if it lacks
-   either, the page and the daily watch read `DRIFT_BLIND` (side
+   been shown to see its schema's triggers and views (TRIGGER on `*.*` or
+   on the schema, held directly or through an active role, and SHOW VIEW) —
+   if it does not, the page and the daily watch read `DRIFT_BLIND` (side
    `reference`) and only `tenants.js drift` works; the first look at the
-   page after the deploy settles it; (b) the page's list shows a result only
+   page after the deploy settles it. An account that holds TRIGGER table by
+   table on EVERY table is refused though it sees them all (a false
+   refusal; reading `TABLE_PRIVILEGES` against the table list would lift
+   it, and no account here is granted that way); (b) the page's list shows a result only
    on the instance that compared, for ten minutes — nearly always "not
    checked" until a tenant is opened; a shared store (the watch's state row
    could carry the counts) would make the list useful by itself; (c) the daily
@@ -751,17 +755,16 @@ time-limited), never a bypass account.
   hosts-s8; provisioning already refuses a name tenant 1 holds in its
   `hosts` table or as its `app_url` host, at every write). Not built: the
   first admin's invitation (needs a platform sender); an
-  `abandon` verb (hand SQL in the runbook); a caller of
+  `abandon` verb (hand SQL in the runbook).
   `tenantDb.docBucketFor(db, what)` — the accessor to a tenant's document
-  bucket is built and nothing calls it: the storage provider still takes its
-  bucket from the `storage_gcs_bucket` setting. GATE on that first caller
-  (storage D5c) and on the first registry row given a bucket: tenant 1's
-  `DOC_BUCKET` is set on the service, or its bucket name otherwise
-  reserved, BEFORE either — the rule that keeps a row from naming tenant
-  1's bucket (`doc_bucket_is_implicit`) sees only the service's
-  environment, which has no `DOC_BUCKET` today, so `set-doc-bucket` would
-  give tenant 1's bucket to another tenant without a refusal (runbook P8;
-  `provision --doc-bucket` and `set-doc-bucket` both print a reminder of it).
+  bucket — has its one caller, the Google document provider
+  (`services/gcsDocumentProvider.js`, not registered: no firm runs on it),
+  and the `storage_gcs_bucket` setting is gone. Tenant 1's `DOC_BUCKET` is
+  set on the service, so the load-time rule that keeps a row from naming
+  tenant 1's bucket (`doc_bucket_is_implicit`) has the name to compare
+  with. That rule sees only the SERVICE's environment: `set-doc-bucket` and
+  `provision --doc-bucket`, run in a shell without `DOC_BUCKET`, still
+  cannot compare and print a reminder to confirm by hand (runbook P8).
   The registry's other CHECK patterns (slug, database name, host
   name) end on `$`, which the engine also matches before a line end that
   closes the text — every writer validates in JavaScript first, so nothing

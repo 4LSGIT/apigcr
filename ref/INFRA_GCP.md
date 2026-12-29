@@ -218,7 +218,7 @@ export command). Non-secret values inline.
   a Connections credential) — all five can come off the service.
 - **AI / misc:** `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `BADGE_DEVICE_TOKEN`
 - **Tenant registry (set in production: `MASTER_DATABASE`, `MASTER_DB_USER`,
-  `MASTER_DB_PASSWORD` and `MASTER_CREDENTIALS_KEY`; `DOC_BUCKET` is not):**
+  `MASTER_DB_PASSWORD`, `MASTER_CREDENTIALS_KEY` and `DOC_BUCKET`):**
   `MASTER_DATABASE` is the switch: set, the service reads its tenants from
   that schema before it listens (`lib/tenantRegistry.js`; three failed loads exit 1) and
   needs `MASTER_DB_USER` / `MASTER_DB_PASSWORD` (secret), an account with SELECT on that
@@ -244,7 +244,7 @@ export command). Non-secret values inline.
   malformed, the boot stops; set to a wrong but well-formed key, each tenant and role
   alerts for itself at first use — there is no check of the key at boot. Losing it
   means re-entering every tenant's passwords; it is not derivable from anything else.
-  `DOC_BUCKET` (not a secret; unset in production) is the NAME of TENANT 1's document
+  `DOC_BUCKET` (not a secret; set in production since 2026-12-29) is the NAME of TENANT 1's document
   bucket: `lib/tenant.js` puts it on tenant 1's record (`docBucket`) when it has the
   shape `services/gcsDocumentProvider.js` exports; `tenantDb.docBucketFor()` answers it,
   and the document bucket provider is its one caller (not registered: no firm runs on it yet).

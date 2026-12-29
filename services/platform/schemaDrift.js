@@ -76,11 +76,36 @@
 // AN ACCOUNT THAT CANNOT SEE IS NOT "NOTHING THERE". information_schema shows
 // a trigger only to an account with TRIGGER on the table, and a view's text
 // only with SHOW VIEW; without them the rows are silently absent or empty and
-// every trigger would read as missing. So the snapshot first reads the
-// account's own global and database privileges and refuses (DRIFT_BLIND, with
-// `reason`) when either is not held. Privileges held only through a role or
-// granted table by table are not seen by that read: such an account is
-// refused too, which is a false refusal and never a false finding.
+// every trigger would read as missing. Blindness is judged by EVIDENCE, and
+// an account that fails it is refused (DRIFT_BLIND, with `reason`):
+//   - `triggers`: SHOW GRANTS, which answers for the session and so includes
+//     what its ACTIVE roles hold (Cloud SQL's root holds everything through a
+//     role, and information_schema's privilege tables list none of it), must
+//     carry TRIGGER or ALL PRIVILEGES on *.* or on this schema's database
+//     level. How a database-level name is read depends on the server's
+//     partial_revokes, read with the first statement: ON (production), the
+//     name is the schema's own name, compared as written; OFF, it is a
+//     pattern, and the server goes by ONE fitting grant, the most specific,
+//     never the union, so when several fit EVERY one must carry the
+//     privilege. A role that is granted and not active adds no line. TRIGGER
+//     on single tables is NOT enough: such an account sees those tables'
+//     triggers and no others, with nothing to say the rest are hidden (3 of 13
+//     on the scratch engine), so it is refused, which is a false refusal when
+//     it happens to hold every table and never a false finding; and a
+//     table-level TRIGGER line beside database-level sight is refused too,
+//     as a sign that the database-level grant did not count. A REVOKE line
+//     that names TRIGGER on this schema, or one that cannot be read, refuses.
+//     So does every line of a session in ANSI_QUOTES mode, which prints
+//     "db".* where the parser wants backticks: fail closed.
+//   - `triggers_none_seen`: the grants say the account sees triggers, the
+//     schema has a `contacts` table and no trigger came back. Every schema
+//     built from the template has triggers on that table, so either the
+//     grants were read wrongly or the schema lost every trigger: the two kinds
+//     of evidence disagree and the read is refused, not believed.
+//   - `views`: a view whose text comes back empty (no SHOW VIEW).
+// SHOW GRANTS takes no optimizer hint, so it is the one statement here with no
+// server-side limit: only the driver's timeout bounds it. It reads the
+// session's own grants from memory and takes no table lock.
 //
 // BOUNDS. Every statement carries MAX_EXECUTION_TIME, so the SERVER ends it
 // and the connection goes back (the driver's own timeout only stops waiting;
@@ -112,20 +137,19 @@ const CLASSES = Object.freeze([
 ]);
 const BEHIND = Object.freeze(CLASSES.filter((c) => (c.startsWith('missing_') || c.endsWith('_differs')) && c !== 'comment_differs'));
 const AHEAD = Object.freeze(CLASSES.filter((c) => c.startsWith('extra_')));
-const NEEDED_PRIVILEGES = Object.freeze({ TRIGGER: 'triggers', 'SHOW VIEW': 'views' });
 const CUSTOM_LOOKING = /^cf_/i;
+// every schema built from the template has triggers on this table (the per-tenant one among them)
+const TRIGGERED_TABLE = 'contacts';
 
 const HINT = `/*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */`;
-// the account of this session, as information_schema spells a grantee: 'user'@'host'
-const HOST_OF_ME = "SUBSTRING_INDEX(CURRENT_USER(), '@', -1)";
-const ME = `CONCAT('''', LEFT(CURRENT_USER(), CHAR_LENGTH(CURRENT_USER()) - CHAR_LENGTH(${HOST_OF_ME}) - 1), '''@''', ${HOST_OF_ME}, '''')`;
 
 // The fixed statements, for a schema named by `S`: DATABASE() on a tenant's own pool, a bound ? on the operator's
 // connection. Nothing else varies.
 function statementsFor(S) {
   return Object.freeze({
-    self: `SELECT ${HINT} ${S} AS own`,
-    privileges: `SELECT ${HINT} PRIVILEGE_TYPE AS p FROM information_schema.USER_PRIVILEGES WHERE GRANTEE = ${ME} AND PRIVILEGE_TYPE IN ('TRIGGER', 'SHOW VIEW') UNION SELECT PRIVILEGE_TYPE FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE = ${ME} AND (${S} LIKE TABLE_SCHEMA OR ${S} = TABLE_SCHEMA) AND PRIVILEGE_TYPE IN ('TRIGGER', 'SHOW VIEW')`,
+    self: `SELECT ${HINT} ${S} AS own, @@partial_revokes AS literal_names`,
+    // no hint is possible on SHOW: the driver's timeout is its only limit (see the header)
+    grants: 'SHOW GRANTS',
     tables: `SELECT ${HINT} TABLE_NAME AS t, TABLE_TYPE AS kind, ENGINE AS engine, TABLE_COLLATION AS collation, TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = ${S}`,
     columns: `SELECT ${HINT} TABLE_NAME AS t, COLUMN_NAME AS c, COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS dflt, EXTRA AS extra, CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation, GENERATION_EXPRESSION AS expr, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ${S}`,
     indexes: `SELECT ${HINT} TABLE_NAME AS t, INDEX_NAME AS i, NON_UNIQUE AS non_unique, SEQ_IN_INDEX AS seq, COLUMN_NAME AS c, SUB_PART AS sub_part, INDEX_TYPE AS type, EXPRESSION AS expr, COLLATION AS dir, IS_VISIBLE AS visible FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ${S}`,
@@ -144,6 +168,138 @@ const defsSqlIn = (schemaName) => `SELECT ${HINT} entity, field_key, field_type,
 
 const failure = (code, text, extra) => Object.assign(new Error(text), { code }, extra || {});
 const str = (v) => (v === null || v === undefined ? null : (Buffer.isBuffer(v) ? v.toString('utf8') : String(v)));
+
+// ── what SHOW GRANTS says ──────────────────────────────────────────────────
+// One line → { kind } : 'privileges' { revoke, all, privileges[], level 'global' | 'schema' | 'table' | 'routine',
+// schema, table }, 'roles' (GRANT `r`@`%` TO …: a role's NAME, which carries no privilege itself; what an active role
+// holds is already in the account's own lines), 'other' (PROXY and the like), 'unread'. Text inside quotes and column
+// lists is stepped over, never searched, so a name cannot pose as a keyword.
+function topLevel(text, from, words) {
+  let quote = null;
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) { if (text[i + 1] === quote) i++; else quote = null; }
+      continue;
+    }
+    if (ch === '`' || ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '(') { depth++; continue; }
+    if (ch === ')') { depth--; continue; }
+    if (depth !== 0 || ch !== ' ') continue;
+    for (const w of words) if (text.startsWith(' ' + w + ' ', i)) return { at: i, word: w };
+  }
+  return null;
+}
+const QUOTED = '`((?:[^`]|``)+)`';
+const OBJECT = new RegExp('^(?:(TABLE|FUNCTION|PROCEDURE) )?(?:(\\*)\\.\\*|' + QUOTED + '\\.(?:(\\*)|' + QUOTED + '))$');
+const unquoted = (name) => name.replace(/``/g, '`');
+function grantLine(line) {
+  const text = String(line === null || line === undefined ? '' : line).trim();
+  const head = /^(GRANT|REVOKE) /.exec(text);
+  if (!head) return { kind: 'unread' };
+  const revoke = head[1] === 'REVOKE';
+  const first = topLevel(text, head[0].length - 1, ['ON', revoke ? 'FROM' : 'TO']);
+  if (!first) return { kind: 'unread', revoke };
+  if (first.word !== 'ON') return { kind: 'roles', revoke };
+  const end = topLevel(text, first.at + 3, [revoke ? 'FROM' : 'TO']);
+  if (!end) return { kind: 'unread', revoke };
+  const object = OBJECT.exec(text.slice(first.at + 4, end.at));
+  if (!object) return { kind: 'other', revoke };
+  const privileges = [];
+  const list = text.slice(head[0].length, first.at);
+  let start = 0;
+  for (;;) {
+    const comma = topLevelComma(list, start);
+    const one = list.slice(start, comma === -1 ? list.length : comma).trim().toUpperCase().replace(/\s+/g, ' ');
+    // a privilege with a column list holds only on those columns: it is no privilege on the table
+    if (one && !one.includes('(')) privileges.push(one);
+    if (comma === -1) break;
+    start = comma + 1;
+  }
+  const routine = object[1] === 'FUNCTION' || object[1] === 'PROCEDURE';
+  const level = routine ? 'routine' : (object[2] ? 'global' : (object[4] ? 'schema' : 'table'));
+  return {
+    kind: 'privileges', revoke, level, privileges,
+    all: privileges.includes('ALL PRIVILEGES') || privileges.includes('ALL'),
+    schema: object[3] === undefined ? null : unquoted(object[3]),
+    table: object[5] === undefined ? null : unquoted(object[5]),
+  };
+}
+function topLevelComma(text, from) {
+  let quote = null;
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) { if (text[i + 1] === quote) i++; else quote = null; }
+      continue;
+    }
+    if (ch === '`' || ch === "'" || ch === '"') quote = ch;
+    else if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if (ch === ',' && depth === 0) return i;
+  }
+  return -1;
+}
+// With partial_revokes OFF a database name in a grant is a LIKE pattern: `_` one character, `%` any run, a backslash
+// before either (or itself) makes it literal. (With it ON the name is the name: triggerSight then compares, and does
+// not call this.) Exact case. No backtracking beyond the last `%`.
+function patternFits(pattern, name) {
+  const parts = [];
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\' && i + 1 < pattern.length) parts.push({ ch: pattern[++i] });
+    else if (ch === '%') parts.push({ run: true });
+    else if (ch === '_') parts.push({ one: true });
+    else parts.push({ ch });
+  }
+  let p = 0;
+  let n = 0;
+  let star = -1;
+  let mark = 0;
+  while (n < name.length) {
+    if (p < parts.length && !parts[p].run && (parts[p].one || parts[p].ch === name[n])) { p++; n++; }
+    else if (p < parts.length && parts[p].run) { star = p++; mark = n; }
+    else if (star !== -1) { p = star + 1; n = ++mark; }
+    else return false;
+  }
+  while (p < parts.length && parts[p].run) p++;
+  return p === parts.length;
+}
+// → { sees, why }. See the header. `literal` is the server's @@partial_revokes: true, a database-level name is the
+// schema's own name and nothing else; false, it is a pattern, and the server judges by ONE fitting grant, so every
+// fitting one must carry the privilege. Anything else (the value could not be read) is refused.
+function triggerSight(lines, schema, literal) {
+  if (!Array.isArray(lines) || lines.length === 0) return { sees: false, why: 'SHOW GRANTS answered nothing' };
+  if (literal !== true && literal !== false) return { sees: false, why: 'the server did not say how it reads a database name in a grant (partial_revokes)' };
+  let everywhere = false;
+  let tables = 0;
+  let fitting = 0;
+  let holding = 0;
+  for (const line of lines) {
+    const g = grantLine(line);
+    if (g.kind === 'unread') return { sees: false, why: 'a line of SHOW GRANTS could not be read' };
+    if (g.kind === 'other' && g.revoke) return { sees: false, why: 'a REVOKE line of SHOW GRANTS could not be read' };
+    if (g.kind !== 'privileges' || g.level === 'routine') continue;
+    const holds = g.all || g.privileges.includes('TRIGGER');
+    if (g.revoke) {
+      // read both ways, whatever the server's setting: a line that takes away is never read narrowly
+      if (holds && (g.level === 'global' || g.schema === schema || patternFits(g.schema, schema))) return { sees: false, why: 'TRIGGER is revoked on this schema' };
+      continue;
+    }
+    if (g.level === 'global') { if (holds) everywhere = true; continue; }
+    if (g.level === 'table') { if (holds && g.schema === schema) tables++; continue; }
+    if (!(literal ? g.schema === schema : patternFits(g.schema, schema))) continue;
+    fitting++;
+    if (holds) holding++;
+  }
+  if (everywhere) return { sees: true, why: null };
+  if (holding === 0) return { sees: false, why: tables ? `TRIGGER is held on ${tables} table(s) only, so other tables' triggers would be hidden` : 'no TRIGGER on *.* or on this schema, directly or through an active role' };
+  if (holding !== fitting) return { sees: false, why: `${fitting} database-level grants fit this schema and ${fitting - holding} of them without TRIGGER: the server goes by one of them` };
+  if (tables) return { sees: false, why: `TRIGGER is also held on ${tables} table(s) of this schema one by one, which a database-level grant that counted would make needless` };
+  return { sees: true, why: null };
+}
 
 // One statement → its rows. `ctl.until` is when the read gives up: nothing is sent after it.
 async function rowsOf(q, ctl, sql, values) {
@@ -164,10 +320,11 @@ async function snapshot(q, schemaName, ctl) {
   const self = await ask('self');
   const own = self.length === 1 ? str(self[0].own) : null;
   if (!own) throw failure('DRIFT_NO_SCHEMA', 'the handle has no schema to read');
-  const held = new Set((await ask('privileges')).map((r) => String(r.p).toUpperCase()));
-  for (const [privilege, what] of Object.entries(NEEDED_PRIVILEGES)) {
-    if (!held.has(privilege)) throw failure('DRIFT_BLIND', `the account cannot see the schema's ${what}`, { reason: what });
-  }
+  // 1 or 0 as the server answers it; any other answer is not known, and refused below
+  const flag = str(self[0].literal_names);
+  const literal = flag === '1' ? true : (flag === '0' ? false : null);
+  const sight = triggerSight((await ask('grants')).map((r) => str(Object.values(r || {})[0])), own, literal);
+  if (!sight.sees) throw failure('DRIFT_BLIND', `the account cannot be shown to see the schema's triggers: ${sight.why}`, { reason: 'triggers' });
   // the schema's own name in front of an object, in text the server wrote: taken out
   const mine = backtick(own) + '.';
   const unqualified = (text) => (text === null ? null : text.split(mine).join(''));
@@ -207,6 +364,9 @@ async function snapshot(q, schemaName, ctl) {
   }
   for (const r of await ask('checks')) under(snap.checks, str(r.t))[str(r.k)] = { clause: unqualified(str(r.clause)) || '', enforced: str(r.enforced) };
   for (const r of await ask('triggers')) snap.triggers[str(r.g)] = { table: str(r.t), timing: str(r.timing), event: str(r.event), body: unqualified(str(r.body)) || '' };
+  if (Object.keys(snap.triggers).length === 0 && snap.tables[TRIGGERED_TABLE]) {
+    throw failure('DRIFT_BLIND', `the grants say the account sees triggers and none came back on a schema that has ${TRIGGERED_TABLE}: the account is blind or the schema has lost every trigger (look with SHOW TRIGGERS as root)`, { reason: 'triggers_none_seen' });
+  }
   for (const r of await ask('views')) {
     const definition = str(r.definition) || '';
     if (definition === '') throw failure('DRIFT_BLIND', 'the account cannot see a view\'s text', { reason: 'views' });
@@ -414,6 +574,6 @@ async function check(refQ, tenantQ, { refSchema = null, tenantSchema = null } = 
 }
 
 module.exports = Object.freeze({
-  snapshot, expectedCustomColumns, customOf, diff, summary, cap, read, check,
+  snapshot, expectedCustomColumns, customOf, diff, summary, cap, read, check, grantLine, patternFits, triggerSight,
   IGNORED_TABLES, CLASSES, BEHIND, AHEAD, STATEMENT_SERVER_MS, STATEMENT_MS, READ_MS, CHECK_MS, OWN_SQL, NAMED_SQL, DEFS_SQL,
 });

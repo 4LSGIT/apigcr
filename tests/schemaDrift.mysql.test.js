@@ -45,8 +45,10 @@
  * Created and dropped by the suite, all named from the URL's database
  * (`<p>_master_test` → prefix `<p>`): the registry (the URL's), `<p>_src_test`
  * (tenant 1), `<p>_a_test` (tenant 2, active), `<p>_b_test` (tenant 3,
- * suspended), and two accounts, `<p>_app` and `<p>_blind` at localhost, with
- * made-up passwords.
+ * suspended), `<p>_c_test` (one test's own small schema), the accounts
+ * `<p>_app`, `<p>_blind`, `<p>_viarole`, `<p>_viaschema`, `<p>_setrole`,
+ * `<p>_tbl` and `<p>_mixed` at localhost, with made-up passwords, and the roles `<p>_r_all`
+ * and `<p>_r_schema`.
  *
  * The tests run in order and share state.
  */
@@ -84,9 +86,18 @@ gated('schema drift on a real engine', () => {
   const P = MASTER.replace(/_master_test$/, '').replace(/_test$/, '');
   const db = (x) => `${P}_${x}_test`;
   const SRC = db('src'); const A = db('a'); const B = db('b');
-  const ALL_DBS = [MASTER, SRC, A, B];
+  const C = db('c');
+  const ALL_DBS = [MASTER, SRC, A, B, C];
   const APP = { user: `${P}_app`, password: 'drift-Twin-App-Value-0001' };       // made up: this suite creates and drops the account
   const BLIND = { user: `${P}_blind`, password: 'drift-Twin-Blind-Value-0002' };
+  // the account shapes of the "who sees triggers" test; one made-up password for the five
+  const SHAPES = ['viarole', 'viaschema', 'setrole', 'tbl', 'mixed'].map((x) => `${P}_${x}`);
+  const SHAPE_PASSWORD = 'drift-Twin-Shape-Value-0003';
+  const ROLES = [`${P}_r_all`, `${P}_r_schema`];
+  const dropShapes = async () => {
+    for (const u of SHAPES) await root.query(`DROP USER IF EXISTS '${u}'@'localhost'`);
+    for (const r of ROLES) await root.query(`DROP ROLE IF EXISTS '${r}'`);
+  };
   const DUMP = fs.readFileSync(path.join(__dirname, '..', 'ref', 'database.sql'), 'utf8');
   const server = { host: CONFIG.host, port: CONFIG.port, user: CONFIG.user, password: CONFIG.password, timezone: 'Z' };
   const NOW = Date.parse('2026-12-29T12:00:00.000Z');
@@ -121,6 +132,7 @@ gated('schema drift on a real engine', () => {
     revokesBefore = (await rows('SELECT @@GLOBAL.partial_revokes AS v'))[0].v;
     for (const d of ALL_DBS) await root.query(`DROP DATABASE IF EXISTS \`${d}\``);
     for (const a of [APP, BLIND]) await root.query(`DROP USER IF EXISTS '${a.user}'@'localhost'`);
+    await dropShapes();
     for (const d of [SRC, A, B]) await root.query(`CREATE DATABASE \`${d}\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
     await inSchema(SRC, template.splitSql(DUMP));                                 // tenant 1: the dump as it stands
     const built = template.buildTemplate(DUMP);
@@ -144,6 +156,7 @@ gated('schema drift on a real engine', () => {
     if (!root) return;
     for (const d of ALL_DBS) await root.query(`DROP DATABASE IF EXISTS \`${d}\``).catch(() => {});
     for (const a of [APP, BLIND]) await root.query(`DROP USER IF EXISTS '${a.user}'@'localhost'`).catch(() => {});
+    await dropShapes().catch(() => {});
     const after = (await rows('SELECT @@GLOBAL.partial_revokes AS v'))[0].v;
     await root.end();
     expect(after).toBe(revokesBefore);
@@ -218,10 +231,115 @@ gated('schema drift on a real engine', () => {
     expect([t.length, v.map((x) => String(x.definition))]).toEqual([0, ['']]);   // what "nothing there" would have been read from
     await expect(drift.read(blind)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers' });
     await expect(drift.check(pool({ database: SRC }), blind)).rejects.toMatchObject({ code: 'DRIFT_BLIND', side: 'tenant' });
-    // SHOW VIEW alone is missing: still refused, by the privilege, before any view is read
+    // SHOW VIEW alone is missing: still refused, by the view's empty text
     await root.query(`GRANT TRIGGER ON ${master.grantDb(A, (await master.grantNaming({ query: (sql) => root.query(sql) })).literal)}.* TO '${BLIND.user}'@'localhost'`);
     const half = pool({ database: A, user: BLIND.user, password: BLIND.password });
     await expect(drift.read(half)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'views' });
+  });
+
+  test('who sees triggers is judged by what the session holds, a role included: no account that sees is refused and none that is blind is believed', async () => {
+    const G = master.grantDb(A, (await master.grantNaming({ query: (sql) => root.query(sql) })).literal);
+    const [VIAROLE, VIASCHEMA, SETROLE, TBL, MIXED] = SHAPES;
+    const [R_ALL, R_SCHEMA] = ROLES;
+    const asRoot = await read(A);
+    const total = Object.keys(asRoot.snap.triggers).length;
+    expect(total).toBeGreaterThan(5);
+    // what information_schema's privilege tables say this session's account holds, by the account's own name
+    const listed = async (q, user) => (await q.query(
+      `SELECT PRIVILEGE_TYPE AS p FROM information_schema.USER_PRIVILEGES WHERE GRANTEE = ? AND PRIVILEGE_TYPE = 'TRIGGER'
+       UNION ALL SELECT PRIVILEGE_TYPE FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE = ? AND PRIVILEGE_TYPE = 'TRIGGER'`,
+      [`'${user}'@'localhost'`, `'${user}'@'localhost'`]))[0].length;
+    const lines = async (q) => (await q.query('SHOW GRANTS'))[0].map((r) => String(Object.values(r)[0]));
+    const seen = async (q) => (await q.query(drift.OWN_SQL.triggers))[0].length;
+    try {
+      for (const r of ROLES) await root.query(`CREATE ROLE '${r}'`);
+      await root.query(`GRANT ALL PRIVILEGES ON *.* TO '${R_ALL}'`);
+      await root.query(`GRANT ALL PRIVILEGES ON ${G}.* TO '${R_SCHEMA}'`);
+      for (const u of SHAPES) await root.query(`CREATE USER '${u}'@'localhost' IDENTIFIED BY '${SHAPE_PASSWORD}'`);
+      // a managed server's root: everything through a role that is active at login, and nothing of its own
+      await root.query(`GRANT '${R_ALL}' TO '${VIAROLE}'@'localhost'`);
+      await root.query(`SET DEFAULT ROLE '${R_ALL}' TO '${VIAROLE}'@'localhost'`);
+      await root.query(`GRANT '${R_SCHEMA}' TO '${VIASCHEMA}'@'localhost'`);
+      await root.query(`SET DEFAULT ROLE ALL TO '${VIASCHEMA}'@'localhost'`);
+      // the role granted and NOT active at login; rows of its own, so that it can connect
+      await root.query(`GRANT SELECT ON ${G}.* TO '${SETROLE}'@'localhost'`);
+      await root.query(`GRANT '${R_ALL}' TO '${SETROLE}'@'localhost'`);
+      // TRIGGER table by table: one table of several that carry triggers
+      await root.query(`GRANT SELECT, SHOW VIEW ON ${G}.* TO '${TBL}'@'localhost'`);
+      await root.query(`GRANT TRIGGER ON \`${A}\`.\`contacts\` TO '${TBL}'@'localhost'`);
+
+      for (const user of [VIAROLE, VIASCHEMA]) {
+        const p = pool({ database: A, user, password: SHAPE_PASSWORD });
+        expect([user, await listed(p, user), await seen(p)]).toEqual([user, 0, total]);   // the privilege tables list nothing, and it sees every trigger
+        expect(await drift.read(p)).toEqual(asRoot);
+      }
+      // through the role on *.* the server writes the privileges out one by one, never the words ALL PRIVILEGES
+      const viaRole = await lines(pool({ database: A, user: VIAROLE, password: SHAPE_PASSWORD }));
+      expect(viaRole.some((l) => /^GRANT SELECT, .*\bTRIGGER\b.* ON \*\.\* TO /.test(l))).toBe(true);
+      expect(viaRole.some((l) => l.startsWith(`GRANT \`${R_ALL}\`@\`%\` TO `))).toBe(true);
+      expect(drift.triggerSight(viaRole, A, false)).toEqual({ sees: true, why: null });
+      expect(drift.triggerSight(viaRole, A, true)).toEqual({ sees: true, why: null });      // and on a server that reads names as written
+      // the operator's statements, on that account's connection, for a schema it names
+      const named = pool({ user: VIAROLE, password: SHAPE_PASSWORD });
+      expect(await drift.read(named, A)).toEqual(asRoot);
+
+      // one session, before and after it takes the role up
+      const conn = await mysql.createConnection({ ...server, database: A, user: SETROLE, password: SHAPE_PASSWORD });
+      try {
+        expect([(await conn.query('SELECT CURRENT_ROLE() AS r'))[0][0].r, await seen(conn)]).toEqual(['NONE', 0]);
+        expect((await lines(conn)).some((l) => l.startsWith(`GRANT \`${R_ALL}\`@\`%\` TO `))).toBe(true);      // the role's name is there, what it holds is not
+        await expect(drift.read(conn)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers', message: expect.stringMatching(/no TRIGGER on/) });
+        await conn.query(`SET ROLE '${R_ALL}'`);
+        expect(await seen(conn)).toBe(total);
+        expect(await drift.read(conn)).toEqual(asRoot);
+        await conn.query('SET ROLE NONE');
+        await expect(drift.read(conn)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers' });
+      } finally { await conn.end(); }
+
+      // table by table: SOME triggers come back and nothing says the rest are hidden
+      const tbl = pool({ database: A, user: TBL, password: SHAPE_PASSWORD });
+      const some = await seen(tbl);
+      expect(some).toBeGreaterThan(0);
+      expect(some).toBeLessThan(total);
+      expect((await tbl.query(drift.OWN_SQL.views))[0].every((v) => String(v.definition).length > 100)).toBe(true);
+      await expect(drift.read(tbl)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers', message: expect.stringMatching(/held on 1 table\(s\) only/) });
+      await expect(drift.check(pool({ database: SRC }), tbl)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers', side: 'tenant' });
+
+      // the server goes by ONE fitting database-level grant, the most specific, never the union: rows on the exact
+      // name hide TRIGGER on a wider pattern, and the table grant then shows that table's triggers alone
+      expect(revokesBefore).toBe(0);                                                   // a pattern is a pattern only on such a server
+      const escaped = A.replace(/_/g, '\\_');
+      await root.query(`GRANT SELECT, SHOW VIEW ON \`${escaped}\`.* TO '${MIXED}'@'localhost'`);
+      await root.query(`GRANT TRIGGER ON \`${escaped.slice(0, -1)}%\`.* TO '${MIXED}'@'localhost'`);
+      const wide = pool({ database: A, user: MIXED, password: SHAPE_PASSWORD });
+      expect(await seen(wide)).toBe(0);                                                // TRIGGER is "held" on a fitting name, and not one trigger shows
+      await expect(drift.read(wide)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers', message: expect.stringMatching(/1 of them without TRIGGER/) });
+      await root.query(`GRANT TRIGGER ON \`${A}\`.\`contacts\` TO '${MIXED}'@'localhost'`);
+      const mixed = pool({ database: A, user: MIXED, password: SHAPE_PASSWORD });
+      expect(await seen(mixed)).toBe(some);                                            // the same few the table-by-table account sees
+      await expect(drift.read(mixed)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers' });
+      await expect(drift.read(pool({ user: MIXED, password: SHAPE_PASSWORD }), A)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers' });
+      // every fitting grant with TRIGGER and the table grant gone: it sees them all and is read
+      await root.query(`REVOKE TRIGGER ON \`${A}\`.\`contacts\` FROM '${MIXED}'@'localhost'`);
+      await root.query(`GRANT TRIGGER ON \`${escaped}\`.* TO '${MIXED}'@'localhost'`);
+      const both = pool({ database: A, user: MIXED, password: SHAPE_PASSWORD });
+      expect(await seen(both)).toBe(total);
+      expect(await drift.read(both)).toEqual(asRoot);
+
+      // the two kinds of evidence against each other: grants that see, a contacts table, and no trigger back
+      await root.query(`CREATE DATABASE \`${C}\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
+      await root.query(`CREATE TABLE \`${C}\`.\`field_defs\` LIKE \`${A}\`.\`field_defs\``);
+      await root.query(`CREATE TABLE \`${C}\`.\`other\` (id INT PRIMARY KEY, n INT)`);
+      expect(Object.keys((await read(C)).snap.triggers)).toEqual([]);                    // no contacts table: an empty schema is read as one
+      await root.query(`CREATE TABLE \`${C}\`.\`contacts\` (contact_id INT PRIMARY KEY, n INT)`);
+      await expect(read(C)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers_none_seen' });
+      await expect(drift.read(pool({ database: C }))).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers_none_seen' });
+      await inSchema(C, ['CREATE TRIGGER drift_c_one BEFORE INSERT ON contacts FOR EACH ROW SET NEW.n = 1']);
+      expect(Object.keys((await read(C)).snap.triggers)).toEqual(['drift_c_one']);
+    } finally {
+      await root.query(`DROP DATABASE IF EXISTS \`${C}\``);
+      await dropShapes();
+    }
   });
 
   // ── one change at a time ───────────────────────────────────────────────────

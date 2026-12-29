@@ -359,7 +359,7 @@ describe('snapshot: what is read, and what is taken out', () => {
   test('a snapshot is the schema: tables without the views, columns of tables only, index and key columns in their own order', async () => {
     const h = fake.handle(fake.base());
     expect(await drift.snapshot(h)).toEqual(fake.base());
-    expect(h.sent.map((a) => h.keyOf(a.sql))).toEqual(['self', 'privileges', 'tables', 'columns', 'indexes', 'fkColumns', 'fkRules', 'checks', 'triggers', 'views']);
+    expect(h.sent.map((a) => h.keyOf(a.sql))).toEqual(['self', 'grants', 'tables', 'columns', 'indexes', 'fkColumns', 'fkRules', 'checks', 'triggers', 'views']);
     const two = fake.base();
     two.indexes.cases.idx_two = fake.index(['case_name', 'case_contact', 'case_id']);
     two.fks.cases.fk_two = { columns: ['case_id', 'case_contact'], refTable: 'contacts', refColumns: ['contact_id', 'contact_name'], elsewhere: false, onUpdate: 'CASCADE', onDelete: 'CASCADE' };
@@ -372,11 +372,15 @@ describe('snapshot: what is read, and what is taken out', () => {
     expect(h.sent).toHaveLength(11);
     for (const a of h.sent) {
       expect([a.timeout, a.values]).toEqual([drift.STATEMENT_MS, []]);
-      expect(a.sql).toMatch(/^SELECT \/\*\+ MAX_EXECUTION_TIME\(3000\) \*\/ /);
+      // SHOW takes no hint: the grants are the one statement only the driver's limit bounds
+      if (a.sql !== 'SHOW GRANTS') expect(a.sql).toMatch(/^SELECT \/\*\+ MAX_EXECUTION_TIME\(3000\) \*\/ /);
     }
+    expect(h.sent.filter((a) => !/MAX_EXECUTION_TIME/.test(a.sql)).map((a) => a.sql)).toEqual(['SHOW GRANTS']);
     expect([drift.STATEMENT_SERVER_MS, drift.STATEMENT_SERVER_MS < drift.STATEMENT_MS, drift.READ_MS < drift.CHECK_MS]).toEqual([3000, true, true]);
-    for (const sql of Object.values(drift.OWN_SQL)) { expect(sql).not.toContain('?'); expect(sql).toContain('DATABASE()'); }
-    for (const sql of Object.values(drift.NAMED_SQL)) { expect(sql).toContain('?'); expect(sql).not.toContain('DATABASE()'); }
+    const schemaReads = (SQL) => Object.entries(SQL).filter(([k]) => k !== 'grants').map(([, sql]) => sql);
+    expect(schemaReads(drift.OWN_SQL)).toHaveLength(9);
+    for (const sql of schemaReads(drift.OWN_SQL)) { expect(sql).not.toContain('?'); expect(sql).toContain('DATABASE()'); }
+    for (const sql of schemaReads(drift.NAMED_SQL)) { expect(sql).toContain('?'); expect(sql).not.toContain('DATABASE()'); }
     expect(Object.keys(drift.OWN_SQL)).toEqual(Object.keys(drift.NAMED_SQL));
   });
 
@@ -386,7 +390,8 @@ describe('snapshot: what is read, and what is taken out', () => {
     for (const a of h.sent.slice(0, 10)) {
       expect(a.values.length).toBe((a.sql.match(/\?/g) || []).length);
       expect(a.values.every((v) => v === 'yc_named')).toBe(true);
-      expect(a.values.length).toBeGreaterThan(0);
+      // the grants are the session's own: they name no schema
+      expect(a.values.length > 0).toBe(a.sql !== 'SHOW GRANTS');
     }
     expect(h.sent[10].sql).toBe('SELECT /*+ MAX_EXECUTION_TIME(3000) */ entity, field_key, field_type, indexed FROM `yc_named`.field_defs WHERE active = 1 ORDER BY id');
     await expect(drift.snapshot(h, '')).rejects.toMatchObject({ code: 'DRIFT_BAD_SCHEMA' });
@@ -420,13 +425,15 @@ describe('snapshot: what is read, and what is taken out', () => {
   });
 
   test.each([
-    [['SHOW VIEW'], 'triggers'],
-    [['TRIGGER'], 'views'],
-    [[], 'triggers'],
-  ])('an account holding %j cannot see: refused with a reason, never "nothing there"', async (privileges, reason) => {
-    const h = fake.handle(fake.base(), { privileges });
-    await expect(drift.snapshot(h)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason });
-    expect(h.sent.map((a) => h.keyOf(a.sql))).toEqual(['self', 'privileges']);       // nothing is read after it
+    [fake.NO_SIGHT, /no TRIGGER on \*\.\* or on this schema/],
+    [[fake.NO_SIGHT[0], 'GRANT SELECT, SHOW VIEW ON `yc\\_made\\_up`.* TO `a`@`%`', 'GRANT `yc_a_role`@`%` TO `a`@`%`'], /no TRIGGER on/],
+    [[fake.NO_SIGHT[0], 'GRANT TRIGGER ON `yc_made_up`.`cases` TO `a`@`%`', 'GRANT TRIGGER ON `yc_made_up`.`contacts` TO `a`@`%`'], /held on 2 table\(s\) only/],
+    [fake.allOn('yc_another'), /no TRIGGER on/],
+    [[], /answered nothing/],
+  ])('an account whose grants are %j cannot be shown to see triggers: refused with a reason, never "nothing there"', async (grants, why) => {
+    const h = fake.handle(fake.base(), { grants });
+    await expect(drift.snapshot(h)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers', message: expect.stringMatching(why) });
+    expect(h.sent.map((a) => h.keyOf(a.sql))).toEqual(['self', 'grants']);       // nothing is read after it
   });
 
   test('a view whose text comes back empty is the same refusal; a handle with no schema is refused', async () => {
@@ -466,7 +473,7 @@ describe('read and check: one at a time, bounded', () => {
     const inner = fake.handle(fake.base());
     const h = { query: async (arg) => { const out = await inner.query(arg); if (inner.keyOf(arg.sql) === 'tables') at += drift.READ_MS + 1; return out; } };
     await expect(drift.read(h)).rejects.toMatchObject({ code: 'DRIFT_TIMEOUT' });
-    expect(inner.sent.map((a) => inner.keyOf(a.sql))).toEqual(['self', 'privileges', 'tables']);
+    expect(inner.sent.map((a) => inner.keyOf(a.sql))).toEqual(['self', 'grants', 'tables']);
   });
 
   test('check: both handles are read and compared; the field definitions of each side are its own', async () => {
@@ -483,7 +490,7 @@ describe('read and check: one at a time, bounded', () => {
   test('check says whose read failed, and gives up on a side that never answers', async () => {
     const dead = Object.assign(new Error("Unknown database 'yc_named_in_the_text'"), { code: 'ER_BAD_DB_ERROR' });
     await expect(drift.check(fake.handle(fake.base(), { fail: { on: 'tables', err: dead } }), fake.handle(fake.base()))).rejects.toMatchObject({ code: 'ER_BAD_DB_ERROR', side: 'reference' });
-    await expect(drift.check(fake.handle(fake.base()), fake.handle(fake.base(), { privileges: [] }))).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers', side: 'tenant' });
+    await expect(drift.check(fake.handle(fake.base()), fake.handle(fake.base(), { grants: fake.NO_SIGHT }))).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers', side: 'tenant' });
     await expect(drift.check(fake.handle(fake.base()), { query: () => { throw Object.assign(new Error('no pool'), { code: 'TENANT_NOT_LOADED' }); } })).rejects.toMatchObject({ code: 'TENANT_NOT_LOADED', side: 'tenant' });
     jest.useFakeTimers();
     const hung = fake.handle(fake.base(), { hang: 'columns' });
@@ -491,7 +498,218 @@ describe('read and check: one at a time, bounded', () => {
     const caught = p.catch((e) => e);
     await jest.advanceTimersByTimeAsync(drift.CHECK_MS + 1);
     expect(await caught).toMatchObject({ code: 'DRIFT_TIMEOUT' });
-    expect(hung.sent.map((a) => hung.keyOf(a.sql))).toEqual(['self', 'privileges', 'tables', 'columns']);   // one statement is out, and no more
+    expect(hung.sent.map((a) => hung.keyOf(a.sql))).toEqual(['self', 'grants', 'tables', 'columns']);   // one statement is out, and no more
+  });
+});
+
+describe('what SHOW GRANTS says: who can be shown to see a schema\'s triggers', () => {
+  const R = String.raw;
+  const S = 'yc_made_up';
+  const USAGE = 'GRANT USAGE ON *.* TO `a`@`%`';
+  // as the scratch 8.4 engine wrote them, with made-up names
+  const STATIC_LIST = 'GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, RELOAD, SHUTDOWN, PROCESS, FILE, REFERENCES, INDEX, ALTER, SHOW DATABASES, SUPER, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, REPLICATION SLAVE, REPLICATION CLIENT, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, CREATE USER, EVENT, TRIGGER, CREATE TABLESPACE, CREATE ROLE, DROP ROLE ON *.* TO `a`@`%` WITH GRANT OPTION';
+  const DYNAMIC = 'GRANT APPLICATION_PASSWORD_ADMIN,AUDIT_ABORT_EXEMPT,SYSTEM_VARIABLES_ADMIN,TABLE_ENCRYPTION_ADMIN ON *.* TO `a`@`%` WITH GRANT OPTION';
+  const ROLE = 'GRANT `yc_a_role`@`%`,`yc_b_role`@`%` TO `a`@`%` WITH ADMIN OPTION';
+
+  test('one line: the privileges, the level and the names, whatever is written inside a name', () => {
+    expect(drift.grantLine(R`GRANT ALL PRIVILEGES ON ` + '`' + R`yc\_made\_up` + '`.* TO `a`@`localhost` WITH GRANT OPTION'))
+      .toEqual({ kind: 'privileges', revoke: false, level: 'schema', privileges: ['ALL PRIVILEGES'], all: true, schema: R`yc\_made\_up`, table: null });
+    expect(drift.grantLine('GRANT  select,  Show   View, trigger ON *.* TO `a`@`%`')).toMatchObject({ level: 'global', privileges: ['SELECT', 'SHOW VIEW', 'TRIGGER'], all: false, schema: null, table: null });
+    expect(drift.grantLine('GRANT TRIGGER ON `yc_made_up`.`contacts` TO `a`@`%`')).toMatchObject({ level: 'table', schema: 'yc_made_up', table: 'contacts' });
+    expect(drift.grantLine('GRANT TRIGGER ON TABLE `yc_made_up`.`contacts` TO `a`@`%`')).toMatchObject({ level: 'table', table: 'contacts' });
+    expect(drift.grantLine('GRANT EXECUTE ON PROCEDURE `yc_made_up`.`p` TO `a`@`%`')).toMatchObject({ level: 'routine' });
+    expect(drift.grantLine('GRANT EXECUTE ON FUNCTION `yc_made_up`.`f` TO `a`@`%`')).toMatchObject({ level: 'routine' });
+    expect(drift.grantLine('GRANT ALL ON `a``b`.* TO `a`@`%`')).toMatchObject({ all: true, schema: 'a`b' });
+    // a privilege with a column list holds on those columns only
+    expect(drift.grantLine('GRANT SELECT (`a`, `b`), TRIGGER (`c`), INSERT ON `yc_made_up`.`contacts` TO `a`@`%`')).toMatchObject({ privileges: ['INSERT'] });
+    expect(drift.grantLine(DYNAMIC)).toMatchObject({ level: 'global', privileges: ['APPLICATION_PASSWORD_ADMIN', 'AUDIT_ABORT_EXEMPT', 'SYSTEM_VARIABLES_ADMIN', 'TABLE_ENCRYPTION_ADMIN'] });
+    expect(drift.grantLine(STATIC_LIST)).toMatchObject({ level: 'global', all: false });
+    expect(drift.grantLine(STATIC_LIST).privileges).toEqual(expect.arrayContaining(['TRIGGER', 'SHOW VIEW', 'CREATE TEMPORARY TABLES']));
+    expect(drift.grantLine('REVOKE TRIGGER ON `yc_made_up`.* FROM `a`@`%`')).toMatchObject({ kind: 'privileges', revoke: true, level: 'schema', privileges: ['TRIGGER'] });
+  });
+
+  test('a line that names roles carries no privilege; PROXY is another matter; anything else is unread', () => {
+    expect(drift.grantLine(ROLE)).toEqual({ kind: 'roles', revoke: false });
+    expect(drift.grantLine('GRANT `TRIGGER ON *.* TO x`@`%` TO `a`@`%`')).toEqual({ kind: 'roles', revoke: false });
+    expect(drift.grantLine("GRANT PROXY ON ``@`` TO `a`@`%` WITH GRANT OPTION")).toEqual({ kind: 'other', revoke: false });
+    expect(drift.grantLine('GRANT TRIGGER ON yc_made_up.* TO `a`@`%`')).toEqual({ kind: 'other', revoke: false });      // an unquoted name: not what the server writes
+    for (const bad of ['', null, undefined, 'SHOW GRANTS', 'grant trigger on *.* to `a`@`%`', 'GRANT TRIGGER', 'GRANT TRIGGER ON *.*', 'GRANT TRIGGER ON *.* FROM `a`@`%`', 'REVOKE TRIGGER ON *.* TO `a`@`%`']) {
+      expect(drift.grantLine(bad).kind).toBe('unread');
+    }
+  });
+
+  test('a keyword inside a quoted name or a column list is never read as one', () => {
+    // a column called "x ON *.* TO y": the line is still a grant on ONE table
+    const posed = 'GRANT SELECT (`x ON *.* TO y`), TRIGGER ON `yc_made_up`.`contacts` TO `a`@`%`';
+    expect(drift.grantLine(posed)).toMatchObject({ level: 'table', privileges: ['TRIGGER'], table: 'contacts' });
+    expect(drift.triggerSight([USAGE, posed], S, false)).toMatchObject({ sees: false });
+    expect(drift.grantLine('GRANT SELECT (`a, TRIGGER`) ON `yc_made_up`.`t` TO `a`@`%`')).toMatchObject({ privileges: [] });
+    expect(drift.grantLine('GRANT TRIGGER ON `x`.`.* TO z` TO `a`@`%`')).toMatchObject({ level: 'table', schema: 'x', table: '.* TO z' });
+    expect(drift.grantLine('GRANT TRIGGER ON `x``.* TO z`.`t` TO `a`@`%`')).toMatchObject({ level: 'table', schema: 'x`.* TO z' });
+    // the same inside a column list with no quotes round the name, and a bracket inside a quoted name
+    expect(drift.grantLine('GRANT SELECT (a ON *.* TO b), TRIGGER ON `yc_made_up`.`t` TO `a`@`%`')).toMatchObject({ level: 'table', privileges: ['TRIGGER'], table: 't' });
+    expect(drift.grantLine('GRANT SELECT (`a(`), TRIGGER ON `yc_made_up`.`t` TO `a`@`%`')).toMatchObject({ level: 'table', privileges: ['TRIGGER'] });
+    // roles taken back are a line about roles too, and its word is FROM
+    expect(drift.grantLine('REVOKE `yc_a_role`@`%` FROM `a`@`%`')).toEqual({ kind: 'roles', revoke: true });
+  });
+
+  test.each([
+    [R`yc\_made\_up`, 'yc_made_up', true],
+    [R`yc\_made\_up`, 'ycxmadexup', false],
+    ['yc_made_up', 'ycxmadexup', true],                  // unescaped: one character each
+    ['yc_made_up', 'yc_made_up', true],
+    ['yc_made_up', 'yc_made_upp', false],
+    ['yc_made_up', 'yc_made_u', false],
+    [R`yc\_%`, 'yc_made_up', true],
+    [R`yc\_%`, 'yc_', true],
+    [R`yc\_%`, 'ycx', false],
+    ['%', 'anything', true],
+    ['%up', 'yc_made_up', true],
+    ['%up', 'yc_made_upx', false],
+    ['%made%', 'yc_made_up', true],
+    ['y%m%p', 'yc_made_up', true],
+    ['y%m%q', 'yc_made_up', false],
+    ['a%b%', 'acbxb', true],
+    [R`a\%b`, 'a%b', true],
+    [R`a\%b`, 'axb', false],
+    [R`a\\b`, R`a\b`, true],
+    ['YC_MADE_UP', 'yc_made_up', false],                 // exact case: a name is never widened
+    ['', '', true],
+    ['', 'x', false],
+    ['%%', '', true],
+  ])('a database name in a grant is a pattern: %s against %s is %s', (pattern, name, fits) => {
+    expect(drift.patternFits(pattern, name)).toBe(fits);
+  });
+
+  test('a worst-case pattern is answered quickly', () => {
+    const t = Date.now();
+    expect(drift.patternFits('%a'.repeat(200) + 'b', 'a'.repeat(4000))).toBe(false);
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  test.each([
+    ['all on the schema, directly', [USAGE, R`GRANT ALL PRIVILEGES ON ` + '`' + R`yc\_made\_up` + '`.* TO `a`@`%` WITH GRANT OPTION']],
+    ['the full list on *.* through an active role, as a managed root holds it', [STATIC_LIST, DYNAMIC, ROLE]],
+    ['ALL PRIVILEGES ON *.*', ['GRANT ALL PRIVILEGES ON *.* TO `a`@`%`']],
+    ['TRIGGER alone on the schema', [USAGE, 'GRANT SELECT ON *.* TO `a`@`%`', 'GRANT TRIGGER ON `yc_made_up`.* TO `a`@`%`']],
+    ['a pattern that covers the schema', [USAGE, R`GRANT SELECT, TRIGGER ON ` + '`' + R`yc\_%` + '`.* TO `a`@`%`']],
+    ['two fitting database-level grants, TRIGGER on both', [USAGE, R`GRANT SELECT, TRIGGER ON ` + '`' + R`yc\_%` + '`.* TO `a`@`%`', 'GRANT ALL PRIVILEGES ON `yc_made_up`.* TO `a`@`%`']],
+    ['everything on *.*, whatever a narrower grant lacks and whatever tables are named', [STATIC_LIST, 'GRANT SELECT ON `yc_made_up`.* TO `a`@`%`', 'GRANT TRIGGER ON `yc_made_up`.`cases` TO `a`@`%`']],
+    ['a table grant of this schema that is not TRIGGER', [USAGE, 'GRANT TRIGGER ON `yc_made_up`.* TO `a`@`%`', 'GRANT SELECT, INSERT ON `yc_made_up`.`cases` TO `a`@`%`']],
+    ['a table grant on ANOTHER schema beside sight of this one', [USAGE, 'GRANT TRIGGER ON `yc_made_up`.* TO `a`@`%`', 'GRANT TRIGGER ON `yc_other`.`cases` TO `a`@`%`']],
+  ])('sees, a name read as a pattern: %s', (_what, lines) => {
+    expect(drift.triggerSight(lines, S, false)).toEqual({ sees: true, why: null });
+  });
+
+  // partial_revokes ON, as production runs: SHOW GRANTS cannot be had from such a server here (the global is not
+  // ours to set), so these lines are written as provisioning writes them there: the name as it is, no escape
+  test.each([
+    ['a tenant\'s app account: all on its schema, the name as written', [USAGE, 'GRANT ALL PRIVILEGES ON `yc_made_up`.* TO `a`@`%` WITH GRANT OPTION']],
+    ['the managed root: the full list on *.* through an active role', [STATIC_LIST, DYNAMIC, ROLE]],
+    ['TRIGGER alone on the schema', [USAGE, 'GRANT TRIGGER ON `yc_made_up`.* TO `a`@`%`']],
+    ['a look-alike name beside it counts for nothing', [USAGE, 'GRANT SELECT ON `yc_made_u_`.* TO `a`@`%`', 'GRANT SELECT ON `yc%`.* TO `a`@`%`', 'GRANT TRIGGER ON `yc_made_up`.* TO `a`@`%`']],
+  ])('sees, a name read as written: %s', (_what, lines) => {
+    expect(drift.triggerSight(lines, S, true)).toEqual({ sees: true, why: null });
+  });
+
+  test.each([
+    ['the name with its underscores escaped', [USAGE, R`GRANT ALL PRIVILEGES ON ` + '`' + R`yc\_made\_up` + '`.* TO `a`@`%`'], /no TRIGGER on/],
+    ['a pattern that would cover it', [USAGE, R`GRANT ALL PRIVILEGES ON ` + '`' + R`yc\_%` + '`.* TO `a`@`%`'], /no TRIGGER on/],
+    ['a name one character wide of it', [USAGE, 'GRANT ALL PRIVILEGES ON `yc_made_u_`.* TO `a`@`%`', 'GRANT ALL PRIVILEGES ON `%`.* TO `a`@`%`'], /no TRIGGER on/],
+    ['the schema by name beside a table of it', [USAGE, 'GRANT TRIGGER ON `yc_made_up`.* TO `a`@`%`', 'GRANT TRIGGER ON `yc_made_up`.`cases` TO `a`@`%`'], /one by one/],
+    ['TRIGGER taken back, the REVOKE naming the schema escaped', ['GRANT ALL PRIVILEGES ON *.* TO `a`@`%`', R`REVOKE TRIGGER ON ` + '`' + R`yc\_made\_up` + '`.* FROM `a`@`%`'], /revoked/],
+  ])('does not see, a name read as written: %s', (_what, lines, why) => {
+    const out = drift.triggerSight(lines, S, true);
+    expect(out.sees).toBe(false);
+    expect(out.why).toMatch(why);
+  });
+
+  test.each([undefined, null, 0, 1, 'true', {}])('how the server reads a name is not known (%j): refused', (literal) => {
+    const out = drift.triggerSight([USAGE, 'GRANT ALL PRIVILEGES ON `yc_made_up`.* TO `a`@`%`'], S, literal);
+    expect(out).toEqual({ sees: false, why: expect.stringMatching(/partial_revokes/) });
+  });
+
+  test('the snapshot asks the server how it reads a name, with its first statement, and judges by the answer', async () => {
+    expect(drift.OWN_SQL.self).toBe('SELECT /*+ MAX_EXECUTION_TIME(3000) */ DATABASE() AS own, @@partial_revokes AS literal_names');
+    const asWritten = [fake.NO_SIGHT[0], 'GRANT ALL PRIVILEGES ON `yc_made_up`.* TO `a`@`%` WITH GRANT OPTION'];
+    for (const literalNames of [1, '1']) {
+      expect(await drift.snapshot(fake.handle(fake.base(), { literalNames, grants: asWritten }))).toEqual(fake.base());
+      await expect(drift.snapshot(fake.handle(fake.base(), { literalNames }))).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers' });   // the escaped name is another name there
+    }
+    for (const literalNames of [0, '0']) expect(await drift.snapshot(fake.handle(fake.base(), { literalNames }))).toEqual(fake.base());
+    for (const literalNames of [null, 2, 'ON', '', true]) {
+      await expect(drift.snapshot(fake.handle(fake.base(), { literalNames, grants: asWritten }))).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers', message: expect.stringMatching(/partial_revokes/) });
+    }
+  });
+
+  test('no trigger back: the message says where to look', async () => {
+    const none = fake.base();
+    none.triggers = {};
+    await expect(drift.snapshot(fake.handle(none))).rejects.toMatchObject({ reason: 'triggers_none_seen', message: expect.stringMatching(/look with SHOW TRIGGERS as root/) });
+  });
+
+  test('a session in ANSI_QUOTES mode prints other quotes: every line is refused, never guessed at', () => {
+    expect(drift.grantLine('GRANT ALL PRIVILEGES ON "yc_made_up".* TO "a"@"%"')).toEqual({ kind: 'other', revoke: false });
+    expect(drift.triggerSight(['GRANT USAGE ON *.* TO "a"@"%"', 'GRANT ALL PRIVILEGES ON "yc_made_up".* TO "a"@"%"'], S, false).sees).toBe(false);
+    expect(drift.triggerSight(['GRANT USAGE ON *.* TO "a"@"%"', 'GRANT ALL PRIVILEGES ON "yc_made_up".* TO "a"@"%"'], S, true).sees).toBe(false);
+  });
+
+  test.each([
+    ['the reviewer\'s three grants: rows on the exact name, TRIGGER on a wider pattern, TRIGGER on one table',
+      [USAGE, R`GRANT SELECT, SHOW VIEW ON ` + '`' + R`yc\_made\_up` + '`.* TO `a`@`%`', R`GRANT TRIGGER ON ` + '`' + R`yc\_made%` + '`.* TO `a`@`%`', 'GRANT TRIGGER ON `yc_made_up`.`contacts` TO `a`@`%`'], /2 database-level grants fit this schema and 1 of them without TRIGGER/],
+    ['the same without the table', [USAGE, R`GRANT SELECT ON ` + '`' + R`yc\_made\_up` + '`.* TO `a`@`%`', 'GRANT TRIGGER ON `yc%`.* TO `a`@`%`'], /1 of them without TRIGGER/],
+    ['a schema grant beside a table grant of the same schema', [USAGE, 'GRANT TRIGGER ON `yc_made_up`.`cases` TO `a`@`%`', 'GRANT TRIGGER ON `yc_made_up`.* TO `a`@`%`'], /also held on 1 table\(s\) of this schema one by one/],
+  ])('does not see, a name read as a pattern: %s', (_what, lines, why) => {
+    const out = drift.triggerSight(lines, S, false);
+    expect(out.sees).toBe(false);
+    expect(out.why).toMatch(why);
+  });
+
+  test.each([
+    ['a login and nothing else', [USAGE], /no TRIGGER on/],
+    ['rows only', [USAGE, 'GRANT SELECT, INSERT, UPDATE, DELETE ON `yc_made_up`.* TO `a`@`%`'], /no TRIGGER on/],
+    ['a role that is granted and not active: its name and no line of its own', [USAGE, 'GRANT SELECT ON `yc_made_up`.* TO `a`@`%`', ROLE], /no TRIGGER on/],
+    ['TRIGGER on single tables', [USAGE, 'GRANT SELECT, SHOW VIEW ON `yc_made_up`.* TO `a`@`%`', 'GRANT TRIGGER ON `yc_made_up`.`contacts` TO `a`@`%`'], /held on 1 table\(s\) only/],
+    ['all on ANOTHER schema', [USAGE, 'GRANT ALL PRIVILEGES ON `yc_other`.* TO `a`@`%`', 'GRANT TRIGGER ON `yc_other`.`contacts` TO `a`@`%`'], /no TRIGGER on/],
+    ['a name that differs by an escaped character', [USAGE, R`GRANT ALL PRIVILEGES ON ` + '`' + R`yc\_made\_u\_` + '`.* TO `a`@`%`'], /no TRIGGER on/],
+    ['TRIGGER on a routine of that name', [USAGE, 'GRANT ALL PRIVILEGES ON PROCEDURE `yc_made_up`.`p` TO `a`@`%`'], /no TRIGGER on/],
+    ['all on *.* with TRIGGER taken back on this schema', ['GRANT ALL PRIVILEGES ON *.* TO `a`@`%`', 'REVOKE TRIGGER ON `yc_made_up`.* FROM `a`@`%`'], /revoked/],
+    ['the same, the REVOKE first', ['REVOKE ALL PRIVILEGES ON `yc_made_up`.* FROM `a`@`%`', 'GRANT ALL PRIVILEGES ON *.* TO `a`@`%`'], /revoked/],
+    ['a line that cannot be read', ['GRANT ALL PRIVILEGES ON *.* TO `a`@`%`', 'something new'], /could not be read/],
+    ['a REVOKE whose object cannot be read', ['GRANT ALL PRIVILEGES ON *.* TO `a`@`%`', 'REVOKE TRIGGER ON yc_made_up.* FROM `a`@`%`'], /REVOKE line/],
+    ['no line at all', [], /answered nothing/],
+    ['no array', null, /answered nothing/],
+  ])('does not see: %s', (_what, lines, why) => {
+    const out = drift.triggerSight(lines, S, false);
+    expect(out.sees).toBe(false);
+    expect(out.why).toMatch(why);
+  });
+
+  test('a REVOKE on another schema, or of another privilege, takes nothing away here', () => {
+    expect(drift.triggerSight(['GRANT ALL PRIVILEGES ON *.* TO `a`@`%`', 'REVOKE TRIGGER ON `yc_other`.* FROM `a`@`%`', 'REVOKE INSERT ON `yc_made_up`.* FROM `a`@`%`'], S, false).sees).toBe(true);
+  });
+
+  test('the snapshot: grants that see and no trigger back on a schema with contacts is a refusal of its own; without contacts it is an empty schema', async () => {
+    const none = fake.base();
+    none.triggers = {};
+    const h = fake.handle(none);
+    await expect(drift.snapshot(h)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers_none_seen' });
+    expect(h.sent.map((a) => h.keyOf(a.sql))).toEqual(['self', 'grants', 'tables', 'columns', 'indexes', 'fkColumns', 'fkRules', 'checks', 'triggers']);
+    const bare = { tables: { log: none.tables.log }, views: {}, columns: { log: none.columns.log }, indexes: { log: none.indexes.log }, fks: {}, checks: {}, triggers: {} };
+    expect(await drift.snapshot(fake.handle(bare))).toEqual(bare);
+    // one trigger is enough: which ones are missing is the comparison's to say
+    const one = fake.base();
+    expect(Object.keys((await drift.snapshot(fake.handle(one))).triggers)).toEqual(['after_case_insert']);
+  });
+
+  test('the grants are asked for the session itself, with the driver\'s limit and no schema name', async () => {
+    expect(drift.OWN_SQL.grants).toBe('SHOW GRANTS');
+    expect(drift.NAMED_SQL.grants).toBe('SHOW GRANTS');
+    const h = fake.handle(fake.base(), { named: true, own: 'yc_named' });
+    await drift.snapshot(h, 'yc_named');
+    expect(h.sent[1]).toEqual({ sql: 'SHOW GRANTS', values: [], timeout: drift.STATEMENT_MS });
+    // a grant on another schema's name does not open the one that was asked for
+    await expect(drift.snapshot(fake.handle(fake.base(), { named: true, own: 'yc_named', grants: fake.allOn('yc_made_up') }), 'yc_named')).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers' });
   });
 });
 

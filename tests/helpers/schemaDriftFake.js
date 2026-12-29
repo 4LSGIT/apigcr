@@ -8,8 +8,12 @@
 //
 //   base()                 a small healthy schema (a fresh copy each call)
 //   handle(snap, opts)     → { query, sent } ; opts: own (the schema's name),
-//                          privileges, defs (field_defs rows), fail { on: key,
+//                          grants (the lines SHOW GRANTS answers; by default
+//                          everything on the schema, as a tenant's own account
+//                          holds it), literalNames (the server's partial_revokes,
+//                          0 by default), defs (field_defs rows), fail { on: key,
 //                          err }, hang: key, named (the operator's statements)
+//   NO_SIGHT, allOn(own)   grant lines: a login and nothing else; all on a schema
 // Every name is made up.
 'use strict';
 
@@ -48,12 +52,16 @@ function base() {
   };
 }
 
-function handle(snap, { own = 'yc_made_up', privileges = ['TRIGGER', 'SHOW VIEW'], defs = [], fail = null, hang = null, named = false } = {}) {
+const NO_SIGHT = Object.freeze(['GRANT USAGE ON *.* TO `yc_made_up_app`@`%`']);
+// as the server writes it: the name is a pattern, so its underscores are escaped
+const allOn = (own) => [NO_SIGHT[0], 'GRANT ALL PRIVILEGES ON `' + String(own).replace(/[_%\\]/g, '\\$&') + '`.* TO `yc_made_up_app`@`%` WITH GRANT OPTION'];
+
+function handle(snap, { own = 'yc_made_up', grants = null, literalNames = 0, defs = [], fail = null, hang = null, named = false } = {}) {
   const SQL = named ? drift.NAMED_SQL : drift.OWN_SQL;
   const sent = [];
   const rows = {
-    self: () => [{ own }],
-    privileges: () => privileges.map((p) => ({ p })),
+    self: () => [{ own, literal_names: literalNames }],
+    grants: () => (grants || allOn(own)).map((line) => ({ 'Grants for yc_made_up_app@%': line })),
     tables: () => [
       ...Object.entries(snap.tables).map(([t, v]) => ({ t, kind: 'BASE TABLE', engine: v.engine, collation: v.collation, comment: v.comment })),
       ...Object.keys(snap.views).map((t) => ({ t, kind: 'VIEW', engine: null, collation: null, comment: 'VIEW' })),
@@ -84,4 +92,4 @@ function handle(snap, { own = 'yc_made_up', privileges = ['TRIGGER', 'SHOW VIEW'
   return { query, sent, keyOf };
 }
 
-module.exports = { base, handle, col, text, index };
+module.exports = { base, handle, col, text, index, NO_SIGHT, allOn };

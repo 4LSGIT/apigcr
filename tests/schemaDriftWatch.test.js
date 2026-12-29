@@ -322,8 +322,9 @@ describe('a schema that could not be read', () => {
   });
 
   test.each([
-    ['DRIFT_BLIND:triggers', { handle: { privileges: ['SHOW VIEW'] } }, 'error'],
-    ['DRIFT_BLIND:views', { handle: { privileges: ['TRIGGER'] } }, 'error'],
+    ['DRIFT_BLIND:triggers', { handle: { grants: fake.NO_SIGHT } }, 'error'],
+    ['DRIFT_BLIND:triggers_none_seen', (() => { const s = fake.base(); s.triggers = {}; return s; })(), 'error'],
+    ['DRIFT_BLIND:views', (() => { const s = fake.base(); s.views.case_names.definition = ''; return s; })(), 'error'],
     ['ER_BAD_DB_ERROR', failing('ER_BAD_DB_ERROR'), 'error'],
     ['ER_DBACCESS_DENIED_ERROR', failing('ER_DBACCESS_DENIED_ERROR'), 'error'],
     ['ER_ACCESS_DENIED_ERROR', failing('ER_ACCESS_DENIED_ERROR'), 'error'],
@@ -372,7 +373,7 @@ describe('a schema that could not be read', () => {
 
   test('the reference\'s account cannot see: an error at once', async () => {
     const db = tenantOne();
-    db.schema.query = fake.handle(fake.base(), { privileges: [] }).query;
+    db.schema.query = fake.handle(fake.base(), { grants: fake.NO_SIGHT }).query;
     expect(await watch.run(db, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).toMatchObject({ reference: 'DRIFT_BLIND:triggers', raised: 1 });
     expect(raised()[0]).toMatchObject({ group_key: 'schema_drift:unread:reference', severity: 'error' });
   });

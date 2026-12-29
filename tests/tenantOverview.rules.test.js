@@ -474,7 +474,7 @@ describe('schema drift (PC2.5)', () => {
     const dt = await s.detail('acme');
     expect(dt.tenant.drift).toEqual({ ...COUNTS, total: 4, findings: FOUND });
     expect([...new Set(p.drifted.map((x) => x.id))].sort()).toEqual([1, 2]);
-    expect(p.drifted.filter((x) => x.id === 2).map((x) => x.key)).toEqual(['self', 'privileges', 'tables', 'columns', 'indexes', 'fkColumns', 'fkRules', 'checks', 'triggers', 'views', 'defs']);
+    expect(p.drifted.filter((x) => x.id === 2).map((x) => x.key)).toEqual(['self', 'grants', 'tables', 'columns', 'indexes', 'fkColumns', 'fkRules', 'checks', 'triggers', 'views', 'defs']);
     const n = p.drifted.length;
     const o = await s.overview();
     expect(o.tenants.map((t) => t.drift)).toEqual([null, COUNTS, null, null]);            // the counts, never the findings
@@ -523,7 +523,7 @@ describe('schema drift (PC2.5)', () => {
 
   test.each([
     ['the server\'s own time limit', { 2: { fail: { on: 'indexes', err: Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_TIMEOUT' }) } } }, 'DRIFT_TIMEOUT', 'tenant'],
-    ['an account that cannot see triggers', { 2: { privileges: ['SHOW VIEW'] } }, 'DRIFT_BLIND:triggers', 'tenant'],
+    ['an account that cannot see triggers', { 2: { grants: fake.NO_SIGHT } }, 'DRIFT_BLIND:triggers', 'tenant'],
     ['tenant 1\'s own schema unreadable', { 1: { fail: { on: 'tables', err: Object.assign(new Error('x'), { code: 'ER_DBACCESS_DENIED_ERROR' }) } } }, 'ER_DBACCESS_DENIED_ERROR', 'reference'],
   ])('%s', async (_what, schemas, error, side) => {
     const { s } = make(registryState(), GOOD, schemas);

@@ -404,21 +404,24 @@ is who does it now.
 - **GATE — tenant 1's bucket is reserved first.** Tenant 1's bucket name is
   not on the registry. The service keeps a row from naming it
   (`doc_bucket_is_implicit`) only where the SERVICE's environment has
-  `DOC_BUCKET`; while that is unset — as it is in production today, where
-  tenant 1's provider reads its bucket from a setting — `set-doc-bucket
-  <another tenant> --doc-bucket <tenant 1's bucket>` passes every check.
-  So: `DOC_BUCKET` is set on the service to tenant 1's bucket (or that name
-  is otherwise reserved) BEFORE any registry row is given a bucket and
-  BEFORE the first caller of `tenantDb.docBucketFor` lands. Until then the
+  `DOC_BUCKET`; were that unset, `set-doc-bucket
+  <another tenant> --doc-bucket <tenant 1's bucket>` would pass every check.
+  So `DOC_BUCKET` stays set on the service to tenant 1's bucket, as it is
+  in production (`ref/INFRA_GCP.md`): it was set before any registry row
+  was given a bucket and before the storage provider began to ask
+  `tenantDb.docBucketFor`. The command itself compares with its own
+  shell's environment, so the
   person running `set-doc-bucket` or `provision --doc-bucket` confirms by
   hand that the name is not tenant 1's; either command prints one `!` line
   saying so whenever a name is given and the shell
   it runs in has no `DOC_BUCKET` — the shell's environment is not the
   service's, so the line is a reminder, and its absence proves nothing.
 - **What reads it:** the storage code asks `tenantDb.docBucketFor(db, what)`
-  (AI_CONTEXT §40); nothing calls it yet — the storage provider still takes
-  its bucket from the tenant's `storage_gcs_bucket` setting until that is
-  changed (`ref/DOCUMENTS_V3_DESIGN.md`, D5).
+  (AI_CONTEXT §40). Its one caller is the Google document provider
+  (`services/gcsDocumentProvider.js`), which reads no setting for it —
+  `storage_gcs_bucket` is gone — and refuses a tenant with no bucket
+  (`STORAGE_GCS_BUCKET_UNSET`). The provider is not registered, so no firm
+  runs on it (`ref/DOCUMENTS_V3_DESIGN.md`, D5).
 - **Automates it:** the provisioner job.
 
 ### P9 — the host
@@ -704,9 +707,21 @@ node scripts/tenants.js drift [--only <slug>] [--json]
   tenant is opened. Opening a tenant compares; the list never does — it
   shows what this instance compared in the last ten minutes, else "not
   checked". "Check now" compares again. It reads through the tenant's own
-  app account, which must hold TRIGGER and SHOW VIEW on its schema (the
-  account provisioning creates does); an account without them is refused
-  with `DRIFT_BLIND`, never read as "no triggers".
+  app account, which must see its schema's triggers and views (the account
+  provisioning creates does); one that cannot is refused with
+  `DRIFT_BLIND`, never read as "no triggers".
+- **How "cannot see" is judged** (the page, the daily check and the command
+  alike). By evidence, never by information_schema's privilege tables,
+  which list nothing an account holds through a role — Cloud SQL's root
+  holds everything that way. `DRIFT_BLIND:triggers`: `SHOW GRANTS` for the
+  session, which includes what its active roles hold, shows no TRIGGER (or
+  ALL PRIVILEGES) on `*.*` or on the schema; TRIGGER on single tables is
+  not enough, because such an account is shown those tables' triggers and
+  no others. `DRIFT_BLIND:triggers_none_seen`: the grants say it sees, the
+  schema has a `contacts` table and no trigger came back — the account is
+  blind after all or the schema has lost every trigger; look with
+  `SHOW TRIGGERS` as root. `DRIFT_BLIND:views`: a view's text came back
+  empty (no SHOW VIEW).
 - **Once a day, unasked.** The alert sweep of tenant 1 compares every active
   tenant once in 24 hours (`services/platform/schemaDriftWatch.js`): tenant
   1's schema is read once and each tenant compared with that reading. A
