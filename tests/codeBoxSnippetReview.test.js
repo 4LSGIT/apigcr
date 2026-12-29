@@ -83,13 +83,19 @@ function makeDb({ snippetsOn = '1', review = null, users = { 6: { user_auth: 'au
       return [r ? [{ id: r.id, user_id: r.user_id, grant_id: r.grant_id, client_name: r.client_name, title: r.title, purpose: r.purpose, code: r.code, code_sha256: r.code_sha256, bytes: Buffer.byteLength(r.code, 'utf8'), replaces_id: r.replaces_id, created_at: r.created_at, withdrawn_at: r.withdrawn_at }] : []];
     }
     if (/^SELECT g\.id, g\.user_id, g\.revoked_at, g\.jwt_version, u\.user_auth, EXISTS \(.*\) AS has_key FROM mcp_grants g LEFT JOIN users u ON u\.user = g\.user_id WHERE g\.id = \? LIMIT 1$/.test(s)) return [grants[params[0]] ? [grants[params[0]]] : []];
+    // AI user B2: on the way to "is the caller named", the filing grant is read whole to learn for whom the row opens
+    // (services/mcpSnippets openOwnerOf). Every grant here is a person's own: no approver, a person's kind.
+    if (s === 'SELECT g.*, u.user_auth, u.user_type FROM users u LEFT JOIN mcp_grants g ON g.id = ? AND g.user_id = u.user WHERE u.user = ? LIMIT 1') {
+      const x = grants[params[0]];
+      return [[x && x.user_id === params[1] ? { ...x, user_type: 1 } : { id: null, user_auth: 'authorized', user_type: 1 }]];   // every user of this file is a person; no grant of theirs: the grant's columns are NULL
+    }
     // S4 (people the owner named): asked once the caller is known not to be the owner. Nobody is named in this file.
     if (s === 'SELECT id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH(code) AS bytes, replaces_id, created_at, withdrawn_at FROM mcp_snippets WHERE id = ? LIMIT 1') {
       if (typeof params[0] !== 'number') throw new Error('a non-number reached the id comparison: ' + JSON.stringify(params));
       const r = rows.find((x) => x.id === params[0]);
       return [r ? [{ id: r.id, user_id: r.user_id, grant_id: r.grant_id }] : []];
     }
-    if (s === "SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u.user = o.opener_user_id WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND u.user_auth LIKE 'authorized%' AND (u.user_type NOT IN (0, 2)) LIMIT 1") return [[]];
+    if (s === "SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u.user = o.opener_user_id JOIN users ow ON ow.user = o.owner_user_id WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND u.user_auth LIKE 'authorized%' AND (u.user_type NOT IN (0, 2)) AND (ow.user_type NOT IN (0, 2)) LIMIT 1") return [[]];
     if (s === 'SELECT id, replaces_id FROM mcp_snippets WHERE user_id = ?') return [rows.filter((x) => x.user_id === params[0]).map((x) => ({ id: x.id, replaces_id: x.replaces_id }))];
     if (s === 'SELECT MAX(id) AS id FROM mcp_snippets WHERE replaces_id = ? AND user_id = ? AND withdrawn_at IS NULL') return [[{ id: null }]];
     if (s === 'SELECT review_status, review_json, review_model, review_started_at, reviewed_at FROM mcp_snippets WHERE id = ? AND user_id = ? LIMIT 1') {

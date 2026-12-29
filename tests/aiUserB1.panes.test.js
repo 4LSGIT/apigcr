@@ -195,8 +195,9 @@ describe('the consent pane', () => {
     const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../scripts/mobile-survey/fixtures/api/mcp-oauth/request/SurveyRequestId0000001.json'), 'utf8'));
     const survey = fs.readFileSync(path.join(__dirname, '../scripts/mobile-survey/survey.js'), 'utf8');
     for (const sel of ["document.getElementById('actAi').click()", "document.querySelectorAll('#aiUser option').length === 2", "'panel:mcpConnectDiv:aiuser'", "!document.getElementById('actAsBox').hidden && document.getElementById('actMe').checked"]) expect([sel, survey.split(sel).length - 1]).toEqual([sel, 1]);
-    const { AI_LEVEL_TEXT } = require('../routes/api.mcpOauthConsent')._test;
-    expect(fixture.actAs.levels).toEqual([{ id: 'read', ...AI_LEVEL_TEXT.read }, { id: 'write', ...AI_LEVEL_TEXT.write, password: true }]);
+    const { AI_LEVEL_TEXT, AI_READ_FILING } = require('../routes/api.mcpOauthConsent')._test;
+    // with filing on (AI user B2): the longer text is the one surveyed
+    expect(fixture.actAs.levels).toEqual([{ id: 'read', label: AI_LEVEL_TEXT.read.label, text: AI_LEVEL_TEXT.read.text + AI_READ_FILING }, { id: 'write', ...AI_LEVEL_TEXT.write, password: true }]);
     expect(fixture.actAs.aiUsers.map((u) => [typeof u.id, u.name.length <= require('../lib/userKind').AI_NAME_MAX, typeof u.asStaff])).toEqual([['number', true, 'boolean'], ['number', true, 'boolean']]);
     expect(Math.max(...fixture.actAs.aiUsers.map((u) => u.name.length))).toBe(require('../lib/userKind').AI_NAME_MAX);   // the longest name the Users page allows
     const p = await pane(fixture);
@@ -208,6 +209,14 @@ describe('the consent pane', () => {
     expect([p.E('aiPick').hidden, p.d.querySelectorAll('#aiUser option').length, p.E('leadAi').hidden, p.E('leadMe').hidden, p.E('resetWarn').hidden, !!p.d.querySelector('#pwSlot .pwAsk .pwField')])
       .toEqual([false, 2, false, true, true, true]);
     expect(p.E('aiName').textContent).toBe(fixture.actAs.aiUsers[0].name);
+    // AI user B2: once the AI user is chosen, the level's own line tells the approver what filed code will open for — as text
+    const read = p.d.querySelector('#levels input[value="read"]').closest('label');
+    expect(read.textContent.endsWith(AI_READ_FILING)).toBe(true);
+    expect(read.textContent).toContain('opens in YisraCase for you, and for everyone on your own list of people who may open code your AI connections file');
+    expect(read.querySelectorAll('span > *').length).toBe(1);   // the label's <b> and nothing made of the text
+    // acting as oneself, the same line is the person's own and says none of it
+    p.E('actMe').click(); await settle();
+    expect(p.d.querySelector('#levels input[value="read"]').closest('label').textContent).not.toContain('An AI user cannot open it');
   });
 });
 

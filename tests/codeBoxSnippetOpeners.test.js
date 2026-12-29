@@ -115,7 +115,13 @@ function makeDb({ users = USERS(), openers = [[OWNER, NAMED], [OWNER, NAMED_SU],
     if (/review_|reviewed_at/.test(s) && !columns) throw noColumn();
     if (s === READ + ' AND user_id = ? LIMIT 1') { numbers(params); const r = mine(params); return [r ? [shown(r)] : []]; }
     if (s === READ + ' LIMIT 1') { numbers(params); const r = rows.find((x) => x.id === params[0]); return [r ? [shown(r)] : []]; }
-    if (s === `SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u.user = o.opener_user_id WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND ${ACTIVE} LIMIT 1`) {
+    // AI user B2: on the way to "is the caller named", the filing grant is read whole to learn for whom the row opens
+    // (services/mcpSnippets openOwnerOf). Every grant here is a person's own: no approver, a person's kind.
+    if (s === 'SELECT g.*, u.user_auth, u.user_type FROM users u LEFT JOIN mcp_grants g ON g.id = ? AND g.user_id = u.user WHERE u.user = ? LIMIT 1') {
+      const x = grants[params[0]];
+      return [[x && x.user_id === params[1] ? { ...x, user_type: 1 } : { id: null, user_auth: 'authorized', user_type: 1 }]];   // every user of this file is a person; no grant of theirs: the grant's columns are NULL
+    }
+    if (s === `SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u.user = o.opener_user_id JOIN users ow ON ow.user = o.owner_user_id WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND ${ACTIVE} AND (ow.user_type NOT IN (0, 2)) LIMIT 1`) {
       numbers(params);
       return [db.openers.some((o) => o[0] === params[0] && o[1] === params[1]) && active(params[1]) ? [{ named: 1 }] : []];
     }

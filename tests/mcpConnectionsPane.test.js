@@ -687,7 +687,7 @@ describe('the people one names to open filed code', () => {
     expect(p.namingCalls).toEqual([{ p: '/api/code-box/snippet-openers', method: 'GET', body: undefined }]);
     expect(p.E('openers').hidden).toBe(false);
     expect(p.E('openers').querySelector('h1').textContent).toBe('Who else may open code your AI connections file');
-    expect(p.E('openers').querySelector('p.muted').textContent).toBe('The people you tick can open a link to code that one of your AI connections filed, read it, and run it as themselves. They cannot discard it. Casey\'s read does not stop them: they get the same warning and tick-box you do, so name only people you would trust to run anything your connections file.');
+    expect(p.E('openers').querySelector('p.muted').textContent).toBe('The people you tick can open a link to code that one of your AI connections filed, read it, and run it as themselves. The same list covers code filed by a connection you approved for an AI user: an AI user opens no link, so that code opens for you and for the people you tick. They cannot discard it. Casey\'s read does not stop them: they get the same warning and tick-box you do, so name only people you would trust to run anything your connections file.');
     expect(p.E('openersNote').textContent).toBe('At most 20 people. Saving needs your password (asked again after 15 minutes) and is recorded.');
     for (const naming of [NAMING({ can_name: false }), NAMING({ can_name: 1 }), NAMING({ can_name: 'true' }), { status: 'success', can_name: false, max: 20, openers: [] },
       NAMING({ status: 'ok' }), NAMING({ staff: undefined }), NAMING({ openers: 'x' }), null, 'x']) {

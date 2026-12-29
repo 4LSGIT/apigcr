@@ -1274,6 +1274,8 @@ scripts/mobile-survey/fixtures/api/checklists.json
 scripts/mobile-survey/fixtures/api/closed-days.json
 scripts/mobile-survey/fixtures/api/closed-days/preview.json
 scripts/mobile-survey/fixtures/api/code-box/snippet-openers.json
+scripts/mobile-survey/fixtures/api/code-box/snippets/9001.json
+scripts/mobile-survey/fixtures/api/code-box/snippets/9002.json
 scripts/mobile-survey/fixtures/api/comms-archive/admin.json
 scripts/mobile-survey/fixtures/api/comms-archive/health.json
 scripts/mobile-survey/fixtures/api/comms-archive/media/7001/transcript.json
@@ -1709,6 +1711,10 @@ tests/aiUserB1.panes.test.js
 tests/aiUserB1.routes.test.js
 tests/aiUserB1.tokens.test.js
 tests/aiUserB1.tools.test.js
+tests/aiUserB2.mysql.test.js
+tests/aiUserB2.routes.test.js
+tests/aiUserB2.tools.test.js
+tests/aiUserB2.view.test.js
 tests/aimatch.service.test.js
 tests/alertDelivery.twoTenants.test.js
 tests/alertLastResort.tenants.test.js

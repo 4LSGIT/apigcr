@@ -1525,6 +1525,39 @@ async function walk(page, W, record) {
       : [{ sel: cbOpen ? '#ycCodeBox .ycb-out (the run did not produce its result)' : '#ycCodeBox (did not open)', missing: true }];
     await record('dialog:code-box', cm, await shot('dialog_code_box'));
     await page.evaluate(() => window.ycCodeBox && ycCodeBox.close()); await sleep(200);
+
+    // The view of ONE filed snippet (public/js/ycSnippetView.js), for code a
+    // connection that acts as an AI user filed (AI user B2): its first line
+    // names the AI user and who approved the connection, to the approver
+    // (fixtures/api/code-box/snippets/9001.json — "which you approved", with
+    // Discard) and to a person the approver named (9002.json — the approver's
+    // long name, no Discard). The longest AI user name the rule allows, a long
+    // hyphenated approver name, a long app name with an unbroken address, a
+    // long title, a long unbroken identifier in the code and Casey's panel.
+    // The view has ONE way in — ?snippet=<digits> in the page's own address,
+    // read when the page loads — so each state is its own page load, and this
+    // is the LAST step of the walk: nothing after it depends on the shell's
+    // state. The step fails when the view did not draw the fixture.
+    for (const [key, id, discard] of [['approver', 9001, true], ['named', 9002, false]]) {
+      await page.goto(new URL('/?snippet=' + id, page.url()).href, { waitUntil: 'networkidle2' });
+      await page.waitForFunction(() => window.firmData && document.getElementById('appSidebar').style.display === 'flex', { timeout: 15000 });
+      const drawn = await page.waitForFunction(() => {
+        const v = document.getElementById('ycSnippetView');
+        const from = v && !v.hidden && v.querySelector('.ysv-from');
+        return !!from && !from.hidden && /^Filed by the connection of the AI user Intake Assistant \(2\)/.test(from.textContent)
+          && v.querySelector('.ysv-code').textContent.length > 100;
+      }, { timeout: 10000 }).then(() => true, () => false);
+      await sleep(400);
+      const sm = await measure(page, null);
+      const asMeant = drawn && await page.evaluate((discard) => {
+        const v = document.getElementById('ycSnippetView');
+        return v.querySelector('.ysv-discard').hidden === !discard && !v.querySelector('.ysv-run').hidden;
+      }, discard);
+      sm.boxes = asMeant ? [await page.evaluate(measureBox, '#ycSnippetView .ysv-box'), await page.evaluate(measureBox, '#ycSnippetView .ysv-body')]
+        : [{ sel: drawn ? `#ycSnippetView (the ${key} state: Discard or Run is not as the fixture says)` : '#ycSnippetView (the snippet an AI user\'s connection filed was not drawn)', missing: true }];
+      await record('dialog:snippet-ai:' + key, sm, await shot('dialog_snippet_ai_' + key));
+      await page.evaluate(() => window.ycSnippetView && ycSnippetView.close()); await sleep(200);
+    }
   }
 }
 

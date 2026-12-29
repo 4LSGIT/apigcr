@@ -40,7 +40,9 @@
       with a button that takes it off. Removing asks nothing; it is put back
       only by connecting the app again and ticking it there, with the password.
     - who else may open the code one's AI connections file (snippet box S4,
-      ref/MCP_OAUTH_DESIGN.md §13.6; routes/api.codeBox.js): a card of its
+      ref/MCP_OAUTH_DESIGN.md §13.6; routes/api.codeBox.js) — and, by the
+      same list, the code filed by a connection one approved for an AI user
+      (AI user B2, §14.12; the card says so): a card of its
       own, asked for in a request of its own and drawn only when the SERVER
       says this person may name people (can_name). If that request fails the
       card stays hidden and the rest of the page works. A tick-box per staff
@@ -124,7 +126,7 @@
 
 <div class="card" id="openers" hidden>
   <h1>Who else may open code your AI connections file</h1>
-  <p class="muted">The people you tick can open a link to code that one of your AI connections filed, read it, and run it as themselves. They cannot discard it. Casey's read does not stop them: they get the same warning and tick-box you do, so name only people you would trust to run anything your connections file.</p>
+  <p class="muted">The people you tick can open a link to code that one of your AI connections filed, read it, and run it as themselves. The same list covers code filed by a connection you approved for an AI user: an AI user opens no link, so that code opens for you and for the people you tick. They cannot discard it. Casey's read does not stop them: they get the same warning and tick-box you do, so name only people you would trust to run anything your connections file.</p>
   <div id="openersList"></div>
   <p id="openersNone" hidden>There is nobody else to name.</p>
   <p class="muted" id="openersNote"></p>

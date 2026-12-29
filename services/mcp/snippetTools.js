@@ -32,6 +32,19 @@
 //     any 24 hours whatever became of them. `replaces` is looked up AFTER
 //     them, so a call over a limit answers the same for every id.
 //   - No tool says whether a snippet was opened or run, or what it returned.
+//   - A CONNECTION THAT ACTS AS AN AI USER files, lists and withdraws like any
+//     other (AI user B2, ref/MCP_OAUTH_DESIGN.md §14.12): the same tools, the
+//     same limits (per AI user), the same scoping — what THIS connection filed.
+//     The row's user_id is the AI user. It opens for no AI user: it opens for
+//     the superuser who approved the connection and the people that person
+//     named (services/mcpSnippets openFor), and the answer of snippet_save
+//     says so (SAVED_NOTE_AI). Its `replaces` may name only a snippet of the
+//     same AI user filed on a connection the SAME person approved
+//     (ownedByForAi), so a new version never moves code to another approver.
+//     Which `replaces` rule applies is decided by services/mcpSnippets
+//     replaceable from the calling grant's own user, read then — never from
+//     a claim on the request, so a missing kind cannot select the wider one.
+//     Nothing here names the approver to the model.
 //   - The level is ONE constant (SNIPPET_LEVEL).
 'use strict';
 
@@ -49,13 +62,11 @@ const NOT_ENABLED = 'NOT_SET_UP: filing code snippets is not switched on for AI 
 const NOT_SET_UP = 'NOT_SET_UP: code snippets through an AI connection are not set up on this system yet (a database update is owed). Nothing was saved or changed. Tell the person; IT can finish the setup.';
 const NOT_FOUND_REPLACES = 'NOT_FOUND: `replaces` names no snippet of this person. Nothing was saved. Leave `replaces` out to file a new snippet.';
 const NOT_FOUND = 'NOT_FOUND: Snippet not found. A connection sees only the snippets it filed itself.';
-// A connection that acts as an AI user files no code (ref/MCP_OAUTH_DESIGN.md §14.11): a filed snippet is opened
-// and run by a person as themselves, and who would open an AI user's is not decided. grantTools.js closedToAi
-// keeps the three tools out of such a connection's list and answers a call with this; snippet_save says it too.
-const NOT_FOR_AI = 'NOT_AVAILABLE: filing code is not available for an AI user\'s connection yet. Nothing was saved or changed. Say so; a person can connect the app as themselves to file code.';
 const SAVE_FAILED = 'The snippet could not be saved. It may or may not have been filed: look with snippet_list before trying again, and tell the person.';
 const READ_FAILED = 'The snippets could not be read. Nothing was changed. Tell the person.';
 const WITHDRAW_FAILED = 'The snippet could not be withdrawn. It may or may not have been: look with snippet_list, and tell the person.';
+// The same, to a connection that acts as an AI user (§14.12): no AI user opens a link.
+const SAVED_NOTE_AI = 'Filed. NOTHING HAS RUN. This connection acts as an AI user, which cannot open the link: it opens in YisraCase for the superuser who approved this connection, and for people that superuser has named. Give the link to whoever asked for the code and say in plain words what it will do. It runs only if one of those people opens the link, reads it and presses Run themselves — as that person, with their own access, in the sealed box. You are not told whether it ran.';
 const SAVED_NOTE = 'Filed. NOTHING HAS RUN. Give the person this link and say in plain words what the code will do. It runs only if they open the link in YisraCase, read it and press Run themselves — as them, in the sealed box. For now a superuser runs it there, or a person that superuser has named in YisraCase; its owner can always read it. You are not told whether it ran.';
 
 // What the AI reads about where the code will run — the sealed box's contract (views/codeBoxFrame/prelude.js).
@@ -119,7 +130,9 @@ const linkOf = (base, id) => `${base}/?snippet=${id}`;
 const iso = (v) => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
 
 const available = (ctx) => S.enabled(ctx.db);
-const common = { level: SNIPPET_LEVEL, available, unavailable: NOT_ENABLED, notForAi: NOT_FOR_AI };
+const common = { level: SNIPPET_LEVEL, available, unavailable: NOT_ENABLED };
+/** Does this call come through a connection that acts as an AI user (the kind the /mcp gate read on this request)? */
+const isAiCall = (ctx) => require('../../lib/userKind').isAi(ctx && ctx.auth);   // lazy require (convention)
 
 const SNIPPET_TOOLS = [
   {
@@ -143,7 +156,6 @@ const SNIPPET_TOOLS = [
     },
     validate: A.checked(saveInput),
     run: (ctx, i) => A.guarded('snippet_save', SAVE_FAILED, async () => {
-      if (require('../../lib/userKind').isAi(ctx.auth)) return { status: 403, result: err(NOT_FOR_AI) };   // lazy require (convention); grantTools.js refuses first
       const c = A.callerOf(ctx);
       const input = saveInput(i);
       const base = await linkBase(ctx, c);
@@ -159,13 +171,16 @@ const SNIPPET_TOOLS = [
         }
         // `replaces` is looked up only now, after every limit: a call that is over one is answered the same
         // whatever id it names, so a limit never says whether an id exists or whose it is.
-        if (input.replaces != null && !(await S.ownedBy(ctx.db, input.replaces, c.userId))) return { status: 404, result: err(NOT_FOUND_REPLACES) };
+        // An AI user's connection: only a snippet filed on a connection the same person approved — decided from
+        // the grant's own user row (S.replaceable), not from the request's claim. `ai` below words the answer only.
+        const ai = isAiCall(ctx);
+        if (input.replaces != null && !(await S.replaceable(ctx.db, input.replaces, c.userId, c.grantId))) return { status: 404, result: err(NOT_FOUND_REPLACES) };
         const made = await S.file(ctx.db, {
           userId: c.userId, grantId: c.grantId, clientName: ctx.connection && typeof ctx.connection.clientName === 'string' ? ctx.connection.clientName : null,
           title: input.title, purpose: input.purpose, code: input.code, replaces: input.replaces,
         });
         const version = (await S.versionsOf(ctx.db, c.userId))(made.id);
-        return { result: ok({ id: made.id, version, link: linkOf(base, made.id), note: SAVED_NOTE }) };
+        return { result: ok({ id: made.id, version, link: linkOf(base, made.id), note: ai ? SAVED_NOTE_AI : SAVED_NOTE }) };
       });
     }),
   },
@@ -207,4 +222,4 @@ const SNIPPET_TOOLS = [
   },
 ];
 
-module.exports = { SNIPPET_TOOLS, SNIPPET_LEVEL, SAVE_LIMIT, LIST_DEFAULT, LIST_MAX, NOT_ENABLED, NOT_SET_UP, NOT_FOUND, NOT_FOUND_REPLACES, NOT_FOR_AI, saveInput, saveArgs, linkOf };
+module.exports = { SNIPPET_TOOLS, SNIPPET_LEVEL, SAVE_LIMIT, LIST_DEFAULT, LIST_MAX, NOT_ENABLED, NOT_SET_UP, NOT_FOUND, NOT_FOUND_REPLACES, SAVED_NOTE, SAVED_NOTE_AI, saveInput, saveArgs, linkOf };

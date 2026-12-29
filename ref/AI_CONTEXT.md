@@ -1379,7 +1379,10 @@ page, `POST /api/admin/users { kind: 'ai', user_name, as_staff }`, at most
 the only place that knows the number — use its functions and SQL fragments,
 never a literal. A connected AI app can act as one when a superuser approves it
 so (`mcp_grants.approved_by`; `read` / `write` only; it works only while its
-approver is an active superuser): `ref/MCP_OAUTH_DESIGN.md` §14.11. Contract
+approver is an active superuser): `ref/MCP_OAUTH_DESIGN.md` §14.11. Code such
+a connection files opens for that approver and the people the approver named,
+never for the AI user, resolved from the grant at every read
+(`services/mcpSnippets.js` `openFor`): §14.12. Contract
 and what is not built: `ref/MCP_OAUTH_DESIGN.md` §14.
 
 **Contacts:** `contact_kind` ('person'|'org') is the entity axis; orgs live
@@ -1771,7 +1774,9 @@ reads, and runs AS THEMSELVES without being a superuser only while the OWNER
 is a superuser; Casey's read asks of them what it asks of the owner (their own
 `review_ack` on `danger` or no review), so it bars nothing and being named is
 the only real check; they never discard. A run refusal to a non-superuser is one
-identical 403 whatever the id. §13.6.
+identical 403 whatever the id. §13.6. For code an AI user's connection filed,
+the "owner" of all of this is the superuser who approved that connection
+(§14.12).
 
 **Casey's read of a filed snippet (snippet box S3):** when the owner opens a
 snippet, a second model reads the code in a side call (`lib/snippetReview.js`:

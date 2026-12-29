@@ -36,7 +36,8 @@
 //   - a password change by the approver ends the connections they approved;
 //   - the list: the approver's own list holds the connections they approved;
 //   - a task made through such a connection is from the AI user, on that
-//     connection; filing code and sending email are refused in words.
+//     connection; sending email is refused in words (filing code opened
+//     with AI user B2: tests/aiUserB2.mysql.test.js).
 //
 // Only `//` comments in this file.
 'use strict';
@@ -623,19 +624,19 @@ d('AI user B1 on real MySQL', () => {
       expect(await count("tasks WHERE task_from = " + ROOT)).toBe(0);
     });
 
-    test('filing code and sending email are not in its list, and a call by name is refused in words and logged as refused; a person\'s connection is as before', async () => {
+    test('sending email is not in its list, and a call by name is refused in words and logged as refused; the snippet tools are in it, as in a person\'s (AI user B2)', async () => {
       await q("INSERT INTO app_settings (`key`, `value`) VALUES ('mcp_snippets_enabled', '1')");
       const bot = await ctxFor(await asBot());
       const person = await ctxFor(await connected(STAFF));
       const namesFor = async (ctx) => G.definitionsFor(ctx.auth, await G.readyFor(ctx)).map((t) => t.name);
-      const closed = ['snippet_save', 'snippet_list', 'snippet_withdraw', 'email_send'];
+      const closed = ['email_send'];
       const botNames = await namesFor(bot);
       expect(closed.filter((n) => botNames.includes(n))).toEqual([]);
       expect(['task_create', 'alert_it', 'whoami'].filter((n) => botNames.includes(n))).toEqual(['task_create', 'alert_it', 'whoami']);
       expect((await namesFor(person)).filter((n) => n.startsWith('snippet_'))).toEqual(['snippet_save', 'snippet_list', 'snippet_withdraw']);
+      expect(botNames.filter((n) => n.startsWith('snippet_'))).toEqual(['snippet_save', 'snippet_list', 'snippet_withdraw']);
       const A = require('../services/mcp/actTools');
-      const S = require('../services/mcp/snippetTools');
-      for (const [name, args, say] of [['snippet_save', { title: 'x', code: 'return 1;' }, S.NOT_FOR_AI], ['snippet_list', {}, S.NOT_FOR_AI], ['snippet_withdraw', { id: 1 }, S.NOT_FOR_AI], ['email_send', { to: ['a@example.test'], subject: 's', text: 't' }, A.NOT_FOR_AI_EMAIL]]) {
+      for (const [name, args, say] of [['email_send', { to: ['a@example.test'], subject: 's', text: 't' }, A.NOT_FOR_AI_EMAIL]]) {
         const r = await G.callFor(bot.auth, bot, name, args);
         expect([name, r.isError, textOf(r)]).toEqual([name, true, say]);
         expect(textOf(r)).toMatch(/not available for an AI user's connection yet/);

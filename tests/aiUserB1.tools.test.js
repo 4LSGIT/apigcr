@@ -6,10 +6,11 @@
 //
 //   - the /mcp gate: the identity it sets is the AI user's own (id, name,
 //     kind, roles), with who approved it beside the connection;
-//   - the tools: filing code (the three snippet tools) and sending email are
-//     not in its list and a call by name is refused in words, logged as
-//     refused, before anything else is read; everything else is as for a
-//     person, and a person's list is untouched;
+//   - the tools: sending email is not in its list and a call by name is
+//     refused in words, logged as refused, before anything else is read;
+//     everything else is as for a person, and a person's list is untouched.
+//     Filing code (the three snippet tools) was closed to it until AI user
+//     B2 (§14.12) and is open now: tests/aiUserB2.tools.test.js;
 //   - a task made through it is from the AI user (taskService stood in: the
 //     row itself is tests/aiUserB1.mysql.test.js);
 //   - what it is told about itself: the instructions and whoami.
@@ -26,7 +27,8 @@ const S = require('../services/mcp/snippetTools');
 
 const flat = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const FROM = 'assistant@example.test';
-const CLOSED = ['email_send', 'snippet_save', 'snippet_list', 'snippet_withdraw'];
+const CLOSED = ['email_send'];
+const SNIPPETS = ['snippet_save', 'snippet_list', 'snippet_withdraw'];   // open to it since AI user B2
 
 // A scripted database: email is set up and filing is switched on, so every tool that can be offered is.
 function makeDb() {
@@ -114,22 +116,23 @@ describe('the /mcp gate (lib/auth.mcp.js)', () => {
 });
 
 describe('the tools of a connection that acts as an AI user', () => {
-  test('which tools say they are closed to it: the three snippet tools and email_send, each with its own sentence', () => {
+  test('which tools say they are closed to it: email_send alone, with its own sentence — the three snippet tools no longer do', () => {
     expect(G.TOOLS.filter((t) => 'notForAi' in t).map((t) => t.name).sort()).toEqual([...CLOSED].sort());
     for (const t of G.TOOLS.filter((x) => CLOSED.includes(x.name))) {
-      expect([t.name, t.notForAi]).toEqual([t.name, t.name === 'email_send' ? A.NOT_FOR_AI_EMAIL : S.NOT_FOR_AI]);
+      expect([t.name, t.notForAi]).toEqual([t.name, A.NOT_FOR_AI_EMAIL]);
       expect(t.notForAi).toMatch(/^NOT_AVAILABLE: .* is not available for an AI user's connection yet\. Nothing was (saved or changed|sent)\./);
     }
-    expect(S.NOT_FOR_AI).toBe("NOT_AVAILABLE: filing code is not available for an AI user's connection yet. Nothing was saved or changed. Say so; a person can connect the app as themselves to file code.");
+    expect('NOT_FOR_AI' in S).toBe(false);
+    expect(G.TOOLS.filter((x) => SNIPPETS.includes(x.name)).map((t) => G.closedToAi(t, AI_AUTH()))).toEqual([false, false, false]);
   });
 
   test('closedToAi: only a tool that says so, only for an AI user', () => {
-    const save = G.TOOLS.find((t) => t.name === 'snippet_save'); const task = G.TOOLS.find((t) => t.name === 'task_create');
+    const save = G.TOOLS.find((t) => t.name === 'email_send'); const task = G.TOOLS.find((t) => t.name === 'task_create');
     expect([G.closedToAi(save, AI_AUTH()), G.closedToAi(save, PERSON_AUTH()), G.closedToAi(task, AI_AUTH()), G.closedToAi(save, null), G.closedToAi(save, { ...AI_AUTH(), user_type: 0 })]).toEqual([true, false, false, false, false]);
     expect([G.closedToAi({ notForAi: '' }, AI_AUTH()), G.closedToAi({ notForAi: true }, AI_AUTH()), G.closedToAi({}, AI_AUTH())]).toEqual([false, false, false]);
   });
 
-  test('its list is a person\'s list without those four; a person\'s list still holds them', async () => {
+  test('its list is a person\'s list without email_send; a person\'s list still holds it', async () => {
     const db = makeDb();
     for (const levels of [['read'], ['read', 'write']]) {
       const person = await namesFor(ctxOf(db, PERSON_AUTH(levels)));
@@ -142,15 +145,15 @@ describe('the tools of a connection that acts as an AI user', () => {
     const forced = new Set(CLOSED);
     expect(G.definitionsFor(AI_AUTH(), forced).map((t) => t.name).filter((n) => CLOSED.includes(n))).toEqual([]);
     expect(G.definitionsFor(PERSON_AUTH(), forced).map((t) => t.name).filter((n) => CLOSED.includes(n)).sort()).toEqual([...CLOSED].sort());
-    // readyFor does not even ask whether a closed tool is set up
+    // readyFor does not even ask whether a closed tool is set up: only the snippet switch is read
     const asked = makeDb();
     const ready = await G.readyFor(ctxOf(asked, AI_AUTH(), AI_CONN));
-    expect([...ready]).toEqual([]);
-    expect(asked.seen).toEqual([]);
+    expect([...ready].sort()).toEqual([...SNIPPETS].sort());
+    expect([...new Set(asked.seen)]).toEqual(['SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1']);
   });
 
   test('a call by name: refused with the tool\'s own sentence, logged as refused under the AI user, and nothing else is read or sent', async () => {
-    for (const [name, args, say] of [['snippet_save', { title: 'x', code: 'return 1;' }, S.NOT_FOR_AI], ['snippet_list', {}, S.NOT_FOR_AI], ['snippet_withdraw', { id: 1 }, S.NOT_FOR_AI], ['email_send', { to: ['dana@example.test'], subject: 's', text: 't' }, A.NOT_FOR_AI_EMAIL]]) {
+    for (const [name, args, say] of [['email_send', { to: ['dana@example.test'], subject: 's', text: 't' }, A.NOT_FOR_AI_EMAIL]]) {
       const db = makeDb();
       const c = ctxOf(db, AI_AUTH(), AI_CONN);
       const r = await G.callFor(c.auth, c, name, args);
@@ -161,11 +164,9 @@ describe('the tools of a connection that acts as an AI user', () => {
     expect(emailService.sendEmail).not.toHaveBeenCalled();
   });
 
-  test('the tools refuse on their own too, were the list ever to let one through', async () => {
+  test('the tool refuses on its own too, were the list ever to let it through', async () => {
     const db = makeDb();
     const c = { ...ctxOf(db, AI_AUTH(), AI_CONN), callId: 1 };
-    const save = await S.SNIPPET_TOOLS.find((t) => t.name === 'snippet_save').run(c, { title: 'x', code: 'return 1;' });
-    expect([save.status, save.result.isError, textOf(save.result)]).toEqual([403, true, S.NOT_FOR_AI]);
     const mail = await A.ACT_TOOLS.find((t) => t.name === 'email_send').run(c, { to: ['dana@example.test'], subject: 's', text: 't' });
     expect([mail.status, mail.result.isError, textOf(mail.result)]).toEqual([403, true, A.NOT_FOR_AI_EMAIL]);
     expect(db.seen).toEqual([]);

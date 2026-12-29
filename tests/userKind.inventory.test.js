@@ -76,10 +76,10 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'ai', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 69, byId: 48, staff: 17, person: 25, ai: 3, flags: 7, never: 13 };
+const CLASS_COUNTS = { who: 69, byId: 48, staff: 17, person: 26, ai: 3, flags: 9, never: 13 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
-const SQL_COUNT = 29;
-const JS_COUNT = 23;
+const SQL_COUNT = 30;
+const JS_COUNT = 25;
 
 const INVENTORY = {
   'lib/alerting.js': [
@@ -393,8 +393,11 @@ const INVENTORY = {
     ['who'],
     ['person', "ACTIVE_STAFF"],
     ['person', "ACTIVE_STAFF"],
+    ['person', "ACTIVE_STAFF"],                   // isOpener: the named person (u)
+    ['person', "personSql("],                     // isOpener, the same statement: the list's owner (ow) is a person — a list under an AI user's id names nobody (AI user B2)
     ['person', "ACTIVE_STAFF"],
-    ['person', "ACTIVE_STAFF"],
+    ['flags', "isAi("],                           // openOwnerOf (AI user B2): the row's own user, a person or an AI user — an AI user's snippet opens for its grant's approver, or for nobody
+    ['flags', "isAi("],                           // replaceable (AI user B2): the calling grant's own user decides which `replaces` rule applies
   ],
   'services/optoutService.js': [
     ['who'],

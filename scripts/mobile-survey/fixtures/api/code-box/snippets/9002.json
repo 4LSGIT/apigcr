@@ -1,0 +1,48 @@
+{
+ "status": "success",
+ "review_enabled": true,
+ "review": {
+  "status": "caution",
+  "verdict": "caution",
+  "summary": "Reads one case and, when it is open, sets its status to Closed.",
+  "calls": [
+   {
+    "method": "GET",
+    "path": "/api/cases/EXAMPLE-0005",
+    "what": "reads the case"
+   },
+   {
+    "method": "PATCH",
+    "path": "/api/cases/EXAMPLE-0005",
+    "what": "sets the status to Closed"
+   }
+  ],
+  "concerns": [
+   "It changes a record."
+  ],
+  "reviewed_at": "2026-12-28T15:05:00.000Z"
+ },
+ "snippet": {
+  "title": "Close the Example matter once the discharge order is entered and the trustee's final report is filed",
+  "purpose": "Reads case EXAMPLE-0005. If it is Open, sets its status to Closed.\nChanges nothing else and sends nothing.",
+  "client_name": "Example Assistant for Intake and Scheduling (a made-up app name, long on purpose) https://assistant.example.test/a/very/long/unbroken/address/that/must/wrap/inside/the/box/at/every/width",
+  "created_at": "2026-12-28T15:04:05.000Z",
+  "version": 3,
+  "bytes": 348,
+  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "code": "const c = await apiSend(\"/api/cases/EXAMPLE-0005\");\nif (c.case.case_status !== \"Open\") return \"left as it is: \" + c.case.case_status;\nconst r = await apiSend(\"/api/cases/EXAMPLE-0005\", \"PATCH\", { case_status: \"Closed\" });\nreturn { changed: r.changes, a_long_unbroken_identifier_that_must_wrap_inside_the_code_box_at_every_width_0123456789: true };\n",
+  "runnable": true,
+  "reason": null,
+  "withdrawn": false,
+  "newer_id": null,
+  "mine": false,
+  "owner_name": "Bartholomew-Maximilian Featherstonehaugh-Cholmondeley",
+  "may_run": true,
+  "id": 9002,
+  "ai": {
+   "user_name": "Intake Assistant (2)",
+   "approver_name": "Bartholomew-Maximilian Featherstonehaugh-Cholmondeley",
+   "approved_by_you": false
+  }
+ }
+}

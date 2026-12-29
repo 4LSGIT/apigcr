@@ -52,10 +52,13 @@ const userKind = require('../lib/userKind');
 // SAFE ON A SCHEMA WITHOUT THE COLUMN (scripts/aiUserB1Migrate.js runs per tenant, before or after a deploy).
 // ONE mechanism: no statement that a person's connection runs NAMES the column. A grant row is read WHOLE
 // (`SELECT *` / `g.*`), and a row that has no `approved_by` reads as approved by nobody (approverOf) — which
-// is what every grant on such a schema is. The ONE statement that names it is the INSERT of an AI user's
-// connection (approveRequest); on a schema without the column that INSERT fails, nothing is written, and
-// the approval is refused in words (`ai_not_set_up`). So no connection that acts as an AI user can exist
-// where the column does not.
+// is what every grant on such a schema is. In this file the ONE statement that names it is the INSERT of an
+// AI user's connection (approveRequest); on a schema without the column that INSERT fails, nothing is
+// written, and the approval is refused in words (`ai_not_set_up`). So no connection that acts as an AI user
+// can exist where the column does not. Two more statements name it, both in services/mcpSnippets.js and both
+// reached only for such a connection (AI user B2): ownedByForAi (`replaces` through an AI user's connection)
+// and reviewsLastHourForApprover (Casey's read of code such a connection filed). A person's flow still names
+// it nowhere: where no such connection exists, neither statement is sent.
 //
 // What such a connection may ever hold: the levels below, and no other — never `dev`, never `send`,
 // whatever rows mcp_grant_levels holds for it. Asked at approval, at every token answer and at every call.

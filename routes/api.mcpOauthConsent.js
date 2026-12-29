@@ -153,6 +153,9 @@ const writeOn = (db) => svc.writeEnabled(db);
 // Said for `read` ONLY while filing is switched on (the setting mcp_snippets_enabled, read per request): the
 // snippet tools ride the read level (services/mcp/snippetTools.js SNIPPET_LEVEL). Off, the text above is whole.
 const READ_FILING = ' It can also file a piece of code for you: nothing runs when it does — you open it in YisraCase, read it, and run it yourself or not. Running it is limited to superusers for now.';
+// The same for a connection that acts as an AI user (AI user B2, §14.12), said to the superuser who is about to
+// approve it: an AI user opens no link, so what it files opens for THEM and for the people on their own list.
+const AI_READ_FILING = ' It can also file a piece of code: nothing runs when it does. An AI user cannot open it, so that code opens in YisraCase for you, and for everyone on your own list of people who may open code your AI connections file. Whoever opens it reads it and runs it or not, under their own login, with their own access.';
 /** Is filing on? Anything that cannot be read is off. */
 async function filingOn(db) {
   try { return await require('../services/mcpSnippets').enabled(db) === true; } catch (_) { return false; }   // lazy require (convention)
@@ -277,7 +280,7 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
           aiUsers,
           levels: CONSENT_LEVELS.filter((id) => id !== mcpLevels.WRITE || writing).map((id) => {
             const t = AI_LEVEL_TEXT[id] || { label: id, text: '' };
-            return { id, label: t.label, text: t.text, ...(PASSWORD_LEVELS.includes(id) ? { password: true } : {}) };
+            return { id, label: t.label, text: t.text + (filing && id === 'read' ? AI_READ_FILING : ''), ...(PASSWORD_LEVELS.includes(id) ? { password: true } : {}) };
           }),
         },
       } : {}),
@@ -479,4 +482,4 @@ router.post('/api/mcp-oauth/consent-dev', staff, async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports._test = { READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED, WRITE_OFF, WRITE_NEEDS_READ, WRITE_PASSWORD_ASK, PASSWORD_LEVELS, AI_REFUSED, AI_NOT_SET_UP, AI_LEVEL_TEXT };
+module.exports._test = { READ_FILING, AI_READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED, WRITE_OFF, WRITE_NEEDS_READ, WRITE_PASSWORD_ASK, PASSWORD_LEVELS, AI_REFUSED, AI_NOT_SET_UP, AI_LEVEL_TEXT };

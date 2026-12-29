@@ -27,6 +27,17 @@
 //     withdrawn (isRunnable) — a condition asked at read time, never a
 //     cascade. Live is services/mcpOauthTokens.js grantIsLive: the one test
 //     the connections page makes.
+//   - CODE FILED BY AN AI USER'S CONNECTION (AI user B2, §14.12). Such a row
+//     is stored like any other: user_id is the AI user, grant_id the grant.
+//     An AI user never signs in, so the person it OPENS for is the superuser
+//     who approved that connection (mcp_grants.approved_by, written once),
+//     read from the grant row at EVERY read and never copied (openOwnerOf):
+//     that person, and the people on THAT PERSON'S OWN list. A list held
+//     under the AI user's id names nobody, and neither does any other
+//     person's. An AI user's grant with no approver opens for nobody.
+//     openFor says which of the three the caller is (owner, approver, named)
+//     and what the gate's own test of the pair says (problem:
+//     mcpOauthTokens.actorProblem); what each may DO is the route's to decide.
 'use strict';
 
 const crypto = require('crypto');
@@ -150,13 +161,18 @@ async function staffToName(db, exceptId) {
   return rows.map((r) => ({ user: Number(r.user), user_name: r.user_name == null ? '' : String(r.user_name) }));
 }
 
-/** Has `ownerId` named `userId`, and is `userId` active staff NOW? Both are numbers, or the answer is no. No table: no. */
+/**
+ * Has `ownerId` named `userId`, and is `userId` active staff NOW? Both are numbers, or the answer is no. No table: no.
+ * The list must be a PERSON's (personSql over the owner's own users row `ow`, in this one statement): rows held
+ * under an AI user's id, the automations user's or an id with no users row name nobody, whatever led the caller
+ * to ask under that id. Not "active": a person's list reads as it did while that person is disabled.
+ */
 async function isOpener(db, ownerId, userId) {
   if (!isId(ownerId) || !isId(userId) || ownerId === userId) return false;
   try {
     const [rows] = await db.query(
-      `SELECT 1 AS named FROM ${OPENERS_TABLE} o JOIN users u ON u.user = o.opener_user_id
-        WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND ${ACTIVE_STAFF} LIMIT 1`, [ownerId, userId]);
+      `SELECT 1 AS named FROM ${OPENERS_TABLE} o JOIN users u ON u.user = o.opener_user_id JOIN users ow ON ow.user = o.owner_user_id
+        WHERE o.owner_user_id = ? AND o.opener_user_id = ? AND ${ACTIVE_STAFF} AND ${require('../lib/userKind').personSql('ow')} LIMIT 1`, [ownerId, userId]);   // lazy require (convention)
     return rows.length === 1;
   } catch (e) {
     if (openersTableMissing(e)) return false;
@@ -210,18 +226,96 @@ async function setOpeners(db, ownerId, ids) {
 }
 
 /**
- * Snippet `id` for someone who may OPEN it: its owner (exactly what readOwned returns), or a person its owner
- * has named who is active staff now (isOpener). Anyone else, and a missing id: null — one answer. The row says
- * whose it is (user_id); the caller compares that with its own id to know which of the two it is serving.
+ * For WHOM does this snippet row open — by the kind of its own user and the grant that filed it, both read NOW;
+ * the grant is read whole (this statement does not name approved_by: services/mcpOauthTokens.js approverOf
+ * reads it off the row).
+ * → { ownerId, ai, problem }
+ *   ownerId   the PERSON it opens for, whose list names the others: the row's own user for a person's
+ *             snippet; the grant's approver when the row's user is an AI user; null (nobody) for an AI
+ *             user's row whose grant is missing, is another user's or names no approver, and for a row
+ *             whose user has no users row.
+ *   ai        null, or { userId, approverId } when the row was filed by an AI user's connection.
+ *   problem   null, or the reason the /mcp gate would refuse that grant for WHO it acts as
+ *             (mcpOauthTokens.actorProblem: 'approver_not_superuser', 'grant_actor_mismatch') — the same
+ *             test, on rows read now. The caller treats a snippet whose grant has one as not runnable.
+ * A PERSON's row whose grant is not there (or is another user's) opens as it always did — for that person
+ * and the people that person named — and is not runnable: isRunnable refuses it. An AI user's row is never
+ * opened on the row's user_id: without its own grant there is no approver, so there is nobody.
  */
-async function readFor(db, id, userId) {
+async function openOwnerOf(db, row) {
+  const tokens = require('./mcpOauthTokens');   // lazy require (convention)
+  const [[g]] = await db.query(
+    `SELECT g.*, u.user_auth, u.user_type FROM users u LEFT JOIN mcp_grants g ON g.id = ? AND g.user_id = u.user WHERE u.user = ? LIMIT 1`,
+    [row.grant_id, row.user_id]);
+  if (!g) return { ownerId: null, ai: null, problem: null };          // no users row: nobody
+  const kind = require('../lib/userKind');      // lazy require (convention)
+  const u = { user_auth: g.user_auth, user_type: g.user_type };
+  if (g.id == null) return { ownerId: kind.isAi(u) ? null : Number(row.user_id), ai: null, problem: null };   // no grant of this user's
+  const approverId = tokens.approverOf(g);
+  const bad = await tokens.actorProblem(db, g, u);
+  const problem = bad ? bad.reason : null;
+  if (!kind.isAi(u)) return { ownerId: Number(row.user_id), ai: null, problem };
+  if (!isId(approverId)) return { ownerId: null, ai: null, problem };
+  return { ownerId: approverId, ai: { userId: Number(row.user_id), approverId }, problem };
+}
+
+/**
+ * Snippet `id` for someone who may OPEN it, and as what → { row, as, ownerId, ai, problem } | null.
+ *   as 'owner'     the row is the caller's own (exactly what readOwned returns; nothing else is read)
+ *   as 'approver'  an AI user's connection filed it, and the caller approved that connection
+ *   as 'named'     the person it opens for (ownerId: the owner, or that approver) has named the caller, who
+ *                  is active staff now (isOpener) — asked only when `named` is not false
+ * Anyone else, and a missing id: null — one answer. ownerId, ai and problem are openOwnerOf's (for 'owner':
+ * the caller, null, null).
+ */
+async function openFor(db, id, userId, { named = true } = {}) {
   if (!isId(id) || !isId(userId)) return null;
   const own = await readOwned(db, id, userId);
-  if (own) return own;
+  if (own) return { row: own, as: 'owner', ownerId: userId, ai: null, problem: null };
   const [[row]] = await db.query(`SELECT ${READ_COLUMNS}
        FROM ${TABLE} WHERE id = ? LIMIT 1`, [id]);
   if (!row) return null;
-  return (await isOpener(db, Number(row.user_id), userId)) ? row : null;
+  const who = await openOwnerOf(db, row);
+  if (who.ownerId === null) return null;
+  if (who.ai && who.ownerId === userId) return { row, as: 'approver', ...who };
+  if (named === false) return null;
+  return (await isOpener(db, who.ownerId, userId)) ? { row, as: 'named', ...who } : null;
+}
+
+/**
+ * Snippet `id` for someone who may OPEN it: its owner (exactly what readOwned returns), a person its owner
+ * has named who is active staff now — or, for one an AI user's connection filed, the superuser who approved
+ * that connection and the people THAT person named (openFor). Anyone else, and a missing id: null — one answer.
+ */
+async function readFor(db, id, userId) {
+  const o = await openFor(db, id, userId);
+  return o ? o.row : null;
+}
+
+/**
+ * For an AI user's connection: its snippet `id` that `replaces` may name — one of the same AI user's, filed
+ * by a connection that the SAME person approved as approved `grantId` — or null. A new version then opens for
+ * the person the earlier one opens for. (A person's connection asks ownedBy, as it always did.)
+ */
+async function ownedByForAi(db, id, userId, grantId) {
+  const [[row]] = await db.query(
+    `SELECT s.id FROM ${TABLE} s JOIN mcp_grants g ON g.id = s.grant_id AND g.user_id = s.user_id
+      WHERE s.id = ? AND s.user_id = ?
+        AND g.approved_by = (SELECT g2.approved_by FROM mcp_grants g2 WHERE g2.id = ? AND g2.user_id = ?) LIMIT 1`, [id, userId, grantId, userId]);
+  return row || null;
+}
+
+/**
+ * The snippet `id` that `replaces` may name for the connection `grantId` of `userId`, or null. WHICH rule
+ * applies is decided here from the calling grant's own user, read now — never from a claim on the request, so
+ * a missing kind can not select the wider rule: a person's connection asks ownedBy, an AI user's ownedByForAi,
+ * and a grant that is not this user's (or a user with no row) names nothing.
+ */
+async function replaceable(db, id, userId, grantId) {
+  if (!isId(id) || !isId(userId) || !isId(grantId)) return null;
+  const [[u]] = await db.query(`SELECT u.user_type FROM mcp_grants g JOIN users u ON u.user = g.user_id WHERE g.id = ? AND g.user_id = ? LIMIT 1`, [grantId, userId]);
+  if (!u || u.user_type == null) return null;
+  return require('../lib/userKind').isAi(u) ? ownedByForAi(db, id, userId, grantId) : ownedBy(db, id, userId);   // lazy require (convention)
 }
 
 // ── Casey's read (S3): the review_* columns ─────────────────────────────────
@@ -268,6 +362,18 @@ async function storeReview(db, { id, userId, status, json, model }) {
 /** How many of the person's snippets had a review attempt begin in the last hour (the per-person limit's count). */
 async function reviewsLastHour(db, userId) {
   const [[r]] = await db.query(`SELECT COUNT(*) AS n FROM ${TABLE} WHERE user_id = ? AND review_started_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR`, [userId]);
+  return Number(r.n);
+}
+
+/**
+ * The same count for code AI users' connections filed, per the person who APPROVED those connections — the
+ * person such code opens for — across every AI user and connection of theirs. Kept apart from that person's
+ * own snippets' count, and from every other approver's. (An AI-only path: it names approved_by.)
+ */
+async function reviewsLastHourForApprover(db, approverId) {
+  const [[r]] = await db.query(
+    `SELECT COUNT(*) AS n FROM ${TABLE} s JOIN mcp_grants g ON g.id = s.grant_id AND g.user_id = s.user_id
+      WHERE g.approved_by = ? AND s.review_started_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR`, [approverId]);
   return Number(r.n);
 }
 
@@ -339,7 +445,8 @@ async function withdraw(db, { id, userId, grantId }) {
 
 module.exports = {
   TABLE, TITLE_MAX, PURPOSE_MAX, CODE_MAX_BYTES, HELD_MAX, DAY_LIMIT, ENABLED_SETTING,
-  REVIEW_FINAL, REVIEW_STALE_S, REVIEW_RETRY_S, REVIEW_HOUR_LIMIT, reviewColumnsMissing, reviewOf, claimReview, storeReview, reviewsLastHour,
+  REVIEW_FINAL, REVIEW_STALE_S, REVIEW_RETRY_S, REVIEW_HOUR_LIMIT, reviewColumnsMissing, reviewOf, claimReview, storeReview, reviewsLastHour, reviewsLastHourForApprover,
   sha256Of, enabled, isRunnable, whyNotRunnable, grantOf, tableMissing, versionsOf, ownedBy, readOwned, newerOf, withdrawOwned, heldBy, filedToday, file, listFiledBy, withdraw,
   OPENERS_TABLE, OPENERS_MAX, ACTIVE_STAFF, openersTableMissing, openersOf, staffToName, isOpener, checkOpenerIds, setOpeners, readFor,
+  openOwnerOf, openFor, ownedByForAi, replaceable,
 };

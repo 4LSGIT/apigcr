@@ -68,6 +68,12 @@ function makeDb({ setting = '1', users = { 6: SU_ROW }, snippets, grants, table 
       if (/^SELECT g\.id, g\.user_id, g\.revoked_at, g\.jwt_version, u\.user_auth, EXISTS \(.*\) AS has_key FROM mcp_grants g LEFT JOIN users u ON u\.user = g\.user_id WHERE g\.id = \? LIMIT 1$/.test(s)) {
         return [g[params[0]] ? [g[params[0]]] : []];
       }
+      // AI user B2: on the way to "is the caller named", the filing grant is read whole to learn for whom the row opens
+      // (services/mcpSnippets openOwnerOf). Every grant here is a person's own: no approver, a person's kind.
+      if (s === 'SELECT g.*, u.user_auth, u.user_type FROM users u LEFT JOIN mcp_grants g ON g.id = ? AND g.user_id = u.user WHERE u.user = ? LIMIT 1') {
+        const x = g[params[0]];
+        return [[x && x.user_id === params[1] ? { ...x, user_type: 1 } : { id: null, user_auth: 'authorized', user_type: 1 }]];   // every user of this file is a person; no grant of theirs: the grant's columns are NULL
+      }
       // S4 (people the owner named): asked only once the caller is known not to be the owner. Nobody is named in
       // this file — tests/codeBoxSnippetOpeners.test.js is where someone is — so every expectation here is also
       // the proof that, with no one named, a snippet is its owner's alone.
@@ -76,7 +82,7 @@ function makeDb({ setting = '1', users = { 6: SU_ROW }, snippets, grants, table 
         const r = rows.find((x) => x.id === params[0]);
         return [r ? [{ ...r, bytes: Buffer.byteLength(r.code, 'utf8') }] : []];
       }
-      if (/^SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u\.user = o\.opener_user_id WHERE o\.owner_user_id = \? AND o\.opener_user_id = \? AND u\.user_auth LIKE 'authorized%' AND \(u\.user_type NOT IN \(0, 2\)\) LIMIT 1$/.test(s)) return [[]];
+      if (/^SELECT 1 AS named FROM mcp_snippet_openers o JOIN users u ON u\.user = o\.opener_user_id JOIN users ow ON ow\.user = o\.owner_user_id WHERE o\.owner_user_id = \? AND o\.opener_user_id = \? AND u\.user_auth LIKE 'authorized%' AND \(u\.user_type NOT IN \(0, 2\)\) AND \(ow\.user_type NOT IN \(0, 2\)\) LIMIT 1$/.test(s)) return [[]];
       if (/^SELECT id, replaces_id FROM mcp_snippets WHERE user_id = \?$/.test(s)) return [rows.filter((x) => x.user_id === params[0]).map((x) => ({ id: x.id, replaces_id: x.replaces_id }))];
       if (/^SELECT MAX\(id\) AS id FROM mcp_snippets WHERE replaces_id = \? AND user_id = \? AND withdrawn_at IS NULL$/.test(s)) {
         const ids = rows.filter((x) => x.replaces_id === params[0] && x.user_id === params[1] && x.withdrawn_at == null).map((x) => x.id);

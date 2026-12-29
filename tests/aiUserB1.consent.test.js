@@ -55,6 +55,7 @@ describe('the consent routes, for a connection that acts as an AI user', () => {
       async query(sql, params = []) {
         const f = String(sql).replace(/\s+/g, ' ').trim();
         d.statements.push(f);
+        if (f === 'SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1') return [d.settings[params[0]] != null ? [{ value: d.settings[params[0]] }] : [], []];   // filingOn (AI user B2)
         if (f.startsWith('SELECT `key`, `value` FROM app_settings')) return [params[0].filter((k) => d.settings[k] != null).map((k) => ({ key: k, value: d.settings[k] })), []];
         if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ userId: params[1], status: params[5], details: JSON.parse(params[10]), raw: JSON.stringify(params) }); return [{}, []]; }
         if (f === 'SELECT user, username, user_auth, roles, user_type, email, recovery_email, password_version FROM users WHERE user = ?') return [d.users[params[0]] ? [{ password_version: 0, ...d.users[params[0]] }] : [], []];
@@ -131,6 +132,19 @@ describe('the consent routes, for a connection that acts as an AI user', () => {
       expect(r.json.actAs.levels[1].text).toContain('It does this as the AI user');
       const { AI_LEVEL_TEXT } = require('../routes/api.mcpOauthConsent')._test;
       expect(Object.keys(AI_LEVEL_TEXT)).toEqual([...tokens.AI_LEVELS]);
+    });
+
+    test('filing code (AI user B2): while the firm has it on, the AI choice\'s `read` text ends by saying whom filed code opens for; off, unreadable or any other value, it does not — and the person\'s own text is its own', async () => {
+      const { AI_LEVEL_TEXT, AI_READ_FILING, READ_FILING } = require('../routes/api.mcpOauthConsent')._test;
+      expect(AI_READ_FILING).toBe(' It can also file a piece of code: nothing runs when it does. An AI user cannot open it, so that code opens in YisraCase for you, and for everyone on your own list of people who may open code your AI connections file. Whoever opens it reads it and runs it or not, under their own login, with their own access.');
+      db.settings.mcp_write_enabled = '1';
+      for (const [value, on] of [['1', true], ['0', false], [undefined, false], ['true', false], ['yes', false]]) {
+        if (value === undefined) delete db.settings.mcp_snippets_enabled; else db.settings.mcp_snippets_enabled = value;
+        const r = await show({ token: login(6) });
+        expect([value, r.status, r.json.actAs.levels[0].text]).toEqual([value, 200, AI_LEVEL_TEXT.read.text + (on ? AI_READ_FILING : '')]);
+        expect([value, r.json.actAs.levels[1].text]).toEqual([value, AI_LEVEL_TEXT.write.text]);                     // `read` only
+        expect([value, r.json.levels[0].text.endsWith(READ_FILING), r.json.levels[0].text.includes('An AI user cannot open it')]).toEqual([value, on, false]);
+      }
     });
 
     test('anyone who is not a superuser by the ROW: no such key, and the AI users are not even asked for — whatever the token claims', async () => {

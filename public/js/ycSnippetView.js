@@ -83,6 +83,21 @@
  *      no Discard. Casey's read, the tick-box and review_ack are rule 7's,
  *      the same for this reader as for the owner. Every other rule above
  *      holds unchanged.
+ *   9. CODE AN AI USER'S CONNECTION FILED (AI user B2;
+ *      ref/MCP_OAUTH_DESIGN.md §14.12). When the server sends `ai` with
+ *      `mine: false`, the snippet was filed by a connection that acts as an
+ *      AI user — a name of its own in YisraCase, not a person — and it opens
+ *      for the superuser who approved that connection and for the people
+ *      that superuser named. The first line says so before anything else:
+ *      the AI user's name, who approved the connection (the reader — "you" —
+ *      only when the server says approved_by_you is true), and for a named
+ *      reader that it opens through that person's list. Both names are the
+ *      server's text, put on the page with textContent between this page's
+ *      own words; the app's name stays alone on its own labelled line, as
+ *      for every snippet. It is never shown as the reader's own code: the
+ *      "of yours" lines are for `mine: true` alone. Discard is offered only
+ *      on the server's own may_discard: true (the approver). Every other
+ *      rule above holds unchanged.
  *
  * Output, console lines, Stop and the time limit are the Code window's
  * sealed mode: the same box, the same text for each way a run ends
@@ -120,6 +135,11 @@
     filedByA: 'Filed by the AI connection of ',
     filedByB: '. That person may not have seen this code. You run it as yourself, with your own access.',
     someone: 'another person',
+    filedAiA: 'Filed by the connection of the AI user ',
+    filedAiYou: ', which you approved. An AI user is not a person, and this is not code of yours: nobody has checked it. You run it as yourself, with your own access.',
+    filedAiByA: ', which ',
+    filedAiByB: ' approved. It opens for you because that person named you; that person may not have seen this code. You run it as yourself, with your own access.',
+    someAi: '(no name)',
     nameLabel: 'The name it gave itself — its own word, not verified',
     claimLabel: 'What the AI says it does — its own claim, not checked',
     codeLabel: 'The code',
@@ -460,6 +480,18 @@
   }
   /** Rule 8: the snippet on screen is another person's, who named the reader. Only the server's own `false` says so. */
   function notMine(s) { return !!s && s.mine === false; }
+  /**
+   * Rule 9: the snippet on screen was filed by an AI user's connection → { user, approver, you } (names as
+   * visible text), or null. Only with the server's own `mine: false` and an `ai` object; `you` only on its own `true`.
+   */
+  function aiOf(s) {
+    if (!notMine(s) || !s.ai || typeof s.ai !== 'object') return null;
+    return {
+      user: typeof s.ai.user_name === 'string' ? visible(s.ai.user_name).trim() : '',
+      approver: typeof s.ai.approver_name === 'string' ? visible(s.ai.approver_name).trim() : '',
+      you: s.ai.approved_by_you === true,
+    };
+  }
 
   function setStatus(t) { D.status.textContent = t; }
 
@@ -499,7 +531,11 @@
     var other = notMine(s);
     var owner = other && typeof s.owner_name === 'string' ? visible(s.owner_name).trim() : '';
     // Rule 8: whose it is, as text. The page's own words stand on both sides of the name; nothing is built from it.
-    D.from.textContent = other ? T.filedByA + (owner || T.someone) + T.filedByB : (name ? T.filedNamed : T.filedUnnamed);
+    // Rule 9: an AI user's connection filed it — said first, and never as the reader's own.
+    var ai = aiOf(s);
+    D.from.textContent = ai
+      ? T.filedAiA + (ai.user || T.someAi) + (ai.you ? T.filedAiYou : T.filedAiByA + (ai.approver || T.someone) + T.filedAiByB)
+      : other ? T.filedByA + (owner || T.someone) + T.filedByB : (name ? T.filedNamed : T.filedUnnamed);
     D.warnText.textContent = other ? T.warnOther : T.warn;
     D.name.textContent = visible(name);          // alone on its own labelled line: it cannot pass for this page's words
     D.title.textContent = visible(s.title);
@@ -530,7 +566,8 @@
     D.state.hidden = !why;
     D.warn.hidden = !!why;
     D.run.hidden = !!why;
-    D.discard.hidden = other || s.withdrawn === true;   // not the reader's to discard; or already discarded
+    // not the reader's to discard (rule 9: unless the server says so, to the approver); or already discarded
+    D.discard.hidden = (other && s.may_discard !== true) || s.withdrawn === true;
     drawReview(mine);
   }
 

@@ -804,6 +804,16 @@ file, now and later, until you untick them and save again.
 - Read it first, exactly as you would your own. If you cannot tell what it
   does, do not run it.
 
+**Code filed by an AI user's connection.** A superuser can connect an AI app
+so that it works under an AI user's name (see
+[AI connections](../08-Admin-Tools/14-ai-connections.md)). An AI user cannot
+sign in, so code such a connection files opens for the superuser who
+approved the connection and for the people that superuser named — the same
+list as above. The line at the top names the AI user and says who approved
+its connection; the code is never shown as your own. You run it as yourself,
+with your own access. The superuser who approved the connection can discard
+it; a named person cannot.
+
 ## What your firm controls
 
 Your firm's launcher settings (More → YisraCase Config → Firm, see

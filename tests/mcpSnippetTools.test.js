@@ -60,6 +60,8 @@ function makeDb(over = {}) {
       if (f.startsWith('SELECT id, tool, args FROM mcp_call_log')) { d.budget = { sql: f, params }; return [d.counted, []]; }
       if (f === 'SELECT host FROM mcp_grants WHERE id = ? AND user_id = ? LIMIT 1') return [d.grants.filter((g) => g.id === params[0] && g.user_id === params[1]).map((g) => ({ host: g.host })), []];
       if (/\bmcp_snippets\b/.test(f) && d.tableGone) throw Object.assign(new Error("Table 'x_test.mcp_snippets' doesn't exist"), { code: 'ER_NO_SUCH_TABLE' });
+      // AI user B2: which `replaces` rule applies is read from the calling grant's own user (services/mcpSnippets replaceable); everyone here is a person
+      if (f === 'SELECT u.user_type FROM mcp_grants g JOIN users u ON u.user = g.user_id WHERE g.id = ? AND g.user_id = ? LIMIT 1') return [d.grants.filter((g) => g.id === params[0] && g.user_id === params[1]).map(() => ({ user_type: 1 })), []];
       if (f === 'SELECT id, user_id, grant_id, replaces_id, withdrawn_at FROM mcp_snippets WHERE id = ? AND user_id = ? LIMIT 1') return [d.snippets.filter((s) => s.id === params[0] && s.user_id === params[1]), []];
       if (f === 'SELECT COUNT(*) AS n FROM mcp_snippets s JOIN mcp_grants g ON g.id = s.grant_id WHERE s.user_id = ? AND s.withdrawn_at IS NULL AND g.revoked_at IS NULL') {
         return [[{ n: d.held != null ? d.held : d.snippets.filter((s) => s.user_id === params[0] && !s.withdrawn_at).length }], []];
@@ -112,7 +114,7 @@ describe('the tools', () => {
     // the level is written once: no tool names it but through the constant
     const src = read('services/mcp/snippetTools.js');
     expect(src.match(/level:/g)).toHaveLength(1);
-    expect(src).toMatch(/const common = \{ level: SNIPPET_LEVEL, available, unavailable: NOT_ENABLED, notForAi: NOT_FOR_AI \};/);
+    expect(src).toMatch(/const common = \{ level: SNIPPET_LEVEL, available, unavailable: NOT_ENABLED \};/);   // no notForAi since AI user B2: an AI user's connection files too
     expect([S.TITLE_MAX, S.PURPOSE_MAX, S.CODE_MAX_BYTES, S.HELD_MAX, S.DAY_LIMIT, T.SAVE_LIMIT, S.ENABLED_SETTING]).toEqual([120, 2000, 100000, 500, 100, 30, 'mcp_snippets_enabled']);
   });
 

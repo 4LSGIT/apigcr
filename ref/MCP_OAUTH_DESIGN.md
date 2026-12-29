@@ -2601,7 +2601,8 @@ the code. What the person then sees and may do with it is §13.3.
   setting is left off until the list at the end of §13.3 is done.
 - **The table `mcp_snippets`** (`scripts/mcpSnippetsS2aMigrate.js`; sensitive
   tier in `lib/sqlGuard.js`): the owner (`user_id`, the person the filing
-  connection acts as), the connection (`grant_id`), the app's name when it
+  connection acts as — or the AI user it acts as, whose code opens for the
+  connection's approver: §14.12), the connection (`grant_id`), the app's name when it
   was filed, a title, the AI's own account of what the code does (`purpose`,
   an unverified claim), the code, its SHA-256, `replaces_id`, and
   `withdrawn_at`. What was filed never changes: after the INSERT only
@@ -2649,7 +2650,9 @@ the code. What the person then sees and may do with it is §13.3.
   a field, or a version that was not passed, is not runnable. The cap of 500
   is narrower on purpose and goes by `revoked_at` alone: the snippets of a
   lapsed or signed-out connection still count as held. WHO is asking is the
-  reader's own check: the owner, or a person the owner named (§13.6).
+  reader's own check: the owner, or a person the owner named (§13.6). For a
+  connection that acts as an AI user, live also means what the gate asks of
+  who it acts as (§14.12).
 - **No tool reports a run.** Nothing says whether a snippet was opened, run,
   or what it returned.
 - **What the AI is told** (the tool descriptions): the code runs later, only
@@ -2663,7 +2666,9 @@ the code. What the person then sees and may do with it is §13.3.
 ### 13.3 S2b — the link and the view (built)
 
 The link of §13.2 opens ONE view in the shell, for the snippet's owner (and
-for a person the owner named, with the differences of §13.6): the
+for a person the owner named, with the differences of §13.6; for code an AI
+user's connection filed, for the superuser who approved that connection and
+the people that superuser named: §14.12): the
 code, read-only, with a **Run** button. It is the only way filed code reaches
 a run, and it is a different module from the Code window on purpose — the
 Code window still takes its text from the person's own typing or paste and
@@ -3515,7 +3520,8 @@ the tick-box at six widths, light and dark, every string at its cap).
 A snippet's owner can name other staff members who may open the code the
 owner's AI connections file, read it, and run it as themselves. It exists so
 that the person who connected an AI app is not the only one who can use what
-it files. Whether a snippet's owner must be a superuser, and whether naming
+it files. The same list also names who may open code filed by a connection
+its owner approved for an AI user (§14.12). Whether a snippet's owner must be a superuser, and whether naming
 is, are the two rulings of §13.7 this slice leaves where they were.
 
 - **The list** (`mcp_snippet_openers`, `scripts/mcpSnippetOpenersS4Migrate.js`;
@@ -3758,9 +3764,9 @@ tool and no `send` level (§14.11).
 
 ### 14.7 Not built
 
-- For a connection that acts as an AI user (§14.11): filing code, sending
-  email, the developer tools and the `send` level; its approver narrowing its
-  levels; moving it to another approver.
+- For a connection that acts as an AI user (§14.11): sending email, the
+  developer tools and the `send` level; its approver narrowing its levels;
+  moving it to another approver. (It files code: §14.12.)
 - Removing an AI user. It is disabled, like a person.
 - The report columns: `lib/reportSchema/manifest.js` gains `user_type` and
   `ai_as_staff`, with the report grants re-provisioned per tenant before
@@ -4094,14 +4100,18 @@ approved a grant whose `user_id` is an AI user; NULL on a person's own.
 **A schema without the column** is safe by one mechanism: no statement that
 a person's connection runs names it. A grant row is read whole (`SELECT *`,
 `g.*`) and a row with no `approved_by` reads as approved by nobody
-(`approverOf`). The one statement that names the column is the INSERT of an
-AI user's connection; where the column is missing it fails, nothing is
-written, and the approval is refused in words (`ai_not_set_up`, 409). A
+(`approverOf`). Three statements name the column, each reached only for a
+connection that acts as an AI user: the INSERT of such a connection
+(`approveRequest`), and in `services/mcpSnippets.js` `ownedByForAi`
+(`replaces` through such a connection) and `reviewsLastHourForApprover`
+(Casey's read of code such a connection filed; §14.12). Where the column is
+missing the INSERT fails, nothing is written, and the approval is refused in
+words (`ai_not_set_up`, 409), so the other two are never sent there. A
 disable and a password change, which end the connections a person approved,
 read the AI users' live grants whole and match the approver in JavaScript. So no
 such connection can exist where the column does not, and a person's flow is
-the same on either schema. A test pins that the file names the column in one
-statement.
+the same on either schema. A test pins that `services/mcpOauthTokens.js`
+names the column in one statement.
 
 **Approval.** `GET /api/mcp-oauth/request/:id` carries `actAs` (the active
 AI users and the levels in an AI user's wording) only for a superuser, read
@@ -4186,9 +4196,9 @@ user as well) and cannot be ticked: `tickDev` is its own user's, and nobody
 is signed in as an AI user.
 
 **Tools closed to it.** A tool that carries `notForAi` is left out of its
-list and refused by name with that sentence, logged as refused: the three
-snippet tools ("filing code is not available for an AI user's connection
-yet") and `email_send`. Each also refuses on its own.
+list and refused by name with that sentence, logged as refused:
+`email_send`, which also refuses on its own. The three snippet tools are
+open to it (§14.12).
 
 **The pages.** `GET /api/mcp-oauth/connections` puts `actsAs` on such a row
 and on no other: `{ ai, name, asStaff, approvedBy: { id, username, name },
@@ -4207,3 +4217,129 @@ written as text.
 migration, the approval's locks beside `lib/usersLock.js`, the consent
 route with bodies that are not text, every state of the table above, a task
 made through it).
+
+### 14.12 Code filed by an AI user's connection
+
+A connection that acts as an AI user (§14.11) files code with the three
+snippet tools of §13.2, as a person's connection does. An AI user never
+signs in, so the code opens for a person instead (ruling, 2026-12-29): the
+superuser who approved that connection, and anyone that superuser names —
+the same rule as for that superuser's own connections. No schema changed.
+
+**Approval.** While filing is on, the consent pane's text for `read` under
+"Act as an AI user" ends with `AI_READ_FILING`
+(`routes/api.mcpOauthConsent.js`): the connection can file code, and that
+code opens for the approver and for everyone on the approver's own list, to
+be run under their own login.
+
+**Filing.** `snippet_save`, `snippet_list` and `snippet_withdraw` are listed
+for such a connection under the same switch, at the same level, with the
+same refusals. The row is stored as any other: `user_id` is the AI user,
+`grant_id` the grant. The limits of §13.2 are per `user_id`, so per AI user,
+across its connections. `snippet_list` and `snippet_withdraw` are scoped as
+for a person: to the calling grant AND its user, so a connection sees what
+it filed itself and nothing else. A person's own connection therefore never
+lists or withdraws what a connection they approved for an AI user filed, and
+the reverse. `replaces` may name only a snippet of the same AI user that was
+filed on a connection the same person approved (`ownedByForAi`), so a new
+version never opens for a different approver than the one it replaces. Which
+rule `replaces` follows is decided from the calling grant's own user row,
+read then (`replaceable`), never from a claim on the request: an unknown
+kind names nothing.
+`snippet_save`'s answer and the connection's instructions say that the link
+opens for the superuser who approved the connection and the people that
+superuser named (`SAVED_NOTE_AI`, `FILED_RUNS_AI`); neither names anyone.
+Filing notifies nobody, as for a person's connection.
+
+**Who it opens for.** `openOwnerOf` (`services/mcpSnippets.js`) reads the
+filing grant whole at every read and decides for whom the row opens; nothing
+is copied onto the snippet, and `approved_by` is written once (§14.11).
+
+| The filing grant, read now | Opens for |
+|---|---|
+| its user is a person (any person's snippet) | that person, and the people on that person's list — §13.6, unchanged |
+| its user is an AI user and it names an approver | the approver, and the people on the APPROVER's own list (`mcp_snippet_openers` rows whose `owner_user_id` is the approver, each active staff now) |
+| its user is an AI user and it names no approver | nobody |
+| the row's user is an AI user and the grant is missing or another user's | nobody |
+| the row's user is a person and the grant is missing or another user's | that person and that person's list, as before this slice; not runnable (§13.2) |
+| the row's user has no `users` row | nobody |
+
+The list itself is checked where it is read: `isOpener` joins the list
+owner's `users` row and requires a person (`personSql`), so rows held under
+an AI user's id — or under an approver that is itself an AI user — name
+nobody, whatever the grant row says.
+
+A list row held under the AI user's own id names nobody, and neither does
+another person's list. Another superuser who is not on the approver's list
+gets the one 404 of §13.3, as a stranger does for a person's snippet.
+`openFor` answers `as`: `owner`, `approver` or `named`.
+
+**What each may do** (`routes/api.codeBox.js`):
+
+| | The approver | A person the approver named |
+|---|---|---|
+| read, and ask for Casey's read | yes | yes |
+| run | only while a superuser by the stored row (else the sealed refusal, 403) | as themselves, only while the APPROVER is a superuser by the stored row |
+| discard | yes | no: the one 404 |
+
+The run is the caller's own sealed run, with the caller's identity and
+access — never the AI user's — and the confirmations of §13.4 are unchanged.
+Casey's read asks of both what it asks of an owner and a named person
+(§13.5, §13.6); its claim is made under the row's `user_id`, the AI user.
+Its hourly limit is counted per approver — the person the code opens for —
+across every AI user and connection that person approved
+(`reviewsLastHourForApprover`), apart from that person's own snippets and
+from every other approver's, so one approver's volume neither uses up nor
+shows another's.
+
+**When the connection no longer works.** A person's snippet whose filing
+connection is not live stays readable and is not runnable (§13.2; 409
+`snippet_not_runnable`, and no new review is asked). The same holds here,
+with one more test: runnable also needs what the gate asks of such a grant
+on every call (`actorProblem`, on rows read at that request). So the snippet
+is read-only for everyone — the approver and the people they named — while
+the grant is ended, lapsed or signed out, the AI user is disabled, the
+approver is disabled or no longer a superuser, or the pair is one this code
+never writes (`grant_actor_mismatch`). It is runnable again when the grant
+works again; an ended grant never does. A disabled approver cannot sign in
+at all; an approver who is active but no longer a superuser still reads the
+code and can discard it.
+
+**The record.** The run's `admin_audit_log` row is the caller's, as for
+every run, with `snippet_id` and `snippet_sha256`. For code an AI user's
+connection filed it also carries `snippet_owner_user_id` (the row's
+`user_id`: the AI user) and `snippet_approver_user_id`, whoever ran it. The
+two alerts raised at a run (a row that no longer matches its hash, §13.3; a
+flagged snippet run anyway, §13.5) say whether the approver or a person the
+approver named pressed Run.
+
+**The view** (`public/js/ycSnippetView.js`, rule 9). `GET
+/api/code-box/snippets/:id` answers `mine: false` to both readers, with
+`ai: { user_name, approver_name, approved_by_you }` and, for the approver
+alone, `may_discard: true`; a person's snippet carries neither key. The
+first line names the AI user and says who approved its connection ("which
+you approved", or the approver's name and that the code opens because that
+person named the reader), and that the reader runs it as themselves. It is
+never worded as the reader's own code. The app's name stays on its own
+labelled line. Everything is written as text. The Code window is untouched:
+nothing fills it, and the link is the one door (§13.3).
+
+**The page.** The card of §13.6 on `public/mcpConnections.html` says that
+the same list covers code filed by a connection the person approved for an
+AI user. The list has no second kind: one list per person.
+
+**Not built.** A list of the snippets that open for a person (there is none
+for a person's own either: the link is the door). Naming people for one AI
+user or one connection only. Telling the approver that code was filed.
+Detecting, for a person's OWN snippet, a person's grant that names an
+approver (§14.11's mismatch): that row is not written by this code, and the
+owner's read sends the statements it always sent; a named person's read of
+it is refused a run.
+
+**Tests.** `tests/aiUserB2.routes.test.js` (the real routes on a scripted
+database: every reader and refusal, the run's row, the alerts' words),
+`tests/aiUserB2.tools.test.js` (the tools through an AI user's connection),
+`tests/aiUserB2.mysql.test.js` (real MySQL: who opens, runs and discards;
+the lists that do not count; every state of the grant; the tools' scoping),
+`tests/aiUserB2.view.test.js` (rule 9, and the survey's two fixtures) and the survey states
+`dialog:snippet-ai:approver` / `:named`.

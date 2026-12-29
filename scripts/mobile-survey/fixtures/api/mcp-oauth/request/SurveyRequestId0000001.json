@@ -14,7 +14,7 @@
     { "id": "write", "label": "Change records", "text": "Change records inside YisraCase (cases, contacts, tasks, notes…). No sending, no deleting, no settings. It does this as you, without asking you each time; every change is recorded under your name. Needs your password.", "password": true } ],
   "actAs": {
     "aiUsers": [ { "id": 101, "name": "Front Desk Helper 20", "asStaff": true }, { "id": 102, "name": "Intake Bot", "asStaff": false } ],
-    "levels": [ { "id": "read", "label": "Look things up", "text": "Cases, contacts, appointments, tasks, the manual. It sees what the AI user is allowed to see, not what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts) and alert IT, each under the AI user's name." },
+    "levels": [ { "id": "read", "label": "Look things up", "text": "Cases, contacts, appointments, tasks, the manual. It sees what the AI user is allowed to see, not what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts) and alert IT, each under the AI user's name. It can also file a piece of code: nothing runs when it does. An AI user cannot open it, so that code opens in YisraCase for you, and for everyone on your own list of people who may open code your AI connections file. Whoever opens it reads it and runs it or not, under their own login, with their own access." },
       { "id": "write", "label": "Change records", "text": "Change records inside YisraCase (cases, contacts, tasks, notes…). No sending, no deleting, no settings. It does this as the AI user, without asking anyone each time; every change is recorded under the AI user's name. Needs your password.", "password": true } ]
   },
   "devLater": true,

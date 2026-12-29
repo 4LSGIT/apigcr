@@ -22,7 +22,7 @@ A superuser can tick **Show everyone's connections** and end anyone's (with the 
 
 ## Who else may open code your AI connections file
 
-A superuser sees this card. It lists the active staff, each with a tick-box. The people you tick can open a link to code that one of your AI connections filed (see [Your own launcher](../01-YisraCase-overview/15-your-launcher.md)), read it, and run it as themselves, with their own access. They cannot discard it. Casey's read does not stop them: when Casey flags code, or could not read it, they are shown the same warning and tick-box you are, and can tick it and run. So tick only people you would trust to run anything your connections file. It covers all the code your connections file, now and later.
+A superuser sees this card. It lists the active staff, each with a tick-box. The people you tick can open a link to code that one of your AI connections filed (see [Your own launcher](../01-YisraCase-overview/15-your-launcher.md)), read it, and run it as themselves, with their own access. The same list covers code filed by a connection you approved for an AI user (below). They cannot discard it. Casey's read does not stop them: when Casey flags code, or could not read it, they are shown the same warning and tick-box you are, and can tick it and run. So tick only people you would trust to run anything your connections file. It covers all the code your connections file, now and later.
 
 Tick or untick, then **Save**. It asks for your password (again after 15 minutes) and is recorded. At most 20 people; someone who is no longer active staff stops being able to open your code at once, whatever the list says (their tick is kept: if they are made active again they can open your code again, so untick them). A run somebody already started carries on for up to 30 minutes after you untick them. A named person can run code you have never opened yourself, including code Casey flagged, once they tick the box; IT is told when flagged code is run, and by whom. The card is about your own list only: nobody, a superuser included, can set another person's.
 
@@ -180,7 +180,9 @@ What such a connection can do:
 
 - **Look things up**, make tasks for staff and alert IT. A task it makes is from the AI user.
 - **Change records**, when you tick it (it asks for your password) and the firm's switch is on.
-- It cannot be given developer tools, it cannot send email, and it cannot file code. Not yet: ask the AI app and it will say so.
+- **File a piece of code**, if the firm has switched filed code on. An AI user cannot sign in, so the link opens for **you**, the superuser who approved the connection, and for the people you ticked on the card **Who else may open code your AI connections file** — nobody else, not even another superuser. The page that opens says first that the AI user's connection filed the code and who approved it; it is never shown as your own. Whoever presses **Run** runs it as themselves, with their own access, never the AI user's. You can discard it; a person you ticked cannot. While the connection does not work (see the table below) the code can still be read and cannot be run.
+  While filed code is switched on, the approval page says this under **Look things up** once you pick **Act as an AI user**: that the app can file code, and that such code opens for you and for everyone on your list, to run under their own login.
+- It cannot be given developer tools and it cannot send email. Not yet: ask the AI app and it will say so.
 
 One AI user can have several connections.
 
