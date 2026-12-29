@@ -231,7 +231,7 @@ describe('bytes get an opaque key; the path is the caller\'s', () => {
       path_display: '/  Cases/ Doe, Jane/Docket/Order #1 (final).pdf', path_lower: '/  cases/ doe, jane/docket/order #1 (final).pdf',
       size: 5, server_modified: '2026-12-25T10:00:00.000Z', client_modified: '2026-12-25T10:00:00.000Z',
       content_hash: `md5:${require('crypto').createHash('md5').update('hello').digest('base64')}`,
-      content_type: 'application/pdf', rev: '1001',
+      content_type: 'application/pdf', mime: 'application/pdf', rev: '1001',
     });
     const save = world.calls.find((c) => c.op === 'save');
     expect(save.opts).toEqual({
@@ -241,7 +241,17 @@ describe('bytes get an opaque key; the path is the caller\'s', () => {
     const again = await inTenant(A, () => P.upload(DB, { path: '/  Cases/ Doe, Jane/Docket/Order #1 (final).pdf' }, 'other'));
     expect(again.id).not.toBe(e.id);                       // the same logical path twice is two objects
     expect(world.buckets.get('lsg-yc-docs-one').size).toBe(2);
-    expect(again.content_type).toBe('application/octet-stream');
+    // no type given: the provider chooses by the NAME, and only among the types it will show inline
+    expect([again.content_type, again.mime]).toEqual(['application/pdf', 'application/pdf']);
+    const typed = async (name, contentType) => (await inTenant(A, () => P.upload(DB, { path: `/x/${name}` }, 'z', contentType ? { contentType } : {}))).mime;
+    const BIN = 'application/octet-stream';
+    for (const [name, want] of [['a.PDF', 'application/pdf'], ['b.png', 'image/png'], ['c.jpg', 'image/jpeg'], ['c.JPeG', 'image/jpeg'], ['d.gif', 'image/gif'], ['e.webp', 'image/webp'], ['v1.2 scan.pdf', 'application/pdf'],
+      ['f.txt', BIN], ['g.html', BIN], ['h.svg', BIN], ['i.pdf.exe', BIN], ['noext', BIN], ['.pdf', BIN], ['j.', BIN], ['k.constructor', BIN], ['l.docx', BIN]]) {
+      expect([name, await typed(name)]).toEqual([name, want]);
+    }
+    expect(await typed('m.pdf', 'text/csv')).toBe('text/csv');   // a caller that names a type is taken at its word
+    world.calls.length = 0;
+    await inTenant(A, () => P.upload(DB, { path: '/x/first.pdf' }, 'a')); await inTenant(A, () => P.upload(DB, { path: '/x/second.pdf' }, 'b'));
     expect(world.calls.map((c) => c.op)).toEqual(['save', 'save']);   // the entry is the save's own answer: no second call that could fail after the bytes are stored
   });
 
@@ -292,8 +302,16 @@ describe('bytes get an opaque key; the path is the caller\'s', () => {
     expect(v.url).toContain(`/lsg-yc-docs-one/${e.id}`);
     expect(v.metadata.id).toBe(e.id);
     const sign = world.calls.find((c) => c.op === 'sign').o;
-    // stored with no content type: served as a download, never rendered
+    // a .txt is stored generic by its name (the /raw rule): served as a download, never rendered
     expect([sign.version, sign.action, sign.responseDisposition, sign.responseType]).toEqual(['v4', 'read', "attachment; filename*=UTF-8''a%20b.txt", 'application/octet-stream']);
+    // the name is an RFC 5987 value: ' ( ) * ! are encoded too
+    await inTenant(A, () => P.tempViewUrl(DB, e.id, { filename: "O'Brien (1) *final*!.pdf" }));
+    expect(world.calls.filter((c) => c.op === 'sign').pop().o.responseDisposition).toBe("attachment; filename*=UTF-8''O%27Brien%20%281%29%20%2Afinal%2A%21.pdf");
+    // the list is the raw route's own, entry for entry
+    const rawList = require('fs').readFileSync(require.resolve('../routes/api.documents.js'), 'utf8').match(/const RAW_INLINE_MIME = \{([^}]*)\}/)[1];
+    const rawMap = Object.fromEntries([...rawList.matchAll(/(\w+):\s*'([^']+)'/g)].map((m) => [m[1], m[2]]));
+    expect(Object.keys(rawMap).sort()).toEqual(['gif', 'jpeg', 'jpg', 'pdf', 'png', 'webp']);
+    for (const [ext, type] of Object.entries(rawMap)) expect([ext, (await inTenant(A, () => P.upload(DB, { path: `/x/r.${ext}` }, 'z'))).mime]).toEqual([ext, type]);
     const shown = async (contentType, filename) => {
       const u = await inTenant(A, () => P.upload(DB, { path: '/x/f' }, 'hi', { contentType }));
       await inTenant(A, () => P.tempViewUrl(DB, u.id, filename ? { filename } : {}));
@@ -318,9 +336,12 @@ describe('bytes get an opaque key; the path is the caller\'s', () => {
     const e = await inTenant(A, () => P.upload(DB, { path: '/x/a.txt' }, 'hi'));
     const before = world.calls.length;
     const mv = await inTenant(A, () => P.move(DB, e.id, '/  Closed//y/a.txt/', { autorename: true }));
-    expect(mv).toMatchObject({ id: e.id, stored: 'unchanged', path_display: '/  Closed/y/a.txt', path_lower: '/  closed/y/a.txt', name: 'a.txt', rev: e.rev });
+    // the entry rides under `metadata`, the shape every provider answers a move in (the callers read moved.metadata)
+    expect(Object.keys(mv).sort()).toEqual(['metadata', 'stored']);
+    expect(mv).toMatchObject({ stored: 'unchanged', metadata: { id: e.id, path_display: '/  Closed/y/a.txt', path_lower: '/  closed/y/a.txt', name: 'a.txt', rev: e.rev } });
     const rn = await inTenant(A, () => P.rename(DB, e.id, 'b.txt'));
-    expect(rn).toMatchObject({ id: e.id, stored: 'unchanged', name: 'b.txt', path_display: null });
+    expect(Object.keys(rn).sort()).toEqual(['metadata', 'stored']);
+    expect(rn).toMatchObject({ stored: 'unchanged', metadata: { id: e.id, name: 'b.txt', path_display: null } });
     expect(world.calls.slice(before).map((c) => c.op)).toEqual(['getMetadata', 'getMetadata']);
     expect((await inTenant(A, () => P.rename(DB, e.id, 'a/b')).catch((x) => x)).code).toBe('STORAGE_GCS_BAD_DEST');
     expect((await inTenant(A, () => P.move(DB, e.id, '/')).catch((x) => x)).code).toBe('STORAGE_GCS_BAD_DEST');
@@ -370,6 +391,14 @@ describe('directUpload — the browser sends the bytes', () => {
     expect(o.extensionHeaders).toEqual({ ...labels, 'x-goog-if-generation-match': '0', 'x-goog-content-length-range': '0,1073741824' });
     expect(Math.round((o.expires - Date.now()) / 1000)).toBe(600);
     expect(world.buckets.get('lsg-yc-docs-one').size).toBe(0);   // nothing exists until the browser's PUT
+  });
+
+  test('the type the browser must send is chosen by the file\'s NAME when the caller gives none, and signed', async () => {
+    for (const [filename, want] of [['scan.pdf', 'application/pdf'], ['photo.JPG', 'image/jpeg'], ['page.html', 'application/octet-stream'], ['notes', 'application/octet-stream']]) {
+      world.calls.length = 0;
+      const u = await inTenant(A, () => P.directUpload(DB, { path: '/x', filename }));
+      expect([filename, u.headers['Content-Type'], world.calls[0].o.contentType]).toEqual([filename, want, want]);
+    }
   });
 
   test('the lifetime: 2 h by default, capped at 4 h, a nonsense value is the default', async () => {

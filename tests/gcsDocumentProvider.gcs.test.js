@@ -130,7 +130,13 @@ gated('gcsDocumentProvider against a real bucket', () => {
     made.push(e.id);
     expect(e.id).toMatch(/^doc\/[0-9a-f-]{36}$/);
     expect(e.size).toBe(body.length);
-    expect(e.content_type).toBe('text/plain');
+    expect([e.content_type, e.mime]).toEqual(['text/plain', 'text/plain']);
+    // no type given: the provider stores the one the NAME calls for, and Google serves it under a name with ' ( ) in it
+    const byName = await as(() => P().upload(DB, { path: "/Cases/Doe, Jane/Docket/O'Brien (1).pdf" }, '%PDF-1.4\n'));
+    made.push(byName.id);
+    expect(byName.mime).toBe('application/pdf');
+    const named = await fetch((await as(() => P().tempViewUrl(DB, byName.id, { filename: "O'Brien (1).pdf" }))).url, { signal: net() });
+    expect([named.status, named.headers.get('content-type'), named.headers.get('content-disposition'), named.headers.get('x-content-type-options')]).toEqual([200, 'application/pdf', "inline; filename*=UTF-8''O%27Brien%20%281%29.pdf", null]);
     expect(e.rev).toMatch(/^\d+$/);
     expect(e.content_hash).toBe(`md5:${require('crypto').createHash('md5').update(body).digest('base64')}`);
 

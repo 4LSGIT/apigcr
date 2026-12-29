@@ -28,23 +28,24 @@
  *   stat(db, externalId, opts?)             -> provider metadata object
  *   tempViewUrl(db, externalId, opts?)      -> { url, metadata }   (expiring)
  *   download(db, externalId, opts?)         -> { buffer, metadata }
- *   move(db, externalId, toPath, opts?)     -> provider result
- *   rename(db, externalId, newName, opts?)  -> provider result
+ *   move(db, externalId, toPath, opts?)     -> { metadata: entry, … }  the entry as it is after the move
+ *   rename(db, externalId, newName, opts?)  -> { metadata: entry, … }
  *   remove(db, externalId, opts?)           -> provider result
  *   ensureSharedLink(db, externalId, opts?) -> string (permanent human URL)
  *
  * Writes and folders (D1a — the ops the writers in ref/DOCUMENTS_V3_DESIGN.md
  * §1 will be rerouted onto in D1b–f; NO writer calls them yet):
- *   upload(db, dest, content, opts?)        -> provider entry (post-autorename truth)
+ *   upload(db, dest, content, opts?)        -> provider entry (post-autorename truth); opts.contentType is for a
+ *       provider that stores one — given none, it chooses by the name, never a caller's duty
  *       dest: { path }                                 a full destination path
  *           | { folder: externalId, name, subfolder? } inside a folder, by its stable handle
  *           | { humanLink, name, subfolder? }          inside the folder a human link opens
  *   ensureFolder(db, dest, opts?)           -> { externalId, path, existed, subfolders, humanLink }
  *       dest: { path } | { parent: externalId, name };  opts: { subfolders?: [names], humanLink?: bool }
  *       Idempotent: an existing folder is adopted, never duplicated.
- *   directUpload(db, dest, opts?)           -> { url, method, headers, path, expiresInSec }
+ *   directUpload(db, dest, opts?)           -> { url, method, headers, path, expiresInSec, externalId?, maxBytes? }
  *       dest: { path, filename } | { folder: externalId, filename, subfolder? }
- *           | { humanLink, filename, subfolder? };  opts: { durationSec? }
+ *           | { humanLink, filename, subfolder? };  opts: { durationSec?, contentType?, maxBytes? }
  *       A pre-authorized target the BROWSER sends the bytes to; the app never
  *       sees them. The `path` is the destination the commit step verifies.
  *   listChanges(db, { root, cursor?, limit? }, opts?) -> { entries, cursor, hasMore }

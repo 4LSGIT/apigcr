@@ -148,6 +148,10 @@ describe('dropbox provider — delegation', () => {
     const out = await p().tempViewUrl(DB, FID);
     expect(out).toEqual({ url: 'https://dl.dropboxusercontent.com/x', metadata: { name: 'a.xlsx' } });
     expect(dropbox.getTemporaryLink).toHaveBeenCalledWith(DB, { path: FID });
+    // the view route passes the row's name for a storage whose handle is not one: Dropbox is sent nothing more
+    dropbox.getTemporaryLink.mockClear();
+    await p().tempViewUrl(DB, FID, { filename: 'a.xlsx', contentType: 'x/y', maxBytes: 5 });
+    expect(dropbox.getTemporaryLink.mock.calls).toEqual([[DB, { path: FID }]]);
   });
 
   test('download passes {buffer, metadata} straight through', async () => {

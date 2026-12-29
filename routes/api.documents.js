@@ -1218,7 +1218,8 @@ router.get('/api/documents/:id/view', jwtOrApiKey, async (req, res) => {
     if (!row) return;
 
     const provider = sources.get(row.source);
-    const { url, metadata } = await provider.tempViewUrl(req.db, row.external_id);
+    // filename: a provider whose handle is not a name (app-owned storage) serves the file under the row's name
+    const { url, metadata } = await provider.tempViewUrl(req.db, row.external_id, { filename: row.name });
     res.json({ status: 'success', url, metadata: metadata || null });
   } catch (err) {
     sendError(res, err);

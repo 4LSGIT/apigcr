@@ -245,6 +245,17 @@ describe('GET /:id/raw — the size gate', () => {
 // /raw — row state
 // ─────────────────────────────────────────────────────────────────────────────
 
+describe('GET /:id/view — an expiring link', () => {
+  test('the provider is asked by the registry\'s external_id, with the row\'s NAME for a storage whose handle is not one', async () => {
+    documents.getById.mockResolvedValue(docRow({ name: 'Order é (final).pdf' }));
+    const p = mkProvider();
+    const res = await fetch(`${base}/api/documents/7/view`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'success', url: 'https://dl.dropbox/x', metadata: null });
+    expect(p.tempViewUrl.mock.calls).toEqual([[DB, 'id:glkBw_soyGAAAAAAAADg3g', { filename: 'Order é (final).pdf' }]]);
+  });
+});
+
 describe('GET /:id/raw — row state', () => {
   test('a missing row is 404', async () => {
     documents.getById.mockResolvedValue(null);

@@ -77,6 +77,11 @@ const LABEL_MAX = 1024;
 // What a signed view URL may show INLINE. Anything else is served as a download:
 // an uploaded text/html object must never render from a link staff click.
 const INLINE_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain']);
+// The type a file is STORED with when the caller names none: by the extension of its name, and only the types
+// /api/documents/:id/raw shows inline (routes/api.documents.js RAW_INLINE_MIME — the same list; .txt is left
+// out there on purpose and here too). So no writer has to remember a type. A caller that DOES name one is taken
+// at its word: a writer must never forward a browser's own claim about a file (File.type) as that type.
+const TYPE_BY_EXT = Object.freeze({ pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' });
 const SOCKET_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPIPE', 'EAI_AGAIN', 'ENOTFOUND', 'ESOCKETTIMEDOUT', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']);
 const KEY_SHAPE = /^doc\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -174,6 +179,19 @@ function joinPath(...parts) {
   return normalizePath(parts.filter((x) => x != null && x !== '').join('/'));
 }
 
+/** The content type for a name: its extension's, when that is one of the inline-safe types; else the generic one. */
+function _typeFor(name) {
+  const s = String(name || '');
+  const dot = s.lastIndexOf('.');
+  const ext = dot > 0 ? s.slice(dot + 1).toLowerCase() : '';
+  return Object.prototype.hasOwnProperty.call(TYPE_BY_EXT, ext) ? TYPE_BY_EXT[ext] : DEFAULT_CONTENT_TYPE;
+}
+
+/** RFC 5987 value: encodeURIComponent leaves ' ( ) * ! bare, which the header's grammar does not allow. */
+function _rfc5987(s) {
+  return encodeURIComponent(s).replace(/['()*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 function _basename(path) {
   const i = path.lastIndexOf('/');
   return i < 0 ? path : path.slice(i + 1);
@@ -236,6 +254,7 @@ function _entry(key, meta, said) {
     client_modified: when,
     content_hash: m.md5Hash ? `md5:${m.md5Hash}` : null,
     content_type: m.contentType || null,
+    mime: m.contentType || null,           // the field the registry's row is built from (documentService._entryColumns)
     rev: m.generation != null ? String(m.generation) : null,
   };
 }
@@ -301,7 +320,7 @@ const gcsProvider = {
     const file = _bucket(db).file(_needKey(externalId, 'tempViewUrl'));
     const [meta] = await _bounded(file.getMetadata(), 'tempViewUrl');
     const inline = INLINE_TYPES.has(String(meta.contentType || '').split(';')[0].trim().toLowerCase());
-    const named = opts.filename ? `; filename*=UTF-8''${encodeURIComponent(String(opts.filename).toWellFormed())}` : '';
+    const named = opts.filename ? `; filename*=UTF-8''${_rfc5987(String(opts.filename).toWellFormed())}` : '';
     const [url] = await _bounded(file.getSignedUrl({
       version: 'v4', action: 'read', expires: Date.now() + VIEW_URL_TTL_SEC * 1000,
       responseDisposition: `${inline ? 'inline' : 'attachment'}${named}`,
@@ -329,7 +348,7 @@ const gcsProvider = {
     const path = normalizePath(toPath);
     if (!path) throw _err('STORAGE_GCS_BAD_DEST', 'move needs a destination path');
     const [meta] = await _bounded(_bucket(db).file(key).getMetadata(), 'move');   // a key that is gone must fail here, not in the caller's UPDATE
-    return { ..._entry(key, meta, { path }), stored: 'unchanged' };
+    return { metadata: _entry(key, meta, { path }), stored: 'unchanged' };   // the entry under `metadata`, as every provider answers a move
   },
 
   async rename(db, from, newName) {
@@ -338,7 +357,7 @@ const gcsProvider = {
     const name = _needName(newName, 'newName');
     const [meta] = await _bounded(_bucket(db).file(key).getMetadata(), 'rename');
     // The bucket does not know the folder: the caller joins the name onto its own row's path.
-    return { ..._entry(key, meta), name, stored: 'unchanged' };
+    return { metadata: { ..._entry(key, meta), name }, stored: 'unchanged' };
   },
 
   /** Deletes the object. The bucket's soft delete (30 days, set by the bucket runbook) is the grace period. */
@@ -379,7 +398,7 @@ const gcsProvider = {
       await _bounded(file.save(content, {
         resumable: false,
         timeout: IO_TIMEOUT_MS,
-        contentType: opts.contentType || DEFAULT_CONTENT_TYPE,
+        contentType: opts.contentType || _typeFor(_basename(path)),
         metadata: { metadata: { 'yc-path': _label(path), 'yc-name': _label(_basename(path)) } },
         preconditionOpts: { ifGenerationMatch: 0 },
       }), 'upload');
@@ -417,7 +436,7 @@ const gcsProvider = {
     const path = _logicalPath(dest, 'filename');
     const want = Number(opts.durationSec);
     const ttl = want > 0 ? Math.min(Math.floor(want), UPLOAD_URL_MAX_TTL_SEC) : UPLOAD_URL_TTL_SEC;
-    const contentType = opts.contentType || DEFAULT_CONTENT_TYPE;
+    const contentType = opts.contentType || _typeFor(_basename(path));
     const key = mintKey();
     const labels = { 'x-goog-meta-yc-path': _label(path), 'x-goog-meta-yc-name': _label(_basename(path)) };
     const once = { 'x-goog-if-generation-match': '0' };   // the URL can create the object once, never replace it
