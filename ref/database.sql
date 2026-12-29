@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-29T02:06:57.216Z
+-- Generated: 2026-12-29T07:10:32.343Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:1441d7b7469c765bd4a773d52436a490
+-- Fingerprint: sha256:aa0164c655ebc764fbc84116b3165327
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -5008,7 +5008,7 @@ CREATE TABLE `workflows` (
 --
 
 DROP VIEW IF EXISTS `ai_spend`;
-CREATE VIEW `ai_spend` AS select `ai_calls`.`id` AS `id`,`ai_calls`.`created_at` AS `created_at`,`ai_calls`.`prompt_key` AS `prompt_key`,`ai_calls`.`prompt_version` AS `prompt_version`,`ai_calls`.`model` AS `model`,`ai_calls`.`mode` AS `mode`,`ai_calls`.`output_type` AS `output_type`,`ai_calls`.`consumer_ref` AS `consumer_ref`,`ai_calls`.`status` AS `status`,`ai_calls`.`input_tokens` AS `input_tokens`,`ai_calls`.`output_tokens` AS `output_tokens`,`ai_calls`.`cost_cents` AS `cost_cents`,`ai_calls`.`latency_ms` AS `latency_ms` from `ai_calls`;
+CREATE SQL SECURITY INVOKER VIEW `ai_spend` AS select `ai_calls`.`id` AS `id`,`ai_calls`.`created_at` AS `created_at`,`ai_calls`.`prompt_key` AS `prompt_key`,`ai_calls`.`prompt_version` AS `prompt_version`,`ai_calls`.`model` AS `model`,`ai_calls`.`mode` AS `mode`,`ai_calls`.`output_type` AS `output_type`,`ai_calls`.`consumer_ref` AS `consumer_ref`,`ai_calls`.`status` AS `status`,`ai_calls`.`input_tokens` AS `input_tokens`,`ai_calls`.`output_tokens` AS `output_tokens`,`ai_calls`.`cost_cents` AS `cost_cents`,`ai_calls`.`latency_ms` AS `latency_ms` from `ai_calls`;
 
 --
 -- Indexes for dumped tables
@@ -6994,7 +6994,7 @@ ALTER TABLE `email_credentials`
 -- AUTO_INCREMENT for table `email_designs`
 --
 ALTER TABLE `email_designs`
-  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;
+  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT COMMENT 'the design id; campaigns.design_id points here';
 
 --
 -- AUTO_INCREMENT for table `email_ingest_executions`
@@ -7186,7 +7186,7 @@ ALTER TABLE `jwt_api_audit_log`
 -- AUTO_INCREMENT for table `key_renewal_requests`
 --
 ALTER TABLE `key_renewal_requests`
-  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+  MODIFY `id` int NOT NULL AUTO_INCREMENT COMMENT 'Request id; the email link names it (?open=tabPanel~adminReadonlyKeys~renew-<id>).';
 
 --
 -- AUTO_INCREMENT for table `legacy_route_log`

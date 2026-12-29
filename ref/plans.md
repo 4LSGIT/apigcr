@@ -1469,10 +1469,6 @@ inherit the sandbox).
   pruned. Bodies and query are shapes-only since SEC-2 and credential headers
   are dropped by name (2026-10-27, history scrubbed by
   `scripts/auditLogCredHeaderScrub.js`), so retention is size, not secrecy.
-- **schemaDump views**: lib/schemaDump.js dumps BASE TABLEs only; `ai_spend`
-  (the schema's first view) never reaches ref/database.sql and db:ref:check
-  cannot see it drift. Its migration record is its definition of record
-  meanwhile.
 - **automations.manage siblings**: the capability gates hooks (+ pages
   create-hook) and, since safe-mode S2, every STANDARD `custom_code` writer
   (`lib/codeStepGate.js`: workflow step routes, test-step, scheduled-jobs

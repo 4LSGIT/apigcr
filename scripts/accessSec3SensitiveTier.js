@@ -25,9 +25,10 @@
  * │ The view alone is order-free — nothing server-side reads it.            │
  * └──────────────────────────────────────────────────────────────────────────┘
  *
- * NOTE: lib/schemaDump enumerates BASE TABLEs only, so ai_spend never appears
- * in ref/database.sql — the migration record is the view's definition of
- * record.
+ * NOTE: VIEW_SQL here is the view's definition of record. ref/database.sql
+ * carries the view with its SQL SECURITY clause (lib/schemaDump.js), and the
+ * schema template builds a new tenant's from that;
+ * scripts/tenantTemplateFidelityFix.js requires VIEW_SQL to repair one.
  *
  * USAGE (repo root, .env reaches production — same setup as npm run db:ref):
  *   node scripts/accessSec3SensitiveTier.js           # CHECK — read-only, prints plan

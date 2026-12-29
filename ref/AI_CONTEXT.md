@@ -3430,8 +3430,8 @@ ref/CTA_DESIGN.md R3), and `page_visit_salts` (the per-day key of
 `page_visits.visitor_day_hash`, leads L3a) — a 403 naming `sql.ro.sensitive` unless the key
 holds it. The report-SQL validator (reports preview, Casey's `sql.read`)
 refuses both tiers outright (its deny word-scan, lib/reportSchema/validator). The `ai_spend` VIEW (ai_calls minus `error` / `request_excerpt` /
-`response`; not in `ref/database.sql` — schemaDump dumps base tables only, its
-definition is `ref/migrations/2026-10-14_access_sec3_sensitive_tier.sql`) is
+`response`; SQL SECURITY INVOKER, created by `scripts/accessSec3SensitiveTier.js`,
+in `ref/database.sql` with that clause) is
 the ordinary key's spend monitor. A `sql.ro.sensitive` mint needs `sql.ro`
 too and is TTL-capped (24h max, default 4h — a longer ask is a 400);
 `readonly_query_log.sensitive_key` = 1 on every row such a key writes.
@@ -6311,9 +6311,22 @@ Operator's steps: `ref/TENANCY_RUNBOOK.md`, "A migration on every tenant".
   tenant's `app_settings` key `firm_timezone` into a variable (UTC when the
   row is missing or the zone unknown) and logging as user 0. The conversion
   it replaces is found by its shape — one quoted zone name, whichever name —
-  so the file spells no zone. The template is
+  so the file spells no zone. It also PUTS BACK two
+  things a dump written before `lib/schemaDump.js` kept them does not say
+  (the dump is rewritten only when its fingerprint moves — until then, and in
+  a worktree not yet rebased, the older text is read; both texts give
+  the same statements and hash, and `restored` names what was put back): a
+  view without a SQL SECURITY clause is built `SQL SECURITY INVOKER` (left
+  to the server it is DEFINER with the provisioning account as definer — a
+  view that reads with that account's rights), and the `MODIFY` that adds
+  AUTO_INCREMENT repeats the rest of the column's own CREATE TABLE line (its
+  COMMENT; a MODIFY restates the column, so without it the comment is lost).
+  A view the dump declares SQL SECURITY DEFINER is refused (`view_security`),
+  a MODIFY that is not the column's own line with AUTO_INCREMENT added too
+  (`auto_increment`). A tenant built before this is repaired by
+  `scripts/tenantTemplateFidelityFix.js` (through `tenants.js migrate`). The template is
   an ALLOWLIST: a statement kind it does not list (a routine, an event, a
-  second view), a `SET` that is not one of the dump's own to the letter, a
+  view with an ALGORITHM or DEFINER clause), a `SET` that is not one of the dump's own to the letter, a
   name with a schema in front of it, the words DROP / RENAME / GLOBAL /
   PERSIST outside quoted text, a version-conditional comment inside a
   statement, any other trigger that converts or sets a time zone (however

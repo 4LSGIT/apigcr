@@ -11,7 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { splitSql, buildTemplate, TIMEZONE_KEY, SYSTEM_USER, TRIGGER_FIX, SETS } = require('../services/platform/schemaTemplate');
+const { splitSql, buildTemplate, TIMEZONE_KEY, SYSTEM_USER, TRIGGER_FIX, SETS, VIEW_SECURITY } = require('../services/platform/schemaTemplate');
 
 const DUMP = fs.readFileSync(path.join(__dirname, '..', 'ref', 'database.sql'), 'utf8');
 const refusal = (fn) => { try { fn(); } catch (err) { return err.code === 'SCHEMA_TEMPLATE_REFUSED' ? err.rule : `threw ${err.message}`; } return 'built'; };
@@ -62,7 +62,8 @@ describe('splitSql', () => {
     const count = (re) => all.filter((s) => re.test(s)).length;
     expect(count(/^CREATE TABLE /)).toBe(starts(/^CREATE TABLE /gm));
     expect(count(/^CREATE TRIGGER /)).toBe(starts(/^CREATE TRIGGER /gm));
-    expect(count(/^CREATE VIEW /)).toBe(starts(/^CREATE VIEW /gm));
+    expect(count(/^CREATE (?:SQL SECURITY \w+ )?VIEW /)).toBe(starts(/^CREATE (?:SQL SECURITY \w+ )?VIEW /gm));
+    expect(count(/^CREATE (?:SQL SECURITY \w+ )?VIEW /)).toBeGreaterThan(0);
     expect(count(/^ALTER TABLE /)).toBe(starts(/^ALTER TABLE /gm));
     expect(count(/^CREATE TABLE /)).toBeGreaterThan(150);
     // nothing was cut inside a body: no statement is a fragment
@@ -84,7 +85,7 @@ describe('buildTemplate on the real dump', () => {
     const triggers = [...DUMP.matchAll(/^CREATE TRIGGER `([^`]+)` \w+ \w+ ON `([^`]+)`/gm)];
     expect(names('trigger').sort()).toEqual(triggers.filter((m) => m[2] !== 'test').map((m) => m[1]).sort());
     expect(triggers.filter((m) => m[2] === 'test').length).toBeGreaterThan(0);
-    expect(tpl.counts).toEqual({ tables: tables.length - 1, triggers: triggers.filter((m) => m[2] !== 'test').length, views: (DUMP.match(/^CREATE VIEW /gm) || []).length });
+    expect(tpl.counts).toEqual({ tables: tables.length - 1, triggers: triggers.filter((m) => m[2] !== 'test').length, views: (DUMP.match(/^CREATE (?:SQL SECURITY \w+ )?VIEW /gm) || []).length });
   });
 
   test('never a DROP, a transaction statement or a statement of an unknown kind', () => {
@@ -103,9 +104,11 @@ describe('buildTemplate on the real dump', () => {
     expect(trg).toMatch(/VALUES \('update', COALESCE\(CONVERT_TZ\(NOW\(\), 'UTC', log_zone\), NOW\(\)\), NEW\.contact_id, 0, log_data\);\s+END IF;\s+END$/);
     expect(trg.slice(trg.indexOf('INSERT INTO log'))).not.toMatch(/SELECT/i);
     expect(SYSTEM_USER).toBe(0);
-    // and, with the two entity tables (below), it is the only statement that differs from the dump's own text
+    // and, with the two entity tables (below) and what the template puts back (`restored`, further down — nothing
+    // once the dump says it), it is the only statement that differs from the dump's own text
     const dumped = new Set(splitSql(DUMP));
-    expect(tpl.statements.filter((s) => !dumped.has(s.sql)).map((s) => s.name)).toEqual(['cases', 'contacts', 'after_contact_update']);
+    const putBack = [...tpl.restored.views, ...tpl.restored.comments.map((c) => c.table)];
+    expect(tpl.statements.filter((s) => !dumped.has(s.sql)).map((s) => s.name).sort()).toEqual(['cases', 'contacts', 'after_contact_update', ...putBack].sort());
     // it is the only trigger that converts a time zone at all, and none names one
     expect(tpl.statements.filter((x) => x.kind === 'trigger' && /CONVERT_TZ|time_zone/i.test(x.sql)).map((x) => x.name)).toEqual(['after_contact_update']);
   });
@@ -193,6 +196,131 @@ describe('tenant 1\'s custom-field columns are not a new firm\'s (PC2.5)', () =>
     expect(refusal(() => buildTemplate(DUMP.replace(CASES_KEYS, CASES_KEYS.replace(/;$/, ',') + '\n  ADD KEY `idx_cf_court` (`cf_court`,`cf_clio_matter`),\n  ADD KEY `idx_two` (`case_number`,`cf_clio_matter`);')))).toBe('custom_column');
     // the same index name on a table that is not an entity table is that table's own
     expect(refusal(() => buildTemplate(DUMP.replace(CASES_KEYS, CASES_KEYS + '\nALTER TABLE `hosts`\n  ADD KEY `idx_cf_court` (`cf_custom_hostname_id`);')))).toBe('built');
+  });
+});
+
+describe('what the template puts back: a view\'s SQL SECURITY and an AUTO_INCREMENT column\'s comment (template fidelity)', () => {
+  // The committed dump is rewritten only when the live schema changes, so it may be in either text. Both are made
+  // here from whichever one is committed, by rules of this test's own (regular expressions over the file):
+  //   OLD  as lib/schemaDump.js wrote it before: `CREATE VIEW`, and a MODIFY that ends at AUTO_INCREMENT
+  //   NEW  as it writes it now: the view's SQL SECURITY, and the rest of the column's line after AUTO_INCREMENT
+  const MODIFY = /^(ALTER TABLE `([^`]+)`\n {2}MODIFY `([^`]+)` (.+?) AUTO_INCREMENT)(.*);$/gm;
+  const OLD = DUMP.replace(/^CREATE SQL SECURITY \w+ VIEW /gm, 'CREATE VIEW ').replace(MODIFY, '$1;');
+  const lineOf = (text, table, column) => {
+    const create = new RegExp('^CREATE TABLE `' + table + '` \\(\\n([\\s\\S]*?)\\n\\) ENGINE=', 'm').exec(text)[1];
+    const lines = create.split('\n').filter((l) => l.startsWith('  `' + column + '` '));
+    expect([table, column, lines.length]).toEqual([table, column, 1]);
+    return lines[0].trim().replace(/,$/, '');
+  };
+  const tails = [];                                             // every AUTO_INCREMENT column whose line says more
+  const NEW = OLD.replace(/^CREATE VIEW /gm, `CREATE SQL SECURITY ${VIEW_SECURITY} VIEW `).replace(MODIFY, (_all, head, table, column, spec) => {
+    const line = lineOf(OLD, table, column);
+    expect(line.startsWith('`' + column + '` ' + spec)).toBe(true);
+    const tail = line.slice(('`' + column + '` ' + spec).length);
+    if (tail) tails.push({ table, column, tail });
+    return `${head}${tail};`;
+  });
+  const old = buildTemplate(OLD);
+  const neu = buildTemplate(NEW);
+  const refusedAs = (text) => refusal(() => buildTemplate(text));
+  const view = (t, name = 'ai_spend') => t.statements.find((s) => s.kind === 'view' && s.name === name).sql;
+  const modify = (t, table) => t.statements.find((s) => s.kind === 'alter' && s.name === table && /\n {2}MODIFY /.test(s.sql)).sql;
+
+  test('the two texts are what this test takes them for, and the committed dump is one of them', () => {
+    expect([OLD, NEW]).toContain(DUMP);
+    expect(OLD).not.toBe(NEW);
+    expect((OLD.match(/^CREATE VIEW `ai_spend` AS /gm) || []).length).toBe(1);
+    expect(OLD).not.toMatch(/SQL SECURITY/);
+    expect((NEW.match(/^CREATE SQL SECURITY INVOKER VIEW `ai_spend` AS /gm) || []).length).toBe(1);
+    expect(OLD).not.toMatch(/^ {2}MODIFY .* AUTO_INCREMENT.+;$/m);
+    // the two columns the drift check found on 2026-12-29 are among those whose line says more than the old MODIFY did
+    expect(tails.map((t) => `${t.table}.${t.column}`)).toEqual(expect.arrayContaining(['email_designs.id', 'key_renewal_requests.id']));
+    for (const t of tails) expect([t.table, t.tail]).toEqual([t.table, expect.stringMatching(/^ COMMENT '.+'$/)]);
+    expect((OLD.match(MODIFY) || []).length).toBeGreaterThan(150);
+  });
+
+  test('the older dump: the view is built SQL SECURITY INVOKER and each such MODIFY repeats the rest of the column\'s line; `restored` names them', () => {
+    expect(VIEW_SECURITY).toBe('INVOKER');
+    expect(view(old)).toMatch(/^CREATE SQL SECURITY INVOKER VIEW `ai_spend` AS select /);
+    expect(view(old)).toBe(splitSql(OLD).find((s) => s.startsWith('CREATE VIEW `ai_spend`')).replace('CREATE VIEW ', 'CREATE SQL SECURITY INVOKER VIEW '));
+    expect(old.restored).toEqual({ views: ['ai_spend'], comments: tails.map(({ table, column }) => ({ table, column })) });
+    for (const t of tails) {
+      expect(modify(old, t.table)).toBe(`ALTER TABLE \`${t.table}\`\n  MODIFY ${lineOf(OLD, t.table, t.column).replace(t.tail, '')} AUTO_INCREMENT${t.tail}`);
+      expect(modify(old, t.table)).toMatch(/ AUTO_INCREMENT COMMENT '.+'$/);
+    }
+    expect(modify(old, 'email_designs')).toBe("ALTER TABLE `email_designs`\n  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT COMMENT 'the design id; campaigns.design_id points here'");
+    expect(Object.isFrozen(old.restored) && Object.isFrozen(old.restored.views) && Object.isFrozen(old.restored.comments)).toBe(true);
+  });
+
+  test('the dump that says both is passed through, nothing is put back, and both texts give the same statements and hash', () => {
+    expect(neu.restored).toEqual({ views: [], comments: [] });
+    const dumped = new Set(splitSql(NEW));
+    expect(neu.statements.filter((s) => !dumped.has(s.sql)).map((s) => s.name).sort()).toEqual(['after_contact_update', 'cases', 'contacts']);
+    expect(neu.statements.map((s) => s.sql)).toEqual(old.statements.map((s) => s.sql));
+    expect(neu.hash).toBe(old.hash);
+    expect(neu.counts).toEqual(old.counts);
+  });
+
+  test('every AUTO_INCREMENT statement of the template is the column\'s own line of its CREATE TABLE with AUTO_INCREMENT added', () => {
+    const all = old.statements.filter((s) => s.kind === 'alter' && /\bMODIFY\b/.test(s.sql));
+    expect(all.length).toBe((OLD.match(MODIFY) || []).length - 1);           // every one but the `test` table's
+    for (const s of all) {
+      const m = /^ALTER TABLE `([^`]+)`\n {2}MODIFY (`([^`]+)` .+)$/.exec(s.sql);
+      const created = old.statements.find((x) => x.kind === 'table' && x.name === m[1]).sql;
+      const line = created.split('\n').filter((l) => l.startsWith('  `' + m[3] + '` ')).map((l) => l.trim().replace(/,$/, ''));
+      expect(line).toHaveLength(1);
+      expect([m[1], m[2].replace(' AUTO_INCREMENT', '')]).toEqual([m[1], line[0]]);
+      expect(m[2].split(' AUTO_INCREMENT').length).toBe(2);
+    }
+  });
+
+  test('a view the dump declares SQL SECURITY DEFINER is refused: it would read with the provisioning account\'s rights', () => {
+    expect(refusedAs(NEW.replace('CREATE SQL SECURITY INVOKER VIEW `ai_spend`', 'CREATE SQL SECURITY DEFINER VIEW `ai_spend`'))).toBe('view_security');
+    expect(refusedAs(NEW.replace('CREATE SQL SECURITY INVOKER VIEW `ai_spend`', 'CREATE SQL SECURITY NONE VIEW `ai_spend`'))).toBe('view_security');
+    // a spelling the dump never writes, an ALGORITHM (kept by the dump when it is not the default), a DEFINER
+    for (const head of ['CREATE sql security invoker VIEW', 'CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW', 'CREATE ALGORITHM=MERGE VIEW', 'CREATE DEFINER=`root`@`%` SQL SECURITY INVOKER VIEW', 'CREATE OR REPLACE VIEW', 'CREATE SQL SECURITY INVOKER SQL SECURITY DEFINER VIEW']) {
+      expect({ head, rule: refusedAs(NEW.replace('CREATE SQL SECURITY INVOKER VIEW `ai_spend`', `${head} \`ai_spend\``)) }).toEqual({ head, rule: 'unknown_statement' });
+    }
+    // a second view without the clause is built INVOKER too, and named
+    const two = buildTemplate(NEW.replace('SET FOREIGN_KEY_CHECKS = 1;', 'CREATE VIEW `v9` AS select 1 AS `one`;\nSET FOREIGN_KEY_CHECKS = 1;'));
+    expect(view(two, 'v9')).toBe('CREATE SQL SECURITY INVOKER VIEW `v9` AS select 1 AS `one`');
+    expect(two.restored).toEqual({ views: ['v9'], comments: [] });
+    // the words inside the view's own text are not its clause
+    const worded = buildTemplate(NEW.replace('SET FOREIGN_KEY_CHECKS = 1;', "CREATE VIEW `v9` AS select 'SQL SECURITY DEFINER VIEW' AS `one`;\nSET FOREIGN_KEY_CHECKS = 1;"));
+    expect(view(worded, 'v9')).toBe("CREATE SQL SECURITY INVOKER VIEW `v9` AS select 'SQL SECURITY DEFINER VIEW' AS `one`");
+  });
+
+  test('an AUTO_INCREMENT statement that is not the column\'s own line is refused, never rebuilt from a guess', () => {
+    const AT = 'ALTER TABLE `email_designs`\n  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT';
+    const TAIL = " COMMENT 'the design id; campaigns.design_id points here'";
+    expect(OLD.split(`${AT};`).length).toBe(2);
+    expect(NEW.split(`${AT}${TAIL};`).length).toBe(2);
+    const cases = {
+      'another comment after it': NEW.replace(`${AT}${TAIL};`, `${AT} COMMENT 'another';`),
+      'part of the comment': NEW.replace(`${AT}${TAIL};`, `${AT} COMMENT 'the design id';`),
+      'another type': OLD.replace(`${AT};`, 'ALTER TABLE `email_designs`\n  MODIFY `id` bigint unsigned NOT NULL AUTO_INCREMENT;'),
+      'a type that is the start of the line\'s': OLD.replace(`${AT};`, 'ALTER TABLE `email_designs`\n  MODIFY `id` int unsigned NOT AUTO_INCREMENT;'),
+      'a type of the same length': OLD.replace(`${AT};`, 'ALTER TABLE `email_designs`\n  MODIFY `id` int unsigned NOT NULX AUTO_INCREMENT;'),
+      'a column the table defines twice': OLD.replace("  `id` int unsigned NOT NULL COMMENT 'the design id; campaigns.design_id points here',", "  `id` int unsigned NOT NULL COMMENT 'the design id; campaigns.design_id points here',\n  `id` int unsigned NOT NULL COMMENT 'the design id; campaigns.design_id points here',"),
+      'a column the table does not have': OLD.replace(`${AT};`, 'ALTER TABLE `email_designs`\n  MODIFY `nope` int unsigned NOT NULL AUTO_INCREMENT;'),
+      'no AUTO_INCREMENT': OLD.replace(`${AT};`, 'ALTER TABLE `email_designs`\n  MODIFY `id` int unsigned NOT NULL;'),
+      'two columns': OLD.replace(`${AT};`, `${AT},\n  MODIFY \`name\` varchar(10) NOT NULL;`),
+      'on one line': OLD.replace(`${AT};`, 'ALTER TABLE `email_designs` MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;'),
+      'a table the dump does not create': OLD.replace(`${AT};`, 'ALTER TABLE `email_designs_x`\n  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;'),
+      'a comment the CREATE TABLE does not have': OLD.replace(/(ALTER TABLE `hosts`\n {2}MODIFY `id` [^;]+ AUTO_INCREMENT);/, "$1 COMMENT 'made up';"),
+      'a line that says something else than a COMMENT after it': OLD.replace("  `id` int unsigned NOT NULL COMMENT 'the design id; campaigns.design_id points here',", "  `id` int unsigned NOT NULL COLUMN_FORMAT FIXED COMMENT 'the design id',"),
+      'a comment and more': OLD.replace("  `id` int unsigned NOT NULL COMMENT 'the design id; campaigns.design_id points here',", "  `id` int unsigned NOT NULL COMMENT 'the design id' COLUMN_FORMAT FIXED,"),
+    };
+    for (const [what, text] of Object.entries(cases)) {
+      expect([what, text === OLD || text === NEW]).toEqual([what, false]);                 // the edit applied
+      expect({ what, rule: refusedAs(text) }).toEqual({ what, rule: 'auto_increment' });
+    }
+    // the word inside the comment is not the keyword: the first one of the line is
+    const worded = "  `id` int unsigned NOT NULL COMMENT 'no AUTO_INCREMENT here; the design id'";
+    const text = OLD.replace("  `id` int unsigned NOT NULL COMMENT 'the design id; campaigns.design_id points here'", worded);
+    expect(text).not.toBe(OLD);
+    expect(modify(buildTemplate(text), 'email_designs')).toBe("ALTER TABLE `email_designs`\n  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT COMMENT 'no AUTO_INCREMENT here; the design id'");
+    expect(modify(buildTemplate(text.replace(`${AT};`, `${AT} COMMENT 'no AUTO_INCREMENT here; the design id';`)), 'email_designs')).toBe(modify(buildTemplate(text), 'email_designs'));
   });
 });
 

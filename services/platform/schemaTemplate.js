@@ -15,7 +15,9 @@
  *                         statement is kept (a trigger's body stays as it was
  *                         written). → [text], each without its delimiter.
  *   buildTemplate(text)   → { statements: [{ kind, name, sql }], counts:
- *                         { tables, triggers, views }, hash }
+ *                         { tables, triggers, views }, hash, customColumns,
+ *                         restored: { views: [name], comments: [{ table,
+ *                         column }] } }
  *
  * WHAT THE TEMPLATE LEAVES OUT OR CHANGES — each asserted, and a dump that no
  * longer fits throws (code SCHEMA_TEMPLATE_REFUSED, with `rule`) instead of
@@ -42,9 +44,36 @@
  *     update) and writes the row as user SYSTEM_USER (0, the seeded
  *     Automations user). Four edits (TRIGGER_FIX.edits), each of which must
  *     match that trigger exactly once.
+ * WHAT THE TEMPLATE PUTS BACK — two things a dump written before
+ * lib/schemaDump.js kept them does not say, so that a new tenant is built as
+ * tenant 1 is whichever text the committed dump has (the dump is rewritten
+ * only when its fingerprint moves; until then, and in a worktree not yet
+ * rebased onto that commit, the older text is what is read). A dump that says them is passed through
+ * unchanged, and both texts give the same statements and the same `hash`;
+ * `restored` names what was put back (empty for a dump that says both):
+ *   - a view's SQL SECURITY. `CREATE VIEW …` without the clause is built as
+ *     `CREATE SQL SECURITY INVOKER VIEW …`: left to the server it would be
+ *     SQL SECURITY DEFINER with the PROVISIONING account as its definer — a
+ *     view that reads with that account's rights whatever its reader holds.
+ *     INVOKER grants nothing its reader could not already SELECT, and is
+ *     what tenant 1's one view (ai_spend, scripts/accessSec3SensitiveTier.js)
+ *     is. A view the dump declares SQL SECURITY DEFINER is REFUSED, rule
+ *     `view_security`: whose rights it should read with in a new tenant is a
+ *     decision, never the provisioning account by default;
+ *   - what follows AUTO_INCREMENT in a column's definition (its COMMENT). The
+ *     dump creates every table without AUTO_INCREMENT and adds it afterwards
+ *     with `ALTER TABLE … MODIFY <column> … AUTO_INCREMENT`, and a MODIFY
+ *     restates the column: written without the comment, it removes the one
+ *     the CREATE TABLE had just given. Each such MODIFY is checked against
+ *     the column's own line of its CREATE TABLE and must be that line with
+ *     AUTO_INCREMENT added — with the rest of the line after it (the dump
+ *     that says it) or with nothing after it (the older dump: the rest is
+ *     put back). The rest may be one COMMENT and nothing else. Anything
+ *     else is refused, rule `auto_increment`.
  * The rest is an allowlist, so a dump this code has not seen is refused:
  *   - a statement of a kind not listed in KINDS (a routine, an event, a
- *     second view, RENAME, a DROP that is not the dump's own);
+ *     view with an ALGORITHM or a DEFINER clause, RENAME, a DROP that is not
+ *     the dump's own);
  *   - a SET that is not, to the letter, one of SETS (so no SET GLOBAL, no
  *     other session state);
  *   - the words DROP, RENAME, GLOBAL or PERSIST anywhere outside quoted text
@@ -245,9 +274,43 @@ const KINDS = Object.freeze([
   ['set', /^(?:SET\s|\/\*!\d+\s+SET\s)/i],
   ['table', /^CREATE TABLE `([^`]+)` \(/],
   ['trigger', /^CREATE TRIGGER `([^`]+)` (?:BEFORE|AFTER) (?:INSERT|UPDATE|DELETE) ON `([^`]+)` /],
-  ['view', /^CREATE VIEW `([^`]+)` AS /],
+  ['view', /^CREATE (?:SQL SECURITY [A-Z]+ )?VIEW `([^`]+)` AS /],
   ['alter', /^ALTER TABLE `([^`]+)`\s/],
 ]);
+
+// A view's SQL SECURITY as the dump writes it (lib/schemaDump.js viewStatement), and the one the template builds.
+const VIEW_HEAD = /^CREATE (?:SQL SECURITY ([A-Z]+) )?VIEW /;
+const VIEW_SECURITY = 'INVOKER';
+// The dump's deferred AUTO_INCREMENT: the whole statement — the table, the column, then the rest of its one line.
+const AUTO_INCREMENT_ALTER = /^ALTER TABLE `[^`]+`\s+MODIFY\b/;
+const AUTO_INCREMENT_MODIFY = /^ALTER TABLE `([^`]+)`\n {2}MODIFY `([^`]+)` (.+)$/;
+const AUTO_INCREMENT_WORD = ' AUTO_INCREMENT';
+// What a column's line may say after it: nothing, or one COMMENT — its text as the dump quotes it, to the line's end.
+const AFTER_AUTO_INCREMENT = /^(?: COMMENT '(?:[^'\\]|''|\\[\s\S])*')?$/;
+
+/**
+ * The dump's AUTO_INCREMENT statement of a table, as it must run: the column's own line of the CREATE TABLE with
+ * AUTO_INCREMENT added, the rest of the line (its COMMENT) after it — see the header. `createSql` is the table's
+ * CREATE TABLE as the template builds it. → { sql, restored: the column's name when the rest was put back, else null }
+ */
+function autoIncrementStatement(sql, createSql) {
+  const m = AUTO_INCREMENT_MODIFY.exec(sql);
+  const no = (why) => refused('auto_increment', `${m ? m[1] : sql.slice(0, 40).replace(/\s+/g, ' ')}: ${why}`);
+  if (!m) throw no('not one MODIFY of one column');
+  const [, table, column, rest] = m;
+  const at = rest.indexOf(AUTO_INCREMENT_WORD);
+  if (at < 1) throw no(`the MODIFY of \`${column}\` does not add AUTO_INCREMENT`);
+  const head = rest.slice(0, at);
+  const said = rest.slice(at + AUTO_INCREMENT_WORD.length);
+  const lines = String(createSql || '').split('\n').map((l) => COLUMN_LINE.exec(l)).filter((c) => c && c[1] === column);
+  if (lines.length !== 1) throw no(`its CREATE TABLE has ${lines.length} lines for \`${column}\``);
+  const line = lines[0][2].replace(/,\s*$/, '');
+  const tail = line.slice(head.length);
+  if (!line.startsWith(head) || !AFTER_AUTO_INCREMENT.test(tail)) throw no(`\`${column}\` is not defined in its CREATE TABLE as the MODIFY restates it`);
+  if (said === tail) return { sql, restored: null };
+  if (said !== '') throw no(`what follows AUTO_INCREMENT for \`${column}\` is not what its CREATE TABLE says`);
+  return { sql: `ALTER TABLE \`${table}\`\n  MODIFY \`${column}\` ${head}${AUTO_INCREMENT_WORD}${tail}`, restored: column };
+}
 
 // One column line of a CREATE TABLE as the dump writes it: the name, then the rest of the line.
 const COLUMN_LINE = /^\s*`([^`]+)`\s(.*)$/;
@@ -286,6 +349,8 @@ function buildTemplate(text) {
   const names = require('../fieldDefReconciler');                 // lazy: it loads the field-definition service
   const entityTables = new Set(Object.values(require('../fieldDefService').ENTITY_TABLES));
   const customGone = new Map(entityTables.size ? [...entityTables].map((t) => [t, new Set()]) : []);
+  const created = new Map();                                      // table → its CREATE TABLE as built
+  const restored = { views: [], comments: [] };
   for (const raw of splitSql(text)) {
     if (/^DROP (?:TABLE|VIEW) IF EXISTS `[^`]+`$/.test(raw)) continue;
     if (/^(START TRANSACTION|COMMIT)$/i.test(raw)) continue;
@@ -311,6 +376,19 @@ function buildTemplate(text) {
     if ((kind === 'table' || kind === 'alter') && entityTables.has(name)) {
       sql = withoutCustomColumns(kind, sql, customGone.get(name), names);
       if (sql === null) continue;
+    }
+    if (kind === 'table') created.set(name, sql);
+    if (kind === 'alter' && AUTO_INCREMENT_ALTER.test(sql)) {
+      const fixed = autoIncrementStatement(sql, created.get(name));
+      if (fixed.restored !== null) restored.comments.push(Object.freeze({ table: name, column: fixed.restored }));
+      sql = fixed.sql;
+    }
+    if (kind === 'view') {
+      const security = VIEW_HEAD.exec(sql)[1];
+      if (security === undefined) {
+        sql = sql.replace(VIEW_HEAD, `CREATE SQL SECURITY ${VIEW_SECURITY} VIEW `);
+        restored.views.push(name);
+      } else if (security !== VIEW_SECURITY) throw refused('view_security', `${name} is SQL SECURITY ${security}`);
     }
     statements.push(Object.freeze({ kind, name, sql }));
   }
@@ -339,7 +417,10 @@ function buildTemplate(text) {
   const customColumns = [...customGone.values()].reduce((n, set) => n + set.size, 0);
   if (!counts.tables) throw refused('no_tables');
   const hash = crypto.createHash('sha256').update(statements.map((s) => s.sql).join('\n\u0000\n')).digest('hex');
-  return Object.freeze({ statements: Object.freeze(statements), counts, hash, customColumns });
+  return Object.freeze({
+    statements: Object.freeze(statements), counts, hash, customColumns,
+    restored: Object.freeze({ views: Object.freeze(restored.views), comments: Object.freeze(restored.comments) }),
+  });
 }
 
-module.exports = Object.freeze({ splitSql, buildTemplate, tenantTriggerText, TIMEZONE_KEY, SYSTEM_USER, LEFT_OUT_TABLE, TRIGGER_FIX, SETS });
+module.exports = Object.freeze({ splitSql, buildTemplate, tenantTriggerText, TIMEZONE_KEY, SYSTEM_USER, LEFT_OUT_TABLE, TRIGGER_FIX, SETS, VIEW_SECURITY });

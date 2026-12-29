@@ -399,7 +399,7 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
     expect(lockAt).toBeLessThan(firstWrite);
     // every template statement was sent, once, in order
     const ddl = TEMPLATE.statements.filter((s) => s.kind !== 'set').map((s) => s.sql);
-    expect(w.sent.filter((s) => /^(CREATE (TABLE|TRIGGER|VIEW)|ALTER TABLE) /.test(s))).toEqual(ddl);
+    expect(w.sent.filter((s) => /^(CREATE (TABLE|TRIGGER|(?:SQL SECURITY \w+ )?VIEW)|ALTER TABLE) /.test(s))).toEqual(ddl);
     expect(w.sent.filter((s) => /^\s*(DROP|GRANT|REVOKE|RENAME|TRUNCATE|DELETE)\b/i.test(s) || /CREATE USER|ALTER USER/i.test(s))).toEqual([]);
     // no row is changed: a credentials row made with no password moves nothing on its users row
     expect(w.sent.filter((s) => /^UPDATE\b/i.test(s))).toEqual([]);
@@ -526,7 +526,7 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
     expect(TEMPLATE.counts).toEqual({
       tables: (DUMP.match(/^CREATE TABLE /gm) || []).length - 1,
       triggers: [...DUMP.matchAll(/^CREATE TRIGGER `[^`]+` \w+ \w+ ON `([^`]+)`/gm)].filter((m) => m[1] !== 'test').length,
-      views: (DUMP.match(/^CREATE VIEW /gm) || []).length,
+      views: (DUMP.match(/^CREATE (?:SQL SECURITY \w+ )?VIEW /gm) || []).length,
     });
     expect(mine.tables.filter((t) => t.ty === 'BASE TABLE' && t.c !== 'utf8mb4_general_ci')).toEqual([]);
     const client = ['/opt/homebrew/opt/mysql@8.4/bin/mysql', '/usr/local/opt/mysql@8.4/bin/mysql', 'mysql'].find((bin) => {
@@ -547,6 +547,20 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
     expect(TEMPLATE.customColumns).toBeGreaterThan(0);
     expect(mine.columns.filter(custom)).toEqual([]);
     theirs.columns = theirs.columns.filter((r) => !custom(r));
+    // what the template puts back where the committed dump does not say it (schemaTemplate.js `restored`; nothing once
+    // the dump is written by a lib/schemaDump.js that says both): a plain load of such a dump makes the view SQL
+    // SECURITY DEFINER and takes the comment off an AUTO_INCREMENT column — a new tenant gets INVOKER and the comment
+    for (const name of TEMPLATE.restored.views) {
+      const [a, b] = [mine, theirs].map((x) => x.views.find((v) => v.t === name));
+      expect([name, a.s, b.s]).toEqual([name, 'INVOKER', 'DEFINER']);
+      b.s = a.s;
+    }
+    for (const { table, column } of TEMPLATE.restored.comments) {
+      const [a, b] = [mine, theirs].map((x) => x.columns.find((r) => r.t === table && r.c === column));
+      expect([table, column, a.k !== '', b.k]).toEqual([table, column, true, '']);
+      b.k = a.k;
+    }
+    expect(mine.views.map((v) => v.s)).toEqual(mine.views.map(() => 'INVOKER'));
     for (const part of Object.keys(mine)) expect({ part, value: mine[part] }).toEqual({ part, value: theirs[part] });
   });
 
@@ -658,7 +672,7 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
     const w2 = wire(root);
     r = await prov.provision(w2, REQ_C, opts({ apply: true }));
     expect(r).toMatchObject({ ok: true, tenantId: 4, ran: ['schema', 'seed', 'verify'] });
-    const resent = w2.sent.filter((s) => /^(CREATE (TABLE|TRIGGER|VIEW)|ALTER TABLE) /.test(s));
+    const resent = w2.sent.filter((s) => /^(CREATE (TABLE|TRIGGER|(?:SQL SECURITY \w+ )?VIEW)|ALTER TABLE) /.test(s));
     expect(resent).toEqual(TEMPLATE.statements.slice(at).filter((s) => s.kind !== 'set').map((s) => s.sql));
     [led] = await rows(`SELECT status, detail FROM \`${MASTER}\`.tenant_provisioning_steps WHERE tenant_id = 4 AND step = 'schema'`);
     expect(led).toEqual({ status: 'done', detail: { applied: TEMPLATE.statements.length, of: TEMPLATE.statements.length, hash: TEMPLATE.hash, ...TEMPLATE.counts } });

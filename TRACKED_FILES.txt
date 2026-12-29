@@ -1388,6 +1388,7 @@ scripts/supportReplyColumns.js
 scripts/sweep_validate_live.js
 scripts/taskEmailModeMigrate.js
 scripts/tasksMcpGrantColumn.js
+scripts/tenantTemplateFidelityFix.js
 scripts/tenants.js
 scripts/test_availability.js
 scripts/test_court_revert.js
@@ -2777,6 +2778,7 @@ tests/schemaConventions.test.js
 tests/schemaDrift.mysql.test.js
 tests/schemaDrift.rules.test.js
 tests/schemaDriftWatch.test.js
+tests/schemaDump.fidelity.test.js
 tests/schemaTemplate.test.js
 tests/scratchWritePolicy.test.js
 tests/scriptGuard.setup.js
@@ -2923,6 +2925,8 @@ tests/tenantRegistry.test.js
 tests/tenantSettingsLoad.oneTenant.capture.test.js
 tests/tenantSpine.sweep.test.js
 tests/tenantState.sweep.test.js
+tests/tenantTemplateFidelity.mysql.test.js
+tests/tenantTemplateFidelityFix.rules.test.js
 tests/tenantTicks.chain.test.js
 tests/tenantTicks.oneTenant.test.js
 tests/tenantZoneSwallows.test.js

@@ -137,6 +137,13 @@ gated('schema drift on a real engine', () => {
     await inSchema(SRC, template.splitSql(DUMP));                                 // tenant 1: the dump as it stands
     const built = template.buildTemplate(DUMP);
     for (const d of [A, B]) await inSchema(d, built.statements.map((s) => s.sql));   // any other tenant: what provisioning runs
+    // tenant 1 the way tenant 1 IS: where the committed dump does not say a view's SQL SECURITY or an AUTO_INCREMENT
+    // column's comment (schemaTemplate.js `restored`; nothing once the dump says both), a plain load of it loses them
+    const stated = new Map(built.statements.map((s) => [`${s.kind} ${s.name}${s.kind === 'alter' && /\n {2}MODIFY /.test(s.sql) ? ' modify' : ''}`, s.sql]));
+    await inSchema(SRC, [
+      ...built.restored.views.flatMap((v) => [`DROP VIEW \`${v}\``, stated.get(`view ${v}`)]),
+      ...built.restored.comments.map((c) => stated.get(`alter ${c.table} modify`)),
+    ]);
     await root.query(`INSERT INTO \`${SRC}\`.\`hosts\` (id, hostname, role, is_primary, status) VALUES (1, 'one.platform.example.test', 'app', 1, 'active')`);
     await root.query(`INSERT INTO \`${SRC}\`.\`app_settings\` (\`key\`, \`value\`, is_secret, is_editable) VALUES ('app_url', 'https://one.platform.example.test', 0, 0)`);
     const made = await master.run(root, { apply: true, masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: 'platform.example.test', log: () => {} });
@@ -372,8 +379,9 @@ gated('schema drift on a real engine', () => {
     expect(other[0].detail).toMatch(/^body differs \(tenant 1 [0-9a-f]{8}, this tenant [0-9a-f]{8}\)$/);
     expect(await changed(`DROP TRIGGER \`${g.g}\``, create(g.body))).toEqual([{ class: 'trigger_differs', object: `trigger.${g.g}`, detail: 'only on tenant 1' }]);
 
-    const [[v]] = await root.query('SELECT TABLE_NAME AS v, VIEW_DEFINITION AS definition FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? LIMIT 1', [A]);
-    const view = await changed(`CREATE OR REPLACE VIEW \`${v.v}\` AS SELECT 1 AS one`, `CREATE OR REPLACE VIEW \`${v.v}\` AS ${v.definition}`);
+    const [[v]] = await root.query('SELECT TABLE_NAME AS v, VIEW_DEFINITION AS definition, SECURITY_TYPE AS security FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? LIMIT 1', [A]);
+    const view = await changed(`CREATE OR REPLACE SQL SECURITY ${v.security} VIEW \`${v.v}\` AS SELECT 1 AS one`, `CREATE OR REPLACE SQL SECURITY ${v.security} VIEW \`${v.v}\` AS ${v.definition}`);
+    expect(v.security).toBe('INVOKER');                              // as provisioning builds it, and as tenant 1's is
     expect(view.map((f) => [f.class, f.object])).toEqual([['view_differs', `view.${v.v}`]]);
 
     expect(await changed("ALTER TABLE field_defs MODIFY label varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'Other words.'", 'ALTER TABLE field_defs MODIFY label varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL'))
@@ -431,11 +439,11 @@ gated('schema drift on a real engine', () => {
     await root.query(`INSERT INTO \`${A}\`.app_settings (\`key\`, \`value\`, is_secret, is_editable) VALUES ('drift_twin_a', '1', 0, 0), ('drift_twin_b', '2', 0, 0)`);
     await root.query(`ALTER TABLE \`${A}\`.field_defs AUTO_INCREMENT = 5000`);
     const [[g]] = await root.query('SELECT TRIGGER_NAME AS g, EVENT_OBJECT_TABLE AS t, ACTION_TIMING AS timing, EVENT_MANIPULATION AS event, ACTION_STATEMENT AS body, DEFINER AS definer FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? AND TRIGGER_NAME <> ? ORDER BY TRIGGER_NAME LIMIT 1', [A, template.TRIGGER_FIX.trigger]);
-    const [[v]] = await root.query('SELECT TABLE_NAME AS v, VIEW_DEFINITION AS definition FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? LIMIT 1', [A]);
+    const [[v]] = await root.query('SELECT TABLE_NAME AS v, VIEW_DEFINITION AS definition, SECURITY_TYPE AS security FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? LIMIT 1', [A]);
     await inSchema(A, [
       `DROP TRIGGER \`${g.g}\``,
       `CREATE DEFINER = '${APP.user}'@'localhost' TRIGGER \`${g.g}\` ${g.timing} ${g.event} ON \`${g.t}\` FOR EACH ROW ${g.body}`,
-      `CREATE OR REPLACE DEFINER = '${APP.user}'@'localhost' VIEW \`${v.v}\` AS ${v.definition}`,
+      `CREATE OR REPLACE DEFINER = '${APP.user}'@'localhost' SQL SECURITY ${v.security} VIEW \`${v.v}\` AS ${v.definition}`,
     ]);
     const [[now]] = await root.query('SELECT DEFINER AS definer FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? AND TRIGGER_NAME = ?', [A, g.g]);
     expect(now.definer).not.toBe(g.definer);
