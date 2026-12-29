@@ -59,7 +59,7 @@ function boot(file, { api = {}, firmData = {}, expose = '' } = {}) {
   Quill.import = () => class { static create() { return d.createElement('img'); } };
   Quill.register = () => {};
   const P = {
-    firmData: { phoneLines: [{ phone_number: '2485550000', display_name: 'Main', mms_capable: 1 }], emailFrom: [{ email: 'ops@firm.test', from_name: 'Ops' }], currentUser: { default_email: 'ops@firm.test' }, settings: { payment_options_text: 'Pay here:\n  - Card: https://pay.firm.test/x\n\nThank you' }, ...firmData },
+    firmData: { publicUrl: 'https://4lsg.com', phoneLines: [{ phone_number: '2485550000', display_name: 'Main', mms_capable: 1 }], emailFrom: [{ email: 'ops@firm.test', from_name: 'Ops' }], currentUser: { default_email: 'ops@firm.test' }, settings: { payment_options_text: 'Pay here:\n  - Card: https://pay.firm.test/x\n\nThank you' }, ...firmData },
     apiSend: async (url, method, body) => {
       if (/^\/internal\//.test(url)) t.sent.push({ url, body });
       const hit = Object.keys(api).find((k) => url.startsWith(k));
@@ -241,6 +241,7 @@ describe('js/videoInsert.js', () => {
   function insert() {
     const dom = new JSDOM('', { runScripts: 'outside-only' });
     DOMS.push(dom);
+    dom.window.firmData = { publicUrl: 'https://4lsg.com' };
     dom.window.eval(read('js/videoInsert.js'));
     const old = (s) => { const d = dom.window.document.createElement('div'); d.textContent = String(s == null ? '' : s); return d.innerHTML; };
     return { w: dom.window, old, pick: (key, v) => dom.window.YisraVideoInsert.finishPick(key, { slug: 's', ...v }, null) };

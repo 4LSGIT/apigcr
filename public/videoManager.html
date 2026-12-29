@@ -828,11 +828,12 @@
 // copied landing URL / embed snippet is destined for a CLIENT, and the
 // public video surface lives on the landing host: firmData.publicUrl
 // (routes/api.firmData.js → lib/firmConfig publicUrl() = the primary public host),
-// read per call so it is never the shell's pre-boot placeholder. The literal
-// is the fallback when firmData has not arrived.
+// read per call so it is never the shell's pre-boot placeholder. A firm with
+// no public address, or firmData not yet arrived, gets this page's own origin,
+// where /v/ is served too.
 function publicVideoOrigin() {
-  try { return (window.top.firmData && window.top.firmData.publicUrl) || 'https://4lsg.com'; }
-  catch (_) { return 'https://4lsg.com'; }
+  try { return (window.top.firmData && window.top.firmData.publicUrl) || window.location.origin; }
+  catch (_) { return window.location.origin; }
 }
 
 // ════════════════════════════════════════════════════════════════════════════

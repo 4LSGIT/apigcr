@@ -155,10 +155,11 @@ describe('pageManager.html', () => {
 });
 
 describe('videoManager.html', () => {
-  test('the origin comes from firmData, the literal only as a fallback', () => {
+  test('the origin comes from firmData, else the page\'s own origin; no host is written in', () => {
     expect(load('videoManager.html', ['publicVideoOrigin'], { publicUrl: 'https://landing.example.test' })
       .publicVideoOrigin()).toBe('https://landing.example.test');
-    expect(load('videoManager.html', ['publicVideoOrigin'], {}).publicVideoOrigin()).toBe('https://4lsg.com');
+    expect(load('videoManager.html', ['publicVideoOrigin'], {}).publicVideoOrigin()).toBe('https://app.4lsg.com');   // the loader's location
+    expect(fnSrc(read('videoManager.html'), 'publicVideoOrigin')).not.toMatch(/https?:\/\//);
   });
 });
 

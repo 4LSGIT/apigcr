@@ -303,7 +303,7 @@
           <option value="{{contacts.contact_state}}">State</option>
           <option value="{{contacts.contact_zip}}">Zip</option>
           <optgroup label="Booking (set slug)">
-            <option value="https://4lsg.com/b/your-booking-slug?c={{contacts.contact_token}}">Booking Link — edit slug</option>
+            <option data-booking-link value="">Booking Link — edit slug</option>
             <option value="{{contacts.contact_token}}">Contact Token (raw)</option>
           </optgroup>
         </select>
@@ -372,7 +372,7 @@
         <option value="{{contacts.contact_phone|phone}}">Phone</option>
         <option value="{{contacts.contact_email}}">Email</option>
         <optgroup label="Booking (set slug)">
-          <option value="https://4lsg.com/b/your-booking-slug?c={{contacts.contact_token}}">Booking Link — edit slug</option>
+          <option data-booking-link value="">Booking Link — edit slug</option>
           <option value="{{contacts.contact_token}}">Contact Token (raw)</option>
         </optgroup>
       </select>
@@ -560,7 +560,22 @@ async function loadCaseTypeFacets() {
 }
 
 // ─── INIT ─────────────────────────────────────────────────────
+// The Booking Link entries of the placeholder menus name the firm's public
+// address (firmData.publicUrl), else this page's origin; the markup holds no
+// host. Written out, not a merge tag: a designed email's address may not start
+// with one.
+function bookingLinkPlaceholder() {
+  let origin = '';
+  try { origin = (P.firmData && typeof P.firmData.publicUrl === 'string' && P.firmData.publicUrl) || ''; } catch (_) {}
+  return (origin || window.location.origin) + '/b/your-booking-slug?c={{contacts.contact_token}}';
+}
+function applyBookingLinkPlaceholders() {
+  const link = bookingLinkPlaceholder();
+  document.querySelectorAll('option[data-booking-link]').forEach((o) => { o.value = link; });
+}
+
 async function init() {
+  applyBookingLinkPlaceholders();
   try {
     phoneLines = P.firmData.phoneLines || [];
     emailAddresses = P.firmData.emailFrom || [];

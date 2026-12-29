@@ -121,7 +121,23 @@
     return n;
   }
   function originOf(win) {
-    try { return (win && win.location && win.location.origin) || 'https://app.4lsg.com'; } catch (_) { return 'https://app.4lsg.com'; }
+    try { return (win && win.location && win.location.origin) || ''; } catch (_) { return ''; }
+  }
+  // The address a client's link names: the firm's public address from the
+  // shell's firmData, else this page's origin. Never a merge tag — a designed
+  // email's address may not start with one (checkExport, server rule 6).
+  function publicOriginOf(win) {
+    var wins = [];
+    try { wins.push(win.top); } catch (_) {}
+    try { wins.push(win.parent); } catch (_) {}
+    wins.push(win);
+    for (var i = 0; i < wins.length; i++) {
+      try {
+        var fd = wins[i] && wins[i].firmData;
+        if (fd && typeof fd.publicUrl === 'string' && fd.publicUrl) return fd.publicUrl;
+      } catch (_) {}
+    }
+    return originOf(win);
   }
 
   // ── Lazy loading (SRI) ────────────────────────────────────────────────
@@ -192,8 +208,9 @@
    * The starter newsletter (findings Q3; adapted from the spike's
    * out/newsletter.mjml). Its footer section holds ONLY the marker.
    */
-  function starterMjml(origin) {
+  function starterMjml(origin, publicOrigin) {
     var img = esc(origin) + '/assets/icon-512.png';
+    var book = esc(publicOrigin == null ? origin : publicOrigin) + '/b/your-booking-slug?c={{contacts.contact_token}}';
     return '<mjml><mj-head>'
       + '<mj-title>Newsletter</mj-title>'
       + '<mj-preview>Your monthly update, {{contacts.contact_fname|cap}}</mj-preview>'
@@ -217,7 +234,7 @@
       + '<mj-text>Second column text.</mj-text>'
       + '</mj-column></mj-section>'
       + '<mj-section background-color="#ffffff" padding="8px 16px 24px"><mj-column>'
-      + '<mj-button background-color="#c2410c" color="#ffffff" font-size="16px" border-radius="6px" href="https://4lsg.com/b/your-booking-slug?c={{contacts.contact_token}}">Book a free consultation</mj-button>'
+      + '<mj-button background-color="#c2410c" color="#ffffff" font-size="16px" border-radius="6px" href="' + book + '">Book a free consultation</mj-button>'
       + '<mj-divider border-color="#d1d5db" border-width="1px"></mj-divider>'
       + '<mj-text font-size="13px" color="#6b7280">Questions? Reply to this email.</mj-text>'
       + '</mj-column></mj-section>'
@@ -596,7 +613,7 @@
 
   function newDesign(editor) {
     editor.__ycLoading = true;
-    try { editor.setComponents(starterMjml(originOf(root))); } finally { editor.__ycLoading = false; }
+    try { editor.setComponents(starterMjml(originOf(root), publicOriginOf(root))); } finally { editor.__ycLoading = false; }
     var r = normalizeFooter(editor);
     settle(editor);
     return r;
@@ -849,6 +866,7 @@
     API: API,
     loadLibs: loadLibs,
     starterMjml: starterMjml,
+    publicOriginOf: publicOriginOf,
     headerMjml: headerMjml,
     placeholdersFrom: placeholdersFrom,
     tagSelectHtml: tagSelectHtml,

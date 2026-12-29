@@ -1906,6 +1906,7 @@ tests/checklistView.sync.test.js
 tests/checklists.s1notes.test.js
 tests/checklistsItemsOrder.mysql.test.js
 tests/checklistsViewBrowse.sync.test.js
+tests/clientLinkDefaults.test.js
 tests/clientUploadBatchService.mysql.test.js
 tests/clientUploadCompletion.test.js
 tests/clientUploadPages.landed.test.js

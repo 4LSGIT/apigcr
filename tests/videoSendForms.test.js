@@ -28,7 +28,7 @@ const RECIPIENTS = [
 ];
 
 function loadInsert(apiSend) {
-  const win = { parent: { apiSend } };
+  const win = { parent: { apiSend, firmData: { publicUrl: 'https://4lsg.com' } } };   // the firm's public address
   win.window = win;
   const { document } = new JSDOM('').window;
   const ctx = vm.createContext({ window: win, document, console: { warn() {}, error() {} }, encodeURIComponent });

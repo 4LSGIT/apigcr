@@ -86,13 +86,25 @@
   }
   var YVI_POPUP = { popup: 'yvi-popup' };
 
-  // Public host for /v/ landing links (2026-08-17 origin-separation slice).
-  // Staff run this UI on app.4lsg.com, but the links it mints go to CLIENTS,
-  // and the public video surface now lives on the landing host. Hard-coded —
-  // same pattern as the booking/manage link defaults in scripts.js and
-  // campaign.html. (Replaced the old getOrigin() parent-origin helper, which
-  // would mint app-host links forever from the staff shell.)
-  var PUBLIC_VIDEO_ORIGIN = 'https://4lsg.com';
+  // Public host for /v/ landing links. Staff run this UI on the app host, but
+  // the links it mints go to CLIENTS, and the public video surface lives on the
+  // firm's landing host: firmData.publicUrl (routes/api.firmData.js, the firm's
+  // primary public host), read per call from the shell — this script runs in
+  // the shell and in its panes. A firm with no public address gets this page's
+  // own origin, where /v/ is served too. No host is written here.
+  function publicVideoOrigin() {
+    var wins = [];
+    try { wins.push(window.top); } catch (_) {}
+    try { wins.push(window.parent); } catch (_) {}
+    wins.push(window);
+    for (var i = 0; i < wins.length; i++) {
+      try {
+        var fd = wins[i] && wins[i].firmData;
+        if (fd && typeof fd.publicUrl === 'string' && fd.publicUrl) return fd.publicUrl;
+      } catch (_) {}
+    }
+    try { return window.location.origin; } catch (_) { return ''; }
+  }
 
   /**
    * Fetch + cache the published-videos list. Returns array of video objects
@@ -147,7 +159,7 @@
    *   Otherwise: produces ...?ct=<token> (already substituted).
    */
   function buildUrl(slug, contactToken, caseId) {
-    const base = PUBLIC_VIDEO_ORIGIN + '/v/' + encodeURIComponent(slug);
+    const base = publicVideoOrigin() + '/v/' + encodeURIComponent(slug);
     const ca = caseId ? 'ca=' + encodeURIComponent(caseId) : '';
     if (contactToken === '') return ca ? base + '?' + ca : base;
     const c = (contactToken === null || contactToken === undefined)

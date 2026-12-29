@@ -607,7 +607,15 @@ const DEFAULT_CONFIRM_TEMPLATE =
   'Manage or cancel: {{firm.public_url}}/m/{{appts.appt_manage_token|default:}}';
 const DEFAULT_THANKYOU_HTML =
   '<p><strong>You\u2019re booked!</strong> We\u2019ll call you at the time you selected.</p>';
-const DEFAULT_FOOTER_HTML = 'For more information, contact our office at <a href="tel:+12484179800">(248) 417-9800</a> or <a href="mailto:office@4lsg.com">office@4lsg.com</a>.';
+// A new view's footer: the firm's phone (firm setting fe-firm_phone, ten
+// digits) when it has one, else none. No firm's details are written here.
+function defaultFooterHtml() {
+  let d = '';
+  try { d = String((window.top.firmData && window.top.firmData.settings && window.top.firmData.settings.firm_phone) || '').replace(/\D/g, ''); } catch (_) {}
+  if (d.length === 11 && d[0] === '1') d = d.slice(1);
+  if (d.length !== 10) return '';
+  return 'For more information, contact our office at <a href="tel:+1' + d + '">(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) + '</a>.';
+}
 
 // ── Helpers ─────────────────────────────────────────────────
 const E = (id) => document.getElementById(id);
@@ -1655,7 +1663,7 @@ function openEditor(id) {
   renderHookSelect(v ? v.hook_id : null);
   E('f-thankyou').value = v ? (v.thankyou_html || '') : DEFAULT_THANKYOU_HTML;
   E('f-redirect').value = v ? (v.redirect_url || '') : '';
-  E('f-footer').value   = v ? (v.footer_html || '')   : DEFAULT_FOOTER_HTML;
+  E('f-footer').value   = v ? (v.footer_html || '')   : defaultFooterHtml();
 
   hideErr();
   E('modal-backdrop').classList.add('open');
