@@ -141,10 +141,14 @@ go-to-market (legal first). Principles, not commitments.
 - **Tenant-defined fields:** JSON column + field-definitions table + indexed
   generated columns for hot fields. Never EAV. Design ratified 2026-09-22
   → `ref/CUSTOM_FIELDS_DESIGN.md` (living doc; v2 pilot S0–S6 shipped, S5-B's column drops included).
-- **Billing (unbuilt): agnostic core** — billables → invoices → payments,
-  processor drivers. Flag: trust accounting (IOLTA) is the one genuinely
-  non-generic legal requirement — table stakes for the legal vertical,
-  skippable elsewhere.
+- **Billing: agnostic core** — a ledger, charges, payments, plans, processor
+  drivers: `ref/BILLING_DESIGN.md` (living doc; B1a, the schema, is built).
+  Trust accounting (IOLTA) is the one genuinely non-generic legal requirement —
+  table stakes for the legal vertical, skippable elsewhere; it is an optional
+  module there. After the B1a migration has run and the dump holds the tables:
+  add the four `external_id` columns, `billing_payments.idempotency_key` and
+  `billing_ledger.group_key` to
+  `BIN_COLUMNS` in `tests/schemaCollationBin.test.js`.
 - **Driver pattern extends** beyond SMS/email/calendar (SaaS-readiness below)
   to payments, storage, e-sign, telephony.
   Storage: `ref/DOCUMENTS_V3_DESIGN.md` — human-managed (mirrored) vs

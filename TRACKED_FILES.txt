@@ -564,6 +564,7 @@ ref/2026-09-06_dbkq_definition.v1.2.json
 ref/ACCESS_CONTROL_DESIGN.md
 ref/AI_CONTEXT.md
 ref/AUDIT_TENANCY.md
+ref/BILLING_DESIGN.md
 ref/BRANDS_DESIGN.md
 ref/CASEY_V2_DESIGN.md
 ref/CASEY_VISION.md
@@ -897,6 +898,7 @@ ref/migrations/2026-12-28_leads_l3a_page_visits.sql
 ref/migrations/2026-12-28_migadu_fk1_mailbox_send_credential.sql
 ref/migrations/2026-12-28_yc_master_doc_bucket.sql
 ref/migrations/2026-12-29_ai_user_b1_grant_approved_by.sql
+ref/migrations/2026-12-29_billing_b1a_ledger.sql
 ref/migrations/2026-12-29_leads_l3c_appt_attribution.sql
 ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql
 ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
@@ -1097,6 +1099,8 @@ scripts/backfillAppts.js
 scripts/backfillCampaignContacts.js
 scripts/backfillCaseRoleIds.js
 scripts/backfill_court_event_calendars_2026_08.js
+scripts/billingB1aSchema.expected.json
+scripts/billingB1aSchema.js
 scripts/bookingRedirectColumn.js
 scripts/brandsBr13PortalCardsBrandId.js
 scripts/brandsBr14MarketingSender.js
@@ -1758,6 +1762,7 @@ tests/authResetHardening.test.js
 tests/autoGrow.test.js
 tests/automationRecordLinks.test.js
 tests/availabilityFirmTab.test.js
+tests/billingB1aSchema.mysql.test.js
 tests/bookShell.test.js
 tests/bookingAddressNote.test.js
 tests/bookingBrandPicker.test.js

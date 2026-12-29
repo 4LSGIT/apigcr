@@ -1,0 +1,1541 @@
+{
+  "tables": {
+    "billing_charges": {
+      "engine": "InnoDB",
+      "collation": "utf8mb4_general_ci",
+      "comment": "Something owed, or a draft of it. A charge is owed from the moment it is posted, which writes its billing_ledger entry in the same transaction",
+      "columns": [
+        {
+          "name": "charge_id",
+          "type": "bigint unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "auto_increment",
+          "comment": ""
+        },
+        {
+          "name": "case_id",
+          "type": "varchar(20)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "cases.case_id (by convention, no FK). The writer checks the case exists: a longer value would be cut to 20 characters silently"
+        },
+        {
+          "name": "payer_contact_id",
+          "type": "int unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "contacts.contact_id of who owes it (by convention, no FK)"
+        },
+        {
+          "name": "invoice_id",
+          "type": "bigint unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The invoice it is on, if any. The one column that may change after posting"
+        },
+        {
+          "name": "item_id",
+          "type": "int unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The catalog item it was made from, if any; kind, description and amount are copied here and do not follow later catalog edits"
+        },
+        {
+          "name": "kind",
+          "type": "varchar(20)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "service | expense | fee | adjustment | tax (CHECK). An adjustment may be negative (a discount line)"
+        },
+        {
+          "name": "description",
+          "type": "varchar(500)",
+          "nullable": "NO",
+          "default": "",
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "quantity",
+          "type": "decimal(12,4)",
+          "nullable": "NO",
+          "default": "1.0000",
+          "collation": null,
+          "extra": "",
+          "comment": "Units, or hours for a time entry"
+        },
+        {
+          "name": "unit_amount_minor",
+          "type": "bigint",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Price per unit or per hour in minor units; NULL for a flat amount"
+        },
+        {
+          "name": "amount_minor",
+          "type": "bigint",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "What is owed for this line in minor units, already rounded; posting writes exactly this to the ledger. Zero is allowed (a no-charge line) and then posting writes no ledger entry"
+        },
+        {
+          "name": "currency",
+          "type": "char(3)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "charge_date",
+          "type": "date",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The date of the work or cost, firm-local"
+        },
+        {
+          "name": "posted_at",
+          "type": "datetime",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "UTC. NULL = a draft, not owed and freely editable. Once set the row is fixed (triggers), invoice_id excepted: a correction is a reversing ledger entry and a new charge"
+        },
+        {
+          "name": "staff_user",
+          "type": "int",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "users.user who did the work, for a time entry"
+        },
+        {
+          "name": "duration_minutes",
+          "type": "int",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Minutes worked, for a time entry; quantity carries the billed hours"
+        },
+        {
+          "name": "attributes",
+          "type": "json",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Copied from the item and added to by the tenant; what the tenant's collection rules read"
+        },
+        {
+          "name": "source",
+          "type": "varchar(30)",
+          "nullable": "NO",
+          "default": "native",
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "native, or the driver that imported it (clio_mirror)"
+        },
+        {
+          "name": "external_id",
+          "type": "varchar(191)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_bin",
+          "extra": "",
+          "comment": "The charge's id in the system named by source; makes an import repeatable. utf8mb4_bin: an opaque provider id whose case is meaningful, never a join key to core tables"
+        },
+        {
+          "name": "external_rev",
+          "type": "smallint unsigned",
+          "nullable": "NO",
+          "default": "0",
+          "collation": null,
+          "extra": "",
+          "comment": "Which import of that external id this row is. 0 first; a row that replaces a reversed or voided import of the same external id takes the next number"
+        },
+        {
+          "name": "created_by",
+          "type": "int",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "users.user; NULL = automation or import"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated",
+          "comment": ""
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated on update current_timestamp",
+          "comment": ""
+        }
+      ],
+      "indexes": {
+        "ix_billing_charges_case": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "case_id"
+          ]
+        },
+        "ix_billing_charges_invoice": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "invoice_id"
+          ]
+        },
+        "ix_billing_charges_item": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "item_id"
+          ]
+        },
+        "ix_billing_charges_payer": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "payer_contact_id"
+          ]
+        },
+        "PRIMARY": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "charge_id"
+          ]
+        },
+        "uk_billing_charges_ext": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "source",
+            "external_id",
+            "external_rev"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "fk_billing_charges_invoice": {
+          "column": "invoice_id",
+          "references": "billing_invoices.invoice_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        },
+        "fk_billing_charges_item": {
+          "column": "item_id",
+          "references": "billing_items.item_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        }
+      },
+      "checks": {
+        "ck_billing_charges_case": {
+          "clause": "((`case_id` is null) or (`case_id` <> ''))",
+          "enforced": true
+        },
+        "ck_billing_charges_currency": {
+          "clause": "regexp_like(`currency`,'^[A-Z]{3}$','c')",
+          "enforced": true
+        },
+        "ck_billing_charges_date": {
+          "clause": "(`charge_date` >= '2000-01-01')",
+          "enforced": true
+        },
+        "ck_billing_charges_kind": {
+          "clause": "(cast(`kind` as char charset binary) in ('service','expense','fee','adjustment','tax'))",
+          "enforced": true
+        },
+        "ck_billing_charges_payer": {
+          "clause": "(`payer_contact_id` > 0)",
+          "enforced": true
+        },
+        "ck_billing_charges_posted": {
+          "clause": "((`posted_at` is null) or (`posted_at` >= '2000-01-01'))",
+          "enforced": true
+        }
+      }
+    },
+    "billing_funds": {
+      "engine": "InnoDB",
+      "collation": "utf8mb4_general_ci",
+      "comment": "Where money lands: the firm's own record of a destination account. Named on every payment; there is no default fund",
+      "columns": [
+        {
+          "name": "fund_id",
+          "type": "int unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "auto_increment",
+          "comment": ""
+        },
+        {
+          "name": "code",
+          "type": "varchar(40)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "Stable short name used by configuration and automations; unique"
+        },
+        {
+          "name": "label",
+          "type": "varchar(120)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "What staff see"
+        },
+        {
+          "name": "kind",
+          "type": "varchar(20)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "operating | trust | other (CHECK). trust: money in it is the client's until it is applied. Cannot change once a payment or ledger entry names the fund (trigger)"
+        },
+        {
+          "name": "legal_entity",
+          "type": "varchar(160)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "The legal owner of the destination account when it is not the firm itself"
+        },
+        {
+          "name": "currency",
+          "type": "char(3)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "ISO 4217 code of the account, upper case (CHECK). Cannot change once the fund is used (trigger)"
+        },
+        {
+          "name": "attributes",
+          "type": "json",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Tenant- and driver-defined facts about the destination (a processor account id, an imported system's id)"
+        },
+        {
+          "name": "active",
+          "type": "tinyint(1)",
+          "nullable": "NO",
+          "default": "1",
+          "collation": null,
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated",
+          "comment": ""
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated on update current_timestamp",
+          "comment": ""
+        }
+      ],
+      "indexes": {
+        "PRIMARY": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "fund_id"
+          ]
+        },
+        "uk_billing_funds_code": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "code"
+          ]
+        }
+      },
+      "foreignKeys": {},
+      "checks": {
+        "ck_billing_funds_code": {
+          "clause": "(`code` <> '')",
+          "enforced": true
+        },
+        "ck_billing_funds_currency": {
+          "clause": "regexp_like(`currency`,'^[A-Z]{3}$','c')",
+          "enforced": true
+        },
+        "ck_billing_funds_kind": {
+          "clause": "(cast(`kind` as char charset binary) in ('operating','trust','other'))",
+          "enforced": true
+        }
+      }
+    },
+    "billing_invoices": {
+      "engine": "InnoDB",
+      "collation": "utf8mb4_general_ci",
+      "comment": "A document that lists charges. It holds no amounts: its total and what is still due are sums over its charges and the ledger. A charge may be put on an invoice after it is posted",
+      "columns": [
+        {
+          "name": "invoice_id",
+          "type": "bigint unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "auto_increment",
+          "comment": ""
+        },
+        {
+          "name": "case_id",
+          "type": "varchar(20)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "cases.case_id (by convention, no FK); NULL for an invoice not tied to a case. The writer checks the case exists: a longer value would be cut to 20 characters silently"
+        },
+        {
+          "name": "payer_contact_id",
+          "type": "int unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "contacts.contact_id of who owes it (by convention, no FK); not always the client"
+        },
+        {
+          "name": "number",
+          "type": "varchar(40)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "The number printed on the document; unique; NULL until issued"
+        },
+        {
+          "name": "state",
+          "type": "varchar(20)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "draft | issued | void (CHECK). Paid and overdue are derived from the ledger and due_date, never stored"
+        },
+        {
+          "name": "issued_date",
+          "type": "date",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "due_date",
+          "type": "date",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "currency",
+          "type": "char(3)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "attributes",
+          "type": "json",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "source",
+          "type": "varchar(30)",
+          "nullable": "NO",
+          "default": "native",
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "native, or the driver that imported it (clio_mirror)"
+        },
+        {
+          "name": "external_id",
+          "type": "varchar(191)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_bin",
+          "extra": "",
+          "comment": "The invoice's id in the system named by source; makes an import repeatable. utf8mb4_bin: an opaque provider id whose case is meaningful, never a join key to core tables"
+        },
+        {
+          "name": "external_rev",
+          "type": "smallint unsigned",
+          "nullable": "NO",
+          "default": "0",
+          "collation": null,
+          "extra": "",
+          "comment": "Which import of that external id this row is. 0 first; a row that replaces a reversed or voided import of the same external id takes the next number"
+        },
+        {
+          "name": "created_by",
+          "type": "int",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "users.user; NULL = automation or import"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated",
+          "comment": ""
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated on update current_timestamp",
+          "comment": ""
+        }
+      ],
+      "indexes": {
+        "ix_billing_invoices_case": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "case_id"
+          ]
+        },
+        "ix_billing_invoices_payer": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "payer_contact_id"
+          ]
+        },
+        "PRIMARY": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "invoice_id"
+          ]
+        },
+        "uk_billing_invoices_ext": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "source",
+            "external_id",
+            "external_rev"
+          ]
+        },
+        "uk_billing_invoices_number": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "number"
+          ]
+        }
+      },
+      "foreignKeys": {},
+      "checks": {
+        "ck_billing_invoices_case": {
+          "clause": "((`case_id` is null) or (`case_id` <> ''))",
+          "enforced": true
+        },
+        "ck_billing_invoices_currency": {
+          "clause": "regexp_like(`currency`,'^[A-Z]{3}$','c')",
+          "enforced": true
+        },
+        "ck_billing_invoices_dates": {
+          "clause": "(((`issued_date` is null) or (`issued_date` >= '2000-01-01')) and ((`due_date` is null) or (`due_date` >= '2000-01-01')))",
+          "enforced": true
+        },
+        "ck_billing_invoices_payer": {
+          "clause": "(`payer_contact_id` > 0)",
+          "enforced": true
+        },
+        "ck_billing_invoices_state": {
+          "clause": "(cast(`state` as char charset binary) in ('draft','issued','void'))",
+          "enforced": true
+        }
+      }
+    },
+    "billing_items": {
+      "engine": "InnoDB",
+      "collation": "utf8mb4_general_ci",
+      "comment": "The catalog: what the firm sells or passes on. Data, never code: no fee name or amount lives in the application",
+      "columns": [
+        {
+          "name": "item_id",
+          "type": "int unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "auto_increment",
+          "comment": ""
+        },
+        {
+          "name": "code",
+          "type": "varchar(60)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "Stable short name; unique"
+        },
+        {
+          "name": "label",
+          "type": "varchar(160)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "kind",
+          "type": "varchar(20)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "service | expense | fee | adjustment | tax (CHECK); copied to a charge made from the item"
+        },
+        {
+          "name": "pricing",
+          "type": "varchar(20)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "flat | hourly | unit (CHECK)"
+        },
+        {
+          "name": "default_amount_minor",
+          "type": "bigint",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Default price in minor units: the whole amount for flat, the rate per hour or per unit otherwise. NULL = entered each time"
+        },
+        {
+          "name": "currency",
+          "type": "char(3)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "default_fund_id",
+          "type": "int unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "billing_funds.fund_id a payment for this item is expected to land in; a suggestion, never applied silently"
+        },
+        {
+          "name": "attributes",
+          "type": "json",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Tenant-defined facts the tenant's rules read (for a bankruptcy firm, whether a fee is pre- or post-petition). The engine gives them no meaning"
+        },
+        {
+          "name": "active",
+          "type": "tinyint(1)",
+          "nullable": "NO",
+          "default": "1",
+          "collation": null,
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated",
+          "comment": ""
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated on update current_timestamp",
+          "comment": ""
+        }
+      ],
+      "indexes": {
+        "ix_billing_items_fund": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "default_fund_id"
+          ]
+        },
+        "PRIMARY": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "item_id"
+          ]
+        },
+        "uk_billing_items_code": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "code"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "fk_billing_items_fund": {
+          "column": "default_fund_id",
+          "references": "billing_funds.fund_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        }
+      },
+      "checks": {
+        "ck_billing_items_code": {
+          "clause": "(`code` <> '')",
+          "enforced": true
+        },
+        "ck_billing_items_currency": {
+          "clause": "regexp_like(`currency`,'^[A-Z]{3}$','c')",
+          "enforced": true
+        },
+        "ck_billing_items_kind": {
+          "clause": "(cast(`kind` as char charset binary) in ('service','expense','fee','adjustment','tax'))",
+          "enforced": true
+        },
+        "ck_billing_items_pricing": {
+          "clause": "(cast(`pricing` as char charset binary) in ('flat','hourly','unit'))",
+          "enforced": true
+        }
+      }
+    },
+    "billing_ledger": {
+      "engine": "InnoDB",
+      "collation": "utf8mb4_general_ci",
+      "comment": "The only source of what is owed and what is held. Append-only: triggers refuse UPDATE and DELETE, and a correction is a new entry naming the one it reverses. TRUNCATE and DROP bypass triggers and are never run on it",
+      "columns": [
+        {
+          "name": "entry_id",
+          "type": "bigint unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "auto_increment",
+          "comment": ""
+        },
+        {
+          "name": "entry_type",
+          "type": "varchar(30)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "charge | payment | refund | chargeback | credit | writeoff | transfer | reversal, lower case (CHECK). Each type has its sign and account (CHECKs): credit and writeoff lower the receivable; refund and chargeback name their payment and fund and raise the receivable or lower what is held"
+        },
+        {
+          "name": "account",
+          "type": "varchar(20)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "receivable | held (CHECK). receivable: what is owed to the firm. held: money received and not yet applied to anything owed (a deposit, trust money, an overpayment); it is still the payer's. What a case owes is the sum of its receivable entries only"
+        },
+        {
+          "name": "payer_contact_id",
+          "type": "int unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "contacts.contact_id whose balance this changes (by convention, no FK)"
+        },
+        {
+          "name": "case_id",
+          "type": "varchar(20)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "cases.case_id whose balance this changes (by convention, no FK); NULL = for the payer and no one case. The writer checks the case exists: a longer value would be cut to 20 characters silently, for good"
+        },
+        {
+          "name": "invoice_id",
+          "type": "bigint unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The invoice it was applied to, when the application named one"
+        },
+        {
+          "name": "charge_id",
+          "type": "bigint unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The charge it posts, or the charge a payment was applied to when the application named one. NULL on a receivable payment = applied to the case by the tenant's allocation order"
+        },
+        {
+          "name": "posts_charge_id",
+          "type": "bigint unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Set, equal to charge_id, on the one entry that posts a charge (type charge, or credit for a negative line). Unique: a charge is posted once"
+        },
+        {
+          "name": "payment_id",
+          "type": "bigint unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The attempt that moved the money; required on a payment entry"
+        },
+        {
+          "name": "fund_id",
+          "type": "int unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The fund the money is in; required on a payment entry and on every held entry"
+        },
+        {
+          "name": "amount_minor",
+          "type": "bigint",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Signed, in minor units, never zero. On receivable: positive raises what is owed to the firm, negative lowers it. On held: positive raises the money held for the payer"
+        },
+        {
+          "name": "currency",
+          "type": "char(3)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "Sums are taken per currency"
+        },
+        {
+          "name": "effective_date",
+          "type": "date",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The firm-local date the entry counts from"
+        },
+        {
+          "name": "reverses_entry_id",
+          "type": "bigint unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Set exactly on a reversal: the entry it undoes. The reversal has the opposite amount and the same account, payer, case, fund, charge, invoice, payment and currency (trigger); an entry is reversed at most once (unique) and a reversal is not reversed"
+        },
+        {
+          "name": "group_key",
+          "type": "varchar(64)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_bin",
+          "extra": "",
+          "comment": "Entries written as one operation share it: the two legs of a transfer, held money applied to a charge, one import run. It is how an operation is found and undone whole. utf8mb4_bin: an opaque token"
+        },
+        {
+          "name": "memo",
+          "type": "varchar(500)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "attributes",
+          "type": "json",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "source",
+          "type": "varchar(30)",
+          "nullable": "NO",
+          "default": "native",
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "native, or the driver that imported it (clio_mirror)"
+        },
+        {
+          "name": "external_id",
+          "type": "varchar(191)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_bin",
+          "extra": "",
+          "comment": "The entry's id in the system named by source; makes an import repeatable. utf8mb4_bin: an opaque provider id whose case is meaningful, never a join key to core tables"
+        },
+        {
+          "name": "external_rev",
+          "type": "smallint unsigned",
+          "nullable": "NO",
+          "default": "0",
+          "collation": null,
+          "extra": "",
+          "comment": "Which import of that external id this row is. 0 first; a row that replaces a reversed or voided import of the same external id takes the next number"
+        },
+        {
+          "name": "created_by",
+          "type": "int",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "users.user; NULL = automation or import"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime(3)",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP(3)",
+          "collation": null,
+          "extra": "default_generated",
+          "comment": "UTC"
+        }
+      ],
+      "indexes": {
+        "ix_billing_ledger_case": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "case_id",
+            "account"
+          ]
+        },
+        "ix_billing_ledger_charge": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "charge_id"
+          ]
+        },
+        "ix_billing_ledger_fund": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "fund_id"
+          ]
+        },
+        "ix_billing_ledger_group": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "group_key"
+          ]
+        },
+        "ix_billing_ledger_invoice": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "invoice_id"
+          ]
+        },
+        "ix_billing_ledger_payer": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "payer_contact_id",
+            "account"
+          ]
+        },
+        "ix_billing_ledger_payment": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "payment_id"
+          ]
+        },
+        "PRIMARY": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "entry_id"
+          ]
+        },
+        "uk_billing_ledger_ext": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "source",
+            "external_id",
+            "external_rev"
+          ]
+        },
+        "uk_billing_ledger_posts": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "posts_charge_id"
+          ]
+        },
+        "uk_billing_ledger_reverses": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "reverses_entry_id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "fk_billing_ledger_charge": {
+          "column": "charge_id",
+          "references": "billing_charges.charge_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        },
+        "fk_billing_ledger_fund": {
+          "column": "fund_id",
+          "references": "billing_funds.fund_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        },
+        "fk_billing_ledger_invoice": {
+          "column": "invoice_id",
+          "references": "billing_invoices.invoice_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        },
+        "fk_billing_ledger_payment": {
+          "column": "payment_id",
+          "references": "billing_payments.payment_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        },
+        "fk_billing_ledger_reverses": {
+          "column": "reverses_entry_id",
+          "references": "billing_ledger.entry_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        }
+      },
+      "checks": {
+        "ck_billing_ledger_account": {
+          "clause": "(cast(`account` as char charset binary) in ('receivable','held'))",
+          "enforced": true
+        },
+        "ck_billing_ledger_amount": {
+          "clause": "(`amount_minor` <> 0)",
+          "enforced": true
+        },
+        "ck_billing_ledger_case": {
+          "clause": "((`case_id` is null) or (`case_id` <> ''))",
+          "enforced": true
+        },
+        "ck_billing_ledger_charge": {
+          "clause": "((`entry_type` <> 'charge') or ((`amount_minor` > 0) and (`account` = 'receivable') and (`posts_charge_id` is not null)))",
+          "enforced": true
+        },
+        "ck_billing_ledger_credit": {
+          "clause": "((`entry_type` not in ('credit','writeoff')) or ((`account` = 'receivable') and (`amount_minor` < 0)))",
+          "enforced": true
+        },
+        "ck_billing_ledger_currency": {
+          "clause": "regexp_like(`currency`,'^[A-Z]{3}$','c')",
+          "enforced": true
+        },
+        "ck_billing_ledger_date": {
+          "clause": "(`effective_date` >= '2000-01-01')",
+          "enforced": true
+        },
+        "ck_billing_ledger_held": {
+          "clause": "((`account` <> 'held') or (`fund_id` is not null))",
+          "enforced": true
+        },
+        "ck_billing_ledger_payer": {
+          "clause": "(`payer_contact_id` > 0)",
+          "enforced": true
+        },
+        "ck_billing_ledger_payment": {
+          "clause": "((`entry_type` <> 'payment') or ((`payment_id` is not null) and (`fund_id` is not null) and (((`account` = 'receivable') and (`amount_minor` < 0)) or ((`account` = 'held') and (`amount_minor` > 0)))))",
+          "enforced": true
+        },
+        "ck_billing_ledger_posts": {
+          "clause": "((`posts_charge_id` is null) or ((`posts_charge_id` = `charge_id`) and (`account` = 'receivable') and (`entry_type` in ('charge','credit'))))",
+          "enforced": true
+        },
+        "ck_billing_ledger_refund": {
+          "clause": "((`entry_type` not in ('refund','chargeback')) or ((`payment_id` is not null) and (`fund_id` is not null) and (((`account` = 'receivable') and (`amount_minor` > 0)) or ((`account` = 'held') and (`amount_minor` < 0)))))",
+          "enforced": true
+        },
+        "ck_billing_ledger_reversal": {
+          "clause": "((`entry_type` = 'reversal') = (`reverses_entry_id` is not null))",
+          "enforced": true
+        },
+        "ck_billing_ledger_type": {
+          "clause": "(cast(`entry_type` as char charset binary) in ('charge','payment','refund','chargeback','credit','writeoff','transfer','reversal'))",
+          "enforced": true
+        }
+      }
+    },
+    "billing_payments": {
+      "engine": "InnoDB",
+      "collation": "utf8mb4_general_ci",
+      "comment": "One row per attempt to take, record or give back money. Its status changes; the money it moved is in billing_ledger",
+      "columns": [
+        {
+          "name": "payment_id",
+          "type": "bigint unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "auto_increment",
+          "comment": ""
+        },
+        {
+          "name": "kind",
+          "type": "varchar(20)",
+          "nullable": "NO",
+          "default": "payment",
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "payment | refund (CHECK). A refund is an attempt of its own, with its own key and status"
+        },
+        {
+          "name": "refunds_payment_id",
+          "type": "bigint unsigned",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The payment a refund gives back; set exactly when kind is refund (CHECK)"
+        },
+        {
+          "name": "payer_contact_id",
+          "type": "int unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "contacts.contact_id of who paid (by convention, no FK). Fixed once written (trigger)"
+        },
+        {
+          "name": "case_id",
+          "type": "varchar(20)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "cases.case_id it was taken for, when known at the time (by convention, no FK)"
+        },
+        {
+          "name": "fund_id",
+          "type": "int unsigned",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "Where the money lands, or leaves from for a refund. Required: there is no default fund. Fixed once written (trigger)"
+        },
+        {
+          "name": "amount_minor",
+          "type": "bigint",
+          "nullable": "NO",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "The attempt's amount in minor units, always positive. Fixed once written (trigger): another amount is another attempt"
+        },
+        {
+          "name": "currency",
+          "type": "char(3)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "Fixed once written (trigger)"
+        },
+        {
+          "name": "state",
+          "type": "varchar(20)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "pending | succeeded | failed | refunded | disputed | voided (CHECK). The attempt's status, which may change; its effect on what is owed is only ever a billing_ledger entry"
+        },
+        {
+          "name": "driver",
+          "type": "varchar(30)",
+          "nullable": "NO",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "The driver that took or recorded it: manual, clio_mirror, test, a processor driver"
+        },
+        {
+          "name": "method_kind",
+          "type": "varchar(20)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "card | bank | cash | check | transfer_app | other (app-validated)"
+        },
+        {
+          "name": "method_brand",
+          "type": "varchar(30)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "Card brand or app name. Never a card number"
+        },
+        {
+          "name": "method_last4",
+          "type": "char(4)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "Last four digits only, cut by the writer (a longer value would be cut to its FIRST four silently). A full card or account number, a CVV or an expiry is never stored in any column of any billing table"
+        },
+        {
+          "name": "method_holder",
+          "type": "varchar(160)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "Name on the method; differs from the payer for a third-party payment"
+        },
+        {
+          "name": "received_at",
+          "type": "datetime",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "UTC, when the money was confirmed or recorded"
+        },
+        {
+          "name": "failure_category",
+          "type": "varchar(40)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "insufficient_funds | expired | refused | bank_return | other (app-validated), for a failed attempt"
+        },
+        {
+          "name": "idempotency_key",
+          "type": "varchar(64)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_bin",
+          "extra": "",
+          "comment": "This attempt's own key, also sent to the processor; unique. utf8mb4_bin: an opaque token"
+        },
+        {
+          "name": "attributes",
+          "type": "json",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": ""
+        },
+        {
+          "name": "source",
+          "type": "varchar(30)",
+          "nullable": "NO",
+          "default": "native",
+          "collation": "utf8mb4_general_ci",
+          "extra": "",
+          "comment": "native, or the driver that imported it (clio_mirror)"
+        },
+        {
+          "name": "external_id",
+          "type": "varchar(191)",
+          "nullable": "YES",
+          "default": null,
+          "collation": "utf8mb4_bin",
+          "extra": "",
+          "comment": "The payment's id in the system named by source; makes an import repeatable. utf8mb4_bin: an opaque provider id whose case is meaningful, never a join key to core tables"
+        },
+        {
+          "name": "external_rev",
+          "type": "smallint unsigned",
+          "nullable": "NO",
+          "default": "0",
+          "collation": null,
+          "extra": "",
+          "comment": "Which import of that external id this row is. 0 first; a row that replaces a reversed or voided import of the same external id takes the next number"
+        },
+        {
+          "name": "created_by",
+          "type": "int",
+          "nullable": "YES",
+          "default": null,
+          "collation": null,
+          "extra": "",
+          "comment": "users.user; NULL = automation or import"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated",
+          "comment": ""
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "nullable": "NO",
+          "default": "CURRENT_TIMESTAMP",
+          "collation": null,
+          "extra": "default_generated on update current_timestamp",
+          "comment": ""
+        }
+      ],
+      "indexes": {
+        "ix_billing_payments_case": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "case_id"
+          ]
+        },
+        "ix_billing_payments_fund": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "fund_id"
+          ]
+        },
+        "ix_billing_payments_payer": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "payer_contact_id"
+          ]
+        },
+        "ix_billing_payments_refunds": {
+          "unique": false,
+          "visible": true,
+          "columns": [
+            "refunds_payment_id"
+          ]
+        },
+        "PRIMARY": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "payment_id"
+          ]
+        },
+        "uk_billing_payments_ext": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "source",
+            "external_id",
+            "external_rev"
+          ]
+        },
+        "uk_billing_payments_idem": {
+          "unique": true,
+          "visible": true,
+          "columns": [
+            "idempotency_key"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "fk_billing_payments_fund": {
+          "column": "fund_id",
+          "references": "billing_funds.fund_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        },
+        "fk_billing_payments_refunds": {
+          "column": "refunds_payment_id",
+          "references": "billing_payments.payment_id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        }
+      },
+      "checks": {
+        "ck_billing_payments_amount": {
+          "clause": "(`amount_minor` > 0)",
+          "enforced": true
+        },
+        "ck_billing_payments_case": {
+          "clause": "((`case_id` is null) or (`case_id` <> ''))",
+          "enforced": true
+        },
+        "ck_billing_payments_currency": {
+          "clause": "regexp_like(`currency`,'^[A-Z]{3}$','c')",
+          "enforced": true
+        },
+        "ck_billing_payments_driver": {
+          "clause": "(`driver` <> '')",
+          "enforced": true
+        },
+        "ck_billing_payments_kind": {
+          "clause": "(cast(`kind` as char charset binary) in ('payment','refund'))",
+          "enforced": true
+        },
+        "ck_billing_payments_payer": {
+          "clause": "(`payer_contact_id` > 0)",
+          "enforced": true
+        },
+        "ck_billing_payments_received": {
+          "clause": "((`received_at` is null) or (`received_at` >= '2000-01-01'))",
+          "enforced": true
+        },
+        "ck_billing_payments_refund": {
+          "clause": "((`kind` = 'refund') = (`refunds_payment_id` is not null))",
+          "enforced": true
+        },
+        "ck_billing_payments_state": {
+          "clause": "(cast(`state` as char charset binary) in ('pending','succeeded','failed','refunded','disputed','voided'))",
+          "enforced": true
+        }
+      }
+    }
+  },
+  "triggers": {
+    "billing_ledger_no_update": {
+      "table": "billing_ledger",
+      "timing": "BEFORE",
+      "event": "UPDATE",
+      "body": "BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'billing_ledger is append-only: write a reversing entry'; END"
+    },
+    "billing_ledger_no_delete": {
+      "table": "billing_ledger",
+      "timing": "BEFORE",
+      "event": "DELETE",
+      "body": "BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'billing_ledger is append-only: write a reversing entry'; END"
+    },
+    "billing_ledger_reversal_insert": {
+      "table": "billing_ledger",
+      "timing": "BEFORE",
+      "event": "INSERT",
+      "body": "BEGIN DECLARE n INT DEFAULT 0; IF NEW.reverses_entry_id IS NOT NULL THEN SELECT COUNT(*) INTO n FROM billing_ledger WHERE entry_id = NEW.reverses_entry_id AND entry_type <> 'reversal' AND amount_minor = -NEW.amount_minor AND account = NEW.account AND currency = NEW.currency AND payer_contact_id = NEW.payer_contact_id AND case_id <=> NEW.case_id AND fund_id <=> NEW.fund_id AND charge_id <=> NEW.charge_id AND invoice_id <=> NEW.invoice_id AND payment_id <=> NEW.payment_id; IF n = 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a reversal names an existing entry that is not a reversal, with the opposite amount and the same account, payer, case, fund, charge, invoice, payment and currency'; END IF; END IF; END"
+    },
+    "billing_charges_posted_no_update": {
+      "table": "billing_charges",
+      "timing": "BEFORE",
+      "event": "UPDATE",
+      "body": "BEGIN IF OLD.posted_at IS NOT NULL AND NOT ( NEW.charge_id = OLD.charge_id AND CAST(NEW.case_id AS BINARY) <=> CAST(OLD.case_id AS BINARY) AND NEW.payer_contact_id = OLD.payer_contact_id AND NEW.item_id <=> OLD.item_id AND CAST(NEW.kind AS BINARY) = CAST(OLD.kind AS BINARY) AND CAST(NEW.description AS BINARY) <=> CAST(OLD.description AS BINARY) AND NEW.quantity = OLD.quantity AND NEW.unit_amount_minor <=> OLD.unit_amount_minor AND NEW.amount_minor = OLD.amount_minor AND CAST(NEW.currency AS BINARY) = CAST(OLD.currency AS BINARY) AND NEW.charge_date = OLD.charge_date AND NEW.posted_at <=> OLD.posted_at AND NEW.staff_user <=> OLD.staff_user AND NEW.duration_minutes <=> OLD.duration_minutes AND NEW.attributes <=> OLD.attributes AND CAST(NEW.source AS BINARY) = CAST(OLD.source AS BINARY) AND NEW.external_id <=> OLD.external_id AND NEW.external_rev = OLD.external_rev AND NEW.created_by <=> OLD.created_by AND NEW.created_at = OLD.created_at ) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a posted charge is fixed (only its invoice may change): reverse it in billing_ledger'; END IF; END"
+    },
+    "billing_charges_posted_no_delete": {
+      "table": "billing_charges",
+      "timing": "BEFORE",
+      "event": "DELETE",
+      "body": "BEGIN IF OLD.posted_at IS NOT NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a posted charge is fixed: reverse it in billing_ledger'; END IF; END"
+    },
+    "billing_payments_fixed_update": {
+      "table": "billing_payments",
+      "timing": "BEFORE",
+      "event": "UPDATE",
+      "body": "BEGIN IF NOT (NEW.payment_id = OLD.payment_id AND CAST(NEW.kind AS BINARY) = CAST(OLD.kind AS BINARY) AND NEW.refunds_payment_id <=> OLD.refunds_payment_id AND NEW.payer_contact_id = OLD.payer_contact_id AND NEW.fund_id = OLD.fund_id AND NEW.amount_minor = OLD.amount_minor AND CAST(NEW.currency AS BINARY) = CAST(OLD.currency AS BINARY)) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a payment attempt keeps its kind, payer, fund, amount and currency: record another attempt'; END IF; END"
+    },
+    "billing_funds_used_update": {
+      "table": "billing_funds",
+      "timing": "BEFORE",
+      "event": "UPDATE",
+      "body": "BEGIN IF NOT (NEW.fund_id = OLD.fund_id AND CAST(NEW.kind AS BINARY) = CAST(OLD.kind AS BINARY) AND CAST(NEW.currency AS BINARY) = CAST(OLD.currency AS BINARY)) AND (EXISTS (SELECT 1 FROM billing_payments WHERE fund_id = OLD.fund_id) OR EXISTS (SELECT 1 FROM billing_ledger WHERE fund_id = OLD.fund_id)) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a fund that holds money history keeps its kind and currency'; END IF; END"
+    }
+  }
+}

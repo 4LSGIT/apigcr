@@ -256,7 +256,8 @@ describe('the ledger\'s DDL', () => {
   // PC2.5 changed what the template builds (tenant 1's custom-field columns are left out), so its hash moved. A tenant
   // whose schema step is DONE keeps the old hash in its ledger row for good: no check may hold that against it.
   describe('a tenant built from an older template (its ledger row holds another hash)', () => {
-    const template = require('../services/platform/schemaTemplate').buildTemplate(require('fs').readFileSync(require('path').join(__dirname, '..', 'ref', 'database.sql'), 'utf8'));
+    const DUMP = require('fs').readFileSync(require('path').join(__dirname, '..', 'ref', 'database.sql'), 'utf8');
+    const template = require('../services/platform/schemaTemplate').buildTemplate(DUMP);
     const OLD = 'a'.repeat(64);
     const prov = require('../services/platform/provisionTenant');
     const schema = prov.STEPS.find((s) => s.name === 'schema');
@@ -275,7 +276,12 @@ describe('the ledger\'s DDL', () => {
     test('the hash did move, and the counts of objects did not', () => {
       expect(template.hash).not.toBe(OLD);
       expect(template.customColumns).toBeGreaterThan(0);
-      expect(template.counts).toEqual({ tables: 208, triggers: 13, views: 1 });
+      // counted from the dump's own text (less the `test` table and its triggers, which no tenant gets), so a new table moves no number here
+      expect(template.counts).toEqual({
+        tables: (DUMP.match(/^CREATE TABLE `/gm) || []).length - 1,
+        triggers: [...DUMP.matchAll(/^CREATE TRIGGER `[^`]+` \w+ \w+ ON `([^`]+)`/gm)].filter((m) => m[1] !== 'test').length,
+        views: (DUMP.match(/^CREATE (?:SQL SECURITY \w+ )?VIEW /gm) || []).length,
+      });
     });
 
     test.each([[false], [true]])('schema step done under the old hash, lived=%s: done — the hash is not read, the counts are the row\'s own', async (lived) => {

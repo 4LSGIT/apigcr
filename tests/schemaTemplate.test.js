@@ -14,6 +14,13 @@ const path = require('path');
 const { splitSql, buildTemplate, TIMEZONE_KEY, SYSTEM_USER, TRIGGER_FIX, SETS, VIEW_SECURITY } = require('../services/platform/schemaTemplate');
 
 const DUMP = fs.readFileSync(path.join(__dirname, '..', 'ref', 'database.sql'), 'utf8');
+// What the dump holds, less the `test` table and its triggers, which no tenant gets. Counted here from the dump's own
+// text, so a new table or trigger moves no number in this file.
+const DUMP_COUNTS = {
+  tables: (DUMP.match(/^CREATE TABLE `/gm) || []).length - 1,
+  triggers: [...DUMP.matchAll(/^CREATE TRIGGER `[^`]+` \w+ \w+ ON `([^`]+)`/gm)].filter((m) => m[1] !== 'test').length,
+  views: (DUMP.match(/^CREATE (?:SQL SECURITY \w+ )?VIEW /gm) || []).length,
+};
 const refusal = (fn) => { try { fn(); } catch (err) { return err.code === 'SCHEMA_TEMPLATE_REFUSED' ? err.rule : `threw ${err.message}`; } return 'built'; };
 
 describe('splitSql', () => {
@@ -159,7 +166,7 @@ describe('tenant 1\'s custom-field columns are not a new firm\'s (PC2.5)', () =>
       const dumped = splitSql(DUMP).find((x) => x.startsWith(`CREATE TABLE \`${t}\` (`)).split('\n');
       expect(dumped.filter((l) => !/^ {2}`cf_/.test(l)).map((l) => l.replace(/,$/, ''))).toEqual(lines.map((l) => l.replace(/,$/, '')));
     }
-    expect(tpl.counts).toEqual({ tables: 208, triggers: 13, views: 1 });   // counts of objects are what they were: a tenant built before this change reads the same
+    expect(tpl.counts).toEqual(DUMP_COUNTS);   // counts of objects are what they were: a tenant built before this change reads the same
   });
 
   test('a column that only looks like one stays: another table\'s, one that is not generated, one that is STORED', () => {
