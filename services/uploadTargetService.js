@@ -11,7 +11,11 @@
  *
  * ── THE LADDER (issueClientUploadLink) ──────────────────────────────────────
  *   1. case with a live folder link (its entity_folders binding) → temp upload link into
- *      <case folder>/Client Uploads (unchanged legacy behavior).
+ *      <case folder>/Client Uploads (unchanged legacy behavior). On storage
+ *      without human links (D5c-2c) the binding is its stored path, and a
+ *      case folder made by rung 2 raises no task. The two client surfaces
+ *      still POST to the link and send no key to their completion routes:
+ *      they work on Dropbox only.
  *   2. case with NO folder link → caseService.ensureCaseDropboxFolder (the
  *      same stage-aware creator that intake, the case-page repair button and
  *      the e-sign filing ladder use), then (1). A successful auto-create
@@ -214,7 +218,8 @@ async function _raiseTask(db, { title, desc, caseId }) {
  * @param {object} db
  * @param {object} o — { caseId, filename }
  * @returns {Promise<{case_id:string, link:string,
- *                    placement:'case'|'created'|'unsorted', path?:string}>}
+ *                    placement:'case'|'created'|'unsorted', path?:string, upload:object}>}
+ *          `upload` is the provider's whole directUpload answer (D5c-2c).
  * @throws err.code='CASE_NOT_FOUND' when the case row is gone; otherwise
  *         only when every rung failed (Dropbox unreachable) — callers keep
  *         their existing error responses.
@@ -234,21 +239,29 @@ async function issueClientUploadLink(db, { caseId, filename }) {
   }
   const cid = caseRow.case_id;
 
-  let sharedLink = (await entityFolders().caseFolderLink(db, cid)).link || '';   // the binding (the record, D3d-2)
+  const bound = await entityFolders().caseFolderLink(db, cid);   // the binding (the record, D3d-2)
+  let sharedLink = bound.link || '';
+  // D5c-2c: on storage without human links the binding is its stored path.
+  // `folder` is set only there; with a link every call below is as it was.
+  let folder     = !sharedLink && bound.bound ? await entityFolders().folderPath(db, bound) : '';
   let placement  = 'case';
   let ladderNote = null;
 
   // ── rung 2: auto-create the case folder ───────────────────────────────────
-  if (!sharedLink) {
+  if (!sharedLink && !folder) {
     try {
       const caseService = require('./caseService');   // deferred require (convention)
       const ensured = await caseService.ensureCaseDropboxFolder(db, cid);
       sharedLink = (ensured.shared_link && String(ensured.shared_link).trim()) || '';
       placement  = 'created';
       console.log(`[UPLOAD TARGET] auto-created case folder for ${cid}: ${ensured.path || '(pre-existing)'}`);
+      // Storage without human links: the folder is its path, nobody can have
+      // made another by hand, so there is nothing to review (the placement
+      // ladder's rule, D5c-2b) and no link to put in a task.
+      if (!sharedLink && ensured.path && entityFolders().noHumanLink()) folder = String(ensured.path);
       // Fire-and-forget: the merge warning must not delay the client's
       // upload. Once per case — the next file sees the binding set.
-      _raiseTask(db, {
+      if (!folder) _raiseTask(db, {
         title: `Review auto-created Dropbox folder: ${cid}`,
         desc:
           `Case ${cid} had no Dropbox folder linked, so one was created automatically when a ` +
@@ -264,19 +277,21 @@ async function issueClientUploadLink(db, { caseId, filename }) {
   }
 
   // ── rung 1 (possibly via rung 2): the case folder ─────────────────────────
-  if (sharedLink) {
+  if (sharedLink || folder) {
     try {
       // `path` is returned on EVERY rung as of S4 (it always existed here and
       // was simply dropped). The documents upload flow signs the issued
       // destination into its commit ticket, and a rung that hid its path would
       // be the one rung that could not be committed against. Existing callers
       // destructure { link } and are unaffected.
-      const { url: link, path } = await storage().directUpload(db, {
-        humanLink: sharedLink, filename, subfolder: SUBFOLDER,
-      });
-      return { case_id: cid, link, placement, path };
+      // `upload` is the provider's whole answer (D5c-2c): the staff route needs
+      // its method, headers, key and size cap on storage that hands out keys.
+      const upload = await storage().directUpload(db, sharedLink
+        ? { humanLink: sharedLink, filename, subfolder: SUBFOLDER }
+        : { path: folder, filename, subfolder: SUBFOLDER });
+      return { case_id: cid, link: upload.url, placement, path: upload.path, upload };
     } catch (err) {
-      ladderNote = `case folder link unusable (${err.message})`;
+      ladderNote = `case folder ${sharedLink ? 'link ' : ''}unusable (${err.message})`;
       console.warn(`[UPLOAD TARGET] ${cid}: ${ladderNote} — falling back to unsorted`);
     }
   }
@@ -284,8 +299,8 @@ async function issueClientUploadLink(db, { caseId, filename }) {
   // ── rung 3: the unsorted client-uploads folder ────────────────────────────
   try {
     const path = await unsortedCaseFolderPath(db, cid);
-    const { url: link } = await storage().directUpload(db, { path, filename });
-    return { case_id: cid, link, placement: 'unsorted', path };
+    const upload = await storage().directUpload(db, { path, filename });
+    return { case_id: cid, link: upload.url, placement: 'unsorted', path, upload };
   } catch (err) {
     // ── rung 4: nothing worked ──────────────────────────────────────────────
     err.message = `unsorted upload fallback failed (${err.message})` +

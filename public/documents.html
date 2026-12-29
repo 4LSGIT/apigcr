@@ -10,6 +10,7 @@
   <script src="/js/diag.js"></script>
   <script src="/js/yc-sync.js"></script>
   <script src="/js/ycPager.js"></script>
+  <script src="/js/yc-upload.js"></script>
   <!-- theme.css + themeSync MUST be blocking and MUST precede this page's own
        <style> block (ref/THEME-HANDOFF-v2.md). themeSync sets
        html[data-theme] pre-paint and follows window.top live at any depth, so
@@ -2679,11 +2680,14 @@ window.onRunDiagnostics = async function () {
 };
 
 // ════════════════════════════════════════════════════════════════════════════
-// Upload (S4) — link → browser→Dropbox → commit
+// Upload (S4) — link → browser→storage → commit
 //
 // THREE HOPS, and the middle one does not touch this app's server. /upload-link
-// mints a Dropbox temporary upload link, the browser POSTs the bytes straight
-// to Dropbox, /upload-commit registers what landed. That shape is not an
+// mints an upload link at the storage provider (a Dropbox temporary upload
+// link; on storage that hands out a key, a signed URL for one object), the
+// browser sends the bytes straight there, /upload-commit registers what landed.
+// The middle hop is public/js/yc-upload.js (YCUpload.send), which reads the
+// link response and sends the way that provider needs. That shape is not an
 // optimisation, it is the only one that works: Cloud Run buffers a request body
 // in heap, and a 40 MB scan through this instance is the OOM the /raw size gate
 // exists to prevent, from the other direction.
@@ -2729,33 +2733,6 @@ window.onUploadClick = function () {
   inp.value = '';                   // re-picking the same file must re-fire change
   inp.click();
 };
-
-/**
- * POST bytes to a Dropbox temporary upload link.
- *
- * Resolves with the parsed FileMetadata when Dropbox returns one. A 200 with an
- * unparseable body still RESOLVES (with null): the bytes are in Dropbox at that
- * point, and the commit can fall back to the issued path. Treating a
- * JSON-parse failure as an upload failure would report a lie to the user.
- */
-function putToDropbox(url, file, onProgress) {
-  return new Promise(function (resolve, reject) {
-    var xhr = new XMLHttpRequest();
-    xhr.open('POST', url);
-    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    xhr.upload.onprogress = function (e) {
-      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
-    };
-    xhr.onload = function () {
-      if (xhr.status !== 200) return reject(new Error('Upload failed (' + xhr.status + ')'));
-      var meta = null;
-      try { meta = JSON.parse(xhr.responseText); } catch (_) { /* see docblock */ }
-      resolve(meta);
-    };
-    xhr.onerror = function () { reject(new Error('Network error')); };
-    xhr.send(file);
-  });
-}
 
 window.onUploadPicked = async function () {
   var inp = E('upInput');
@@ -2804,18 +2781,22 @@ window.onUploadPicked = async function () {
       }
 
       /* eslint-disable no-loop-func */
-      var meta = await putToDropbox(issued.link, file, function (p) {
+      var sent = await window.YCUpload.send(issued, file, function (p) {
         bar.style.width = p + '%';
         pct.textContent = p + '%';
       });
       /* eslint-enable no-loop-func */
 
-      var res = await api('/api/documents/upload-commit', 'POST', {
+      // Storage that hands out a key: the ticket names the object, so the
+      // ticket is the whole commit.
+      var res = await api('/api/documents/upload-commit', 'POST', sent.keyed ? {
+        ticket:      issued.ticket,
+      } : {
         ticket:      issued.ticket,
         // Dropbox's own answer to "what did you just create". Absent only when
         // the response body did not parse; the server then falls back to the
         // path it signed into the ticket.
-        external_id: (meta && meta.id) || undefined,
+        external_id: sent.external_id,
       });
 
       wrap.className = 'up-file ok';

@@ -28,10 +28,14 @@ For the Dropbox integration underneath (credentials, folder templates, the
 
 ## How documents get into YisraCase at all
 
-Nobody uploads them here. Every file lives in Dropbox, and a background job
+Most of them arrive on their own. Every file lives in Dropbox, and a background job
 walks the folders we tell it to watch and records what it finds — name, size,
 type, path, when it last changed. That record is the "registry". The file itself
 never moves and never gets copied.
+
+A file uploaded from the Documents page takes the same road: it is sent to
+Dropbox, into the case's folder when it was uploaded for a case, and recorded at
+once instead of waiting for the background job.
 
 A document then gets attached to a case **by where it sits**. If a file is
 anywhere under a case's Dropbox folder, it belongs to that case. That is the

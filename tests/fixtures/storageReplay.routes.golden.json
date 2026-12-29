@@ -89,7 +89,7 @@
      "fn": "getMetadata",
      "args": [
       {
-       "path": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann"
+       "path": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann/Lease.pdf"
       }
      ]
     },
@@ -234,9 +234,9 @@
       "content_hash": "4bb0d057a264e528182ef3a6b93d1d6e2da3d8b7a65a5f9209bede0220b3d93c",
       "id": "id:f0003",
       "is_downloadable": true,
-      "name": "deadLnk1 - Lee, Ann",
-      "path_display": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann",
-      "path_lower": "/  law office/   cases/  unsorted client uploads/deadlnk1 - lee, ann",
+      "name": "Lease.pdf",
+      "path_display": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann/Lease.pdf",
+      "path_lower": "/  law office/   cases/  unsorted client uploads/deadlnk1 - lee, ann/lease.pdf",
       "rev": "rev000003",
       "server_modified": "2026-11-17T12:00:03Z",
       "size": 14
@@ -327,7 +327,7 @@
      "label": "case D link (dead folder → unsorted_case)",
      "status": 200,
      "note": "This case has no working Dropbox folder, so the file goes to the unsorted uploads folder. It is still linked to the case here.",
-     "path": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann",
+     "path": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann/Lease.pdf",
      "placement": "unsorted_case"
     },
     {
@@ -446,8 +446,12 @@
      "path": "/  Law Office/   Cases/  Unsorted Client Uploads"
     },
     {
+     "tag": "folder",
+     "path": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann"
+    },
+    {
      "tag": "file",
-     "path": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann",
+     "path": "/  Law Office/   Cases/  Unsorted Client Uploads/deadLnk1 - Lee, Ann/Lease.pdf",
      "size": 14
     },
     {

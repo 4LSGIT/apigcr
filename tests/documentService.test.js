@@ -1900,3 +1900,52 @@ describe('list — related_targets (the bus address set)', () => {
     expect(out.related_targets).toBeUndefined();
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// freeLogicalPath (storage-seam D5c-2c) — the statement and the search; the
+// rule itself on real rows is in tests/storageSeamD5c2cKeyUpload.mysql.test.js
+// ─────────────────────────────────────────────────────────────────────────────
+describe('freeLogicalPath', () => {
+  const sha1 = (s) => crypto.createHash('sha1').update(s, 'utf8').digest('hex');
+  const taken = (n) => { let left = n; return { query: jest.fn(async () => [left-- > 0 ? [{ id: 1 }] : []]) }; };
+
+  test('asks by source + the path\'s hash, live rows only, never the row being written', async () => {
+    const db = taken(0);
+    expect(await documentSvc.freeLogicalPath(db, 'gcs', '/Cases/Doe/Statement.pdf', 'Statement.pdf', { exceptExternalId: 'doc/k1' }))
+      .toEqual({ path: '/Cases/Doe/Statement.pdf', name: 'Statement.pdf' });
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql.replace(/\s+/g, ' ').trim()).toBe(
+      "SELECT id FROM documents WHERE source = ? AND path_hash = ? AND status <> 'deleted' AND (? IS NULL OR external_id <> ?) LIMIT 1");
+    expect(params).toEqual(['gcs', sha1('/cases/doe/statement.pdf'), 'doc/k1', 'doc/k1']);
+    // no row named: both parameters NULL, so every live row counts
+    const any = taken(0);
+    await documentSvc.freeLogicalPath(any, 'gcs', '/a/b.pdf', 'b.pdf');
+    expect(any.query.mock.calls[0][1].slice(2)).toEqual([null, null]);
+  });
+
+  test('the n-th name is "stem (n).ext" in the SAME folder, hashed lowercase; a path with no folder stays one', async () => {
+    const db = taken(2);
+    expect(await documentSvc.freeLogicalPath(db, 'gcs', '/Cases/Doe/Statement.pdf', 'Statement.pdf'))
+      .toEqual({ path: '/Cases/Doe/Statement (2).pdf', name: 'Statement (2).pdf' });
+    expect(db.query.mock.calls.map((c) => c[1][1])).toEqual([
+      sha1('/cases/doe/statement.pdf'), sha1('/cases/doe/statement (1).pdf'), sha1('/cases/doe/statement (2).pdf'),
+    ]);
+    expect(await documentSvc.freeLogicalPath(taken(1), 'gcs', 'loose.pdf', 'loose.pdf')).toEqual({ path: 'loose (1).pdf', name: 'loose (1).pdf' });
+    expect(await documentSvc.freeLogicalPath(taken(1), 'gcs', '/x/.profile', '.profile')).toEqual({ path: '/x/.profile (1)', name: '.profile (1)' });
+  });
+
+  test('FREE_NAME_TRIES names all taken: a 409 that says what to do, after exactly that many renames', async () => {
+    const db = taken(Infinity);
+    let err = null;
+    try { await documentSvc.freeLogicalPath(db, 'gcs', '/a/b.pdf', 'b.pdf'); } catch (e) { err = e; }
+    expect(err && err.status).toBe(409);
+    expect(err.message).toBe('too many documents named "b.pdf" in this folder — rename the file and upload it again');
+    expect(db.query).toHaveBeenCalledTimes(documentSvc.FREE_NAME_TRIES + 1);
+    expect(documentSvc.FREE_NAME_TRIES).toBe(500);
+    // the last name tried
+    expect(db.query.mock.calls[500][1][1]).toBe(sha1('/a/b (500).pdf'));
+    // one fewer taken: the last name is free
+    expect(await documentSvc.freeLogicalPath(taken(500), 'gcs', '/a/b.pdf', 'b.pdf')).toEqual({ path: '/a/b (500).pdf', name: 'b (500).pdf' });
+  });
+});

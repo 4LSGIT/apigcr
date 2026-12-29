@@ -4955,6 +4955,46 @@ appointment came from"). The rest:
   mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
   `storage_folders` (the default path gives `Potential - Mediation`).
 
+## From the storage-seam arc — D5c-2c the staff upload by key (2026-12-29) — deferred
+
+- **An object uploaded and never committed stays in the bucket with no row.** The
+  signed URL creates the object; the row is made by `upload-commit`. A browser that
+  closes between the two, a commit refused, or a link issued and used by nobody the
+  app hears from again leaves `doc/<uuid>` behind. Nothing lists the bucket
+  (`STORAGE_NO_LISTING`). A sweep needs the issued keys recorded, or a bucket
+  lifecycle rule on objects no row names.
+- **Two commits of one name into one folder at the same moment can both keep the
+  name.** `documentService.freeLogicalPath` reads, the upsert writes, and no key on
+  `documents` is unique by path (`idx_docs_path_hash` is a plain index). Nothing
+  reads a row of such storage by its path today. Closing it: a `dbLock` named for
+  the source and the folder's hash around the read and the upsert, or a unique key
+  (which Dropbox rows, with their pending-delete twins, would have to be exempt from).
+- **The client upload pages on keys (D5c-2d).** `issueClientUploadLink` now issues
+  into a path binding and returns the provider's whole answer, but
+  `POST /api/public/get-upload-link` and the portal's link route still answer
+  `{ link }` alone, `public/docReq.html` and `public/portal/docs.html` POST
+  octet-stream to it, and both completion routes find the files by LISTING a folder
+  (`documentIngestService.registerLandedInFolder`, `inspectUploadDestination`),
+  which such storage refuses. They need the key signed to the client and a commit by
+  key, as the staff route has.
+- **`public/comms.html` and `public/entityCommunications.html` keep their own copy
+  of the Dropbox POST** (`putToDropbox`) in front of the same two routes, so saving
+  an attachment or a recording to a case fails on keys: the PUT's method and headers
+  are ignored. Adopting `public/js/yc-upload.js` there is one script tag and the
+  page's call (`YCUpload.send(issued, file, onProgress)`, then `{ ticket }` alone when
+  `keyed`).
+- **Wording.** The 404 of a commit whose object is not there says "that file is not
+  in Dropbox"; the placement notes of `upload-link` say "Dropbox folder"; a key
+  upload shows them as they are.
+- **A ticket longer than 4,096 characters is refused at commit**, after the bytes
+  were sent. A key ticket carries the name twice (in the path and as `name`), so a
+  200-character name in a non-Latin script under a long folder path gets there
+  sooner than it did. `upload-link` could refuse it before issuing.
+- **The link of a key upload under the case's folder is a `path` link**
+  (`documentIngestService._relationFor`), which only the sync engine's reconcilers
+  retract and such storage runs none. When a document can be moved between folders
+  there, decide whether its link follows.
+
 ## From the storage-seam arc — D5c-2b folders without links (2026-12-29) — deferred
 
 - **`tests/storageReplay.mysql.test.js` cannot start.** It builds `case_folder_cache`

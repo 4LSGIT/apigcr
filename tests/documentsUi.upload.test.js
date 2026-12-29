@@ -55,6 +55,7 @@ const ROOT   = path.join(__dirname, '..');
 const HTML   = fs.readFileSync(path.join(ROOT, 'public/documents.html'), 'utf8');
 const YCSYNC = fs.readFileSync(path.join(ROOT, 'public/js/yc-sync.js'), 'utf8');
 const YCPAGER = fs.readFileSync(path.join(ROOT, 'public/js/ycPager.js'), 'utf8');
+const YCUPLOAD = fs.readFileSync(path.join(ROOT, 'public/js/yc-upload.js'), 'utf8');   // D5c-2c: the transfer lives there
 
 const DOMS = [];
 const TEARDOWNS = [];
@@ -172,6 +173,7 @@ async function boot({
   TEARDOWNS.push(bcPolyfill.install(window));
   window.eval(YCSYNC);
   window.eval(YCPAGER);   // the page's pager renders through it
+  window.eval(YCUPLOAD);  // the page sends through YCUpload.send (its XHR is the stub above)
 
   const noComments = HTML.replace(/<!--[\s\S]*?-->/g, '');
   window.document.body.innerHTML = noComments.replace(/<script[\s\S]*?<\/script>/g, '');
@@ -511,6 +513,169 @@ describe('the sync bus', () => {
     await tick(window, 400);
 
     expect(listCalls(calls).length).toBe(before + 1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Storage that hands out a key (storage-seam D5c-2c) — through the rendered
+// control: a `change` event on #upInput, whose inline onchange is the wiring.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Put files on the rendered input and fire the event a pick fires. */
+async function pick(window, names) {
+  const inp = window.document.getElementById('upInput');
+  const files = names.map(n => new window.File(['x'.repeat(10)], n, { type: 'application/pdf' }));
+  Object.defineProperty(inp, 'files', { value: files, configurable: true });
+  inp.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await tick(window, 80);
+  return files;
+}
+
+const SIGNED = {
+  'Content-Type': 'application/pdf',
+  'x-goog-meta-yc-name': 'statement.pdf',
+  'x-goog-if-generation-match': '0',
+  'x-goog-content-length-range': '0,1048576',
+};
+const keyedLink = (over = {}) => (params) => ({
+  status: 'success', ticket: `tkt-for-${params.filename}`,
+  link: 'https://storage.googleapis.com/lsg-yc-docs-x/doc/k1?X-Goog-Signature=abc',
+  path: `/Cases/Smith/${params.filename}`, placement: 'case',
+  method: 'PUT', headers: { ...SIGNED }, key: 'doc/k1', max_bytes: 1048576,
+  ...over,
+});
+
+describe('the shared uploader, driven from the page (D5c-2c)', () => {
+  test('the page loads /js/yc-upload.js and no longer carries its own transfer', () => {
+    expect(HTML).toContain('<script src="/js/yc-upload.js"></script>');
+    expect(HTML).not.toMatch(/function putToDropbox/);
+    expect(HTML).not.toMatch(/new XMLHttpRequest/);
+    // the uploader handles no token: it never reads the session or sets the header
+    expect(YCUPLOAD).not.toMatch(/Authorization|localStorage|sessionStorage|apiSend|document\.cookie/);
+  });
+
+  test('a KEY response: that method, exactly those headers, the file as the body — and the commit is { ticket } alone', async () => {
+    const { window, calls, puts, errors } = await boot({ api: { 'POST /api/documents/upload-link': keyedLink() } });
+    const files = await pick(window, ['statement.pdf']);
+
+    expect(puts.length).toBe(1);
+    expect(puts[0].method).toBe('PUT');
+    expect(puts[0].url).toBe('https://storage.googleapis.com/lsg-yc-docs-x/doc/k1?X-Goog-Signature=abc');
+    expect(puts[0].headers).toEqual(SIGNED);
+    expect(puts[0].body).toBe(files[0]);
+
+    const commit = calls.find(c => c.url === '/api/documents/upload-commit');
+    expect(commit.method).toBe('POST');
+    expect(Object.keys(commit.params)).toEqual(['ticket']);
+    expect(commit.params.ticket).toBe('tkt-for-statement.pdf');
+    expect(upFiles(window)[0].cls).toBe('up-file ok');
+    expect(rowsOf(window).length).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('a key upload reads nothing from the provider\'s answer: an empty 200 body and a 201 are both success', async () => {
+    for (const xhr of [{ body: '' }, { status: 201, body: '<ok/>' }]) {
+      const { window, calls } = await boot({ xhr, api: { 'POST /api/documents/upload-link': keyedLink() } });
+      await pick(window, ['statement.pdf']);
+      const commit = calls.find(c => c.url === '/api/documents/upload-commit');
+      expect(commit && Object.keys(commit.params)).toEqual(['ticket']);
+    }
+  });
+
+  test('a file larger than max_bytes is refused BEFORE anything is sent, and says so on its row', async () => {
+    const { window, calls, puts } = await boot({ api: { 'POST /api/documents/upload-link': keyedLink({ max_bytes: 9 }) } });
+    await pick(window, ['statement.pdf']);   // 10 bytes
+
+    expect(puts).toEqual([]);
+    expect(calls.some(c => c.url === '/api/documents/upload-commit')).toBe(false);
+    const [f] = upFiles(window);
+    expect(f.cls).toBe('up-file err');
+    expect(f.text).toMatch(/statement\.pdf — This file is larger than the 1 KB upload limit/);
+    expect(rowsOf(window)).toEqual([]);
+  });
+
+  test('a file of exactly max_bytes is sent', async () => {
+    const { window, puts } = await boot({ api: { 'POST /api/documents/upload-link': keyedLink({ max_bytes: 10 }) } });
+    await pick(window, ['statement.pdf']);
+    expect(puts.length).toBe(1);
+  });
+
+  test('the provider refusing the PUT (403, a changed header) leaves no row and no commit', async () => {
+    const { window, calls } = await boot({ xhr: { status: 403 }, api: { 'POST /api/documents/upload-link': keyedLink() } });
+    await pick(window, ['statement.pdf']);
+    expect(calls.some(c => c.url === '/api/documents/upload-commit')).toBe(false);
+    expect(upFiles(window)[0].text).toMatch(/Upload failed \(403\)/);
+    expect(rowsOf(window)).toEqual([]);
+  });
+
+  test('a key response with no headers is refused, nothing sent', async () => {
+    const { window, puts, calls } = await boot({ api: { 'POST /api/documents/upload-link': keyedLink({ headers: undefined }) } });
+    await pick(window, ['statement.pdf']);
+    expect(puts).toEqual([]);
+    expect(calls.some(c => c.url === '/api/documents/upload-commit')).toBe(false);
+    expect(upFiles(window)[0].cls).toBe('up-file err');
+    expect(upFiles(window)[0].text).toMatch(/the server did not say how to send this file/);
+  });
+
+  test('YCUpload.send with no link to send to rejects, nothing sent', async () => {
+    const { window, puts } = await boot();
+    const file = new window.File(['x'], 'a.pdf');
+    for (const issued of [null, {}, { method: 'PUT', headers: {} }]) {
+      await expect(window.YCUpload.send(issued, file)).rejects.toThrow('the server did not return an upload link');
+    }
+    expect(puts).toEqual([]);
+    // and no progress callback is needed
+    await expect(window.YCUpload.send({ link: 'https://content.dropboxapi.com/apitul/1/xyz' }, file)).resolves.toEqual({ keyed: false, external_id: 'id:LANDED' });
+    await expect(window.YCUpload.send({ link: 'https://b/k', method: 'PUT', headers: { 'Content-Type': 'application/pdf' } }, file)).resolves.toEqual({ keyed: true, external_id: undefined });
+  });
+
+  test('DROPBOX through the same control: the POST it always made, and the commit it always sent', async () => {
+    const { window, calls, puts, errors } = await boot();
+    const files = await pick(window, ['statement.pdf']);
+
+    expect(puts).toEqual([{
+      method: 'POST', url: 'https://content.dropboxapi.com/apitul/1/xyz',
+      headers: { 'Content-Type': 'application/octet-stream' }, body: files[0],
+    }]);
+    const seq = calls.filter(c => c.url.startsWith('/api/documents/upload'));
+    expect(seq.map(c => [c.url, c.method])).toEqual([
+      ['/api/documents/upload-link', 'POST'], ['/api/documents/upload-commit', 'POST'],
+    ]);
+    expect(seq[0].params).toEqual({ case_id: CASE_ID, contact_id: undefined, filename: 'statement.pdf' });
+    expect(Object.keys(seq[0].params)).toEqual(['case_id', 'contact_id', 'filename']);
+    expect(Object.keys(seq[1].params)).toEqual(['ticket', 'external_id']);
+    expect(seq[1].params).toEqual({ ticket: 'tkt-for-statement.pdf', external_id: 'id:LANDED' });
+    expect(errors).toEqual([]);
+  });
+
+  test('DROPBOX: a 201 is still a failure there, and an unparseable 200 still commits with the key present and undefined', async () => {
+    const bad = await boot({ xhr: { status: 201 } });
+    await pick(bad.window, ['statement.pdf']);
+    expect(bad.calls.some(c => c.url === '/api/documents/upload-commit')).toBe(false);
+    expect(upFiles(bad.window)[0].text).toMatch(/Upload failed \(201\)/);
+
+    const odd = await boot({ xhr: { body: '<html>proxy</html>' } });
+    await pick(odd.window, ['statement.pdf']);
+    const commit = odd.calls.find(c => c.url === '/api/documents/upload-commit');
+    expect(Object.keys(commit.params)).toEqual(['ticket', 'external_id']);
+    expect(commit.params.external_id).toBeUndefined();
+  });
+
+  test('progress from the transfer reaches the row\'s bar on both shapes', async () => {
+    for (const api of [{}, { 'POST /api/documents/upload-link': keyedLink() }]) {
+      let seen = null;
+      const { window } = await boot({
+        api: {
+          ...api,
+          'POST /api/documents/upload-commit': () => {
+            seen = window.document.getElementById('upp-0').textContent;   // what the transfer left, before "Done"
+            return { status: 'success', document: doc(950) };
+          },
+        },
+      });
+      await pick(window, ['statement.pdf']);
+      expect(seen).toBe('50%');
+    }
   });
 });
 

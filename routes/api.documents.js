@@ -24,9 +24,11 @@
  * S4 — staff upload. Same declaration-order rule as the two blocks below.
  * POST   /api/documents/upload-link   { case_id?|contact_id?, filename }
  *                                     → { link, path, placement, ticket, note? }
+ *                                       + { method, headers, key, max_bytes } on
+ *                                       storage that hands out a key
  * POST   /api/documents/upload-commit { ticket, external_id? } → register + link
- * The browser POSTs the bytes to Dropbox itself between the two — they never
- * transit this instance. See that block's header for the ticket's job.
+ * The browser sends the bytes to the storage provider itself between the two —
+ * they never transit this instance. See that block's header for the ticket's job.
  *
  * S3.2 — the sync panel's ops surface. NOTE THE DECLARATION ORDER: these are
  * registered BEFORE the ':id' routes or Express hands "sync-roots" to :id.
@@ -474,13 +476,22 @@ function parentLower(p) {
  *                          made by a side effect. The file gets an 'upload'
  *                          link to the contact and the UI says where it went.
  *   neither (global)     → the unsorted bin, unattached.
+ *
+ * ── STORAGE THAT HANDS OUT A KEY (D5c-2c) ───────────────────────────────────
+ * A case "has a folder" when its binding is bound: a link, or on storage
+ * without human links its stored path. When the provider's answer names the
+ * object itself (`externalId`), the response adds { method, headers, key,
+ * max_bytes } — the browser sends with that method and exactly those headers —
+ * and the ticket also signs the key and the sanitised file name. Every ticket
+ * signs the provider's name (`source`). On Dropbox the response is unchanged.
  */
 router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
   try {
     // T6: whose ticket this will be — settled before any link or folder is
     // created at the provider, so a request without a tenant creates nothing.
     const ticketOwner = require('../lib/tokenTenant').ofRequest(req);   // lazy (convention)
-    const storage     = sources.get(DEFAULT_SOURCE());
+    const sourceName  = DEFAULT_SOURCE();          // signed into the ticket: the commit asks THIS provider
+    const storage     = sources.get(sourceName);
     const uploadTarget = require('../services/uploadTargetService');
     const tickets     = require('../lib/uploadTicket');
 
@@ -503,18 +514,25 @@ router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
     let path = null;
     let placement = null;
     let note = null;
+    let issued = null;   // the provider's whole directUpload answer (D5c-2c)
 
     if (caseId) {
       // D3b-1: the case folder's binding, then the legacy column.
-      const bound = await require('../services/entityFolderService').caseFolderLink(req.db, caseId);   // lazy (convention)
+      const entityFolders = require('../services/entityFolderService');   // lazy (convention)
+      const bound = await entityFolders.caseFolderLink(req.db, caseId);
       if (!bound.found) {
         return res.status(404).json({ status: 'error', message: 'Case not found' });
       }
       const sharedLink = bound.link || '';
 
-      if (sharedLink) {
+      // "Has a folder" is the binding's `bound`: a link, or on storage without
+      // human links a stored path (D5c-2b). With a link the call is as it was.
+      if (sharedLink || bound.bound) {
         try {
-          ({ url: link, path } = await storage.directUpload(req.db, { humanLink: sharedLink, filename }));
+          issued = sharedLink
+            ? await storage.directUpload(req.db, { humanLink: sharedLink, filename })
+            : await storage.directUpload(req.db, { path: await entityFolders.folderPath(req.db, bound), filename });
+          ({ url: link, path } = issued);
           placement = 'case';
         } catch (err) {
           console.warn(`[api.documents] upload-link: case folder unusable for ${caseId} (${err.message}) — falling back to the shared ladder`);
@@ -524,8 +542,14 @@ router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
         // The shared ladder. It may auto-create the folder (and raise the
         // review task), or land in the per-case unsorted subfolder.
         const out = await uploadTarget.issueClientUploadLink(req.db, { caseId, filename });
+        issued = out.upload || null;
         link = out.link;
-        path = out.path;
+        // The ticket signs the FILE's path. The ladder's unsorted rung answers
+        // its FOLDER as `path` (what its public callers read), so the file's
+        // path is taken from the provider's own answer; signing the folder made
+        // every commit from this rung a 400 ("not in the folder this upload was
+        // issued for") after the bytes had been sent.
+        path = (issued && issued.path) || out.path;
         placement = out.placement === 'unsorted' ? 'unsorted_case' : out.placement;
         if (out.placement === 'unsorted') {
           note = 'This case has no working Dropbox folder, so the file goes to the ' +
@@ -535,7 +559,8 @@ router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
     } else {
       // Contact-scoped and global both land in the bare bin.
       const base = await uploadTarget.unsortedBasePath(req.db);
-      ({ url: link, path } = await storage.directUpload(req.db, { path: base, filename }));
+      issued = await storage.directUpload(req.db, { path: base, filename });
+      ({ url: link, path } = issued);
       placement = contactId ? 'unsorted_contact' : 'unsorted_global';
       note = UPLOAD_PLACEMENT_NOTE[placement];
     }
@@ -547,14 +572,26 @@ router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
       throw new Error('dropbox did not report an upload destination');
     }
 
+    // Storage that hands out a KEY (D5c-2c): the object the browser is about to
+    // create is named by the provider, not by a path, and its stat can answer
+    // neither a path nor a name. So the key and the name are signed with the
+    // path, and the browser is told how to send (method, the exact headers of
+    // the signature, the size cap). A provider that answers no key (Dropbox)
+    // gets the response it always got, key for key.
+    const key = issued && issued.externalId != null && issued.externalId !== ''
+      ? String(issued.externalId) : null;
+
     const ticket = tickets.sign({
       path,
       ...(caseId    ? { link_type: 'case',    link_id: caseId }    : {}),
       ...(contactId ? { link_type: 'contact', link_id: contactId } : {}),
+      source: sourceName,
+      ...(key ? { key, name: filename } : {}),
     }, undefined, ticketOwner);
 
     res.json({
       status: 'success', link, path, placement, ticket,
+      ...(key ? { method: issued.method, headers: issued.headers, key, max_bytes: issued.maxBytes } : {}),
       ...(note ? { note } : {}),
     });
   } catch (err) {
@@ -583,6 +620,22 @@ router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
  * (that would accept anything in a subtree). A valid ticket plus a file
  * somewhere else is a rejection, which is what stops a ticket for one case
  * being replayed against a file in another.
+ *
+ * ── THE PROVIDER IS THE TICKET'S ────────────────────────────────────────────
+ * The file is looked for on the provider the link was issued by (`source` in
+ * the ticket; the configured one for a ticket issued before D5c-2c). A body
+ * `source` naming another is a 400: it is never the caller's choice.
+ *
+ * ── A TICKET WITH A KEY (D5c-2c) ────────────────────────────────────────────
+ * On storage that hands out keys the file IS the signed key: it is the only
+ * thing statted, a body `external_id` naming anything else is a 400, and there
+ * is no parent check to make — the key itself was signed, and its stat answers
+ * no path. The row's path and name are the ticket's, except that a path a live
+ * row of that provider already holds becomes "name (1).ext"
+ * (documentService.freeLogicalPath: the provider renames nothing); a ticket
+ * committed twice keeps the row it made. A stat failure the provider does not
+ * call not-found (its bucket missing, a timeout) is passed on as it is, never
+ * answered "the upload did not complete".
  */
 router.post('/api/documents/upload-commit', jwtOrApiKey, async (req, res) => {
   try {
@@ -592,14 +645,30 @@ router.post('/api/documents/upload-commit', jwtOrApiKey, async (req, res) => {
     const b = req.body || {};
     const claim = tickets.verify(b.ticket, req.tenant);   // throws 400 on anything wrong
 
-    const source   = b.source || DEFAULT_SOURCE();
+    const source = claim.source || DEFAULT_SOURCE();
+    if (b.source && b.source !== source) {
+      return res.status(400).json({
+        status: 'error', message: 'source does not match the storage this upload was issued on',
+      });
+    }
     const provider = sources.get(source);
-    const locator  = (b.external_id && String(b.external_id)) || claim.path;
+    const keyed    = claim.key !== undefined;
+    if (keyed && b.external_id != null && b.external_id !== '' && b.external_id !== claim.key) {
+      return res.status(400).json({
+        status: 'error', message: 'external_id does not match the file this upload was issued for',
+      });
+    }
+    const locator  = keyed ? claim.key : (b.external_id && String(b.external_id)) || claim.path;
 
     let entry;
     try {
       entry = await provider.stat(req.db, locator);
     } catch (err) {
+      if (keyed && typeof provider.isNotFound === 'function' && !provider.isNotFound(err)) {
+        // the storage's own fault, never the caller's: a provider 401 / 403
+        // must not reach the browser as ours
+        throw Object.assign(new Error(err.message), { status: 502, code: err.code });
+      }
       // The overwhelmingly common cause is a browser committing an upload that
       // never actually completed. 404 rather than the provider's 409, so the
       // UI can say something true instead of "Dropbox error".
@@ -616,13 +685,22 @@ router.post('/api/documents/upload-commit', jwtOrApiKey, async (req, res) => {
       });
     }
 
-    // THE ANTI-LAUNDERING CHECK. See the route docblock.
-    const landed = entry && (entry.path_lower || entry.path_display);
-    if (!landed || parentLower(landed) !== parentLower(claim.path)) {
-      return res.status(400).json({
-        status: 'error',
-        message: 'that file is not in the folder this upload was issued for',
-      });
+    if (keyed) {
+      // The signed key was statted: the path and the name are the ticket's.
+      const prior = await documents.getByExternal(req.db, source, claim.key);
+      const at = prior && prior.status !== 'deleted' && prior.path && prior.name
+        ? { path: String(prior.path), name: String(prior.name) }
+        : await documents.freeLogicalPath(req.db, source, claim.path, claim.name, { exceptExternalId: claim.key });
+      entry = { ...entry, id: claim.key, name: at.name, path_display: at.path, path_lower: at.path.toLowerCase() };
+    } else {
+      // THE ANTI-LAUNDERING CHECK. See the route docblock.
+      const landed = entry && (entry.path_lower || entry.path_display);
+      if (!landed || parentLower(landed) !== parentLower(claim.path)) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'that file is not in the folder this upload was issued for',
+        });
+      }
     }
 
     const links = claim.link_type

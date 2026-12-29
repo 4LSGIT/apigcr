@@ -42,6 +42,7 @@
  *   mapExternalIds(db, source, externalIds)  -> Map
  *   getById(db, id)                          -> row|null
  *   getByExternal(db, source, externalId)    -> row|null
+ *   freeLogicalPath(db, source, path, name, o) -> { path, name }   D5c-2c, storage that hands out keys
  *   list(db, opts)                           -> { documents, total, limit, offset }
  *   update(db, id, fields, opts)             -> row|null
  *   setSharedLink(db, id, url)               -> string|null
@@ -259,6 +260,64 @@ async function getByExternal(db, source, externalId) {
     [_col('source', source), _col('external_id', externalId)],
   );
   return rows.length ? rows[0] : null;
+}
+
+/** How many "name (n).ext" a folder is searched for a free one before the caller is refused. */
+const FREE_NAME_TRIES = 500;
+
+/**
+ * A logical path no LIVE row of this source holds (storage-seam D5c-2c).
+ *
+ * On storage that hands out keys (services/gcsDocumentProvider.js) a file's
+ * path and name exist only in this table, and the provider renames nothing:
+ * two uploads of "statement.pdf" into one folder are two objects under two
+ * keys. The registry keeps what Dropbox's autorename gave it — one live row
+ * per path of a source — by giving the later one "statement (1).pdf", the
+ * form Dropbox uses. Live = status <> 'deleted' (a row waiting out a pending
+ * delete still holds its path). `exceptExternalId` is the row being written:
+ * a commit sent twice finds its own row and keeps its own name.
+ *
+ * NOT ATOMIC. The read and the caller's write are separate statements and no
+ * key on `documents` is unique by path (idx_docs_path_hash is a plain index),
+ * so two commits of one name into one folder at the same moment can both be
+ * answered the same path. Nothing reads a row of such storage by its path
+ * (markDeletedByPath belongs to the sync engine, which such storage does not
+ * run), so the cost is two rows with one name in a list. ref/plans.md.
+ *
+ * @param {object} db
+ * @param {string} source
+ * @param {string} path   the full logical path as issued (its last segment is the name)
+ * @param {string} name   the file's name
+ * @param {object} [o]    { exceptExternalId }
+ * @returns {Promise<{path: string, name: string}>}
+ * @throws Error with .status 409 when FREE_NAME_TRIES names are all taken
+ */
+async function freeLogicalPath(db, source, path, name, { exceptExternalId } = {}) {
+  const src  = _col('source', source);
+  const full = String(path);
+  const base = String(name);
+  const cut  = full.lastIndexOf('/');
+  const folder = cut < 0 ? '' : full.slice(0, cut + 1);
+  const dot  = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext  = dot > 0 ? base.slice(dot) : '';
+  const mine = exceptExternalId == null ? null : _col('external_id', exceptExternalId);
+
+  for (let n = 0; n <= FREE_NAME_TRIES; n++) {
+    const candName = n === 0 ? base : `${stem} (${n})${ext}`;
+    const candPath = n === 0 ? full : folder + candName;
+    const [rows] = await db.query(
+      `SELECT id FROM documents
+        WHERE source = ? AND path_hash = ? AND status <> 'deleted'
+          AND (? IS NULL OR external_id <> ?)
+        LIMIT 1`,
+      [src, _sha1(candPath.toLowerCase()), mine, mine],
+    );
+    if (!rows.length) return { path: candPath, name: candName };
+  }
+  const e = new Error(`too many documents named "${base}" in this folder — rename the file and upload it again`);
+  e.status = 409;
+  throw e;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1756,6 +1815,8 @@ module.exports = {
   mapExternalIds,
   getById,
   getByExternal,
+  freeLogicalPath,
+  FREE_NAME_TRIES,
   list,
   update,
   setSharedLink,

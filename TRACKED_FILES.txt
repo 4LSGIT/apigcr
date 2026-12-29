@@ -501,6 +501,7 @@ public/js/yc-custom-fields.js
 public/js/yc-forms.js
 public/js/yc-frame-fit.js
 public/js/yc-sync.js
+public/js/yc-upload.js
 public/js/ycAll.js
 public/js/ycCodeBox.js
 public/js/ycHiddenText.js
@@ -2883,6 +2884,8 @@ tests/storageSeamD3d3Drop.test.js
 tests/storageSeamD3eConfiguredProvider.test.js
 tests/storageSeamD5c2bPathBinding.mysql.test.js
 tests/storageSeamD5c2bPathBinding.test.js
+tests/storageSeamD5c2cKeyUpload.mysql.test.js
+tests/storageSeamD5c2cKeyUpload.routes.test.js
 tests/storageService.putStream.tenant.test.js
 tests/su.stepup.test.js
 tests/systemAlertStatusFn.test.js
