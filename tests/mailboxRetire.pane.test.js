@@ -395,8 +395,9 @@ const rbtn = (p, id = 12) => p.tr(id).querySelector('[data-act="receiving"]');
 const badge = (p) => p.tr().querySelector('td:nth-child(7)').textContent;
 const ask = async (p) => { rbtn(p).click(); await p.tick(); };
 const paras = (p) => [...p.body().querySelectorAll('p')].map((n) => n.textContent);
-const TEST_IT = 'YisraCase cannot see what a sender is told. Send a test message from an outside address afterwards, and one to each other address that delivers into this mailbox.';
-const REFUSED = `Migadu is told to take no more mail for ${BOX}. New mail to it should be refused and go back to its sender, and not arrive in this mailbox.`;
+const TEST_IT = 'If the domain has a catch-all, or another address delivers into this mailbox, send a test message from an outside address to this address and to each such address afterwards. YisraCase cannot see where that mail goes.';
+const TEST_NOW = TEST_IT.replace(' afterwards', '');
+const REFUSED = `Migadu is told to take no more mail for ${BOX}. New mail to it is refused: it does not arrive in this mailbox, and the sender is told at once that the address is unavailable (a bounce).`;
 const MAY_FORWARD = 'If this mailbox forwards its mail at Migadu, that should stop too.';
 const AGAIN = '"Receive mail again", on its row after you press Show on its domain under "At the mail provider",';
 
@@ -477,7 +478,7 @@ describe('Stop mail arriving', () => {
       'Mail that YisraCase stored can still be read. Its attachments should still open: reading the mailbox is a separate setting, which is not touched.',
       'Its send-as addresses and its sender stay as they are.',
     ]);
-    expect(paras(p)).toEqual([TEST_IT, `${AGAIN} undoes this, and Bring back offers it too. Mail refused in the meantime may not come later.`]);
+    expect(paras(p)).toEqual([TEST_IT, `${AGAIN} undoes this, and Bring back offers it too. Mail refused in the meantime does not come later: the sender has to send it again.`]);
   });
   test('a domain with a catch-all: the mail may end up there; one that could not be read is said, not taken for none', async () => {
     const p = await boot(retired(true, { [ASK]: gone({ provider: at(true, { catch_all: [`info@${D}`, EVIL] }) }) }));
@@ -513,7 +514,7 @@ describe('Stop mail arriving', () => {
     d.go(done(false));
     await p.tick();
     expect([p.title(), paras(p), p.error(), p.E('mbr-go').hidden, p.E('mbr-close').disabled]).toEqual([`Migadu says that ${BOX} receives no mail now`, [
-      'Send a test message from an outside address to see what a sender is told.', `${AGAIN} undoes this.`], '', true, false]);
+      TEST_NOW, `${AGAIN} undoes this.`], '', true, false]);
     expect([p.asked(PANEL), p.asked(LIST), badge(p)]).toEqual([2, before + 1, 'retirednot receiving at Migadu']);
     p.E('mbr-close').click();
     expect([p.isOpen(), p.doc.activeElement === rbtn(p), rbtn(p).textContent, p.errors]).toEqual([false, true, 'Receive mail again', []]);
@@ -545,7 +546,7 @@ describe('Stop mail arriving', () => {
     const p = await boot(retired(false, { [RECEIVE]: done(true) }));
     await ask(p);
     expect([p.title(), paras(p), p.E('mbr-go').textContent, badge(p)]).toEqual([`Receive mail for ${BOX} again?`, ['Mail is not arriving at Migadu for this address.'], 'Receive mail again', 'retirednot receiving at Migadu']);
-    expect(p.under('What changes')).toEqual([`Migadu is told to take mail for ${BOX} again. Mail refused until now may not come later.`, 'The mailbox stays retired: YisraCase does not read what arrives until you bring it back.']);
+    expect(p.under('What changes')).toEqual([`Migadu is told to take mail for ${BOX} again. Mail refused until now does not come later: the sender has to send it again.`, 'The mailbox stays retired: YisraCase does not read what arrives until you bring it back.']);
     await p.go();
     expect([p.writes, p.title(), paras(p), badge(p), rbtn(p).textContent]).toEqual([[[RECEIVE, {}]], `${BOX} receives mail again`, ['Migadu says that it receives mail again.'], 'retired', 'Stop mail arriving at Migadu']);
   });
@@ -612,7 +613,7 @@ describe('Stop mail arriving', () => {
 test('Receive mail again on an active mailbox: asked at once, with no read; nothing about being retired', async () => {
   const p = await boot({ [LIST]: rows([row()]), ...there(false), [RECEIVE]: done(true) });
   await show(p); await ask(p);
-  expect([p.title(), p.asked(ASK), p.under('What changes'), p.doc.activeElement.id]).toEqual([`Receive mail for ${BOX} again?`, 0, [`Migadu is told to take mail for ${BOX} again. Mail refused until now may not come later.`], 'mbr-close']);
+  expect([p.title(), p.asked(ASK), p.under('What changes'), p.doc.activeElement.id]).toEqual([`Receive mail for ${BOX} again?`, 0, [`Migadu is told to take mail for ${BOX} again. Mail refused until now does not come later: the sender has to send it again.`], 'mbr-close']);
   Object.assign(p.answers, there(true));
   await p.go();
   expect([p.writes, badge(p), rbtn(p)]).toEqual([[[RECEIVE, {}]], 'active', null]);

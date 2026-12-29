@@ -63,8 +63,9 @@
  *   setMailboxReceiving(db, {domain, local, receive: true | false})
  *        may mail arrive there: that one setting, no other field, then read back. Resolves only
  *          when the provider says what was asked. PROVIDER_NOT_APPLIED = it still says the
- *          other; err.ambiguous = it may have changed. Safe to repeat. A driver cannot
- *          promise what a sender is told: the caller's words must not either
+ *          other; err.ambiguous = it may have changed. Safe to repeat. The pages say
+ *          that a sender gets a bounce at once: seen at Migadu (its driver's header), so
+ *          another driver establishes it for its provider first
  * Failures are providerCommon.providerError.
  *
  * REACH. The drivers are called by three services: services/mailboxLoginService.js

@@ -89,11 +89,13 @@ A retired mailbox still receives mail at the provider, where nobody reads it. Fo
 at **Migadu**, its row offers a second step: **Stop mail arriving at Migadu**. It is optional, and only
 a superuser sees it. It asks for your password, like Retire.
 
-- **What changes:** Migadu is told to take no more mail for the address. New mail to it should be refused and go
-  back to its sender. Migadu's documentation does not say what a sender is told, so **send a test message**
-  from an outside address afterwards. If the mailbox forwards its mail at Migadu, that should stop
+- **What changes:** Migadu is told to take no more mail for the address. New mail to it is refused, and
+  the sender is told at once that the address is unavailable: Migadu answers the sender's mail server
+  `550 5.1.1 mailbox unavailable`, and the sender gets a bounce. If the mailbox forwards its mail at Migadu, that should stop
   too: Migadu forwards what has arrived in the mailbox. The dialog names the forwards it finds. If the domain sends mail for unknown addresses somewhere (a
-  catch-all), the mail may end up there instead; the dialog says so, or says that it could not be read. If other addresses deliver into this mailbox, test one of those too.
+  catch-all), the mail may end up there instead; the dialog says so, or says that it could not be read. What becomes of mail to
+  another address that delivers into this mailbox is not known. If the domain has a catch-all or there is such an address, **send a test message**
+  from an outside address to this address and to each such address afterwards.
 - **What does not change:** the mailbox and the mail already in it stay at Migadu, and nothing is deleted. Mail that
   YisraCase stored can still be read, and its attachments should still open. Its send-as
   addresses and its sender stay as they are.
@@ -102,7 +104,7 @@ YisraCase then asks Migadu what it says now, and tells you if that is not what y
 Migadu did not answer clearly, the message says that the outcome is not known. Pressing again is safe.
 
 **To undo it**, press **Receive mail again** on the row (after a Refresh, press **Show** on its domain first), or leave **Receive mail at Migadu again** ticked
-when you press **Bring back**. Mail refused in the meantime may not come later. If the mailbox
+when you press **Bring back**. Mail refused in the meantime does not come later: the sender has to send it again. If the mailbox
 is brought back but Migadu could not be told, the dialog says so, and **Try again** does that half alone.
 
 The row says **not receiving at Migadu** once YisraCase has read it: after a press, or

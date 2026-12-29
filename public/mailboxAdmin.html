@@ -1826,8 +1826,9 @@ async function receiveToo(r, face) {
 
 // ── What arrives at the provider (POST /api/mailboxes/:id/provider-stop-receiving, …/provider-receive) ──
 // Off for a retired mailbox only, on for any. In the dialog of Retire: one is open at a time.
-// The provider's own flag is all there is to go by, so nothing here says who switched it. What
-// a sender is told is not documented there, so the words expect it and ask for a test.
+// The provider's own flag is all there is to go by, so nothing here says who switched it. That
+// a sender gets a bounce was seen on the first real stop (services/mailProvider/migaduDriver.js);
+// forwards, a catch-all and an address that delivers into the mailbox were not, so those words expect or ask for a test.
 const notReceiving = (r) => !!r.provider_login && r.alias_of == null && state.receiving.get(String(r.address).toLowerCase()) === false;
 
 function noteReceiving(r, on) {
@@ -1854,20 +1855,20 @@ function stopQuestion(r, there) {
   return [
     mk('h4', '', 'What changes'),
     lineList([
-      `${r.provider} is told to take no more mail for ${r.address}. New mail to it should be refused and go back to its sender, and not arrive in this mailbox.`,
+      `${r.provider} is told to take no more mail for ${r.address}. New mail to it is refused: it does not arrive in this mailbox, and the sender is told at once that the address is unavailable (a bounce).`,
       forwards.length ? `This mailbox forwards its mail at ${r.provider} to ${forwards.slice(0, 10).join(', ')}${more > 0 ? ` and ${more} more` : ''}. That should stop too.`
         : `If this mailbox forwards its mail at ${r.provider}, that should stop too.`,
       ...(!others ? [`Whether mail to unknown addresses at ${domain} goes to some mailbox (a catch-all) could not be read. If it does, mail to this address may end up there instead of being refused.`] : []),
       ...(others && others.length ? [`Mail to unknown addresses at ${domain} goes to ${others.join(', ')}. Mail to this address may end up there instead of being refused.`] : []),
     ]),
-    mk('p', '', 'YisraCase cannot see what a sender is told. Send a test message from an outside address afterwards, and one to each other address that delivers into this mailbox.'),
+    mk('p', '', 'If the domain has a catch-all, or another address delivers into this mailbox, send a test message from an outside address to this address and to each such address afterwards. YisraCase cannot see where that mail goes.'),
     mk('h4', '', 'What does not change'),
     lineList([
       `The mailbox and the mail already in it stay at ${r.provider}. Nothing is deleted.`,
       'Mail that YisraCase stored can still be read. Its attachments should still open: reading the mailbox is a separate setting, which is not touched.',
       'Its send-as addresses and its sender stay as they are.',
     ]),
-    mk('p', '', `${RECEIVE_AGAIN} undoes this, and Bring back offers it too. Mail refused in the meantime may not come later.`),
+    mk('p', '', `${RECEIVE_AGAIN} undoes this, and Bring back offers it too. Mail refused in the meantime does not come later: the sender has to send it again.`),
   ];
 }
 
@@ -1875,7 +1876,7 @@ const receiveQuestion = (r) => [
   mk('p', '', `Mail is not arriving at ${r.provider} for this address.`),
   mk('h4', '', 'What changes'),
   lineList([
-    `${r.provider} is told to take mail for ${r.address} again. Mail refused until now may not come later.`,
+    `${r.provider} is told to take mail for ${r.address} again. Mail refused until now does not come later: the sender has to send it again.`,
     ...(r.active ? [] : ['The mailbox stays retired: YisraCase does not read what arrives until you bring it back.']),
   ]),
 ];
@@ -1964,7 +1965,7 @@ async function sendReceiving() {
   }
   drawRetire({
     title: r.on ? `${r.address} receives mail again` : `${o.label} says that ${r.address} receives no mail now`,
-    body: [mk('p', '', r.on ? `${o.label} says that it receives mail again.` : `Send a test message from an outside address to see what a sender is told.`),
+    body: [mk('p', '', r.on ? `${o.label} says that it receives mail again.` : 'If the domain has a catch-all, or another address delivers into this mailbox, send a test message from an outside address to this address and to each such address. YisraCase cannot see where that mail goes.'),
       ...(o.note ? [mk('p', '', o.note)] : []),
       ...(r.on ? [] : [mk('p', '', `${RECEIVE_AGAIN} undoes this.`)])],
   });

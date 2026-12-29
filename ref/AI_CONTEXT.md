@@ -1146,8 +1146,9 @@ body. Governing migrations in `ref/migrations/`.*
     reads per 5 min per person it reads as not known, never a 429 of the whole read. Bring back sends
     its own request, then this one when its tick is on: two requests, so the provider call is in no
     transaction and each half's outcome is known apart. The row shows "not receiving" only once a domain
-    was shown, a dialog read it or a press set it: the list never asks the provider. The provider's documentation does not
-    say what a sender is told, nor what a catch-all or an alias then does: the dialog promises none of it. An
+    was shown, a dialog read it or a press set it: the list never asks the provider. A sender gets an immediate permanent bounce,
+    `550 5.1.1 mailbox unavailable` (seen on the first real stop, 2026-12-29; the provider's documentation does not say it), and the
+    dialog says so. What a catch-all, an alias or the mailbox's forwards then do is not established: the dialog promises none of it. An
     active mailbox YisraCase reads that does not receive is the watch's to report (`not_receiving`).
   - **Adding a mailbox that exists there** (`addProviderMailbox`, `POST
     /api/mail-provider/domains/:domain/mailboxes/:local/add`, empty body, SU +

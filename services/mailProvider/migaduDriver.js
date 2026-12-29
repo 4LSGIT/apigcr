@@ -22,7 +22,12 @@
  *          passes on to the mailbox. IMAP is a flag of its own (may_access_imap). `is_internal`
  *          is another thing: it still takes mail sent through the provider's own servers.
  *          The forwarding guide: a mail lands in the mailbox and is redirected from there, so
- *          a mailbox that takes no mail should forward none
+ *          a mailbox that takes no mail should forward none.
+ *          Observed on the live provider 2026-12-29 (not documentation), the first real
+ *          {may_receive: false}: the PUT was accepted, the read back agreed, and a sender outside got an
+ *          immediate permanent bounce, "550 5.1.1 mailbox unavailable". That mailbox had no
+ *          forwards; a catch-all, an alias into it, reading its stored mail over IMAP and
+ *          {may_receive: true} were not tried
  *   POST   domains/{d}/mailboxes                      {name, local_part, password} — and nothing else, ever;
  *          the documented shape, read 2026-12-28 (`password_method` defaults to "password")
  *   GET    domains                                    → {domains: [{name, state, can_send, …}]}
