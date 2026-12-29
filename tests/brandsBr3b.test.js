@@ -46,10 +46,25 @@ const constSrc = (name) => {
   return m[0];
 };
 
-function world({ appt = { brand_id: 7 }, brand, fail = null, boxAppt = '41', value = FIRM_TEXT } = {}) {
+/** `function name(...) { … }` (not async) out of the shell, the same way. */
+function syncFnSrc(name) {
+  const start = HTML.indexOf(`    function ${name}(`);
+  if (start < 0) throw new Error(`${name} not found`);
+  let i = HTML.indexOf('{', HTML.indexOf(')', start)), depth = 0;
+  for (; i < HTML.length; i++) {
+    if (HTML[i] === '{') depth++;
+    else if (HTML[i] === '}' && --depth === 0) return HTML.slice(start, i + 1);
+  }
+  throw new Error(`${name}: unbalanced`);
+}
+// The firm's own link: the url of its "Manage fallback link" setting, as firm-data sends it.
+const FIRM_DATA = { rebookUrl: 'https://4lsg.com/book/consult' };
+
+function world({ appt = { brand_id: 7 }, brand, fail = null, boxAppt = '41', value = FIRM_TEXT, firmData = FIRM_DATA } = {}) {
   const calls = [];
   const box = value === null ? null : { dataset: { appt: boxAppt }, value };
   const ctx = vm.createContext({
+    window: { firmData },
     E: (id) => (id === 'cancelConfirmMessage' ? box : null),
     apiSend: async (url, method) => {
       calls.push([url, method]);
@@ -59,22 +74,47 @@ function world({ appt = { brand_id: 7 }, brand, fail = null, boxAppt = '41', val
       throw new Error('unexpected ' + url);
     },
   });
-  vm.runInContext([constSrc('APPT_CANCEL_MSG'), constSrc('APPT_CANCEL_FIRM_LINK'), fnSrc('apptCancelBrandMsg'),
-    'this.run = apptCancelBrandMsg; this.firm = APPT_CANCEL_MSG + APPT_CANCEL_FIRM_LINK;'].join('\n'), ctx);
+  vm.runInContext([constSrc('APPT_CANCEL_MSG'), syncFnSrc('apptCancelFirmText'), fnSrc('apptCancelBrandMsg'),
+    'this.run = apptCancelBrandMsg; this.firmText = apptCancelFirmText; this.firm = apptCancelFirmText();'].join('\n'), ctx);
   return { ctx, calls, box };
 }
 
 const VMC = { id: 7, manage_cancel_template: ' Your appointment with VMC has been canceled. Need a new time? https://vmc.test/book/mediate ', manage_fallback_url: { url: 'https://vmc.test/book/mediate', button_text: 'Book' } };
 
 describe('the firm\'s suggestion is unchanged', () => {
-  test('the two constants make the text the dialog always wrote, and the textarea is built from them', () => {
+  test('the sentence and the firm\'s own link make the text; the textarea is filled as a value when the dialog opens', () => {
     expect(world().ctx.firm).toBe(FIRM_TEXT);
-    expect(HTML).toContain('<textarea id="cancelConfirmMessage" data-appt="${appt}" style="display:none;height:60px;width:300px;resize:none;">${APPT_CANCEL_MSG}${APPT_CANCEL_FIRM_LINK}</textarea>');
+    expect(HTML).toContain('<textarea id="cancelConfirmMessage" data-appt="${appt}" style="display:none;height:60px;width:300px;resize:none;"></textarea>');
   });
 
-  test('the Cancel dialog runs the lookup for its own appointment when it opens', () => {
+  test('the Cancel dialog writes the firm\'s text, then runs the lookup for its own appointment, when it opens', () => {
     const dlg = HTML.slice(HTML.indexOf('title: `Cancel appointment #${appt}?`'), HTML.indexOf('confirmButtonText: "Yes, Cancel it!"'));
-    expect(dlg).toContain('didOpen: () => { apptCancelBrandMsg.pending = apptCancelBrandMsg(appt); },');
+    expect(dlg).toContain("didOpen: () => { E('cancelConfirmMessage').value = apptCancelFirmText(); apptCancelBrandMsg.pending = apptCancelBrandMsg(appt); },");
+  });
+
+  const SENTENCE = FIRM_TEXT.slice(0, FIRM_TEXT.indexOf(' To book a new time: '));
+  test('the link is the firm\'s own setting: another firm\'s link, and no host in the page', () => {
+    expect(world({ firmData: { rebookUrl: 'https://other.example/b/intake?x=1&lt=2' } }).ctx.firm).toBe(SENTENCE + ' To book a new time: https://other.example/b/intake?x=1&lt=2');
+    expect(HTML).not.toMatch(/APPT_CANCEL_FIRM_LINK|4lsg\.com\/book\//);
+  });
+
+  test.each([
+    ['no firm data', null], ['no link', {}], ['null', { rebookUrl: null }], ['empty', { rebookUrl: '' }],
+    ['not text', { rebookUrl: ['https://x.example'] }], ['not a web address', { rebookUrl: 'javascript:alert(1)' }],
+    ['a relative one', { rebookUrl: '/book/x' }], ['one with a space', { rebookUrl: 'https://x.example/a b' }],
+  ])('a firm with %s gets the sentence without the invitation', (_, firmData) => {
+    const w = world({ firmData });
+    expect(w.ctx.firm).toBe(SENTENCE);
+    expect(SENTENCE.endsWith('has been canceled.')).toBe(true);
+  });
+
+  test('a brand\'s text still replaces a link-less firm text, and only the untouched one', async () => {
+    const a = world({ brand: VMC, firmData: {}, value: SENTENCE });
+    await a.ctx.run(41);
+    expect(a.box.value).toBe(VMC.manage_cancel_template.trim());
+    const b = world({ brand: VMC, firmData: {}, value: FIRM_TEXT });      // not this firm's text: staff typed it
+    await b.ctx.run(41);
+    expect(b.box.value).toBe(FIRM_TEXT);
   });
 
   test('…and its Cancel button waits for that lookup BEFORE it reads the text', () => {

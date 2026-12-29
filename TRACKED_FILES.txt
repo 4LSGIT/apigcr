@@ -1766,6 +1766,7 @@ tests/bookingSrcTag.hook.test.js
 tests/bookingSrcTag.mysql.test.js
 tests/bookingSrcTag.test.js
 tests/bookingViewsHtmlCheck.test.js
+tests/brandPublicHost.test.js
 tests/brandedPage.test.js
 tests/brands.mysql.test.js
 tests/brandsBr1.test.js
@@ -2168,6 +2169,8 @@ tests/filePlacementService.test.js
 tests/firmConfig.loaded.test.js
 tests/firmConfig.test.js
 tests/firmConfigCoverage.test.js
+tests/firmDataClientText.mysql.test.js
+tests/firmDataClientText.test.js
 tests/firmTab.test.js
 tests/firmTime.lane2b.test.js
 tests/firmTime.lane2d.test.js

@@ -120,8 +120,8 @@ describe('js/campaignDesigner.js — the starter\'s button', () => {
 
 describe('bookingviewsmanager.html — a new view\'s footer', () => {
   const src = read('bookingviewsmanager.html');
-  const run = (settings) => {
-    const ctx = { window: { top: { firmData: settings === undefined ? undefined : { settings } } } };
+  const run = (settings, firmEmail) => {
+    const ctx = { window: { top: { firmData: settings === undefined ? undefined : { settings, firmEmail } } } };
     vm.createContext(ctx);
     return vm.runInContext(fnSrc(src, 'defaultFooterHtml') + '\ndefaultFooterHtml();', ctx);
   };
@@ -138,6 +138,21 @@ describe('bookingviewsmanager.html — a new view\'s footer', () => {
   ])('%s: no footer', (_, s) => { expect(run(s)).toBe(''); });
   test('only digits ever reach the markup', () => {
     expect(run({ firm_phone: '555"><script>555</script>0100' })).toBe('For more information, contact our office at <a href="tel:+15555550100">(555) 555-0100</a>.');
+  });
+  const TEL = '<a href="tel:+15555550100">(555) 555-0100</a>';
+  const MAIL = '<a href="mailto:office@firm.example">office@firm.example</a>';
+  test('phone and office email; either alone; the email trimmed', () => {
+    expect(run({ firm_phone: '5555550100' }, 'office@firm.example')).toBe('For more information, contact our office at ' + TEL + ' or ' + MAIL + '.');
+    expect(run({}, ' office@firm.example ')).toBe('For more information, contact our office at ' + MAIL + '.');
+    expect(run({ firm_phone: '5555550100' }, null)).toBe('For more information, contact our office at ' + TEL + '.');
+  });
+  test.each([
+    [null], [undefined], [''], [7], [['office@firm.example']], ['office'], ['office@firm'], ['a b@firm.example'],
+    ['"><img src=x onerror=1>@firm.example'], ['office@firm.example"><script>1</script>'], ['office@firm.example?subject=<b>'],
+    ['o&amp;@firm.example'], ['office@firm.example\nbcc:x@y.example'],
+  ])('an email that is not a plain address (%j) is left out', (e) => {
+    expect(run({ firm_phone: '5555550100' }, e)).toBe('For more information, contact our office at ' + TEL + '.');
+    expect(run({}, e)).toBe('');
   });
   test('a new view uses it; the page holds no firm\'s phone or mailbox', () => {
     expect(src).toContain("E('f-footer').value   = v ? (v.footer_html || '')   : defaultFooterHtml();");

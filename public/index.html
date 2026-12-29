@@ -6522,7 +6522,15 @@
        {{firm.public_url}}/m/…, which the send resolves to the appointment's
        brand's public address, else the firm's.) */
     const APPT_CANCEL_MSG = 'Hi {{contacts.contact_fname}}, this is to confirm that your appointment on {{appts.appt_date|date:dddd MMMM Do}} at {{appts.appt_date|time:h:mm A}} has been canceled. To book a new time: ';
-    const APPT_CANCEL_FIRM_LINK = 'https://4lsg.com/book/consult';
+    /* The firm's own link is its "Manage fallback link" setting, the one its
+       manage page offers (firmData.rebookUrl, routes/api.firmData.js). A firm
+       with none gets the sentence without the invitation. No address is
+       written here. */
+    function apptCancelFirmText() {
+      const u = window.firmData && window.firmData.rebookUrl;
+      if (typeof u === 'string' && /^https?:\/\/\S+$/i.test(u)) return APPT_CANCEL_MSG + u;
+      return APPT_CANCEL_MSG.replace(/ To book a new time: $/, '');
+    }
     async function apptCancelBrandMsg(appt) {
       let text = null;
       try {
@@ -6538,7 +6546,7 @@
       } catch (_) { return; }
       const box = E('cancelConfirmMessage');
       if (!text || !box || box.dataset.appt !== String(appt)) return;
-      if (box.value !== APPT_CANCEL_MSG + APPT_CANCEL_FIRM_LINK) return;
+      if (box.value !== apptCancelFirmText()) return;
       box.value = text;
     }
 
@@ -6560,8 +6568,8 @@
             onchange="E('cancelConfirmMessage').style.display=(this.checked||E('cancelConfirmSMS').checked)?'':'none'"
             name="confirmEmail">
           <label for="cancelConfirmEmail">Email</label><br>
-          <textarea id="cancelConfirmMessage" data-appt="${appt}" style="display:none;height:60px;width:300px;resize:none;">${APPT_CANCEL_MSG}${APPT_CANCEL_FIRM_LINK}</textarea>`,
-          didOpen: () => { apptCancelBrandMsg.pending = apptCancelBrandMsg(appt); },
+          <textarea id="cancelConfirmMessage" data-appt="${appt}" style="display:none;height:60px;width:300px;resize:none;"></textarea>`,
+          didOpen: () => { E('cancelConfirmMessage').value = apptCancelFirmText(); apptCancelBrandMsg.pending = apptCancelBrandMsg(appt); },
           confirmButtonText: "Yes, Cancel it!",
           cancelButtonText: "No, leave it alone!",
           showCancelButton: true,

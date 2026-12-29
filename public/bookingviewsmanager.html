@@ -608,13 +608,21 @@ const DEFAULT_CONFIRM_TEMPLATE =
 const DEFAULT_THANKYOU_HTML =
   '<p><strong>You\u2019re booked!</strong> We\u2019ll call you at the time you selected.</p>';
 // A new view's footer: the firm's phone (firm setting fe-firm_phone, ten
-// digits) when it has one, else none. No firm's details are written here.
+// digits) and its office email (firmData.firmEmail), each when the firm has
+// one; neither, no footer. No firm's details are written here. The email goes
+// into markup, so only a plain address is taken.
 function defaultFooterHtml() {
-  let d = '';
-  try { d = String((window.top.firmData && window.top.firmData.settings && window.top.firmData.settings.firm_phone) || '').replace(/\D/g, ''); } catch (_) {}
+  let d = '', e = '';
+  try {
+    const fd = window.top.firmData || {};
+    d = String((fd.settings && fd.settings.firm_phone) || '').replace(/\D/g, '');
+    e = typeof fd.firmEmail === 'string' ? fd.firmEmail.trim() : '';
+  } catch (_) {}
   if (d.length === 11 && d[0] === '1') d = d.slice(1);
-  if (d.length !== 10) return '';
-  return 'For more information, contact our office at <a href="tel:+1' + d + '">(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) + '</a>.';
+  const parts = [];
+  if (d.length === 10) parts.push('<a href="tel:+1' + d + '">(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) + '</a>');
+  if (/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/.test(e)) parts.push('<a href="mailto:' + e + '">' + e + '</a>');
+  return parts.length ? 'For more information, contact our office at ' + parts.join(' or ') + '.' : '';
 }
 
 // ── Helpers ─────────────────────────────────────────────────

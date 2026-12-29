@@ -300,6 +300,32 @@ async function assertStaff(db, values, prior = null) {
   await require('../lib/staffRef').assignableKeeping(db, values.staff_user, prior, 'Default person');
 }
 
+/**
+ * A brand's Public URL is the base its clients' links are written on
+ * ({{firm.public_url}}/m/…, /b/…, /v/…), so its host must be one this firm's
+ * pages are served on: an active public or app row of `hosts`
+ * (lib/publicHosts, the tenant's own), or the host of the firm's app address.
+ * Any other host would hand clients links nothing answers. Blank is always
+ * allowed (the brand's primary public host, else the firm's, is used), and the
+ * address a brand already holds (`prior`) is kept as it is. The host list is
+ * awaited: before its first load it is empty, which would refuse every host.
+ */
+async function assertPublicHost(values, prior = null) {
+  const v = values.public_url;
+  if (v == null || v === prior) return;
+  const hosts = require('../lib/publicHosts');   // lazy require (convention)
+  await hosts.ready();
+  const served = new Set([...hosts.list(), ...hosts.appHosts()]);
+  try {
+    const app = require('../lib/firmConfig').cfg('app_url');
+    if (app) served.add(new URL(app).host.toLowerCase());
+  } catch { /* no app address: the host rows decide */ }
+  if (!served.has(new URL(v).host.toLowerCase())) {
+    throw bad('Public URL must be one of this firm\'s own addresses' + (served.size ? ' (' + [...served].map((h) => 'https://' + h).join(', ') + ')' : '')
+      + ', or blank. Client links are written on it, and another site cannot answer them.');
+  }
+}
+
 function rowOut(row) {
   if (!row) return null;
   const r = { ...row };
@@ -532,6 +558,7 @@ async function create(db, body, userId) {
   }
   await assertSenders(db, values);
   await assertStaff(db, values);
+  await assertPublicHost(values);
   const cols = [...FIELDS, 'created_by', 'updated_by'];
   const uid = validId(userId);
   try {
@@ -557,6 +584,10 @@ async function update(db, id, body, userId) {
     const [[current]] = await db.query('SELECT staff_user FROM brands WHERE id = ? LIMIT 1', [n]);
     await assertStaff(db, values, current ? current.staff_user : null);
   }
+  if (values.public_url != null) {
+    const [[current]] = await db.query('SELECT public_url FROM brands WHERE id = ? LIMIT 1', [n]);
+    await assertPublicHost(values, current ? current.public_url : null);
+  }
   try {
     await db.query(
       `UPDATE brands SET ${touched.map((f) => `${f} = ?`).join(', ')}, updated_by = ? WHERE id = ?`,
@@ -570,5 +601,5 @@ module.exports = {
   list, get, getCached, exists, stampable, create, update, invalidate,
   sendersFor, sendersOf, marketingTransportOwner, firmIdentity, mergeTemplateIdentity, rawBrandValues, marketingValues, FOOTER_FIELDS, cleanField,
   FIELDS, JSON_FIELDS, TTL_MS, RAW_FIELDS,
-  _test: { cleanField, assertSenders, rowOut },
+  _test: { cleanField, assertSenders, assertPublicHost, rowOut },
 };

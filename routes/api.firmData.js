@@ -46,6 +46,10 @@
  *                  https://<the primary public host>, else app_url). Panes that copy
  *                  a public link (/b/, /p/, /f/, /v/) build it on this, never
  *                  on their own location.origin — that is the staff host.
+ *   firmEmail    — the firm's office email (setting firm_email) when it is a
+ *                  plain address, else null.
+ *   rebookUrl    — the url of the firm's "Manage fallback link" setting
+ *                  (manage_fallback_url) when it is http(s), else null.
  *
  * This replaces the need for separate calls to:
  *   GET /api/phone-lines
@@ -64,6 +68,23 @@ const { firmTz } = require('../lib/firmTime');
 // of the zone still refuse. The implicit tenant always has one.
 function firmTzOrNull() {
   try { return firmTz(); } catch (err) { if (err && (err.code === 'FIRM_TZ_UNSET' || err.code === 'FIRM_TZ_NOT_LOADED')) return null; throw err; }
+}
+// A plain mailbox address or null: the shell writes it into a mailto link.
+function plainEmailOrNull(v) {
+  const s = typeof v === 'string' ? v.trim() : '';
+  return /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/.test(s) ? s : null;
+}
+// The url of the manage_fallback_url setting ({"url": "...", "button_text": "..."},
+// routes/manage.js resolveFallback) as the URL parser writes it, or null: not
+// JSON, no url, not http(s), longer than 500.
+function fallbackLinkOrNull(v) {
+  let o = v;
+  if (typeof o === 'string') { try { o = JSON.parse(o); } catch { return null; } }
+  const raw = o && typeof o === 'object' && typeof o.url === 'string' ? o.url : ''   // the parser drops outer spaces;
+  if (!raw || raw.length > 500) return null;
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname ? u.href : null;
 }
 const router      = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
@@ -137,7 +158,7 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       //  wildcard, so 'fe_%' would also match 'feature…'. The hyphen has no
       //  wildcard meaning and matches the literal prefix.)
       req.db.query(
-        "SELECT `key`, `value` FROM app_settings WHERE `key` LIKE 'fe-%'"
+        "SELECT `key`, `value` FROM app_settings WHERE `key` LIKE 'fe-%' OR `key` IN ('firm_email', 'manage_fallback_url')"
       ),
       // Trustee roster (slice 7) — from contacts, in the legacy entry shape.
       // Fail-SOFT to []: this endpoint boots the entire staff shell, and a
@@ -168,7 +189,14 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
     // JSON it's passed through as the raw string, so plain scalars work without
     // needing to be quoted. Client reads these via window.firmData.settings.
     const settings = {};
+    // Two firm settings the shell needs for text it writes to clients, sent
+    // under their own names and never inside `settings`: the office email (a
+    // new booking view's footer) and the link of "Manage fallback link" (the
+    // Cancel dialog's "To book a new time"). Each is null unless it is plain.
+    let firmEmail = null, rebookUrl = null;
     for (const row of settingsRows) {
+      if (row.key === 'firm_email') { firmEmail = plainEmailOrNull(row.value); continue; }
+      if (row.key === 'manage_fallback_url') { rebookUrl = fallbackLinkOrNull(row.value); continue; }
       const k = row.key.slice(3); // drop 'fe-'
       let v = row.value;
       if (typeof v === 'string') {
@@ -194,7 +222,9 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       denied,
       ui,
       firmTimezone: firmTzOrNull(),
-      publicUrl: publicUrlOrNull()
+      publicUrl: publicUrlOrNull(),
+      firmEmail,
+      rebookUrl
     });
   } catch (err) {
     console.error('GET /api/firm-data error:', err);

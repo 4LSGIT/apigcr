@@ -65,6 +65,9 @@ suite('brands on the real engine', () => {
   const logs = [];
   let before;
   beforeAll(async () => {
+    // A brand's Public URL must be on one of the firm's own hosts (assertPublicHost):
+    // brand.example is this suite's, seeded in memory — the twin has no hosts table.
+    require('./helpers/publicHostsSeed').seedPublicHosts('brand.example');
     conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');

@@ -105,7 +105,11 @@ nothing. Note `manage_reschedule_template` is dormant while
 
 | Setting | Current |
 |---|---|
-| `manage_fallback_url` | `{"url":"https://4lsg.com/book/consult","button_text":"Book a new time"}` |
+| `manage_fallback_url` | `{"url":"https://4lsg.com/book/bk-consult","button_text":"Book a new time"}` |
+
+The same link ends the confirmation the staff **Cancel** dialog suggests
+("…has been canceled. To book a new time: …"). With no fallback link set, the
+suggestion stops after "canceled."
 
 Whenever a manage page has **no in-page action** — the appointment is
 Attended, No Show, Rescheduled, Canceled-but-rebook-is-off, or the token is
