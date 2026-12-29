@@ -22,6 +22,13 @@
  * changes and there is nothing to back up. ALGORITHM is named in both so a
  * plan the engine refuses fails instead of rebuilding the table.
  *
+ * LATER TEXTS. scripts/aiUserB2Comments.js rewrites three comments this file
+ * wrote: the table's, withdrawn_at's and review_started_at's. Each of those
+ * counts as in place here when it is this file's text OR that later one, so
+ * a run after that migration has nothing to do — and statement 2 is built
+ * from only the comment that is neither: the later text is never written
+ * over with this file's older one.
+ *
  * DEPLOY ORDER (SQL first): run THIS, then land + deploy S3. Deployed first,
  * the code reads the missing columns as "Casey's read is not set up": a filed
  * snippet opens and runs exactly as before S3, with no panel and no tick-box.
@@ -43,6 +50,7 @@ const TABLE = 'mcp_snippets';
 const GC = 'utf8mb4_general_ci';
 const SELF = 'node scripts/mcpSnippetsS3Migrate.js';
 const AFTER = 'withdrawn_at';          // the last column S2a made: the new ones follow it
+const { laterComment } = require('./aiUserB2Comments');   // the texts a later comment-only migration puts in place of three of this file's
 
 const TABLE_COMMENT = 'Snippet box (ref/MCP_OAUTH_DESIGN.md §13): code a connected AI app filed for the person it acts as, to read and run themselves. '
   + 'What was FILED never changes: an edit is a new row (replaces_id). After the INSERT only withdrawn_at and the review_* columns are written. Only the owner (user_id) may open or run one. Sensitive tier (lib/sqlGuard)';
@@ -58,6 +66,14 @@ const COLUMNS = Object.freeze([
   { name: 'reviewed_at', type: 'datetime', comment: 'when the latest attempt ended, final or failed (UTC)' },
 ]);
 
+// What scripts/aiUserB2Comments.js writes over three of the texts above. Either text is "in place".
+const LATER = Object.freeze({
+  table: laterComment(TABLE),
+  [AFTER]: laterComment(TABLE, AFTER),
+  review_started_at: laterComment(TABLE, 'review_started_at'),
+});
+const either = (got, mine, later) => got === mine || (later !== undefined && got === later);
+
 const sqlString = (s) => `'${s.replace(/'/g, "''")}'`;
 const columnSql = (c) => `${c.name} ${c.type} DEFAULT NULL COMMENT ${sqlString(c.comment)}`;
 const ADD_SQL = [
@@ -65,16 +81,22 @@ const ADD_SQL = [
   COLUMNS.map((c, i) => `  ADD COLUMN ${columnSql(c)} AFTER ${i === 0 ? AFTER : COLUMNS[i - 1].name},`).join('\n'),
   '  ALGORITHM=INSTANT',
 ].join('\n');
-const COMMENT_SQL = [
+/** Statement 2, for the comments that are not in place: withdrawn_at's, the table's, or both. */
+const commentSql = ({ withdrawn = true, table = true } = {}) => [
   `ALTER TABLE ${TABLE}`,
-  `  MODIFY COLUMN withdrawn_at datetime DEFAULT NULL COMMENT ${sqlString(WITHDRAWN_COMMENT)},`,
-  `  COMMENT=${sqlString(TABLE_COMMENT)},`,
+  withdrawn ? `  MODIFY COLUMN withdrawn_at datetime DEFAULT NULL COMMENT ${sqlString(WITHDRAWN_COMMENT)},` : null,
+  table ? `  COMMENT=${sqlString(TABLE_COMMENT)},` : null,
   '  ALGORITHM=INPLACE, LOCK=NONE',
-].join('\n');
+].filter(Boolean).join('\n');
+const COMMENT_SQL = commentSql();
 
 const TEXTUAL = /^(varchar|mediumtext)\b/;
 
-/** The live state → { table, base: [problems], columns: 'absent'|'present', problems: [...], comments: bool }. */
+/**
+ * The live state → { table, base: [problems], columns: 'absent'|'present', problems: [...], comments: bool,
+ * commentTodo: { withdrawn, table } (which of the two comments statement 2 must still write),
+ * later: [names] (the comments that hold the later text of scripts/aiUserB2Comments.js) }.
+ */
 async function state(conn) {
   const [[t]] = await conn.query(
     'SELECT TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [TABLE]);
@@ -102,15 +124,22 @@ async function state(conn) {
     if (got.nullable !== 'YES') problems.push(`${at} IS_NULLABLE ${got.nullable}, expected YES`);
     if (got.dflt != null) problems.push(`${at} DEFAULT ${got.dflt}, expected none`);
     if ((got.coll || null) !== (TEXTUAL.test(c.type) ? GC : null)) problems.push(`${at} collation ${got.coll || 'none'}, expected ${TEXTUAL.test(c.type) ? GC : 'none'}`);
-    if ((got.comment || '') !== c.comment) problems.push(`${at} comment differs from this file`);
+    if (!either(got.comment || '', c.comment, LATER[c.name])) problems.push(`${at} comment differs from this file`);
     const before = by.get(prev);
     if (before && Number(got.pos) !== Number(before.pos) + 1) problems.push(`${at} does not follow ${prev}`);
     prev = c.name;
   }
+  const tableOk = either(t.comment, TABLE_COMMENT, LATER.table);
+  const withdrawnOk = !!w && either(w.comment || '', WITHDRAWN_COMMENT, LATER[AFTER]);
+  const later = [];
+  if (t.comment === LATER.table) later.push('the table');
+  for (const name of [AFTER, 'review_started_at']) if (by.has(name) && (by.get(name).comment || '') === LATER[name]) later.push(name);
   return {
     table: true, base, problems,
     columns: have.length === COLUMNS.length && !problems.length ? 'present' : have.length ? 'wrong' : 'absent',
-    comments: t.comment === TABLE_COMMENT && !!w && (w.comment || '') === WITHDRAWN_COMMENT,
+    comments: tableOk && withdrawnOk,
+    commentTodo: { withdrawn: !withdrawnOk, table: !tableOk },
+    later,
   };
 }
 
@@ -133,14 +162,15 @@ async function run(conn, { apply = false, say = console.log } = {}) {
   const [[{ total }]] = await conn.query(`SELECT COUNT(*) AS total FROM ${TABLE}`);
   say(`${TABLE}: ${total} rows`);
   say(`1. the five review columns: ${st.columns === 'present' ? 'present, as expected' : 'absent — to do: add'}`);
-  say(`2. the two comments (table, ${AFTER}): ${st.comments ? 'as expected' : 'to do: rewrite'}`);
+  say(`2. the two comments (table, ${AFTER}): ${st.comments ? 'as expected' : `to do: rewrite${st.commentTodo.withdrawn && st.commentTodo.table ? '' : st.commentTodo.table ? ' (the table\'s only)' : ` (${AFTER}'s only)`}`}`);
+  if (st.later.length) say(`   left as it is — the later text of scripts/aiUserB2Comments.js is in place: ${st.later.join(', ')}`);
   if (st.columns === 'present' && st.comments) return end(true, 'GO — everything is in place; nothing to apply. Next: land + deploy snippet box S3.');
   if (!apply) {
-    say(`\nPlan:\n${[st.columns === 'present' ? null : ADD_SQL, st.comments ? null : COMMENT_SQL].filter(Boolean).join(';\n\n')}\n`);
+    say(`\nPlan:\n${[st.columns === 'present' ? null : ADD_SQL, st.comments ? null : commentSql(st.commentTodo)].filter(Boolean).join(';\n\n')}\n`);
     return end(true, `GO — CHECK passed, nothing written. Next: ${SELF} --apply`);
   }
 
-  for (const [n, todo, sql] of [[1, st.columns !== 'present', ADD_SQL], [2, !st.comments, COMMENT_SQL]]) {
+  for (const [n, todo, sql] of [[1, st.columns !== 'present', ADD_SQL], [2, !st.comments, commentSql(st.commentTodo)]]) {
     if (!todo) continue;
     try {
       await conn.query(sql);
@@ -165,7 +195,7 @@ async function run(conn, { apply = false, say = console.log } = {}) {
   return end(true, 'GO — migration applied. Next: land + deploy snippet box S3 (any commit regenerates ref/database.sql).');
 }
 
-module.exports = { run, state, TABLE, COLUMNS, ADD_SQL, COMMENT_SQL, TABLE_COMMENT, WITHDRAWN_COMMENT };
+module.exports = { run, state, commentSql, TABLE, COLUMNS, ADD_SQL, COMMENT_SQL, TABLE_COMMENT, WITHDRAWN_COMMENT, LATER };
 
 // ─────────────────────────────────────────────────────────────
 // CLI

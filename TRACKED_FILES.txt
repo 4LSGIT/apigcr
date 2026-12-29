@@ -898,6 +898,7 @@ ref/migrations/2026-12-28_leads_l3a_page_visits.sql
 ref/migrations/2026-12-28_migadu_fk1_mailbox_send_credential.sql
 ref/migrations/2026-12-28_yc_master_doc_bucket.sql
 ref/migrations/2026-12-29_ai_user_b1_grant_approved_by.sql
+ref/migrations/2026-12-29_ai_user_b2_comments.sql
 ref/migrations/2026-12-29_billing_b1a_ledger.sql
 ref/migrations/2026-12-29_client_upload_batches_files_comment.sql
 ref/migrations/2026-12-29_leads_l3c_appt_attribution.sql
@@ -1092,6 +1093,7 @@ scripts/accessSec3SensitiveTier.js
 scripts/add-path-headers.js
 scripts/aiUserA1AddColumn.js
 scripts/aiUserB1Migrate.js
+scripts/aiUserB2Comments.js
 scripts/alertLastResortTest.js
 scripts/apptLengthSmallint.js
 scripts/auditLogCredHeaderScrub.js
@@ -1719,6 +1721,9 @@ tests/aiUserB2.mysql.test.js
 tests/aiUserB2.routes.test.js
 tests/aiUserB2.tools.test.js
 tests/aiUserB2.view.test.js
+tests/aiUserB2Comments.mysql.test.js
+tests/aiUserB2Comments.olderScripts.test.js
+tests/aiUserB2Comments.test.js
 tests/aimatch.service.test.js
 tests/alertDelivery.twoTenants.test.js
 tests/alertLastResort.tenants.test.js

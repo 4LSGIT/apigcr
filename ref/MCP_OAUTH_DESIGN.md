@@ -4225,6 +4225,16 @@ snippet tools of §13.2, as a person's connection does. An AI user never
 signs in, so the code opens for a person instead (ruling, 2026-12-29): the
 superuser who approved that connection, and anyone that superuser names —
 the same rule as for that superuser's own connections. No schema changed.
+The seven schema comments that say who a snippet is stored under, who it
+opens for, who may discard it and whose hourly limit a read counts against
+(the tables `mcp_snippets` and `mcp_snippet_openers`; `mcp_snippets.user_id`,
+`.withdrawn_at` and `.review_started_at`; `mcp_snippet_openers.owner_user_id`;
+`mcp_grants.user_id`) are rewritten by `scripts/aiUserB2Comments.js`, a
+comment-only migration (`ref/migrations/2026-12-29_ai_user_b2_comments.sql`),
+when it is run on a tenant. The two older scripts that hold the earlier
+texts count either text as in place: `scripts/mcpSnippetsS3Migrate.js`
+never writes the later text back, and `scripts/mcpSnippetOpenersS4Migrate.js`
+accepts it as the table's shape.
 
 **Approval.** While filing is on, the consent pane's text for `read` under
 "Act as an AI user" ends with `AI_READ_FILING`
@@ -4342,4 +4352,7 @@ database: every reader and refusal, the run's row, the alerts' words),
 `tests/aiUserB2.mysql.test.js` (real MySQL: who opens, runs and discards;
 the lists that do not count; every state of the grant; the tools' scoping),
 `tests/aiUserB2.view.test.js` (rule 9, and the survey's two fixtures) and the survey states
-`dialog:snippet-ai:approver` / `:named`.
+`dialog:snippet-ai:approver` / `:named`. The comment migration:
+`tests/aiUserB2Comments.test.js` (a scripted connection),
+`tests/aiUserB2Comments.olderScripts.test.js` (the two older scripts beside
+it) and `tests/aiUserB2Comments.mysql.test.js` (real MySQL).

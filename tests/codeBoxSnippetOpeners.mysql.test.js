@@ -63,6 +63,7 @@ const gate = require('../lib/codeRunGate');
 const S = require('../services/mcpSnippets');
 const M = require('../scripts/mcpSnippetOpenersS4Migrate');
 const M3 = require('../scripts/mcpSnippetsS3Migrate');
+const B2 = require('../scripts/aiUserB2Comments');      // the later comment migration: its texts count as this table's shape
 const { mintElevationToken } = require('../lib/auth.superuser');
 const { checkTwinUrl } = require('./helpers/twinUrl');
 
@@ -211,6 +212,20 @@ d('snippet box S4: the people an owner names, on real MySQL', () => {
       expect([again.ok, again.created, again.line]).toEqual([true, false, 'GO — mcp_snippet_openers is in place as expected; nothing to apply. Next: land + deploy snippet box S4.']);
       expect((await migrate(M)).line).toBe(again.line);
       expect(await pairs()).toEqual([[OWNER, NAMED]]);                   // a re-run keeps the rows
+
+      // after scripts/aiUserB2Comments.js: its two texts on this table are an accepted shape, half way through and done
+      const later = B2.TARGETS.map((t, i) => [t, B2.ALTERS[i]]).filter(([t]) => t.table === OPENERS);
+      expect(later.map(([t]) => t.column)).toEqual([null, 'owner_user_id']);
+      for (const [n, [, sql]] of later.entries()) {
+        await q(sql);
+        for (const apply of [false, true]) {
+          const after = await migrate(M, { apply });
+          expect([after.ok, after.created, after.line]).toEqual([true, false, again.line]);
+          expect(after.out).toContain(`the later text of scripts/aiUserB2Comments.js is in place: ${['the table', 'the table, owner_user_id'][n]}`);
+        }
+      }
+      expect((await q('SELECT TABLE_COMMENT AS c FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [OPENERS]))[0].c).toBe(later[0][0].new);
+      expect(await pairs()).toEqual([[OWNER, NAMED]]);
 
       await q(`ALTER TABLE ${OPENERS} ADD KEY extra_key (opener_user_id), MODIFY COLUMN added_at datetime DEFAULT NULL COMMENT 'another shape'`);
       for (const apply of [false, true]) {

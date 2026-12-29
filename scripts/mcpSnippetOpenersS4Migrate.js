@@ -21,6 +21,13 @@
  * owner's whole list is replaced in one transaction. A row whose person is no
  * longer active staff stays and opens nothing: the readers join users.
  *
+ * LATER TEXTS. scripts/aiUserB2Comments.js rewrites two comments this file
+ * wrote: the table's and owner_user_id's. A table that is there counts as
+ * "exactly this shape" with this file's text OR that later one in each of
+ * the two, so a CHECK after that migration (or half way through it) is GO.
+ * This script still never alters a table, and a table it creates carries
+ * this file's texts.
+ *
  * DEPLOY ORDER (SQL first): run THIS, then land + deploy S4. Deployed first,
  * the code fails closed: with no table nobody is named, so every snippet is
  * its owner's alone, as before S4, and saving a list answers 503.
@@ -40,6 +47,7 @@
 'use strict';
 
 const { tableState } = require('./mcpOauthP1a1Migrate');   // the read-back of one table against a shape
+const { laterComment } = require('./aiUserB2Comments');     // the texts a later comment-only migration puts in place of two of this file's
 
 const TABLE = 'mcp_snippet_openers';
 const GC = 'utf8mb4_general_ci';
@@ -89,6 +97,37 @@ const SHAPE = Object.freeze({
   fks: FKS,
 });
 
+// What scripts/aiUserB2Comments.js writes over two of the texts above.
+const LATER = Object.freeze({ table: laterComment(TABLE), owner_user_id: laterComment(TABLE, 'owner_user_id') });
+/** SHAPE with the later text in the table's comment, in owner_user_id's, or in both. */
+const shapeWith = ({ table = false, owner = false } = {}) => ({
+  ...SHAPE,
+  comment: table ? LATER.table : SHAPE.comment,
+  columns: SHAPE.columns.map((c) => (owner && c.name === 'owner_user_id' ? { ...c, comment: LATER.owner_user_id } : c)),
+});
+// This file's shape first; then each state the later migration leaves or passes through.
+const ACCEPTED = Object.freeze([
+  { shape: SHAPE, later: [] },
+  { shape: shapeWith({ table: true, owner: true }), later: ['the table', 'owner_user_id'] },
+  { shape: shapeWith({ table: true }), later: ['the table'] },
+  { shape: shapeWith({ owner: true }), later: ['owner_user_id'] },
+]);
+
+/**
+ * The table, live, against every accepted shape → { exists, problems, later }. The first shape it matches
+ * whole decides; matching none, the problems are those against this file's own shape.
+ */
+async function liveState(conn) {
+  let first = null;
+  for (const a of ACCEPTED) {
+    const st = await tableState(conn, TABLE, a.shape);
+    if (!st.exists) return { ...st, later: [] };
+    if (!st.problems.length) return { ...st, later: a.later };
+    if (!first) first = st;
+  }
+  return { ...first, later: [] };
+}
+
 /** What the CREATE rests on, live → the problems (none = it may run). */
 async function baseProblems(conn) {
   const problems = [];
@@ -106,8 +145,9 @@ async function run(conn, { apply = false, say = console.log } = {}) {
   say(`\n=== Snippet box S4 — the table ${TABLE} — ${apply ? 'APPLY' : 'CHECK (read-only)'} ===\n`);
   say(`database ${who.db} on MySQL ${who.v}, connected as ${who.cu}`);
 
-  let st = await tableState(conn, TABLE, SHAPE);
+  let st = await liveState(conn);
   say(`${TABLE}: ${st.exists ? (st.problems.length ? 'present, NOT as expected' : 'present, as expected') : 'absent — to do: create'}`);
+  if (st.later.length) say(`   the later text of scripts/aiUserB2Comments.js is in place: ${st.later.join(', ')}`);
   if (st.exists && st.problems.length) {
     st.problems.forEach((x) => say(`  ✗ ${x}`));
     return end(false, `NO-GO — ${TABLE} is there with another shape (above); this script never alters a table. Nothing was changed.`);
@@ -139,7 +179,7 @@ async function run(conn, { apply = false, say = console.log } = {}) {
   return end(true, 'GO — migration applied. Next: land + deploy snippet box S4 (any commit regenerates ref/database.sql).', true);
 }
 
-module.exports = { run, baseProblems, TABLE, CREATE_SQL, SHAPE, COLUMNS };
+module.exports = { run, baseProblems, liveState, TABLE, CREATE_SQL, SHAPE, COLUMNS, LATER, ACCEPTED };
 
 // ─────────────────────────────────────────────────────────────
 // CLI

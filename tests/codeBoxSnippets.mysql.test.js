@@ -80,6 +80,7 @@ const gate = require('../lib/codeRunGate');
 const S = require('../services/mcpSnippets');
 const ai = require('../services/aiService');
 const M = require('../scripts/mcpSnippetsS3Migrate');
+const B2 = require('../scripts/aiUserB2Comments');      // the later comment migration: its texts are left alone by S3
 const { checkTwinUrl } = require('./helpers/twinUrl');
 
 // Judged ONCE, here: refused, the suite is skipped — no hook runs, nothing connects. TWIN.config is read only inside hooks.
@@ -800,9 +801,25 @@ d('snippet box S2b: the owner reads, discards and runs a filed snippet, on real 
         expect([again.ok, again.did, again.line]).toEqual([true, [], 'GO — everything is in place; nothing to apply. Next: land + deploy snippet box S3.']);
         expect((await migrate()).line).toBe(again.line);
 
+        // after scripts/aiUserB2Comments.js: its three texts on this table count as in place, and are never written back
+        const later = B2.TARGETS.map((t, i) => [t, B2.ALTERS[i]]).filter(([t]) => t.table === 'mcp_snippets' && t.column !== 'user_id');
+        expect(later.map(([t]) => t.column)).toEqual([null, 'withdrawn_at', 'review_started_at']);
+        for (const [, sql] of later) await q(sql);
+        const comments = async () => [
+          (await q("SELECT TABLE_COMMENT AS c FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mcp_snippets'"))[0].c,
+          ...(await q("SELECT COLUMN_COMMENT AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mcp_snippets' AND COLUMN_NAME IN ('withdrawn_at', 'review_started_at') ORDER BY ORDINAL_POSITION")).map((r) => r.c)];
+        expect(await comments()).toEqual(later.map(([t]) => t.new));
+        for (const apply of [false, true]) {
+          const after = await migrate({ apply });
+          expect([after.ok, after.did, after.line]).toEqual([true, [], again.line]);
+          expect(after.out).toContain('the later text of scripts/aiUserB2Comments.js is in place: the table, withdrawn_at, review_started_at');
+        }
+        expect(await comments()).toEqual(later.map(([t]) => t.new));
+
         await q("ALTER TABLE mcp_snippets COMMENT='as before S3'");       // statement 1 landed, statement 2 did not
         const resumed = await migrate({ apply: true });
         expect([resumed.ok, resumed.did]).toEqual([true, [2]]);
+        expect(await comments()).toEqual([M.TABLE_COMMENT, later[1][0].new, later[2][0].new]);   // the table comment alone was written
 
         await q("ALTER TABLE mcp_snippets MODIFY COLUMN review_status varchar(8) DEFAULT NULL COMMENT 'another shape'");
         for (const apply of [false, true]) {
