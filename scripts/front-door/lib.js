@@ -1265,13 +1265,17 @@ const brandIdOf = (row) => (row.brand_id == null ? null : Number(row.brand_id));
  * → { brand: { id, name } | null, row }   row = the host's row when one exists
  *   that this stage may go on from (pending, or active with its id), else null.
  * Refused: a row that carries the adoption mark, whatever else it is (an
- * adopted host: nothing to add); a row of another role or another owner; a row switched off (a
+ * adopted host: nothing to add); a row of another role (an ACTIVE portal row is told `hostname add
+ * --adopt`) or another owner; a row switched off (a
  * client that left is not re-added over its old row); an ACTIVE public row
  * with no custom hostname id (a host attached by path routes — `host
  * --public` — is not a client hostname); a pending row that is primary (a
  * pending row must never mint links); a missing or retired brand.
  */
-const adoptedNotAdded = (row) => `${row.hostname} is an ADOPTED host (id ${row.id}, status '${String(row.status).slice(0, 20)}': ${CF_ADOPTED_COLUMN} is set) — a host the app served before it was attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row. hostname status says where it stands; its way off the platform is hostname release; nothing was written`;
+const adoptedNotAdded = (row) => (roleOf(row) === 'portal'
+  ? `${row.hostname} is an ADOPTED portal host (id ${row.id}, status '${String(row.status).slice(0, 20)}': ${CF_ADOPTED_COLUMN} is set) — a portal row attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row. hostname status says where it stands; its way off the platform is hostname release; nothing was written`
+  : adoptedPublicNotAdded(row));
+const adoptedPublicNotAdded = (row) => `${row.hostname} is an ADOPTED host (id ${row.id}, status '${String(row.status).slice(0, 20)}': ${CF_ADOPTED_COLUMN} is set) — a host the app served before it was attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row. hostname status says where it stands; its way off the platform is hostname release; nothing was written`;
 async function planClientHost(conn, hostname, brandId, { lock = false } = {}) {
   if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
   if (brandId !== null && (!Number.isSafeInteger(brandId) || brandId < 1)) throw new Stop('the brand is named by its id, a positive whole number (or left out: a host of the firm)');
@@ -1289,6 +1293,8 @@ async function planClientHost(conn, hostname, brandId, { lock = false } = {}) {
     // FIRST, whatever else the row is: a row that carries the adoption mark is not this stage's — nothing below, and
     // nothing the caller says after it, may name the removal of such a row
     if (isAdopted(row)) throw new Stop(adoptedNotAdded(row));
+    // an ACTIVE portal row is attached by --adopt, never added: this stage writes a PUBLIC row, born pending
+    if (roleOf(row) === 'portal' && row.status === 'active') throw new Stop(`${hostname} is an active portal row (id ${row.id}) — plain hostname add writes a PUBLIC client hostname, born pending, and a host has one role. A portal row is attached AS IT STANDS by hostname add --adopt, which writes the id and the adoption mark and nothing else; nothing was written`);
     if (roleOf(row) !== 'public') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host has one role; nothing was written`);
     if (brandIdOf(row) !== brandId) throw new Stop(`${hostname} is a public row of ${whoseHost(brandIdOf(row))} (id ${row.id}), not of ${whoseHost(brandId)} — moving a host between owners is not this stage; nothing was written`);
     if (row.status === 'off') throw new Stop(`${hostname} is a row that was switched off (status 'off', id ${row.id}) — a client hostname that was removed is not added again over its old row: delete the row in the SU db console if the client is back, then run the stage again; nothing was written`);
@@ -1427,26 +1433,49 @@ async function activateLocked(conn, hostname, cfId, reg) {
 }
 
 /**
- * ADOPTION (S5e): an existing ACTIVE public row — a host the app serves
- * already, on a road of its own — attached to the platform as a custom
- * hostname. What `hostname add --adopt` would do with `hostname`, from the
+ * ADOPTION (S5e): an existing ACTIVE row attached to the platform as a custom
+ * hostname, as it stands — a PUBLIC row (a host the app serves already, on a
+ * road of its own) or a PORTAL row (made by `host --portal`; a portal host
+ * whose zone is in another Cloudflare account has no other way to the Worker,
+ * and nothing serves its name until the tenant's DNS record points at the
+ * platform). What `hostname add --adopt` would do with `hostname`, from the
  * rows as they are; every refusal of adoptClientHost is made here.
  * → { row, already }   already = the row holds an id (nothing to write)
- * Refused: no row (a new hostname is born pending: plain `hostname add`), a
- * row of another role, a row that is not active (pending is a born-pending
- * client hostname; off is not a host).
+ * Refused: no row (a new hostname is born pending: plain `hostname add`), an
+ * app row, a row that is not active (a pending public row is a born-pending
+ * client hostname; off is not a host), a portal row that holds an id without
+ * the mark (no stage writes that).
  */
+const ADOPTABLE_ROLES = Object.freeze(['public', 'portal']);
+// Two hand states of a row, each said in ONE sentence by every stage that meets it (add --adopt, status, release,
+// remove). Pure; '' / null when the row is not in that state.
+// the adoption mark with no id: the id and the mark are written and cleared together, in one statement
+const markWithoutId = (row) => (row && isAdopted(row) && row[CF_ID_COLUMN] == null
+  ? `${row.hostname} (id ${row.id}) carries the adoption mark (${CF_ADOPTED_COLUMN}) and no custom hostname id — not a state this script writes. Look at the row before anything is added to it`
+  : null);
+// an ACTIVE portal row with an id and no mark: a public row in that state is a client hostname born pending; a portal
+// row is never born pending
+const portalIdWithoutMark = (row) => (row && roleOf(row) === 'portal' && row.status === 'active' && row[CF_ID_COLUMN] != null && !isAdopted(row)
+  ? `${row.hostname} is an active portal row that holds a custom hostname id and no adoption mark (id ${row.id}: no ${CF_ADOPTED_COLUMN}) — not a state this script writes, and none undoes it: look at the row in the SU db console`
+  : null);
+
 async function planAdoption(conn, hostname, { lock = false } = {}) {
   if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
   const row = await readClientHost(conn, hostname, { lock });
-  if (!row) throw new Stop(`${hostname} has no hosts row — --adopt attaches a host the app ALREADY serves (an existing active public row). A new hostname is added without --adopt and is born pending; nothing was written`);
-  if (roleOf(row) !== 'public') throw new Stop(`${hostname} is a hosts row with role '${row.role}' (id ${row.id}) — only a public host is attached as a custom hostname; nothing was written`);
+  if (!row) throw new Stop(`${hostname} has no hosts row — --adopt attaches a row that EXISTS: an active public row (a host the app already serves) or an active portal row (made by host --portal). A new hostname is added without --adopt and is born pending; nothing was written`);
+  const role = roleOf(row);
+  if (!ADOPTABLE_ROLES.includes(role)) throw new Stop(`${hostname} is a hosts row with role '${row.role}' (id ${row.id}) — only a public or a portal host is attached as a custom hostname; nothing was written`);
+  if (role === 'portal') {
+    if (row.status !== 'active') throw new Stop(`${hostname} is a portal row with status '${String(row.status).slice(0, 20)}' (id ${row.id}), not active — --adopt takes an ACTIVE row and leaves it as it is; nothing was written`);
+    // an id without the mark on a portal row: no stage writes it, and none marks it on its own word
+    if (row[CF_ID_COLUMN] != null && !isAdopted(row)) throw new Stop(`${hostname} is an active portal row that holds a custom hostname id and no adoption mark (id ${row.id}: no ${CF_ADOPTED_COLUMN}) — not a state this script writes. Look at the row before anything is added to it; nothing was written`);
+  }
   if (row.status !== 'active') throw new Stop(`${hostname} is a public row with status '${String(row.status).slice(0, 20)}' (id ${row.id}), not active — --adopt takes a row the app serves today and leaves it as it is. A pending row is a client hostname on its way (hostname status); an off row is no host; nothing was written`);
   const hasId = row[CF_ID_COLUMN] != null;
   // an id without the mark: a client hostname that was born pending and turned on. Marking it now would change what
   // `hostname remove` does with it, on this stage's word alone
   if (hasId && !isAdopted(row)) throw new Stop(`${hostname} is an active client hostname already (id ${row.id}): it holds a custom hostname id and was NOT adopted — it was added without --adopt and turned on. There is nothing to adopt, and this stage does not mark such a row; nothing was written`);
-  if (!hasId && isAdopted(row)) throw new Stop(`${hostname} (id ${row.id}) carries the adoption mark (${CF_ADOPTED_COLUMN}) and no custom hostname id — not a state this script writes. Look at the row before anything is added to it; nothing was written`);
+  if (markWithoutId(row)) throw new Stop(`${markWithoutId(row)}; nothing was written`);
   return { row, already: hasId };
 }
 
@@ -1456,7 +1485,7 @@ const sameButId = (a, b) => !!a && !!b && SAME_BUT_ID.every((k) => String(a[k]) 
 /**
  * The database half of `hostname add --adopt --apply`, after the custom
  * hostname exists at Cloudflare (id `cfId`): TWO columns of ONE row, in one
- * statement — the NULL id of the active public row is filled and the
+ * statement — the NULL id of the active row (public or portal) is filled and the
  * adoption mark set (UTC). status, is_primary, redirect_to_primary and
  * brand_id are not in the statement, and the row is read back inside the
  * transaction and compared column by column. A row that holds this id and
@@ -1491,14 +1520,23 @@ async function adoptClientHost(conn, hostname, cfId) {
 
 /**
  * May `hostname release` touch this row? → null, or why not. Pure. Only an
- * ACTIVE public row that holds an id: release takes the id away and leaves
- * the row a host of the app.
+ * ACTIVE public or portal row that holds an id and the adoption mark: release
+ * takes both away and leaves the row as it was — a public row a host of the
+ * app on its own road, a portal row active and reached by nothing.
  */
 const adoptedNotActive = (row) => `${row.hostname} carries the adoption mark (${CF_ADOPTED_COLUMN}) and its row has status '${String(row.status).slice(0, 20)}' (id ${row.id}), not active — a state no stage of this script writes, and none undoes: release acts on an ACTIVE row only, and a marked row is never switched off or turned on here. Look at the row in the SU db console and put it right there (an adopted host is an active row)`;
 function releaseRefusal(row) {
   if (!row) return 'there is no hosts row of that name';
-  if (roleOf(row) !== 'public') return `${row.hostname} is a hosts row with role '${row.role}' (id ${row.id}), not a client hostname`;
+  const role = roleOf(row);
+  if (!ADOPTABLE_ROLES.includes(role)) return `${row.hostname} is a hosts row with role '${row.role}' (id ${row.id}), not a client hostname`;
   if (isAdopted(row) && row.status !== 'active') return adoptedNotActive(row);
+  if (markWithoutId(row)) return markWithoutId(row);
+  if (role === 'portal') {
+    if (row.status !== 'active') return `${row.hostname} is a portal row with status '${String(row.status).slice(0, 20)}' (id ${row.id}), not active — release is the undo of an adoption and leaves an ACTIVE row behind`;
+    if (row[CF_ID_COLUMN] == null) return `${row.hostname} is an active portal row with no custom hostname id (id ${row.id}) — it is not attached as a custom hostname: nothing to release`;
+    if (portalIdWithoutMark(row)) return portalIdWithoutMark(row);
+    return null;
+  }
   if (row.status !== 'active') return `${row.hostname} is a row with status '${String(row.status).slice(0, 20)}' (id ${row.id}), not active — release is the undo of an adoption and leaves an ACTIVE row behind; a pending or an off client hostname is taken out by hostname remove`;
   if (row[CF_ID_COLUMN] == null) return `${row.hostname} is an active public row with no custom hostname id (id ${row.id}) — it is not attached as a custom hostname: nothing to release`;
   if (!isAdopted(row)) return `${row.hostname} is an active client hostname that was NOT adopted (id ${row.id}: no ${CF_ADOPTED_COLUMN}) — it was born pending and turned on, and the platform is its only road: release would leave an active host nothing can reach. Such a hostname is taken out by hostname remove`;
@@ -1507,8 +1545,9 @@ function releaseRefusal(row) {
 
 /**
  * The database half of `hostname release --apply`, after the custom hostname
- * is gone at Cloudflare: the id of the ACTIVE row → NULL, and nothing else —
- * the row stays active, with its primary flag, its redirect and its owner.
+ * is gone at Cloudflare: the id and the mark of the ACTIVE row (public or
+ * portal) → NULL, and nothing else — the row stays active, with its primary
+ * flag, its redirect and its owner.
  * `cfId` = the id this run saw on the row (compare-and-swap).
  * → { wrote, row }
  */
@@ -1518,7 +1557,7 @@ async function releaseClientHost(conn, hostname, cfId) {
   await conn.query('START TRANSACTION');
   try {
     const was = await readClientHost(conn, hostname, { lock: true });
-    if (was && roleOf(was) === 'public' && was.status === 'active' && was[CF_ID_COLUMN] == null && !isAdopted(was)) {
+    if (was && ADOPTABLE_ROLES.includes(roleOf(was)) && was.status === 'active' && was[CF_ID_COLUMN] == null && !isAdopted(was)) {
       await conn.query('COMMIT');
       return { wrote: false, row: was };
     }
@@ -1542,10 +1581,16 @@ async function releaseClientHost(conn, hostname, cfId) {
  * Is this row a client hostname's at all? → null, or why not. Pure. Only a
  * row that IS a client hostname (it holds an id) or a pending one (an add
  * that stopped half-way): an active public row with no id is a host attached
- * by path routes, and switching it off would take a brand's links down.
+ * by path routes, and switching it off would take a brand's links down. A
+ * portal row counts only when it carries the adoption mark.
  */
 function clientRowRefusal(row) {
   if (!row) return null;
+  // a PORTAL row that carries the adoption mark is attached as a custom hostname (hostname add --adopt): judged as one.
+  // A portal row without the mark is a portal host and nothing else
+  if (roleOf(row) === 'portal' && isAdopted(row)) return null;
+  // …and one that holds an id WITHOUT the mark is said as release and add --adopt say it, not as "role 'portal'"
+  if (portalIdWithoutMark(row)) return portalIdWithoutMark(row);
   if (roleOf(row) !== 'public') return `${row.hostname} is a hosts row with role '${row.role}' (id ${row.id}), not a client hostname`;
   if (row[CF_ID_COLUMN] == null && row.status !== 'pending') return `${row.hostname} is a public row with no custom hostname id (id ${row.id}, status '${String(row.status).slice(0, 20)}') — a host attached by path routes, not a client hostname`;
   return null;
@@ -1562,6 +1607,8 @@ function clientRowRefusal(row) {
 const ADOPTED_NO_WAY_OFF = 'ref/FRONT_DOOR_RUNBOOK.md, under "A client\'s own hostname (Cloudflare for SaaS)" — "An adopted host whose domain mapping is gone has no scripted way off"';
 function removalRefusal(row) {
   if (isAdopted(row) && row.status !== 'active') return adoptedNotActive(row);
+  // a portal row attached as a custom hostname: never served on a road of its own, and release asks for none
+  if (isAdopted(row) && roleOf(row) === 'portal') return `${row.hostname} is an ADOPTED portal host (id ${row.id}: ${CF_ADOPTED_COLUMN} is set) — a portal row attached as a custom hostname. Its row is NEVER switched off by this script. It is taken off the platform by hostname release, which deletes the custom hostname and leaves the row active and reached by nothing; switching the row off afterwards is the portal undo of the runbook ("A portal host"), in the SU db console`;
   if (isAdopted(row)) return `${row.hostname} is an ADOPTED host (id ${row.id}: ${CF_ADOPTED_COLUMN} is set) — a host the app served before it was attached as a custom hostname. Its row is NEVER switched off by this script: the name would go on arriving with no active row, and every link sent on it would be dead. It is taken off the platform by hostname release, which deletes the custom hostname and leaves the row active — and which refuses too when the name's Cloud Run domain mapping is gone: ${ADOPTED_NO_WAY_OFF} says what is left then`;
   return clientRowRefusal(row);
 }
@@ -1756,5 +1803,5 @@ module.exports = {
   newSecret, storedSecret, sessionSetup, assertSettingsShape, readSecrets, takeLock, writeSecret, secretReadiness,
   assertHostsShape, readHosts, HOST_ROLES, roleOf, hostRole, ensureAppHost, assertBrandsShape, brandLabel, planPublicHost, ensurePublicHost, portalOwner, planPortalHost, ensurePortalHost, assertTestUrl,
   CF_ID_COLUMN, CF_MIGRATION, CF_ADOPTED_COLUMN, CF_ADOPTED_MIGRATION, isAdopted, hasAdoptedColumn, clientColumnsMissing, clientRowRefusal, hasCustomHostnameColumn, assertCustomHostnameColumn, clientHostIds, readClientHost, planClientHost, ensureClientHost, planActivation, activateClientHost,
-  removalRefusal, ADOPTED_NO_WAY_OFF, switchOffClientHost, nextMintingHost, planAdoption, adoptClientHost, releaseRefusal, releaseClientHost,  RegistryStop, REGISTRY_DEFAULT, TEST_REGISTRY, REGISTRY_OFF, readRegistry, readRegistryHost, planRegistryHost, syncRegistryHost,
+  removalRefusal, ADOPTED_NO_WAY_OFF, switchOffClientHost, nextMintingHost, ADOPTABLE_ROLES, markWithoutId, portalIdWithoutMark, planAdoption, adoptClientHost, releaseRefusal, releaseClientHost,  RegistryStop, REGISTRY_DEFAULT, TEST_REGISTRY, REGISTRY_OFF, readRegistry, readRegistryHost, planRegistryHost, syncRegistryHost,
 };

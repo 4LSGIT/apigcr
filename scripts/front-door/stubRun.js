@@ -63,6 +63,15 @@
  *     The `zone` stage is not rehearsed at all (it refuses under
  *     FRONT_DOOR_STUB=1): tests/frontDoorScript.test.js replaces its API and
  *     its resolver.
+ *   - a PORTAL host on a tenant's own domain (step 15b): a portal row made by
+ *     `host --portal --allow-other-zone`, attached with `hostname add
+ *     --adopt`, read, checked, proven without a key, and released. The
+ *     stand-in answers the name as a portal host (portalHostAnswer, the copy
+ *     of step 11) once the test says the tenant's record is in place, and
+ *     "the name does not resolve" is a table in FRONT_DOOR_STUB_DNS (no
+ *     resolver is asked). It shows what the script sends, writes and
+ *     concludes — not that Cloudflare validates the hostname over HTTP once
+ *     the tenant's CNAME exists, nor that it routes the name to the Worker.
  *   - ADOPTION (step 15): the firm's `www` and apex, active rows already,
  *     attached with `hostname add --adopt`, read with `hostname status`,
  *     pointed, proven without a key, and released. The name's own road is a
@@ -102,6 +111,8 @@ const SESSION_KEY = 'stub-session-key-' + 'K'.repeat(24);
 // those calls (the stand-in's own; never wrangler's)
 const PZ = 'client-hosts.test';
 const CLIENT = 'book.client-firm.test';
+// a tenant's client portal on a name of the tenant's own domain: the zone is not in the platform's account (step 15b)
+const CLIENT_PORTAL = 'portal.client-firm.test';
 const API_TOKEN = 'stub-api-token-' + 'Q'.repeat(30);
 const MIGRATION = path.join(ROOT, 'scripts', 'hostsS5bCustomHostname.js');
 // …and the one after it: the mark of an adopted host (S5e). Both run in step 13, each a CHECK and then --apply
@@ -1191,6 +1202,99 @@ function runStage(args, env, script = SCRIPT) {
     check('step 15: the changing requests were exactly two POSTs and two DELETEs of custom hostnames on the platform zone', mutating(all15).map((q) => q.method).sort().join(' ') === 'DELETE DELETE POST POST' && mutating(all15).every((q) => new RegExp(`^/client/v4/zones/${pz.id}/custom_hostnames(/[0-9a-f-]{36})?$`).test(q.url)), mutating(all15).map((q) => q.method + ' ' + q.url).join(' ; '));
     check('step 15: both rows ended as they began in every column but updated_at', butId(await whole(FIRM_WWW)) === butId(wwwStart) && (await whole(FIRM_WWW)).cf_custom_hostname_id == null && butId(await whole(FIRM_PUB)) === butId(apexStart) && (await whole(FIRM_PUB)).cf_custom_hostname_id == null);
 
+    // ── 15b. a PORTAL host on a tenant's own domain: the row, then attached as a custom hostname — and released ──
+    say('\n── 15b. a PORTAL host whose zone is NOT in the platform\'s account: host --portal → hostname add --adopt → status → check → prove → release');
+    {
+      const mark15b = stub.requests.length;
+      // no stand-in for a domain mapping (gcloud is not asked about a portal row), and the name has no record in the
+      // stand-in's DNS until the tenant "adds" one
+      const env15b = { ...envApi, YC_SESSION_KEY: SESSION_KEY, FRONT_DOOR_STUB_HOST_URL: origin, FRONT_DOOR_STUB_DOMAIN_MAPPINGS: '', FRONT_DOOR_STUB_DNS: '{}' };
+      const st = (title, args, expectOk, runEnv = env15b) => stage(title, args, expectOk, saas, runEnv);
+      const posts0 = pz.saas.posts.length;
+      const deletes0 = pz.saas.deletes.length;
+      const hosts0 = await hostCount();
+      const asPortal = { key: SESSION_KEY, host: CLIENT_PORTAL, kind: 'portal', portal: true, brand: 7, mode: 'accept', throughHost: THROUGH, cache: null };
+      stub.app.on = null;
+
+      r = await st('hostname add --adopt before the row exists', ['hostname', 'add', '--host', CLIENT_PORTAL, '--adopt'], false);
+      check('NO-GO: --adopt attaches a row that EXISTS, and names host --portal; nothing sent that changes anything', /--adopt attaches a row that EXISTS: an active public row \(a host the app already serves\) or an active portal row \(made by host --portal\)/.test(r.last) && mutating(r.reqs).length === 0 && pz.saas.posts.length === posts0, r.last.slice(0, 300));
+      r = await st('host --portal --allow-other-zone --apply (the row first, as for any portal host)', ['host', '--portal', '--brand', '7', '--apply', '--allow-unlanded', '--host', CLIENT_PORTAL, '--allow-other-zone'], true);
+      check('the GO\'s Next names the Cache Rule and the Custom Domain or route, and — the host being outside the platform domain — the third way: hostname add --adopt', new RegExp(`Next: Fred: runbook, "A portal host" \\(the Cache Rule, then the Custom Domain or the route .* — or, when the zone of ${CLIENT_PORTAL.replace(/\./g, '\\.')} is not in the platform's Cloudflare account: .* hostname add --host ${CLIENT_PORTAL.replace(/\./g, '\\.')} --adopt \\(\\(c\\), the third way; no Cache Rule of its own\\)$`).test(r.last), r.last.slice(-320));
+      const rowStart = await whole(CLIENT_PORTAL);
+      check('one new row: portal, active, brand 7, no custom hostname id, no adoption mark', !!rowStart && rowStart.role === 'portal' && rowStart.status === 'active' && Number(rowStart.brand_id) === 7 && rowStart.cf_custom_hostname_id == null && rowStart.cf_adopted_at === null && (await hostCount()) === hosts0 + 1, JSON.stringify(rowStart));
+
+      for (const args of [['hostname', 'add', '--host', CLIENT_PORTAL], ['hostname', 'add', '--host', CLIENT_PORTAL, '--apply', '--allow-unlanded']]) {
+        r = await st(`hostname add${args.includes('--apply') ? ' --apply' : ''} (no --adopt) of the portal row`, args, false);
+        check('NO-GO naming --adopt: a plain add writes a PUBLIC client hostname; no POST, the row as it was', /is an active portal row \(id \d+\) — plain hostname add writes a PUBLIC client hostname, born pending, and a host has one role\. A portal row is attached AS IT STANDS by hostname add --adopt/.test(r.last) && pz.saas.posts.length === posts0 && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(rowStart), r.last.slice(0, 300));
+      }
+      r = await st('hostname add --adopt --apex of the portal row, its NS records Cloudflare\'s', ['hostname', 'add', '--host', CLIENT_PORTAL, '--adopt', '--apex'], false, { ...env15b, FRONT_DOOR_STUB_DNS: JSON.stringify({ [`NS ${CLIENT_PORTAL}`]: ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com'] }) });
+      check('NO-GO: --apex is for a public host that is its zone\'s apex; no POST, the row as it was', /is a portal row, and --apex is for a public host that is its zone's apex/.test(r.last) && pz.saas.posts.length === posts0 && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(rowStart), r.last.slice(0, 300));
+      r = await st('hostname add --adopt (read-only)', ['hostname', 'add', '--host', CLIENT_PORTAL, '--adopt'], true);
+      check('GO: says what --apply writes — the id and the adoption mark, nothing else of the row — that nothing serves the name until the tenant ADDS its record, and names --apply; gcloud\'s stand-in lists no mapping and that is no refusal; nothing changed', /write Cloudflare's id and the adoption mark into the ACTIVE portal row \(id \d+\) and nothing else of it/.test(r.last) && /Nothing serves \S+ until the tenant ADDS one DNS record/.test(r.last) && /✓ no zone of the platform's Cloudflare account holds portal\.client-firm\.test \(asked by name: portal\.client-firm\.test, client-firm\.test\)/.test(r.out) && !/Cloud Run domain mapping|put the domain mapping/.test(r.out) && r.last.endsWith(`hostname add --host ${CLIENT_PORTAL} --adopt --apply`) && mutating(r.reqs).length === 0 && pz.saas.posts.length === posts0 && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(rowStart), r.last);
+      r = await st('hostname add --adopt --apply', ['hostname', 'add', '--host', CLIENT_PORTAL, '--adopt', '--apply', '--allow-unlanded'], true);
+      const rec = cfRec(CLIENT_PORTAL);
+      let p = await whole(CLIENT_PORTAL);
+      check('ONE POST { hostname, ssl: { method: http, type: dv } }', pz.saas.posts.length === posts0 + 1 && JSON.stringify(pz.saas.posts[posts0]) === JSON.stringify({ hostname: CLIENT_PORTAL, ssl: { method: 'http', type: 'dv' } }), JSON.stringify(pz.saas.posts.slice(posts0)));
+      check('the id AND the adoption mark were written and nothing else: still a portal row, active, brand 7', !!rec && p.cf_custom_hostname_id === rec.id && p.cf_adopted_at instanceof Date && butId(p) === butId(rowStart) && p.role === 'portal' && p.status === 'active', JSON.stringify(p));
+      check('GO names the record the tenant ADDS — DNS only — and hostname status; the name itself was asked nothing', r.out.includes(`${CLIENT_PORTAL}  CNAME  hosts.${PZ}`) && /DNS only/.test(r.out) && /hostname status --host portal\.client-firm\.test/.test(r.last) && !/REPLACE/.test(r.out) && viaName(r.reqs).length === 0, r.last);
+      r = await st('hostname add --adopt --apply again', ['hostname', 'add', '--host', CLIENT_PORTAL, '--adopt', '--apply', '--allow-unlanded'], true);
+      check('no second POST; nothing written to the row', pz.saas.posts.length === posts0 + 1 && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(p));
+
+      r = await st('host --portal again (read-only), the row now attached', ['host', '--portal', '--brand', '7', '--host', CLIENT_PORTAL, '--allow-other-zone'], true);
+      check('GO "already", and the Next is hostname status — an attached row is not sent to a Cache Rule, a Custom Domain or a route; nothing written', /is an active portal host of brand 7 \(Brand Seven\) already/.test(r.last) && r.last.endsWith(`hostname status --host ${CLIENT_PORTAL} (the row is attached as a custom hostname: no Cache Rule, Custom Domain or route of its own), then node scripts/frontDoor.js check --host ${CLIENT_PORTAL}`) && !/the Cache Rule, then/.test(r.last) && mutating(r.reqs).length === 0 && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(p), r.last.slice(-320));
+
+      r = await st('hostname status: attached, the tenant\'s record not added', ['hostname', 'status', '--host', CLIENT_PORTAL], true);
+      check('GO — the normal waiting state, with no road: attached, nothing serves the name, the record the tenant adds; never "primary" or "minted"; the row untouched', /is a PORTAL host ATTACHED at Cloudflare, and the tenant's DNS is not pointed at the platform/.test(r.last) && /nothing serves the name yet/.test(r.last) && /the tenant ADDS the record/.test(r.last) && r.last.includes(`${CLIENT_PORTAL}  CNAME  hosts.${PZ}`) && !/Cloud Run domain mapping|primary|minted|REPLACE/.test(r.last) && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(p) && mutating(r.reqs).length === 0, r.last);
+      r = await st('check --host <the portal host> before the tenant\'s record', ['check', '--host', CLIENT_PORTAL], false);
+      check('NO-GO "nothing proven yet, and nothing wrong": a portal host attached as a custom hostname — judged as a client hostname, never by a zone its name says; no ✗, no keyed request', r.last.startsWith(`NO-GO — nothing proven yet, and nothing wrong: mode accept, ${CLIENT_PORTAL} is a portal host attached as a custom hostname, and the tenant's DNS is not pointed at the platform yet`) && !/✗ custom hostname/.test(r.out) && !/prove --host/.test(r.last) && !r.reqs.some((q) => /zones\?name=client-firm\.test/.test(q.url)) && keyed(r.reqs).length === 0, r.last.slice(0, 300));
+      r = await st('prove --host <the portal host> before the tenant\'s record', ['prove', '--host', CLIENT_PORTAL], false);
+      check('NO-GO: nothing to prove yet, and nothing wrong; the name was asked nothing; no keyed request', /^NO-GO — nothing to prove yet, and nothing wrong: \S+ is a PORTAL host ATTACHED at Cloudflare/.test(r.last) && viaName(r.reqs).length === 0 && keyed(r.reqs).length === 0, r.last.slice(0, 300));
+
+      // the tenant adds its CNAME: Cloudflare validates over HTTP, the hostname goes active, the name arrives through the Worker
+      rec.status = 'active';
+      rec.ssl.status = 'active';
+      stub.app.on = asPortal;
+      const pointedDns = { ...env15b, FRONT_DOOR_STUB_DNS: JSON.stringify({ [`A ${CLIENT_PORTAL}`]: ['192.0.2.10'] }) };
+      r = await st('hostname status --apply after the tenant\'s record', ['hostname', 'status', '--host', CLIENT_PORTAL, '--apply', '--allow-unlanded'], true, pointedDns);
+      check('GO: both statuses active, nothing to write — status and the mark as they were; no "minted" wording; no keyed request', /Cloudflare reports both statuses active/.test(r.last) && !/minted|primary/.test(r.last) && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(p) && mutating(r.reqs).length === 0 && keyed(r.reqs).length === 0, r.last);
+      r = await st('check --host <the portal host> after the tenant\'s record', ['check', '--host', CLIENT_PORTAL], true, pointedDns);
+      check('GO naming prove, with no road condition: "the road … none of its own, and none is asked for"; no keyed request', r.last.endsWith(`prove --host ${CLIENT_PORTAL}`) && /is a portal host attached as a custom hostname: the platform zone is in order and Cloudflare reports its custom hostname active/.test(r.last) && /\(a PORTAL host attached as a custom hostname\)\s+none of its own, and none is asked for/.test(r.out) && !/road of its own of/.test(r.out) && keyed(r.reqs).length === 0, r.last);
+      r = await st('prove --host <the portal host> after the tenant\'s record', ['prove', '--host', CLIENT_PORTAL], true, pointedDns);
+      const got = viaName(r.reqs);
+      check('GO: every keyless proof, and what the key alone could prove named NOT proven in the line', r.last.startsWith(`GO — every keyless proof passed through the portal host ${CLIENT_PORTAL} (a custom hostname), over IPv4 and IPv6; no request carried the session key. NOT proven, each needing the key: `), r.last);
+      check('…the proofs: the key gate, / → /portal/, the login page, the refused paths, /portal/portal.js twice uncached and byte-identical, /api/portal/branding twice with the brand\'s no-store', /✓ without a key \/api\/readonly\/front-door answers 401/.test(r.out) && /✓ GET \/ is a 302 to \/portal\/, passed on unfollowed; \/portal\/login\.html is 200 html/.test(r.out) && /✓ 404, as on a portal host they must be: /.test(r.out) && /· over IPv6:/.test(r.out) && /✓ IPv4: \/portal\/portal\.js twice: cf-cache-status ABSENT, ABSENT/.test(r.out) && /✓ IPv4: \/portal\/portal\.js through the host is byte-for-byte what the app's own host answers, both times/.test(r.out) && /✓ IPv4: \/api\/portal\/branding carries Cache-Control "no-store" both times: the app took the request for the portal of brand 7/.test(r.out));
+      check('…NOT ONE keyed request, every request to the name a GET or HEAD — each pair asked over both address families — and the key is not printed', keyed(r.reqs).length === 0 && got.length > 6 && got.every((q) => q.method === 'GET' || q.method === 'HEAD') && got.filter((q) => q.url === '/portal/portal.js').length === 4 && got.filter((q) => q.url === '/api/portal/branding').length === 4 && !r.out.includes(SESSION_KEY), `${keyed(r.reqs).length} keyed; ${got.map((q) => q.method + ' ' + q.url).join(' ')}`);
+      r = await st('prove --host <the portal host> --tenant', ['prove', '--host', CLIENT_PORTAL, '--tenant', 'firm-one'], false, pointedDns);
+      check('NO-GO: the tenant is in the keyed answer only; nothing asked of the name', /^NO-GO — --tenant asks for a proof this run cannot make/.test(r.last) && viaName(r.reqs).length === 0 && keyed(r.reqs).length === 0, r.last.slice(0, 260));
+      stub.app.on = { ...asPortal, cache: 'HIT' };
+      r = await st('prove --host <the portal host>, a cache in the path', ['prove', '--host', CLIENT_PORTAL], false, pointedDns);
+      check('NO-GO naming the cache; still no keyed request', /proof\(s\) failed through the portal host \S+: cache\. No request carried the session key\.$/.test(r.last) && keyed(r.reqs).length === 0, r.last);
+      stub.app.on = asPortal;
+
+      r = await st('hostname remove --apply of the attached portal row', ['hostname', 'remove', '--host', CLIENT_PORTAL, '--apply', '--allow-unlanded'], false, pointedDns);
+      check('NO-GO by the mark, naming hostname release; no DELETE, the row untouched', /is an ADOPTED portal host \(id \d+: cf_adopted_at is set\)/.test(r.last) && r.last.includes('hostname release') && pz.saas.deletes.length === deletes0 && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(p), r.last.slice(0, 300));
+      r = await st('hostname release --apply while the tenant\'s record still points at the platform', ['hostname', 'release', '--host', CLIENT_PORTAL, '--apply', '--allow-unlanded'], false, pointedDns);
+      check('NO-GO: the name still answers through Cloudflare — first the tenant DELETES its record; no DELETE at Cloudflare, the row keeps its id', /still answers THROUGH Cloudflare \(a cf-ray header/.test(r.last) && /First the tenant DELETES the name's record/.test(r.last) && pz.saas.deletes.length === deletes0 && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(p), r.last.slice(0, 260));
+
+      // the undo: the tenant deletes its record — the name no longer resolves — then the release
+      stub.app.on = null;
+      r = await st('hostname release (read-only), the tenant\'s record deleted', ['hostname', 'release', '--host', CLIENT_PORTAL], true);
+      check('GO: the name does not resolve, so nothing arrives; says the row stays ACTIVE and reached by nothing; gcloud\'s stand-in lists no mapping and that is no refusal; nothing changed', /does not resolve over IPv4 or IPv6/.test(r.out) && /ACTIVE/.test(r.last) && !/put the domain mapping back/.test(r.out) && mutating(r.reqs).length === 0 && viaName(r.reqs).length === 0 && JSON.stringify(await whole(CLIENT_PORTAL)) === JSON.stringify(p), r.last);
+      r = await st('hostname release --apply', ['hostname', 'release', '--host', CLIENT_PORTAL, '--apply', '--allow-unlanded'], true);
+      p = await whole(CLIENT_PORTAL);
+      check('ONE DELETE by the id; the row is still an ACTIVE portal row, holds no id and no adoption mark, and is otherwise the row host --portal made', pz.saas.deletes.length === deletes0 + 1 && pz.saas.deletes[deletes0] === rec.id && cfRec(CLIENT_PORTAL) === null && p.status === 'active' && p.role === 'portal' && p.cf_custom_hostname_id == null && p.cf_adopted_at === null && butId(p) === butId(rowStart), JSON.stringify(p));
+      check('the GO says the row is active and reached by nothing, and names the last step: the row off in the SU db console (runbook, "A portal host")', /SU db console/.test(r.last) && /runbook, "A portal host"/.test(r.last), r.last);
+      r = await st('hostname release --apply again', ['hostname', 'release', '--host', CLIENT_PORTAL, '--apply', '--allow-unlanded'], true);
+      check('nothing to release; no second DELETE', /nothing to release/.test(r.last) && pz.saas.deletes.length === deletes0 + 1);
+
+      const all15b = stub.requests.slice(mark15b);
+      check('step 15b: NO request carried the session key', keyed(all15b).length === 0, `${keyed(all15b).length}`);
+      check('step 15b: the API token went only to custom-hostname paths, in the Authorization header — never to a name', all15b.filter((q) => JSON.stringify(q.headers).includes(API_TOKEN) || q.url.includes(API_TOKEN) || q.body.includes(API_TOKEN)).every((q) => /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames/.test(q.url) && q.headers.authorization === 'Bearer ' + API_TOKEN));
+      check('step 15b: the changing requests were exactly one POST and one DELETE of a custom hostname on the platform zone', mutating(all15b).map((q) => q.method).sort().join(' ') === 'DELETE POST' && mutating(all15b).every((q) => new RegExp(`^/client/v4/zones/${pz.id}/custom_hostnames(/[0-9a-f-]{36})?$`).test(q.url)), mutating(all15b).map((q) => q.method + ' ' + q.url).join(' ; '));
+      // the runbook's last step of the undo is Fred's, in the SU db console; here it keeps step 16 on the hosts it knew
+      await conn.query('DELETE FROM hosts WHERE hostname = ?', [CLIENT_PORTAL]);
+    }
+
     // ── 16. the tenant registry: a hosts row and the name's registry row, one transaction ──
     {
       const REG = L.TEST_REGISTRY;
@@ -1228,7 +1332,7 @@ function runStage(args, env, script = SCRIPT) {
     check('the script printed no session key', !out.includes(SESSION_KEY));
     check('the script printed no account id, token or origin URL', !out.includes(ACCOUNT) && !out.includes(OTHER) && !out.includes(TOKEN) && !out.includes(origin) && !out.includes(`127.0.0.1:${port}`));
     check('the script printed no API token, nor a part of one', !out.includes(API_TOKEN) && !out.includes('QQQQ') && !out.includes('WWWW'));
-    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets — in step 10 a zone route created (POST only) — and, in steps 13 and 15, a custom hostname created or deleted', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url) || (q.method === 'POST' && /^\/client\/v4\/zones\/[0-9a-f]{32}\/workers\/routes$/.test(q.url)) || /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames(\/[0-9a-f-]{36})?$/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
+    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets — in step 10 a zone route created (POST only) — and, in steps 13, 15 and 15b, a custom hostname created or deleted', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url) || (q.method === 'POST' && /^\/client\/v4\/zones\/[0-9a-f]{32}\/workers\/routes$/.test(q.url)) || /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames(\/[0-9a-f-]{36})?$/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
     check('a shell WRANGLER_OUTPUT_FILE_PATH never reached wrangler (it wrote no such file)', !fs.existsSync(path.join(tmp, 'wrangler-output.json')));
     check('the stand-in knew every request wrangler made', stub.unmodelled.length === 0, [...new Set(stub.unmodelled)].join(' ; '));
     say('    requests by kind: ' + Object.entries(all.reduce((a, q) => { const k = q.method + ' ' + q.url.replace('/client/v4', '').replace(ACCOUNT, ':account').replace(stub.zoneId, ':zone').replace(/\?.*/, '').replace(/versions\/[0-9a-f-]{36}/, 'versions/:id'); a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => `${k} ×${n}`).join('; '));

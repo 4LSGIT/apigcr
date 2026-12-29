@@ -1800,7 +1800,9 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
       const F = 'portal.example-platform.test';
       const por = (extra = [], brandId = '7', host = P) => cli(['host', '--portal', ...(brandId ? ['--brand', brandId] : []), ...extra, '--host', host, '--allow-other-zone']);
       const all = async () => (await conn.query('SELECT hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts ORDER BY id'))[0];
-      const NEXT = (h) => `Next: Fred: runbook, "A portal host" (the Cache Rule, then the Custom Domain or the route ${h}/*), then node scripts/frontDoor.js check --host ${h}`;
+      // a host outside the platform domain may be in a zone the platform's account does not hold: its Next also names the third way
+      const ROUTED = (h) => `Next: Fred: runbook, "A portal host" (the Cache Rule, then the Custom Domain or the route ${h}/*), then node scripts/frontDoor.js check --host ${h}`;
+      const NEXT = (h) => (h.endsWith('.example-platform.test') ? ROUTED(h) : `${ROUTED(h)} — or, when the zone of ${h} is not in the platform's Cloudflare account: node scripts/frontDoor.js hostname add --host ${h} --adopt ((c), the third way; no Cache Rule of its own)`);
       beforeEach(async () => {
         await conn.query("INSERT INTO brands (id, slug, name, active) VALUES (7, 'seven', 'Brand Seven', 1), (8, 'eight', 'Brand Eight', 0)");
       });
@@ -1824,6 +1826,22 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         r = por(['--apply']);
         expect(r.code).toBe(0);
         expect(r.last).toMatch(/is an active portal host of brand 7 \(Brand Seven\) already \(id \d+\); nothing was written\. Next: Fred: runbook, "A portal host"/);
+        expect(r.last.endsWith(NEXT(P))).toBe(true);
+        expect(await count()).toBe(1);
+      }, 120000);
+
+      test('a portal row that is ATTACHED already (it holds a custom hostname id): run again, the Next is hostname status — never the Cache Rule, a Custom Domain or a route', async () => {
+        expect(por(['--apply']).code).toBe(0);
+        const [u] = await conn.query('UPDATE hosts SET cf_custom_hostname_id = ?, cf_adopted_at = UTC_TIMESTAMP() WHERE hostname = ?', ['0d89c70d-ad9f-4843-b99f-6cc0252067e9', P]);
+        expect(u.affectedRows).toBe(1);
+        const STATUS = `Next: node scripts/frontDoor.js hostname status --host ${P} (the row is attached as a custom hostname: no Cache Rule, Custom Domain or route of its own), then node scripts/frontDoor.js check --host ${P}`;
+        for (const extra of [[], ['--apply']]) {
+          const r = por(extra);
+          expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+          expect(r.last).toMatch(/^GO — (CHECK passed: )?portal\.brand-site\.test is an active portal host of brand 7 \(Brand Seven\) already \(id \d+\); nothing (left to write|was written)\. Next: /);
+          expect(r.last.endsWith(STATUS)).toBe(true);
+          expect(r.last).not.toMatch(/the Cache Rule, then|hostname add --host/);
+        }
         expect(await count()).toBe(1);
       }, 120000);
 
@@ -2042,7 +2060,8 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
       test.each([
         ['a row that holds ANOTHER id', () => host(H, 'public', 'pending', 7, 0, ID2), /holds the id of another custom hostname than the one Cloudflare has for this name/],
         ['an app row of that name', () => host(H, 'app', 'active', null), /already a hosts row with role 'app' \(id \d+\) — a host has one role; nothing was written/],
-        ['a portal row of that name', () => host(H, 'portal', 'active', 7), /role 'portal'/],
+        ['a portal row of that name', () => host(H, 'portal', 'active', 7), /is an active portal row \(id \d+\) — plain hostname add writes a PUBLIC client hostname, born pending, and a host has one role\. A portal row is attached AS IT STANDS by hostname add --adopt/],
+        ['a portal row of that name that is off', () => host(H, 'portal', 'off', 7), /is already a hosts row with role 'portal' \(id \d+\) — a host has one role; nothing was written/],
         ['a row of the firm', () => host(H, 'public', 'pending', null, 0, ID), /is a public row of the firm \(no brand\) \(id \d+\), not of brand 7/],
         ['a row of another brand', async () => { await brand(8); await host(H, 'public', 'pending', 8, 0, ID); }, /is a public row of brand 8 \(id \d+\), not of brand 7/],
         ['a row that was switched off', () => host(H, 'public', 'off', 7, 0, ID), /was switched off \(status 'off', id \d+\) — a client hostname that was removed is not added again over its old row/],
@@ -2287,8 +2306,10 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         const re = new RegExp(`^book\\.client-firm\\.test is an ADOPTED host \\(id \\d+, status '${status}': cf_adopted_at is set\\) — a host the app served before it was attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row\\. hostname status says where it stands; its way off the platform is hostname release; nothing was written$`);
         for (const brand of [7, null]) await refused(() => L.planClientHost(conn, H, brand), re);   // another owner's, too: the mark is read first
         await refused(() => L.ensureClientHost(conn, H, 7, ID), re);
+        // a PORTAL row that carries the mark is refused FIRST the same way, and said as what it is — still status and release, never remove
         await conn.query("UPDATE hosts SET role = 'portal' WHERE hostname = ?", [H]);
-        await refused(() => L.planClientHost(conn, H, 7), re);
+        const portalRe = new RegExp(`^book\\.client-firm\\.test is an ADOPTED portal host \\(id \\d+, status '${status}': cf_adopted_at is set\\) — a portal row attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row\\. hostname status says where it stands; its way off the platform is hostname release; nothing was written$`);
+        for (const brand of [7, null]) await refused(() => L.planClientHost(conn, H, brand), portalRe);
         expect(await markOf()).toBe(ADOPTED_AT);
       });
       test('planActivation and activateClientHost refuse a PENDING row that carries the mark: an adopted host is never turned on by this stage', async () => {
@@ -2350,7 +2371,9 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         expect(L.removalRefusal(row({ role: 'PUBLIC ' }))).toBe(null);
         expect(L.removalRefusal(row({ cf_custom_hostname_id: null }))).toMatch(/no custom hostname id/);
         expect(L.removalRefusal(row({ role: 'app' }))).toMatch(/role 'app'/);
-        expect(L.removalRefusal(row({ role: 'portal' }))).toMatch(/role 'portal'/);
+        // a portal row with an id and no mark: said as release says it (role 'portal' alone is not the news)
+        expect(L.removalRefusal(row({ role: 'portal' }))).toBe(L.releaseRefusal(row({ role: 'portal' })));
+        expect(L.removalRefusal(row({ role: 'portal' }))).toMatch(/is an active portal row that holds a custom hostname id and no adoption mark/);
       });
 
       test('nextMintingHost: the owner\'s remaining active public hosts, primary first, then the lowest id — as lib/publicHosts leads', async () => {
@@ -2434,9 +2457,14 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
       });
 
       test.each([
-        ['there is no row', () => {}, /has no hosts row — --adopt attaches a host the app ALREADY serves \(an existing active public row\)\. A new hostname is added without --adopt and is born pending; nothing was written/],
-        ['an app row', () => host(H, 'app', 'active', null), /a hosts row with role 'app' \(id \d+\) — only a public host is attached as a custom hostname; nothing was written/],
-        ['a portal row', () => host(H, 'portal', 'active', 7), /role 'portal'/],
+        ['there is no row', () => {}, /^book\.client-firm\.test has no hosts row — --adopt attaches a row that EXISTS: an active public row \(a host the app already serves\) or an active portal row \(made by host --portal\)\. A new hostname is added without --adopt and is born pending; nothing was written$/],
+        ['an app row', () => host(H, 'app', 'active', null), /a hosts row with role 'app' \(id \d+\) — only a public or a portal host is attached as a custom hostname; nothing was written/],
+        ['a portal row that is OFF', () => host(H, 'portal', 'off', 7), /^book\.client-firm\.test is a portal row with status 'off' \(id \d+\), not active — --adopt takes an ACTIVE row and leaves it as it is; nothing was written$/],
+        ['a portal row that is PENDING (no stage writes one)', () => host(H, 'portal', 'pending', null), /is a portal row with status 'pending' \(id \d+\), not active — --adopt takes an ACTIVE row/],
+        ['an active portal row that holds an id and NO mark — the same id', () => host(H, 'portal', 'active', 7, 0, ID), /^book\.client-firm\.test is an active portal row that holds a custom hostname id and no adoption mark \(id \d+: no cf_adopted_at\) — not a state this script writes\. Look at the row before anything is added to it; nothing was written$/],
+        ['an active portal row that holds ANOTHER id and no mark', () => host(H, 'portal', 'active', null, 0, ID2), /an active portal row that holds a custom hostname id and no adoption mark/],
+        ['an ADOPTED portal row that holds ANOTHER id', async () => { await host(H, 'portal', 'active', 7, 0, ID2); await mark(); }, /holds the id of another custom hostname than the one Cloudflare has for this name — an earlier one of the same name\. hostname release clears it; nothing was written/],
+        ['a portal row that carries the mark and NO id', async () => { await host(H, 'portal', 'active', null); await mark(); }, /carries the adoption mark \(cf_adopted_at\) and no custom hostname id — not a state this script writes/],
         ['a PENDING row (a client hostname on its way)', () => host(H, 'public', 'pending', 7, 0, ID), /a public row with status 'pending' \(id \d+\), not active — --adopt takes a row the app serves today/],
         ['a pending row with no id', () => host(H, 'public', 'pending', 7, 0, null), /status 'pending'/],
         ['an OFF row', () => host(H, 'public', 'off', 7, 0, null), /status 'off' \(id \d+\), not active/],
@@ -2538,9 +2566,139 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         expect(L.releaseRefusal(null)).toMatch(/no hosts row/);
         expect(L.releaseRefusal(row({ status: 'pending' }))).toMatch(/not active/);
         expect(L.releaseRefusal(row({ status: 'off' }))).toMatch(/not active/);
-        expect(L.releaseRefusal(row({ cf_custom_hostname_id: null }))).toMatch(/nothing to release/);
+        // the mark with NO id: the sentence add --adopt says of it — not "nothing to release", which is a row never attached
+        expect(L.releaseRefusal(row({ cf_custom_hostname_id: null }))).toBe(`${H} (id 3) carries the adoption mark (cf_adopted_at) and no custom hostname id — not a state this script writes. Look at the row before anything is added to it`);
+        expect(L.releaseRefusal(row({ role: 'portal', cf_custom_hostname_id: null }))).toBe(L.releaseRefusal(row({ cf_custom_hostname_id: null })));
+        expect(L.markWithoutId(row({ cf_custom_hostname_id: null }))).toBe(L.releaseRefusal(row({ cf_custom_hostname_id: null })));
+        expect([L.markWithoutId(row({})), L.markWithoutId(row({ cf_custom_hostname_id: null, cf_adopted_at: null })), L.markWithoutId(null)]).toEqual([null, null, null]);
         expect(L.releaseRefusal(row({ role: 'app' }))).toMatch(/role 'app'/);
-        expect(L.releaseRefusal(row({ role: 'portal' }))).toMatch(/role 'portal'/);
+        expect(L.releaseRefusal(row({ role: 'staff' }))).toMatch(/role 'staff' \(id 3\), not a client hostname$/);
+      });
+
+      // ── hosts-s12: an ACTIVE PORTAL row is adopted, and released, exactly as a public one is ──
+      const PORTALS = [
+        ['the firm\'s portal row (no brand)', null],
+        ['a brand\'s portal row', 7],
+      ];
+
+      test.each(PORTALS)('adoptClientHost on %s: the same ONE statement — the id and the adoption mark, and nothing else of the row; it stays an ACTIVE PORTAL row of its owner; a second run writes nothing', async (_n, brandId) => {
+        await host('other.brand-site.test', 'public', 'active', 7, 1);
+        await host(H, 'portal', 'active', brandId);
+        const before = await whole();
+        const otherBefore = await whole('other.brand-site.test');
+        expect(await L.planAdoption(conn, H)).toMatchObject({ already: false, row: { hostname: H, status: 'active', role: 'portal' } });
+        const sent = [];
+        const seen = { ...conn, query: async (sql, params) => { if (/^(UPDATE|INSERT|DELETE)/.test(sql)) sent.push(sql); return conn.query(sql, params); } };
+        const r = await L.adoptClientHost(seen, H, ID);
+        expect(r.wrote).toBe('id');
+        expect(sent).toEqual(["UPDATE hosts SET cf_custom_hostname_id = ?, cf_adopted_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'active' AND cf_custom_hostname_id IS NULL AND cf_adopted_at IS NULL"]);
+        const after = await whole();
+        expect(after.cf_custom_hostname_id).toBe(ID);
+        expect(after.cf_adopted_at).toBeInstanceOf(Date);
+        expect(L.isAdopted(r.row)).toBe(true);
+        expect(butId(after)).toEqual(butId(before));
+        expect(after).toMatchObject({ status: 'active', role: 'portal', is_primary: 0, redirect_to_primary: 0, brand_id: brandId });
+        expect(await whole('other.brand-site.test')).toEqual(otherBefore);
+        expect(await L.planAdoption(conn, H)).toMatchObject({ already: true, row: { role: 'portal' } });
+        const again = await L.adoptClientHost(conn, H, ID);
+        expect(again.wrote).toBe(false);
+        expect(await whole()).toEqual(after);
+        await nothingHeld();
+      });
+
+      test.each(PORTALS)('releaseClientHost on %s: ONE statement clears the id AND the mark — the row STAYS an ACTIVE PORTAL row of its owner; a second run writes nothing', async (_n, brandId) => {
+        await host(H, 'portal', 'active', brandId, 0, ID);
+        await mark();
+        const before = await whole();
+        const sent = [];
+        const seen = { ...conn, query: async (sql, params) => { if (/^(UPDATE|INSERT|DELETE)/.test(sql)) sent.push(sql); return conn.query(sql, params); } };
+        const r = await L.releaseClientHost(seen, H, ID);
+        expect(r.wrote).toBe(true);
+        expect(sent).toEqual(["UPDATE hosts SET cf_custom_hostname_id = NULL, cf_adopted_at = NULL WHERE id = ? AND status = 'active' AND cf_custom_hostname_id = ? AND cf_adopted_at IS NOT NULL"]);
+        const after = await whole();
+        expect(after.cf_custom_hostname_id).toBe(null);
+        expect(after.cf_adopted_at).toBe(null);
+        expect(butId(after)).toEqual(butId(before));
+        expect(after).toMatchObject({ status: 'active', role: 'portal', brand_id: brandId });
+        // the released row: an active portal row with no id and no mark — the no-op, not a refusal
+        const again = await L.releaseClientHost(conn, H, ID);
+        expect(again).toMatchObject({ wrote: false, row: { status: 'active', role: 'portal' } });
+        expect(await whole()).toEqual(after);
+        await nothingHeld();
+      });
+
+      test.each([
+        ['an OFF portal row', () => host(H, 'portal', 'off', 7, 0, ID), /^book\.client-firm\.test is a portal row with status 'off' \(id \d+\), not active — release is the undo of an adoption and leaves an ACTIVE row behind — nothing was written$/],
+        ['an active portal row that holds an id and NO mark', () => host(H, 'portal', 'active', 7, 0, ID), /^book\.client-firm\.test is an active portal row that holds a custom hostname id and no adoption mark \(id \d+: no cf_adopted_at\) — not a state this script writes, and none undoes it: look at the row in the SU db console — nothing was written$/],
+        ['an adopted portal row that holds another id than the run read', async () => { await host(H, 'portal', 'active', null, 0, ID2); await mark(); }, /holds another custom hostname id than this run read — it changed under the run; run the stage again; nothing was written/],
+        ['an adopted portal row switched off by hand', async () => { await host(H, 'portal', 'off', 7, 0, ID); await mark(); }, /carries the adoption mark \(cf_adopted_at\) and its row has status 'off' \(id \d+\), not active — a state no stage of this script writes/],
+      ])('releaseClientHost on a portal row refused, nothing written: %s', async (_n, setup, re) => {
+        await setup();
+        await refused(() => L.releaseClientHost(conn, H, ID), re);
+      });
+
+      test('releaseRefusal, clientRowRefusal and removalRefusal of a PORTAL row, row by row: the adoption mark is what makes it a custom hostname', () => {
+        const row = (o) => ({ id: 3, hostname: H, role: 'portal', status: 'active', cf_custom_hostname_id: ID, cf_adopted_at: new Date('2026-12-01T09:30:00Z'), ...o });
+        const plain = row({ cf_custom_hostname_id: null, cf_adopted_at: null });
+        // release: an adopted active portal row, and no other
+        expect(L.releaseRefusal(row({}))).toBe(null);
+        expect(L.releaseRefusal(row({ role: 'PORTAL ' }))).toBe(null);
+        expect(L.releaseRefusal(plain)).toBe(`${H} is an active portal row with no custom hostname id (id 3) — it is not attached as a custom hostname: nothing to release`);
+        expect(L.releaseRefusal(row({ cf_adopted_at: null }))).toMatch(/an active portal row that holds a custom hostname id and no adoption mark \(id 3: no cf_adopted_at\)/);
+        expect(L.releaseRefusal(row({ cf_adopted_at: null }))).not.toMatch(/hostname remove/);
+        expect(L.releaseRefusal(row({ status: 'off', cf_adopted_at: null }))).toBe(`${H} is a portal row with status 'off' (id 3), not active — release is the undo of an adoption and leaves an ACTIVE row behind`);
+        expect(L.releaseRefusal(row({ status: 'off' }))).toMatch(/carries the adoption mark .* not active — a state no stage of this script writes/);
+        // is it a client hostname's row at all (hostname status): only with the mark
+        expect(L.clientRowRefusal(row({}))).toBe(null);
+        expect(L.clientRowRefusal(plain)).toBe(`${H} is a hosts row with role 'portal' (id 3), not a client hostname`);
+        // an id WITHOUT the mark: the sentence release says, in status and remove too
+        expect(L.clientRowRefusal(row({ cf_adopted_at: null }))).toBe(`${H} is an active portal row that holds a custom hostname id and no adoption mark (id 3: no cf_adopted_at) — not a state this script writes, and none undoes it: look at the row in the SU db console`);
+        expect(L.clientRowRefusal(row({ cf_adopted_at: null }))).toBe(L.releaseRefusal(row({ cf_adopted_at: null })));
+        expect(L.clientRowRefusal(row({ cf_adopted_at: null, status: 'off' }))).toBe(`${H} is a hosts row with role 'portal' (id 3), not a client hostname`);
+        expect(L.clientRowRefusal(row({ role: 'app' }))).toBe(`${H} is a hosts row with role 'app' (id 3), not a client hostname`);
+        // remove: an adopted portal row is told release — and nothing about a road it never had; one without the mark is not a client hostname
+        const no = L.removalRefusal(row({}));
+        expect(no).toBe(`${H} is an ADOPTED portal host (id 3: cf_adopted_at is set) — a portal row attached as a custom hostname. Its row is NEVER switched off by this script. It is taken off the platform by hostname release, which deletes the custom hostname and leaves the row active and reached by nothing; switching the row off afterwards is the portal undo of the runbook ("A portal host"), in the SU db console`);
+        expect(no).not.toMatch(/domain mapping|every link sent on it|served before/);
+        expect(L.removalRefusal(plain)).toBe(`${H} is a hosts row with role 'portal' (id 3), not a client hostname`);
+        expect(L.removalRefusal(row({ status: 'off' }))).toMatch(/carries the adoption mark/);
+        // …and the public wording did not move
+        expect(L.removalRefusal(row({ role: 'public' }))).toMatch(/^book\.client-firm\.test is an ADOPTED host \(id 3: cf_adopted_at is set\) — a host the app served before it was attached as a custom hostname\. Its row is NEVER switched off by this script: the name would go on arriving with no active row/);
+      });
+
+      test.each(PORTALS)('switchOffClientHost never touches %s — adopted (told release) or not (not a client hostname); nothing written', async (_n, brandId) => {
+        await host(H, 'portal', 'active', brandId, 0, ID);
+        await mark();
+        await refused(() => L.switchOffClientHost(conn, H), /is an ADOPTED portal host \(id \d+: cf_adopted_at is set\) — .* taken off the platform by hostname release.* — nothing was written$/);
+        await conn.query('UPDATE hosts SET cf_custom_hostname_id = NULL, cf_adopted_at = NULL WHERE hostname = ?', [H]);
+        await refused(() => L.switchOffClientHost(conn, H), /is a hosts row with role 'portal' \(id \d+\), not a client hostname — nothing was written$/);
+      });
+
+      test.each(PORTALS)('planClientHost (plain hostname add) on %s: refused, and an ACTIVE portal row is told --adopt; an adopted one that there is nothing to add', async (_n, brandId) => {
+        await host(H, 'portal', 'active', brandId);
+        for (const asBrand of [brandId, brandId == null ? 7 : null]) {
+          await refused(() => L.planClientHost(conn, H, asBrand), /^book\.client-firm\.test is an active portal row \(id \d+\) — plain hostname add writes a PUBLIC client hostname, born pending, and a host has one role\. A portal row is attached AS IT STANDS by hostname add --adopt, which writes the id and the adoption mark and nothing else; nothing was written$/);
+        }
+        await refused(() => L.ensureClientHost(conn, H, brandId, ID), /is an active portal row \(id \d+\) — plain hostname add writes a PUBLIC client hostname/);
+        await L.adoptClientHost(conn, H, ID);
+        await refused(() => L.planClientHost(conn, H, brandId), /^book\.client-firm\.test is an ADOPTED portal host \(id \d+, status 'active': cf_adopted_at is set\) — a portal row attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row\. hostname status says where it stands; its way off the platform is hostname release; nothing was written$/);
+        // a portal row that is not active is not told --adopt (it would be refused there too): a host has one role
+        await conn.query("UPDATE hosts SET cf_custom_hostname_id = NULL, cf_adopted_at = NULL, status = 'off' WHERE hostname = ?", [H]);
+        await refused(() => L.planClientHost(conn, H, brandId), /is already a hosts row with role 'portal' \(id \d+\) — a host has one role; nothing was written$/);
+      });
+
+      test('the real lib/publicHosts: an adopted PORTAL host is the same portal host of its brand before, while attached and after the release — and never a public host', async () => {
+        const publicHosts = require('../lib/publicHosts');
+        const read = async () => { publicHosts._test({ db: conn, resetCache: true }); await publicHosts.prime(); return { list: publicHosts.list(), portals: publicHosts.portalHosts(), isPortal: publicHosts.isPortal(H), brand: publicHosts.brandOfHost(H) }; };
+        try {
+          await host(H, 'portal', 'active', 7);
+          const before = await read();
+          expect(before).toEqual({ list: [], portals: [H], isPortal: true, brand: 7 });
+          await L.adoptClientHost(conn, H, ID);
+          expect(await read()).toEqual(before);
+          await L.releaseClientHost(conn, H, ID);
+          expect(await read()).toEqual(before);
+        } finally { publicHosts._test({ db: null, resetCache: true }); }
       });
 
       test('the real lib/publicHosts: an adopted host is the owner\'s public host before, while attached and after the release — it never leaves the list', async () => {
@@ -2609,6 +2767,8 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
 
         test('a schema of that name without a tenants table is not the registry: a Stop, never "no registry"', async () => {
           await testDb.rebuildRegistry(conn);
+          // tenant_migrations holds a foreign key to tenants (scripts/ycMasterCreate.js ddl()): it goes first
+          await conn.query(`DROP TABLE IF EXISTS \`${REG}\`.tenant_migrations`);
           await conn.query(`DROP TABLE \`${REG}\`.tenant_credentials`);
           await conn.query(`DROP TABLE \`${REG}\`.tenant_hosts`);
           await conn.query(`DROP TABLE \`${REG}\`.tenants`);
@@ -3930,7 +4090,7 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         });
 
         test.each([
-          ['there is no row', () => {}, /has no hosts row — --adopt attaches a host the app ALREADY serves/],
+          ['there is no row', () => {}, /has no hosts row — --adopt attaches a row that EXISTS: an active public row \(a host the app already serves\) or an active portal row/],
           ['the row is pending', () => host(H, 'public', 'pending', 7, 0, null), /status 'pending' \(id \d+\), not active/],
           ['the row is off', () => host(H, 'public', 'off', 7, 0, null), /status 'off'/],
           ['the row is an app row', () => host(H, 'app', 'active', null), /role 'app'/],
@@ -4471,6 +4631,456 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
             expect(r.ok).toBe(true);
             expect(r.changing).toEqual([`DELETE /custom_hostnames/${ID}`]);
             expect(await whole()).toEqual(before);
+          });
+        });
+
+        // ── hosts-s12: a PORTAL row attached as a custom hostname — the same path, with no road of its own ──
+        describe('a PORTAL row (made by host --portal) through add --adopt | status | release | remove: attached as it stands, no Cloud Run road asked for, the tenant ADDS the record', () => {
+          const PORTAL_OWNERS = [['the firm\'s portal row', null, 'the firm \\(no brand\\)'], ['a brand\'s portal row', 7, 'brand 7']];
+          const portalRow = (brandId = null) => host(H, 'portal', 'active', brandId);
+          // the app as it answers a portal host through the front door: the allowlist, the key gate with a cf-ray
+          const portalOn = (brand = null, over = {}) => ({ key: 'never-sent', host: H, kind: 'portal', portal: true, brand, mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, ...over });
+          // gcloud would say there is NO domain mapping, and its beta component is missing: a portal row asks neither
+          const NO_ROAD = { mapping: 'none', beta: 'missing' };
+          const gcloudAsked = (r) => r.calls.filter((c) => /^gcloud (beta|info)/.test(c));
+          const REC = RECORD.replace(/\./g, '\\.');
+          const sqlSpy = () => { const seen = []; return { seen, wrapConn: (c) => ({ ...c, query: async (sql, params) => { if (/^\s*(UPDATE|INSERT|DELETE|REPLACE|ALTER)/i.test(sql)) seen.push(sql); return c.query(sql, params); }, end: async () => {} }) }; };
+          // the DNS seam: the name's A / AAAA questions, answered per type — an Error is thrown, a list returned
+          const dnsSpy = (answers) => { const asked = []; const fn = async (servers, name, type) => { asked.push([servers, name, type]); const a = answers[type]; if (a instanceof Error) throw a; if (a === undefined) throw new Error('UNSTUBBED dns ' + type); return a; }; fn.asked = asked; return fn; };
+          const none = (code) => Object.assign(new Error(`query ${code} ${H}`), { code });
+          const GONE_DNS = () => dnsSpy({ A: none('ENOTFOUND'), AAAA: none('ENODATA') });
+          const attachedPortal = async (brandId = null, extra = []) => { await portalRow(brandId); const r = await adopt([...extra, '--apply'], NO_ROAD); expect(r.ok).toBe(true); return whole(); };
+          beforeEach(() => { stub.app.on = portalOn(); });
+
+          test.each(PORTAL_OWNERS)('add --adopt read-only on %s: the two columns --apply writes, the record the tenant ADDS — gcloud is not asked for a road, no POST, the row untouched', async (_n, brandId, owner) => {
+            await portalRow(brandId);
+            const before = await whole();
+            const r = await adopt([], NO_ROAD);
+            expect(r.verdict).toMatch(new RegExp(`^GO — CHECK passed, nothing written\\. --apply will: create the custom hostname at Cloudflare \\(a certificate by HTTP validation\\); write Cloudflare's id and the adoption mark into the ACTIVE portal row \\(id \\d+\\) and nothing else of it — status, is_primary, redirect_to_primary and brand_id stay as they are\\. Nothing serves ${RH} until the tenant ADDS one DNS record — ${REC}, DNS only: a portal row has no road of its own, so there is no present record to replace\\. Next: ${CMD} hostname add --host ${RH} --adopt --apply$`));
+            expect(r.text).toMatch(new RegExp(`· .*: ${RH} is an active portal row \\(id \\d+\\) of ${owner}$`, 'm'));
+            expect(r.text).toMatch(/✓ no zone of the platform's Cloudflare account holds book\.client-firm\.test \(asked by name: book\.client-firm\.test, client-firm\.test\): it cannot take a Custom Domain or a route of the Worker, and is attached as a custom hostname/);
+            // every suffix of two labels or more is asked, by name and account — the host itself first
+            expect(r.sent.filter((q) => /\/zones\?name=/.test(q.url)).map((q) => new URL(q.url).searchParams.get('name')).filter((n) => n.endsWith('client-firm.test'))).toEqual([H, 'client-firm.test']);
+            expect(r.text).toMatch(/· a portal row has no road of its own, and none is asked for: nothing serves book\.client-firm\.test until the tenant's DNS record points at the platform/);
+            expect(r.text).not.toMatch(/Cloud Run domain mapping|on its own road|replaces the name's present one|is an active public row/);
+            expect(gcloudAsked(r)).toEqual([]);
+            expect(r.sent.some((q) => /\/zones\?name=client-firm\.test&/.test(q.url))).toBe(true);
+            expect(r.changing).toEqual([]);
+            expect(pz.saas.posts).toEqual([]);
+            expect(viaHost(r)).toEqual([]);
+            expect(await whole()).toEqual(before);
+          });
+
+          test.each([
+            ['the firm\'s portal row, by HTTP', null, 'http', []],
+            ['a brand\'s portal row, by TXT', 7, 'txt', ['--dcv', 'txt']],
+          ])('add --adopt --apply on %s: ONE POST, then ONE statement on the row — the id and the adoption mark; the whole row differs in those two alone and stays an active portal row; the registry is not written', async (_n, brandId, method, extra) => {
+            await host('other.brand-site.test', 'public', 'active', 7, 1);
+            await portalRow(brandId);
+            const before = await whole();
+            const otherBefore = await whole('other.brand-site.test');
+            const w = sqlSpy();
+            const r = await adopt([...extra, '--apply'], { ...NO_ROAD, wrapConn: w.wrapConn });
+            expect(r.ok).toBe(true);
+            expect(r.changing).toEqual(['POST /custom_hostnames']);
+            expect(JSON.parse(r.reqs.find((q) => q.method === 'POST').body.toString())).toEqual({ hostname: H, ssl: { method, type: 'dv' } });
+            expect(w.seen).toEqual(["UPDATE hosts SET cf_custom_hostname_id = ?, cf_adopted_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'active' AND cf_custom_hostname_id IS NULL AND cf_adopted_at IS NULL"]);
+            const after = await whole();
+            expect(after.cf_custom_hostname_id).toBe(cf().id);
+            expect(after.cf_adopted_at).toBeInstanceOf(Date);
+            expect(butId(after)).toEqual(butId(before));
+            expect(after).toMatchObject({ role: 'portal', status: 'active', brand_id: brandId, is_primary: 0, redirect_to_primary: 0 });
+            expect(await whole('other.brand-site.test')).toEqual(otherBefore);
+            expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is ATTACHED at Cloudflare \\(custom hostname ${cf().id}\\) and its portal row is what it was but for that id and the adoption mark \\(row id \\d+, active\\)\\. Nothing serves the name until the tenant's DNS record points at the platform\\. Next: ${CMD} hostname status --host ${RH} — the certificate, and the record the tenant adds: ${REC}$`));
+            expect(r.text).toMatch(new RegExp(`· nothing serves ${RH} yet\\. The ONE DNS record the tenant ADDS, at whoever runs their DNS \\(there is no present record to replace\\):   ${REC}$`, 'm'));
+            expect(r.text).toMatch(method === 'txt' ? /prints the TXT record the certificate is validated by: with it in place the certificate is ready before the name resolves\. Deleting the record is the undo\.$/m : /With HTTP validation the certificate is issued only after the record is added: until it is, https on the name fails — nothing is served there today, so nothing is interrupted\. Deleting the record is the undo\.$/m);
+            expect(r.text).not.toMatch(/REPLACES the name's present record|serves it on its own road|Cloud Run domain mapping/);
+            expect(gcloudAsked(r)).toEqual([]);
+            expect(viaHost(r)).toEqual([]);
+            await nothingHeld();
+            // again: no second POST, nothing written, and the account question is not asked of a row that is attached
+            const w2 = sqlSpy();
+            const again = await adopt([...extra, '--apply'], { ...NO_ROAD, wrapConn: w2.wrapConn });
+            expect(again.ok).toBe(true);
+            expect(again.changing).toEqual([]);
+            expect(w2.seen).toEqual([]);
+            expect(again.text).toMatch(/the row holds that id and the adoption mark already \(id \d+, active\); nothing was written to it/);
+            expect(again.sent.some((q) => /\/zones\?name=client-firm\.test&/.test(q.url))).toBe(false);
+            expect(await whole()).toEqual(after);
+            const ro = await adopt(extra, NO_ROAD);
+            expect(ro.verdict).toMatch(/^GO — CHECK passed: book\.client-firm\.test is attached as a custom hostname already \(row id \d+, active; Cloudflare: status "pending", ssl\.status "initializing"\); nothing left to write\. Next: .*hostname status --host/);
+          });
+
+          test('a PUBLIC row is asked for its road exactly as before, and never the portal\'s account question', async () => {
+            await served();
+            const r = await adopt([], OWN);
+            expect(r.ok).toBe(true);
+            expect(gcloudAsked(r).some((c) => /^gcloud beta run domain-mappings describe/.test(c))).toBe(true);
+            expect(r.sent.some((q) => /\/zones\?name=client-firm\.test&/.test(q.url))).toBe(false);
+            expect(r.text).not.toMatch(/portal/);
+            const no = await adopt([], { mapping: 'none' });
+            expect(no.verdict).toMatch(/^NO-GO — --adopt attaches a host the app serves on a road of its own and keeps that road as the undo, and gcloud finds no Cloud Run domain mapping/);
+          });
+
+          describe('refused before anything is created: a portal host whose zone is in the platform\'s own account, or not shown to be outside it', () => {
+            const ours = () => stub.addZone('client-firm.test');
+            test.each([
+              ['the zone is in the account', () => { ours(); }, /^NO-GO — book\.client-firm\.test is under client-firm\.test, a zone of the platform's own Cloudflare account — a portal host there goes to the Worker by a Custom Domain or the route book\.client-firm\.test\/\* \(runbook, "A portal host"\), not by a custom hostname: that is for a name whose zone is in another account\. Nothing was written\.$/],
+              ['…and the host is a Custom Domain of the Worker already', () => { const z = ours(); stub.domains.push({ id: 'd'.repeat(32), hostname: H, service: 'yc-front-door', zone_id: z.id, zone_name: z.name }); }, /a zone of the platform's own Cloudflare account, and book\.client-firm\.test is a Custom Domain of yc-front-door already — a portal host there/],
+              ['…and a route of the Worker takes the whole host already', () => { const z = ours(); z.routes.push({ id: '2'.repeat(32), pattern: `${H}/*`, script: 'yc-front-door' }); }, /a zone of the platform's own Cloudflare account, and a route of yc-front-door takes the whole host already \(book\.client-firm\.test\/\*\) — a portal host there/],
+              ['the zone is in the account and not active', () => { ours().status = 'pending'; }, /^NO-GO — book\.client-firm\.test is under client-firm\.test, a zone of the platform's own Cloudflare account — a portal host there/],
+              ['a zone of THREE labels in the account (the host\'s own name is a zone there), the two-label name no zone of ours', () => { stub.addZone(H); }, /^NO-GO — book\.client-firm\.test is under book\.client-firm\.test, a zone of the platform's own Cloudflare account — a portal host there goes to the Worker by a Custom Domain or the route book\.client-firm\.test\/\* /],
+              ['Cloudflare RETURNS the zone to the account-filtered question with no account in the answer', () => { ours().account = null; }, /^NO-GO — whether the zone of book\.client-firm\.test is in the platform's own Cloudflare account was not shown \(Cloudflare returned the zone client-firm\.test to a question about the configured account and lists it under another account, or under none\) — a portal host there is routed by a Custom Domain or a route, never attached as a custom hostname\. Put the read right and run the stage again\. Nothing was written\.$/],
+              ['…or with ANOTHER account\'s id in the answer', () => { ours().account = { id: 'b2'.repeat(16) }; }, /^NO-GO — whether the zone of book\.client-firm\.test is in the platform's own Cloudflare account was not shown \(Cloudflare returned the zone client-firm\.test to a question about the configured account and lists it under another account, or under none\)/],
+              ['…or answers the question with another zone\'s name', () => { const z = ours(); z.name = 'elsewhere.test'; }, /^NO-GO — whether the zone of book\.client-firm\.test is in the platform's own Cloudflare account was not shown \(zone client-firm\.test unread \(Cloudflare answered with another zone's name\)\)/],
+            ])('%s: NO-GO — read-only and --apply — no POST, the row as it was', async (_n, arrange, re) => {
+              await portalRow(7);
+              arrange();
+              const before = await whole();
+              for (const extra of [[], ['--apply']]) {
+                const r = await adopt(extra, NO_ROAD);
+                expect(r.ok).toBe(false);
+                expect(r.verdict).toMatch(re);
+                expect(r.changing).toEqual([]);
+                expect(pz.saas.posts).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            });
+
+            test('the zone list does not answer: "not in our account" is never assumed — NO-GO, no POST', async () => {
+              await portalRow();
+              const before = await whole();
+              const wrap = (inner) => async (url, opts = {}) => { if (/\/zones\?name=client-firm\.test&/.test(String(url))) return { status: 500, headers: {}, body: Buffer.from(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'stand-in' }] })) }; return inner(url, opts); };
+              for (const extra of [[], ['--apply']]) {
+                const r = await adopt(extra, { ...NO_ROAD, wrap });
+                expect(r.verdict).toMatch(/^NO-GO — whether the zone of book\.client-firm\.test is in the platform's own Cloudflare account was not shown \(.*zone client-firm\.test unread \(HTTP 500\).*\)/);
+                expect(pz.saas.posts).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            });
+
+            test('the zone list does not answer for the LONGER suffix only: still "not shown" — NO-GO, no POST', async () => {
+              await portalRow();
+              const wrap = (inner) => async (url, opts = {}) => { if (/\/zones\?name=book\.client-firm\.test&/.test(String(url))) return { status: 500, headers: {}, body: Buffer.from(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'stand-in' }] })) }; return inner(url, opts); };
+              const r = await adopt(['--apply'], { ...NO_ROAD, wrap });
+              expect(r.verdict).toMatch(/^NO-GO — whether the zone of book\.client-firm\.test is in the platform's own Cloudflare account was not shown \(zone book\.client-firm\.test unread \(HTTP 500\)\)/);
+              expect(pz.saas.posts).toEqual([]);
+            });
+
+            test.each([['a PORTAL row', 'portal', () => NO_ROAD], ['a PUBLIC row', 'public', () => OWN]])('a hand state — %s that carries the adoption mark and NO id: add --adopt, status and release refuse it in ONE sentence; status no longer calls it an add that stopped half-way; nothing sent for the name, nothing written', async (_n, role, how) => {
+              await host(H, role, 'active', null);
+              await mark();
+              const before = await whole();
+              const SAID = `^NO-GO — ${RH} \\(id \\d+\\) carries the adoption mark \\(cf_adopted_at\\) and no custom hostname id — not a state this script writes\\. Look at the row before anything is added to it[.;] [Nn]othing was written`;
+              const runs = [['add --adopt', await adopt(['--apply'], how())], ['status', await status([], how())], ['status --apply', await status(['--apply'], how())], ['release', await release(['--apply'], how())]];
+              for (const [name, r] of runs) {
+                expect([name, r.ok]).toEqual([name, false]);
+                expect([name, r.verdict]).toEqual([name, expect.stringMatching(new RegExp(SAID))]);
+                expect(r.verdict).not.toMatch(/has no custom hostname id yet|stopped half-way|path routes|nothing to release|hostname add --host .* --apply fills it/);
+                expect([name, r.changing]).toEqual([name, []]);
+              }
+              expect(pz.saas.posts).toEqual([]);
+              expect(pz.saas.deletes).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('a hand state — an ACTIVE portal row that holds an id and NO mark: status says what release says of it, not "role \'portal\'"; nothing written', async () => {
+              await portalRow();
+              const [u] = await conn.query('UPDATE hosts SET cf_custom_hostname_id = ? WHERE hostname = ?', [ID, H]);
+              expect(u.affectedRows).toBe(1);
+              const before = await whole();
+              const SAID = `${RH} is an active portal row that holds a custom hostname id and no adoption mark \\(id \\d+: no cf_adopted_at\\) — not a state this script writes, and none undoes it: look at the row in the SU db console`;
+              for (const extra of [[], ['--apply']]) {
+                const r = await status(extra, NO_ROAD);
+                expect(r.ok).toBe(false);
+                expect(r.verdict).toMatch(new RegExp(`^NO-GO — ${SAID}\\. Nothing was written$`));
+                expect(r.verdict).not.toMatch(/role 'portal'|not a client hostname/);
+                expect(r.changing).toEqual([]);
+              }
+              const r = await release(['--apply'], NO_ROAD);
+              expect(r.verdict).toMatch(new RegExp(`^NO-GO — ${SAID}`));
+              expect(pz.saas.deletes).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('--apex with a portal row: refused — a zone\'s apex is not handed to a portal host; nothing created', async () => {
+              await portalRow();
+              const before = await whole();
+              for (const extra of [[], ['--apply']]) {
+                const r = await adopt(['--apex', ...extra], { ...NO_ROAD, dns: async () => ['ada.ns.cloudflare.com'] });
+                expect(r.verdict).toBe(`NO-GO — ${H} is a portal row, and --apex is for a public host that is its zone's apex: a portal host serves the client portal and nothing else, and a zone's apex is not handed to it. Nothing was written`);
+                expect(pz.saas.posts).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            });
+
+            test('plain hostname add (no --adopt) on an active portal row: refused, and the refusal NAMES --adopt; nothing is created', async () => {
+              await portalRow(7);
+              const before = await whole();
+              for (const argv of [['hostname', 'add', '--host', H], ['hostname', 'add', '--host', H, '--brand', '7', '--apply']]) {
+                const r = await run(argv, NO_ROAD);
+                expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test is an active portal row \(id \d+\) — plain hostname add writes a PUBLIC client hostname, born pending, and a host has one role\. A portal row is attached AS IT STANDS by hostname add --adopt, which writes the id and the adoption mark and nothing else; nothing was written$/);
+                expect(pz.saas.posts).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            });
+          });
+
+          describe('status of an adopted portal row', () => {
+            test.each(['none', 'unread', 'own'])('attached by HTTP, the tenant\'s record not added (a mapping would read "%s"): the normal waiting state with NO road — a GO naming the record the tenant ADDS; gcloud is not asked, the name is asked nothing, nothing written', async (mapping) => {
+              const before = await attachedPortal();
+              for (const extra of [[], ['--apply']]) {
+                const r = await status(extra, { mapping, beta: 'missing' });
+                expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is a PORTAL host ATTACHED at Cloudflare, and the tenant's DNS is not pointed at the platform \\(Cloudflare: status "pending"\\): nothing serves the name yet — a portal row has no road of its own — and its row is untouched \\(id \\d+, active\\)\\. the certificate is NOT READY \\(ssl\\.status "initializing"\\)\\. With HTTP validation the certificate is issued only AFTER the name points at the platform, and nothing is served on the name today, so nothing is interrupted: the tenant ADDS the record ${REC} — DNS only; there is no present record to replace, the name is served from the moment it resolves, and deleting the record is the undo\\. Until the certificate is issued, https on the name fails; to have it first, release the hostname and adopt it again with --dcv txt\\. Next: after the DNS change: ${CMD} hostname status --host ${RH} until both statuses read active, then ${CMD} check --host ${RH}$`));
+                expect(r.text).toMatch(new RegExp(`· .*: ${RH} is a active portal row \\(id \\d+\\) of the firm \\(no brand\\)$`, 'm'));
+                expect(r.text).not.toMatch(/nothing is shown to serve the name|on its own road|REPLACE|minted|primary|Cloud Run/);
+                expect(gcloudAsked(r)).toEqual([]);
+                expect(viaHost(r)).toEqual([]);
+                expect(r.changing).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            });
+
+            test('attached by TXT: the TXT record printed whole and the name\'s record NOT added yet; once ssl.status is active, READY and the record the tenant ADDS', async () => {
+              const before = await attachedPortal(7, ['--dcv', 'txt']);
+              let r = await status([], NO_ROAD);
+              expect(r.verdict).toMatch(/a portal row has no road of its own — and its row is untouched \(id \d+, active\)\. the certificate is NOT READY \(ssl\.status "initializing"\)\. The name's own record is NOT added yet\. Cloudflare has not answered the TXT validation record yet: it is ready a few seconds after the hostname is created\. Next: node scripts\/frontDoor\.js hostname status --host book\.client-firm\.test again$/);
+              expect(stub.walk(cf())).toEqual(['pending', 'pending_validation']);
+              const txt = cf().ssl.validation_records[0];
+              r = await status([], NO_ROAD);
+              expect(r.ok).toBe(true);
+              expect(r.text).toContain(`      _acme-challenge.${H}  TXT  ${txt.txt_value}   [pending]`);
+              expect(r.text).toMatch(/→ the certificate's TXT validation record/);
+              expect(r.verdict).toMatch(new RegExp(`a portal row has no road of its own — and its row is untouched \\(id \\d+, active\\)\\. the certificate is NOT READY \\(ssl\\.status "[a-z_]+"\\)\\. The name's own record is NOT added yet\\. Next: the tenant creates the TXT records? printed above; then ${CMD} hostname status --host ${RH} until the certificate reads READY, and only then the tenant ADDS the record ${REC} — DNS only;`));
+              stub.txtIssue(cf());
+              r = await status(['--apply'], NO_ROAD);
+              expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is a PORTAL host ATTACHED at Cloudflare, and the tenant's DNS is not pointed at the platform \\(Cloudflare: status "pending"\\): nothing serves the name yet — a portal row has no road of its own — and its row is untouched \\(id \\d+, active\\)\\. the certificate is READY \\(ssl\\.status "active"\\)\\. Now the tenant ADDS the record ${REC} — DNS only; there is no present record to replace, the name is served from the moment it resolves, and deleting the record is the undo\\. Next: after the DNS change: ${CMD} hostname status --host ${RH}, then ${CMD} check --host ${RH}$`));
+              expect(gcloudAsked(r)).toEqual([]);
+              expect(r.changing).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('the record added, the certificate still on its way (hostname active, ssl not): a GO that leaves the row — said of a portal host, not of a client hostname', async () => {
+              const before = await attachedPortal();
+              cf().status = 'active';
+              const r = await status(['--apply'], NO_ROAD);
+              expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is an active portal host attached as a custom hostname \\(row id \\d+\\); Cloudflare reports status "active", ssl\\.status "initializing" — the hostname is in service and its certificate is not active at this moment, as while one is issued, renewed or redeployed\\. The row is left as it is\\.`));
+              expect(r.verdict).not.toMatch(/client hostname \(/);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('both statuses active: the name asked without a key ARRIVES through the Worker (the portal host\'s key gate) — GO, nothing written; no "primary", no "minted"', async () => {
+              const before = await attachedPortal(7);
+              ready();
+              stub.app.on = portalOn(7);
+              const r = await status(['--apply'], NO_ROAD);
+              expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is an active portal host attached as a custom hostname \\(row id \\d+\\) and Cloudflare reports both statuses active; nothing to write\\. Next: ${CMD} check --host ${RH}$`));
+              expect(r.text).toMatch(/✓ IPv4: without a key book\.client-firm\.test\/api\/readonly\/front-door answers 401 — the app's key gate, through Cloudflare: the name ARRIVES through the Worker/);
+              expect(viaHost(r).every((q) => q.method === 'GET' && q.url === '/api/readonly/front-door' && !('x-readonly-api-key' in q.headers))).toBe(true);
+              expect(r.text).not.toMatch(/primary|minted|client hostname \(/);
+              expect(gcloudAsked(r)).toEqual([]);
+              expect(r.changing).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('Cloudflare reports the hostname moved: NO-GO naming release — "a portal host", never links minted, never remove', async () => {
+              await attachedPortal();
+              cf().status = 'moved';
+              const r = await status([], NO_ROAD);
+              expect(r.verdict).toMatch(/^NO-GO — Cloudflare reports book\.client-firm\.test "moved" — .*\. Its row is active \(id \d+\): the app still counts it as a portal host\. it is an ADOPTED host, so its row stays active: node scripts\/frontDoor\.js hostname release --host book\.client-firm\.test --apply deletes the custom hostname and clears the id and the adoption mark \(the undo of the adoption\)$/);
+              expect(r.text).not.toMatch(/minted|hostname remove/);
+            });
+
+            test('an adoption that stopped half-way (the hostname at Cloudflare, the portal row without its id): status says so and names both ways on; add --adopt --apply then writes only the row', async () => {
+              await portalRow(7);
+              stub.seedHostname(pz, H, { id: ID, status: 'pending', ssl: { status: 'initializing', method: 'http', type: 'dv' } });
+              const before = await whole();
+              const r = await status([], NO_ROAD);
+              expect(r.verdict).toBe(`NO-GO — ${H} is an active portal row with NO custom hostname id, and Cloudflare HAS a custom hostname of that name (id ${ID}, status "pending") — an adoption that stopped half-way: the hostname was created and the row was not written. The row is as it was. ${CMD} hostname add --host ${H} --adopt --apply goes on from there (it finds the hostname and writes only the row); ${CMD} hostname release --host ${H} --apply deletes the custom hostname and leaves the row as it is. Nothing was written`);
+              expect(await whole()).toEqual(before);
+              const on = await adopt(['--apply'], NO_ROAD);
+              expect(on.ok).toBe(true);
+              expect(on.changing).toEqual([]);
+              expect((await whole()).cf_custom_hostname_id).toBe(ID);
+            });
+
+            test('a portal row that was never attached (no id, no mark, nothing at Cloudflare): not a client hostname — as before', async () => {
+              await portalRow();
+              const before = await whole();
+              const r = await status([], NO_ROAD);
+              expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test is a hosts row with role 'portal' \(id \d+\), not a client hostname\. Nothing was written$/);
+              expect(r.changing).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('…and when Cloudflare cannot be read for it: said, never "not a client hostname" on a guess', async () => {
+              await portalRow();
+              const wrap = (inner) => async (url, opts = {}) => { if (String(url).includes(`custom_hostnames?hostname=${H}`)) throw new Error('no answer within 20 s'); return inner(url, opts); };
+              const r = await status([], { ...NO_ROAD, wrap });
+              expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test is an active portal row with no custom hostname id \(id \d+\), and Cloudflare was not read \(.*\) — whether it is a portal host routed in the platform's own account or an adoption that stopped half-way, with a custom hostname of that name left at Cloudflare, is not shown\. Nothing was written$/);
+            });
+          });
+
+          describe('release of an adopted portal row: no road of its own is asked for, and a name that no longer resolves is shown not to arrive', () => {
+            test('read-only, the tenant\'s record deleted (the name resolves over neither family): GO — both steps, the row stays ACTIVE and reached by nothing, the last step named; the name is sent NOTHING and gcloud is not asked', async () => {
+              const before = await attachedPortal();
+              const dns = GONE_DNS();
+              const r = await release([], { ...NO_ROAD, dns });
+              expect(r.verdict).toMatch(new RegExp(`^GO — CHECK passed, nothing written\\. --apply will: delete the custom hostname at Cloudflare \\(id ${cf().id}; its certificate is revoked\\); then clear the custom hostname id and the adoption mark of the row \\(id \\d+\\)\\. The row stays ACTIVE — status, is_primary, redirect_to_primary and brand_id are not written — and NOTHING reaches ${RH}: a portal row has no road of its own\\. Switching the row off is the last step of the portal undo, by hand in the SU db console \\(runbook, "A portal host"\\)\\. Next: ${CMD} hostname release --host ${RH} --apply$`));
+              expect(r.text).toMatch(new RegExp(`· .*: ${RH} is an active portal row \\(id \\d+\\) of the firm \\(no brand\\); custom hostname id ${cf().id}$`, 'm'));
+              expect(r.text).toMatch(/· a portal row has no road of its own, and release asks for none: once released the row stays ACTIVE and nothing reaches book\.client-firm\.test\./);
+              expect(r.text).toMatch(/· IPv4: book\.client-firm\.test has no A answer in DNS — it does not resolve over it, so nothing arrives there/);
+              expect(r.text).toMatch(/· IPv6: book\.client-firm\.test has no AAAA answer in DNS/);
+              expect(r.text).toMatch(/✓ book\.client-firm\.test does not resolve over IPv4 or IPv6 \(no A and no AAAA answer\): the tenant's record is gone, and from here the name arrives nowhere — not through Cloudflare/);
+              expect(dns.asked).toEqual([[null, H, 'A'], [null, H, 'AAAA']]);
+              expect(viaHost(r)).toEqual([]);
+              expect(gcloudAsked(r)).toEqual([]);
+              expect(r.text).not.toMatch(/Cloud Run|goes on serving|on its own road/);
+              expect(r.changing).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test.each(PORTAL_OWNERS)('--apply on %s: ONE DELETE, then the id and the mark are NULL and the row is otherwise what it was — still an ACTIVE portal row; the verdict names the last step, by hand', async (_n, brandId) => {
+              const before = await attachedPortal(brandId);
+              const id = cf().id;
+              const w = sqlSpy();
+              const r = await release(['--apply'], { ...NO_ROAD, dns: GONE_DNS(), wrapConn: w.wrapConn });
+              expect(r.ok).toBe(true);
+              expect(r.changing).toEqual([`DELETE /custom_hostnames/${id}`]);
+              expect(w.seen).toEqual(["UPDATE hosts SET cf_custom_hostname_id = NULL, cf_adopted_at = NULL WHERE id = ? AND status = 'active' AND cf_custom_hostname_id = ? AND cf_adopted_at IS NOT NULL"]);
+              const after = await whole();
+              expect(after.cf_custom_hostname_id).toBe(null);
+              expect(after.cf_adopted_at).toBe(null);
+              expect(butId(after)).toEqual(butId(before));
+              expect(after).toMatchObject({ role: 'portal', status: 'active', brand_id: brandId });
+              expect(cf()).toBe(null);
+              expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is released: Cloudflare has no custom hostname of that name and the row holds no id\\. The row stays ACTIVE — status, is_primary, redirect_to_primary and brand_id are not written — and NOTHING reaches ${RH}: a portal row has no road of its own\\. Switching the row off is the last step of the portal undo, by hand in the SU db console \\(runbook, "A portal host"\\)\\. Next: Fred: switch the row of ${RH} off in the SU db console unless the host is to be attached again \\(runbook, "A portal host"\\)$`));
+              expect(gcloudAsked(r)).toEqual([]);
+              await nothingHeld();
+              const again = await release(['--apply'], NO_ROAD);
+              expect(again.verdict).toMatch(/^GO — nothing to release: book\.client-firm\.test is an active portal row with no custom hostname id, and Cloudflare has no custom hostname of that name\./);
+              expect(again.changing).toEqual([]);
+              expect(await whole()).toEqual(after);
+            });
+
+            test('the name still RESOLVES and answers through Cloudflare (the tenant\'s record is still there): NO-GO — read-only and --apply — no DELETE, the row keeps its id', async () => {
+              const before = await attachedPortal();
+              ready();
+              for (const extra of [[], ['--apply']]) {
+                const r = await release(extra, { ...NO_ROAD, dns: dnsSpy({ A: ['192.0.2.1'], AAAA: none('ENODATA') }) });
+                expect(r.verdict).toMatch(/^NO-GO — over IPv4, book\.client-firm\.test still answers THROUGH Cloudflare \(a cf-ray header, status 401\): the tenant's DNS points at the platform, and deleting the custom hostname now would leave the name with nobody to serve it\. First the tenant DELETES the name's record \(a portal host attached this way has no older record to put back\) and its TTL passes; then run this again\./);
+                expect(r.verdict).not.toMatch(/old record back|undo of the cutover/);
+                expect(pz.saas.deletes).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            });
+
+            test('one family does not resolve and the other answers WITHOUT a cf-ray: shown not to arrive through Cloudflare — and nothing is said of a road of its own', async () => {
+              await attachedPortal();
+              stub.app.on = portalOn(null, { keyless: 'nocf' });
+              const r = await release([], { ...NO_ROAD, dns: dnsSpy({ A: ['192.0.2.1'], AAAA: none('ENODATA') }) });
+              expect(r.ok).toBe(true);
+              expect(r.text).toMatch(/✓ asked without a key over IPv4, book\.client-firm\.test does not answer through Cloudflare \(no cf-ray\)$/m);
+              expect(viaHost(r).map((q) => `${q.method} ${q.url}`)).toEqual(['GET /api/readonly/front-door']);
+            });
+
+            test.each([
+              ['a DNS question that FAILED (a timeout) is not "does not resolve": the family is asked over https, and no answer there is "not shown"', { A: none('ETIMEOUT'), AAAA: none('ECONNREFUSED') }, 'ENOTFOUND', /^NO-GO — book\.client-firm\.test was not reachable over either address family from this machine — that the name no longer arrives through Cloudflare is not shown\. Nothing was written\.$/],
+              ['one family does not resolve and the other has no road from this machine: not shown', { A: none('ENOTFOUND'), AAAA: ['2001:db8::1'] }, 'EHOSTUNREACH', /^NO-GO — book\.client-firm\.test was not reachable over either address family from this machine — that the name no longer arrives through Cloudflare is not shown\. Nothing was written\.$/],
+              ['one family does not resolve and the other ends in a reset: not shown', { A: none('ENODATA'), AAAA: ['2001:db8::1'] }, 'ECONNRESET', /^NO-GO — over IPv6, book\.client-firm\.test asked without a key ended in ECONNRESET — that the name no longer arrives through Cloudflare is not shown\. Nothing was written\.$/],
+            ])('%s — NO-GO, no DELETE, the row keeps its id', async (_n, answers, code, re) => {
+              const before = await attachedPortal();
+              const dead = (inner) => async (url, opts) => { if (!String(url).includes('/client/v4') && new URL(url).host === H) throw Object.assign(new Error('x ' + code), { code }); return inner(url, opts); };
+              const r = await release(['--apply'], { ...NO_ROAD, dns: dnsSpy(answers), wrap: dead });
+              expect(r.verdict).toMatch(re);
+              expect(pz.saas.deletes).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('a PUBLIC adopted row is never asked of DNS: a name that does not resolve is "not shown" for it, exactly as before', async () => {
+              await served();
+              await adopt(['--apply']);
+              const before = await whole();
+              const dns = GONE_DNS();
+              const dead = (inner) => async (url, opts) => { if (!String(url).includes('/client/v4') && new URL(url).host === H) throw Object.assign(new Error('x ENOTFOUND'), { code: 'ENOTFOUND' }); return inner(url, opts); };
+              const r = await release(['--apply'], { ...OWN, dns, wrap: dead });
+              expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test was not reachable over either address family from this machine — that the name no longer arrives through Cloudflare is not shown\. Nothing was written\.$/);
+              expect(dns.asked).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('an adoption of a portal row that stopped half-way (the hostname at Cloudflare, the row without its id): release deletes the hostname and writes no row', async () => {
+              await portalRow(7);
+              stub.seedHostname(pz, H, { id: ID, status: 'pending', ssl: { status: 'initializing', method: 'http', type: 'dv' } });
+              const before = await whole();
+              const w = sqlSpy();
+              const r = await release(['--apply'], { ...NO_ROAD, dns: GONE_DNS(), wrapConn: w.wrapConn });
+              expect(r.ok).toBe(true);
+              expect(r.changing).toEqual([`DELETE /custom_hostnames/${ID}`]);
+              expect(w.seen).toEqual([]);
+              expect(await whole()).toEqual(before);
+            });
+
+            test('a database write that fails between the two steps, of add --adopt and of release: each NO-GO says what a PORTAL row is left as — never that the app serves the name', async () => {
+              await portalRow(7);
+              const start = await whole();
+              const failing = (re) => (c) => ({ ...c, query: async (sql, params) => { if (re.test(sql)) throw new Error('Lost connection to MySQL server during query'); return c.query(sql, params); }, end: async () => {} });
+              let r = await adopt(['--apply'], { ...NO_ROAD, wrapConn: failing(/^UPDATE hosts SET cf_custom_hostname_id/) });
+              expect(r.verdict).toMatch(new RegExp(`^NO-GO — the database write failed \\(Lost connection to MySQL server during query\\)\\. The custom hostname ${RH} EXISTS at Cloudflare \\(id ${cf().id}\\) and the row does not hold its id; the row is as it was\\. Run ${CMD} hostname add --host ${RH} --adopt --apply again `));
+              expect(r.verdict).not.toMatch(/the app serves/);
+              expect(await whole()).toEqual(start);
+              r = await adopt(['--apply'], NO_ROAD);
+              expect(r.ok).toBe(true);
+              const before = await whole();
+              r = await release(['--apply'], { ...NO_ROAD, dns: GONE_DNS(), wrapConn: failing(/^UPDATE hosts SET cf_custom_hostname_id = NULL/) });
+              expect(r.verdict).toMatch(new RegExp(`^NO-GO — the database write failed \\(Lost connection to MySQL server during query\\)\\. The custom hostname is gone at Cloudflare and the row of ${RH} still holds its id; the row is active\\. Run ${CMD} hostname release --host ${RH} --apply again: it clears the id$`));
+              expect(r.verdict).not.toMatch(/the app serves/);
+              expect(await whole()).toEqual(before);
+              expect(cf()).toBe(null);
+              r = await release(['--apply'], NO_ROAD);
+              expect(r.ok).toBe(true);
+              expect(await whole()).toMatchObject({ cf_custom_hostname_id: null, cf_adopted_at: null, status: 'active', role: 'portal' });
+            });
+
+            test('an adopted portal row whose custom hostname Cloudflare no longer has: release clears the id and the mark, sends no DELETE and asks the name nothing', async () => {
+              await portalRow();
+              await conn.query('UPDATE hosts SET cf_custom_hostname_id = ? WHERE hostname = ?', [ID, H]);
+              await mark();
+              const r = await release(['--apply'], NO_ROAD);
+              expect(r.ok).toBe(true);
+              expect(r.changing).toEqual([]);
+              expect(viaHost(r)).toEqual([]);
+              expect(await whole()).toMatchObject({ cf_custom_hostname_id: null, cf_adopted_at: null, status: 'active', role: 'portal' });
+            });
+          });
+
+          describe('remove', () => {
+            test('an ADOPTED portal row is never switched off: NO-GO naming release — read-only and --apply — no UPDATE, no DELETE, Cloudflare and gcloud asked nothing', async () => {
+              const before = await attachedPortal(7);
+              for (const extra of [[], ['--apply']]) {
+                const w = sqlSpy();
+                const r = await remove(extra, { ...NO_ROAD, wrapConn: w.wrapConn });
+                expect(r.verdict).toBe(`NO-GO — ${H} is an ADOPTED portal host (id ${before.id}: cf_adopted_at is set) — a portal row attached as a custom hostname. Its row is NEVER switched off by this script. It is taken off the platform by hostname release, which deletes the custom hostname and leaves the row active and reached by nothing; switching the row off afterwards is the portal undo of the runbook ("A portal host"), in the SU db console: ${CMD} hostname release --host ${H} --apply. Nothing was written`);
+                expect(w.seen).toEqual([]);
+                expect(r.changing).toEqual([]);
+                expect(r.sent).toEqual([]);
+                expect(r.calls.filter((c) => /^gcloud |^git /.test(c))).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            });
+
+            test('a portal row that is NOT adopted stays "not a client hostname": NO-GO, nothing written, nothing deleted', async () => {
+              await portalRow(7);
+              const before = await whole();
+              for (const extra of [[], ['--apply']]) {
+                const w = sqlSpy();
+                const r = await remove(extra, { ...NO_ROAD, wrapConn: w.wrapConn });
+                expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test is a hosts row with role 'portal' \(id \d+\), not a client hostname — this stage removes a client's hostname and nothing else/);
+                expect(w.seen).toEqual([]);
+                expect(pz.saas.deletes).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            });
           });
         });
 

@@ -1014,7 +1014,20 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   `prove` for a portal row, and `ref/FRONT_DOOR_RUNBOOK.md` "A portal host".
   The portal's branding and its login code follow the host's brand
   (`lib/portalBrand.brandIdOf`); `prove` reads that from
-  `/api/portal/branding`'s `Cache-Control`. Still open:
+  `/api/portal/branding`'s `Cache-Control`. A portal host on a firm's OWN
+  domain (a zone outside the platform's account) is attached as a custom
+  hostname — the portal row adopted as it stands by `hostname add --adopt`,
+  keyless `prove` (hosts-s12; runbook "A portal host", (c), the third way;
+  AI_CONTEXT §41 rollout tooling, "A PORTAL row"). Built and rehearsed, not
+  yet run against the real accounts. Still open:
+  - **The first real portal host on a tenant's own domain** settles what the
+    rehearsal cannot: that Cloudflare validates over HTTP once the tenant's
+    `CNAME` exists, and that the platform zone's Cache Rule keeps
+    `/portal/portal.js` — a file cached by extension — out of the cache on a
+    custom hostname (`prove` fails `cache` if not). The keyless `prove` of
+    such a host does not make the keyed proofs (the host and kind the app
+    derived, the tenant entered, the client address, uploads, the path
+    forms) and does not ask `/p`.
   - **Still UNVERIFIED after the first portal host:** what a Custom Domain
     does past the account's daily request limit; whether the zone's route
     list is paged. (`prove` read GO through Cloudflare, so the encoded path it

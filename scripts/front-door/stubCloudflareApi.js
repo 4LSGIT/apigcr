@@ -448,7 +448,9 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
       const mine = u.searchParams.get('account.id') === accountId;
       const hit = mine && u.searchParams.get('name') === zoneName;
       const more = mine ? zones.get(u.searchParams.get('name')) : null;
-      if (more) return ok([{ id: more.id, name: more.name, status: more.status, plan: { name: 'Free Website' }, account: { id: accountId } }]);
+      // more.account bends the answer's own account: null = the key is left out, an object = that account (a zone
+      // RETURNED to the account-filtered question that does not say it is the account's — the caller must not take it)
+      if (more) return ok([{ id: more.id, name: more.name, status: more.status, plan: { name: 'Free Website' }, ...(more.account === null ? {} : { account: more.account || { id: accountId } }) }]);
       return ok(hit ? [{ id: zoneId, name: zoneName, status: zoneState.status, plan: { name: 'Free Website' }, account: { id: accountId } }] : []);
     }
     if (method === 'GET' && api === `/zones/${zoneId}/workers/routes`) return ok(routes.map((r) => ({ ...r })));

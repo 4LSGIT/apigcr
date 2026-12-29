@@ -7384,7 +7384,11 @@ open work: `ref/plans.md` "Front door, hosts and routes".
   still answers on the app host as before. The first portal row is live
   (`portal.virtualmediationcenter.com`, `hosts` row 6, brand 1, since 2026-12-19); its rollout
   is `scripts/frontDoor.js` `host --portal` / `check` / `prove` and the runbook's "A portal host"
-  (the rollout tooling, below).
+  (the rollout tooling, below). A portal host goes to the Worker one of three ways: a Custom Domain or a route
+  `<host>/*` when its zone is in the platform's Cloudflare account, or — a firm's own domain, whose zone is not — as a
+  custom hostname on the platform zone, the portal row attached as it stands by `hostname add --adopt` (rehearsed, not
+  yet run against the real accounts; the rollout tooling, below, "A PORTAL row"). The app reads neither
+  `cf_custom_hostname_id` nor `cf_adopted_at`: it serves a portal row the same whichever way the name arrives.
 - **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08) + the Worker
   `cloudflare/front-door/` (S4b1, 12-08; deployed as `yc-front-door` by the rollout tooling, below):** the one place that decides
   whether a request came through the firm's own proxy, and so which of its headers are believed.
@@ -7577,7 +7581,8 @@ open work: `ref/plans.md` "Front door, hosts and routes".
   the API only (a `!`). A CLIENT's own hostname (hosts-routes S5b; run against the real accounts since 2026-12-17 —
   `michtax.net` added, proven and removed that day, the firm's own two hosts adopted 12-19; runbook, "A client's own hostname
   (Cloudflare for SaaS)") is a custom hostname on the platform zone (`FRONT_DOOR_PLATFORM_ZONE`, whose route `*/*` names the
-  Worker) and a `public` row that also carries Cloudflare's id, `hosts.cf_custom_hostname_id`
+  Worker) and a `public` row that also carries Cloudflare's id, `hosts.cf_custom_hostname_id` (a `portal` row carries it too
+  when attached by adoption — "A PORTAL row", below)
   (`scripts/hostsS5bCustomHostname.js`, then `scripts/hostsS5eAdoptedAt.js` for `hosts.cf_adopted_at` — each CHECK / `--apply`; every stage
   that reads or writes a client hostname's row is a NO-GO naming the missing one until then) —
   the id is what makes a row a client hostname to the script. Stages `platform` (read-only) and `hostname add | status | remove | release
@@ -7612,7 +7617,26 @@ open work: `ref/plans.md` "Front door, hosts and routes".
   `own` permits adopt and release, and `status` / `check` of an attached adopted host say a road that does not stand as a NO-GO.
   `remove` asks gcloud nothing. `hostname status` never changes an adopted row's status or primary; attached-and-not-yet-pointed
   is a GO in `status` (the stage that says what to do next) and a NO-GO "nothing proven yet, and nothing wrong" in `check` and
-  "nothing to prove yet" in `prove` (exit 1 both); after the tenant's DNS change the row is proven as any client row; an
+  "nothing to prove yet" in `prove` (exit 1 both); after the tenant's DNS change the row is proven as any client row;
+  A PORTAL row (hosts-s12; rehearsed in `stubRun.js` step 15b, not yet run against the real accounts; runbook, "A portal host",
+  (c), the third way): `hostname add --adopt` takes an ACTIVE portal row as well as an active public one (`L.ADOPTABLE_ROLES`)
+  and writes the same two columns, nothing else — the row is made first by `host --portal --allow-other-zone`, and there is
+  no born-pending portal row and no flag: the row's role says what the host is. Differences from a public row, all read from
+  the role: `directRoad` is never asked (a portal row has no domain mapping — nothing serves the name until the tenant ADDS
+  its one DNS-only `CNAME`, and a released row stays active and reached by nothing, switched off by hand as the runbook's
+  portal undo); `add --adopt` refuses a name whose zone IS in the platform's account (that host takes a Custom Domain or a
+  route) and `--apex` — it asks every suffix of the name of two labels or more, by name and account, and only an EMPTY answer
+  to each counts as "not ours" (a zone returned under another account or none, or a read that failed, is "not shown", a refusal);
+  the two hand states (the mark with no id; a portal row with an id and no mark) are one sentence each in add, status and
+  release (`L.markWithoutId`, `L.portalIdWithoutMark`); `release` takes a name that no longer RESOLVES (no A and no AAAA answer, `DNS_NONE` only) as shown
+  not to arrive; `check --host` judges it as a client hostname is judged (never by the routes of a zone its last two labels
+  name) with no road condition; `prove --host` is keyless (`stageProvePortalClient`, pinned on source like the client
+  variant; `proveTarget` gives it kind `client`, which `keyedSender` refuses) — per address family the key gate, `/` → 302
+  `/portal/`, the login page, the refused paths, `/portal/portal.js` twice uncached and byte-identical to the app host's,
+  `/api/portal/branding` twice with the owner's `Cache-Control` — and names the keyed proofs it did not make; `--tenant` is
+  refused there. A portal row holding the id WITHOUT the mark is a state no stage writes (a ✗ in `check`, a refusal in
+  `prove`, `release` and `add`). The platform zone's Cache Rule covers the name (the tenant's record is DNS only); no rule is
+  made in the tenant's zone; an
   adoption that stopped half-way (a custom hostname, an active row without its id) is looked up and named by `status` and
   `check`; a hostname Cloudflare reports gone, replaced, moved, blocked or being deleted under a live row is a NO-GO naming
   `remove` (or `release`, by the row's mark),

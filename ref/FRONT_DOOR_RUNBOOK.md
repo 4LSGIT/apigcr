@@ -24,7 +24,7 @@ procedure, not the log.
 | wrangler logged in | `npx wrangler@<WRANGLER_VERSION> login` once, in a terminal. The script never logs in. If a stage says the login has expired, log in again and repeat the stage. A `CLOUDFLARE_API_TOKEN` in the shell is ignored on purpose: wrangler is given a short list of environment variables (`PATH`, `HOME`, `TMPDIR`, the locale, the proxy variables, `XDG_CONFIG_HOME`) and nothing else, so only the login counts. |
 | the network, the first time | `npx` fetches the pinned wrangler from the npm registry when it is not in the cache yet (the version is pinned; nothing checks the package's integrity). Step 1 warms the cache. A registry outage is a NO-GO that changes nothing. |
 | gcloud logged in | `gcloud auth login`. Needed by `check` (the mode, the log) and by `secret` the first time (it reads the service URL from gcloud so nobody types it, and checks the service holds no `FRONT_DOOR_SECRET` env var). |
-| gcloud's `beta` component, for a firm host or an adopted one | `gcloud components install beta`, once, by hand (`gcloud components list` shows it). Cloud Run domain mappings are read with `gcloud beta run domain-mappings describe` — by `check --host` of a firm's public host, `hostname add --adopt`, `hostname release`, and `hostname status` / `check --host` of an adopted host. The script never installs it: every gcloud child runs with prompts off, and a gcloud asked for a command group it lacks would install it by itself, so the script first reads `gcloud info --format=json(installation.components)` and runs `gcloud beta` only when `beta` is listed. Missing, the mapping reads "was not read" with a line naming the install command — a `!` in `check`, a NO-GO in `add --adopt` and `release`. |
+| gcloud's `beta` component, for a firm host or an adopted one | `gcloud components install beta`, once, by hand (`gcloud components list` shows it). Cloud Run domain mappings are read with `gcloud beta run domain-mappings describe` — by `check --host` of a firm's public host, `hostname add --adopt`, `hostname release`, and `hostname status` / `check --host` of an adopted host — of a PUBLIC row in each case: a portal row attached as a custom hostname has no mapping and gcloud is not asked about one. The script never installs it: every gcloud child runs with prompts off, and a gcloud asked for a command group it lacks would install it by itself, so the script first reads `gcloud info --format=json(installation.components)` and runs `gcloud beta` only when `beta` is listed. Missing, the mapping reads "was not read" with a line naming the install command — a `!` in `check`, a NO-GO in `add --adopt` and `release`. |
 | a session key holding `sql.ro` | for `prove` only, in the environment: `export YC_SESSION_KEY=…` — never an argument. `prove` sends it only to a host the database names: an active `hosts` row or the app's own host — and on a public host only to a URL that a `yc-front-door` route covers, after the routes were read and the path answered `401` without a key. |
 | the Cloud SQL proxy | started by the script itself, as every migration script here. |
 | a database account that can write the tenant registry | for the stages that write a `hosts` row (`host`, `hostname add`, `hostname status`, `hostname remove`), read-only runs included: `admin_user=<account> admin_password=<its password>` in front of the command (another account on the server and database `.env` names). The app's own account in `.env` cannot tell whether the registry schema (`yc_master`) exists, and without the two variables those stages stop before they write — `hostname remove` aside, which does its work and ends NO-GO. `scripts/frontDoorAccountProvision.js` makes an account for exactly this, `yc_hosts`. See "The tenant registry". |
@@ -540,7 +540,9 @@ registry gives to another tenant.
   `hostname add` for a client hostname, `hostname remove` for an off one. The
   `hosts` row is left as it is and its registry row is made. `hostname status`
   does not do it for a row that is already active, and an adopted host has no
-  stage that does: its registry row is written by hand.
+  stage that does: its registry row is written by hand. (A portal row
+  attached as a custom hostname has its registry row from `host --portal`,
+  the stage that made the row.)
 - **A removal is never held up by the registry.** `hostname remove --apply`
   switches the `hosts` row off and deletes the custom hostname even when the
   registry cannot be read or written, or holds a row this stage does not
@@ -1172,10 +1174,13 @@ known answers 421, or as the staff app on the origin meant for clients. For the 
 reason the undo runs the other way: routing off first, the row after.
 
 Steps 1 to 4 (the Worker, the secret, the mode) are done once and are not
-repeated here. The zone of `<host>` must be a zone of
-`CLOUDFLARE_ACCOUNT_ID`; the script takes it to be the host's last two
+repeated here. For a Custom Domain or a route the zone of `<host>` must be a
+zone of `CLOUDFLARE_ACCOUNT_ID`; the script takes it to be the host's last two
 labels, as in the section above, and reads the zone's route list as one page
-(UNVERIFIED whether Cloudflare pages it).
+(UNVERIFIED whether Cloudflare pages it). A hostname whose zone is NOT in
+that account — a firm's own domain, `portal.their-firm.com` — can take
+neither: it is attached as a custom hostname, the third way of (c), and for
+it (b) is skipped and (d) and (e) read differently (each says how, below).
 
 **Before the row**
 
@@ -1232,6 +1237,13 @@ at 0, is a GO that writes nothing. `--portal` with `--public` is refused.
 Until the hostname is routed the row changes nothing a client sees.
 
 - GO. Wait a minute before (c): each instance reads the host list every 60 s.
+  The GO's `Next:` names the Cache Rule and the Custom Domain or route. For
+  a hostname outside the platform domain it goes on `— or, when the zone of
+  <host> is not in the platform's Cloudflare account: … hostname add --host
+  <host> --adopt`: the third way of (c), for which (b) is skipped. Run again
+  on a row that is attached already (it holds a custom hostname id), the
+  `Next:` is `hostname status --host <host>` and names no Cache Rule, Custom
+  Domain or route.
 - NO-GO "was being inserted by another run at the same moment": two runs
   met. Nothing was written by this one; run it again.
 - Undo — only AFTER (c)'s undo: SU db console,
@@ -1255,7 +1267,20 @@ before (c) (first run, 2026-12-19).
   file is what Cloudflare caches unasked.
 - Undo: delete the rule.
 
-**(c) (by hand) The Custom Domain, or the route `<host>/*`**
+NOT for a hostname attached as a custom hostname (the third way of (c)):
+no rule is made in the tenant's zone, and nobody of ours can make one there.
+The tenant's record is DNS only, so the request enters Cloudflare on the
+PLATFORM zone and that zone's settings apply. The rule that covers it is the
+platform zone's own, made once — **All incoming requests** → **Bypass
+cache** ("A client's own hostname (Cloudflare for SaaS)", "Once: the
+platform zone", step 5). `prove` asks `/portal/portal.js` twice through the
+host there too, and a `cache` NO-GO names that rule. That a zone's Cache
+Rule applies to a custom hostname's requests is UNVERIFIED for a file
+Cloudflare caches by extension: the JSON answer read on the firm's names
+(`DYNAMIC`, 2026-12-19) is not cached unasked, a `.js` file is — the first
+`prove` of such a portal host is what shows it.
+
+**(c) (by hand) The Custom Domain, or the route `<host>/*` — or, for a zone that is not ours, a custom hostname**
 
 Step 7 as written: either **Add** → **Custom Domain** → `<host>` (Cloudflare
 makes the DNS record and the certificate), or **Add** → **Route** →
@@ -1286,6 +1311,154 @@ sending nothing with the key, from that machine only. `dig @1.1.1.1 <host>`
 shows whether the name exists; `prove` runs once this machine's own resolver
 answers it.
 
+**(c), the third way: the hostname's zone is not in the platform's account — attach it as a custom hostname**
+
+When it applies: `<host>` is under a domain whose zone is in another
+Cloudflare account, or at another DNS host altogether — a firm's own domain
+(`portal.their-firm.com`). No Custom Domain and no route of ours can name
+it. The name is then a **custom hostname on the platform zone**, as a
+client's own hostname is ("A client's own hostname (Cloudflare for SaaS)"):
+that section's "Once: the platform zone" must be done (`node
+scripts/frontDoor.js platform` reads GO), and the stages below use its API
+token (`FRONT_DOOR_CF_API_TOKEN`). Rehearsed against the stand-in API
+(`stubRun.js`, step 15b); NOT yet run against the real accounts.
+
+The row is the portal row of (a), made with `--allow-other-zone`. It is
+ATTACHED as it stands — the same two columns an adopted public host gets,
+the custom hostname id and the adoption mark (`cf_custom_hostname_id`,
+`cf_adopted_at`); role, status, brand and every other column are not
+written. There is no second kind of portal row and no flag for it: the row
+says what the host is. What differs from adopting a public host: a portal
+row has NO road of its own (no Cloud Run domain mapping), so gcloud is not
+asked for one and nothing serves the name until the tenant's record exists.
+
+1. Attach it:
+
+   ```
+   node scripts/frontDoor.js hostname add --host <host> --adopt [--dcv txt]            # read-only
+   node scripts/frontDoor.js hostname add --host <host> --adopt [--dcv txt] --apply
+   ```
+
+   - Read-only GO: `CHECK passed, nothing written. --apply will: create the
+     custom hostname at Cloudflare …; write Cloudflare's id and the adoption
+     mark into the ACTIVE portal row (id N) and nothing else of it … Nothing
+     serves <host> until the tenant ADDS one DNS record …`.
+   - `--apply` GO: `<host> is ATTACHED at Cloudflare (custom hostname …) and
+     its portal row is what it was but for that id and the adoption mark …
+     Nothing serves the name until the tenant's DNS record points at the
+     platform.` ONE `POST …/custom_hostnames`, then one statement on the row.
+     Run again it posts nothing twice and writes nothing.
+   - NO-GO `has no hosts row — --adopt attaches a row that EXISTS`: (a) first.
+   - NO-GO `is a portal row with status '…', not active`: the row was
+     switched off; set it active by hand ((a)'s undo, reversed) first.
+   - The stage asks Cloudflare, by name and for the configured account,
+     about EVERY suffix of the name that has two labels or more, the name
+     itself first (`portal.their-firm.com`, then `their-firm.com`): a zone
+     may be three labels deep. The ✓ line names the suffixes it asked.
+   - NO-GO `is under <zone>, a zone of the platform's own Cloudflare
+     account`: one of those suffixes IS a zone of ours, whatever its status
+     — use the Custom Domain or the route above. The line also says when
+     the name already is a Custom Domain or has a whole-host route of the
+     Worker.
+   - NO-GO `whether the zone of <host> is in the platform's own Cloudflare
+     account was not shown`: one of those questions was not answered (the
+     wrangler login, the zone list), or Cloudflare RETURNED the zone without
+     saying it is this account's — another account's id in the answer, or
+     none. Only an empty answer to every question counts as "not ours". Put
+     the read right and run it again.
+   - NO-GO `is a portal row, and --apex is for a public host`: a portal host
+     is never a zone's apex here.
+   - A plain `hostname add` (no `--adopt`) of a portal row is refused and
+     names `--adopt`: without it the stage writes a PUBLIC row, born pending.
+   - The refusals of every client hostname hold too: the app in mode `off`,
+     the platform zone not in order, a name under the platform zone or the
+     app zone, the API token.
+
+2. (the tenant, at whoever runs their DNS) ONE record, ADDED — there is no
+   present record to replace:
+
+   ```
+   <host>  CNAME  hosts.<pz>        DNS only, where the tenant's DNS is at Cloudflare
+   ```
+
+   `<pz>` is the platform zone; `hostname add` and `hostname status` print
+   the line whole. DNS only (grey) at Cloudflare: proxied, the tenant's own
+   zone settings would run first. With HTTP validation (the default) the
+   certificate is issued only AFTER the record exists, so `https://<host>`
+   fails for the minutes in between — nothing is interrupted, because
+   nothing was served on the name before. With `--dcv txt` in step 1,
+   `hostname status` prints the `_acme-challenge.<host>  TXT` records first;
+   the tenant creates those, the certificate is issued, and the CNAME is
+   added after, so the certificate is there when the name first resolves
+   (issued by TXT ahead of the record on three public names, 2026-12-17 and
+   2026-12-19; not yet tried for a portal host).
+
+3. Read it, as often as wanted:
+
+   ```
+   node scripts/frontDoor.js hostname status --host <host>
+   ```
+
+   - GO `<host> is a PORTAL host ATTACHED at Cloudflare, and the tenant's
+     DNS is not pointed at the platform …`: the normal waiting state. It
+     gives the certificate's state, the TXT records while they are wanted,
+     and the record the tenant adds. Nothing is wrong and nothing is asked of
+     gcloud.
+   - GO `<host> is an active portal host attached as a custom hostname (row
+     id N) and Cloudflare reports both statuses active; nothing to write` →
+     (d). Before it, the stage says per address family whether the name,
+     asked without a key, ARRIVES through the Worker. `--apply` writes
+     nothing for this row: its status is never changed and it is never a
+     primary.
+   - GO `… the hostname is in service and its certificate is not active at
+     this moment`: wait, and run it again.
+   - NO-GO naming `hostname release`: Cloudflare no longer has the hostname
+     as ours (gone, another record of the name, `moved`, blocked). The row
+     is still active; release, then attach again or switch the row off.
+   - NO-GO `is an active portal row with NO custom hostname id, and
+     Cloudflare HAS a custom hostname of that name … an adoption that
+     stopped half-way`: run step 1's `--apply` again (it finds the hostname
+     and writes only the row), or `hostname release --apply`.
+   - Two states only a hand can have made, each said in one sentence by
+     step 1, this stage and `hostname release`, and written by none of them.
+     NO-GO `carries the adoption mark (cf_adopted_at) and no custom hostname
+     id — not a state this script writes`: the id and the mark are written
+     and cleared together, so this is not an add that stopped half-way and
+     no `--apply` fills it. NO-GO `is an active portal row that holds a
+     custom hostname id and no adoption mark`: a portal row is never born
+     pending, so nothing here reads it as a custom hostname. For both: look
+     at the row in the SU db console and put it right there.
+
+Then (d) and (e), which read this host as a portal host attached as a custom
+hostname.
+
+- Undo, in this order:
+  1. (the tenant) deletes the `CNAME` (and the `TXT` records); wait out its
+     TTL. The name then resolves nowhere.
+  2. `node scripts/frontDoor.js hostname release --host <host>` (read-only),
+     then `--apply`: the custom hostname is deleted at Cloudflare FIRST,
+     then the id and the mark are cleared in one statement. It refuses
+     (`still answers THROUGH Cloudflare … First the tenant DELETES the
+     name's record`) while the name still arrives through Cloudflare from
+     this machine; a name that no longer RESOLVES (no `A` and no `AAAA`
+     answer) is shown not to arrive, and one family that resolves is asked
+     over https as for any adopted host. gcloud is not asked.
+     The refusal is by the `cf-ray` header of the answer, whoever's
+     Cloudflare gave it. Where the tenant's own zone is hosted at Cloudflare
+     and a PROXIED record of theirs still covers the name — a proxied
+     wildcard (`*.their-firm.com`) — the name goes on answering with a
+     `cf-ray` after the `CNAME` is deleted, and release goes on refusing.
+     The tenant then makes that record DNS only (grey) or removes it, its
+     TTL passes, and release is run again.
+  3. The row is still ACTIVE and nothing reaches it — the GO says so. Switch
+     it off in the SU db console, (a)'s undo:
+     `UPDATE hosts SET status = 'off' WHERE hostname = '<host>' AND role = 'portal'`
+     — unless the host is to be attached again.
+
+  `hostname remove` refuses such a row (it carries the adoption mark) and
+  names `hostname release`: the script never switches an attached portal row
+  off.
+
 **(d) `check --host <host>`**
 
 ```
@@ -1299,6 +1472,26 @@ node scripts/frontDoor.js check --host <host>
 - GO "its routes or its Custom Domains were not read" → put the `!` line
   above it right (the wrangler login, the zone) and run it again. `check`
   never points at `prove` for a portal host while either list is unread.
+- GO "is a portal host and its zone is not in the platform's Cloudflare
+  account" → the third way of (c): the `Next:` is `hostname add --host
+  <host> --adopt`. It is said only when Cloudflare answered the question
+  about the zone (the name's last two labels) with an empty list; a zone
+  returned under another account or none, or a list not read, is the line
+  above.
+
+For a portal row that holds no custom hostname id, `check --host` and
+`hostname status` each make ONE more read, where the platform zone is
+configured and an API token is at hand: the platform zone's custom hostnames,
+asked for this name (a GET; nothing is written). Cloudflare holding one is
+an adoption that stopped half-way, and both say so as a NO-GO. When that
+read fails, `check` prints `! custom hostname <host>  Cloudflare was not
+read (…) — whether an adoption of <host> stopped half-way, leaving a custom
+hostname of that name, is not shown` and judges the row as before;
+`hostname status` is a NO-GO `is an active portal row with no custom
+hostname id (id N), and Cloudflare was not read (…) — whether it is a portal
+host routed in the platform's own account or an adoption that stopped
+half-way … is not shown`. Without a platform zone or a token the read is
+not made and neither line appears.
 - NO-GO with a ✗: another Worker's route covers the hostname and is not
   known to lose to ours, or the hostname is a Custom Domain of another
   Worker.
@@ -1308,6 +1501,29 @@ It asks the host for the diagnostic path without a key, not `/api/version`
 key gate" is the ✓. Anything else is printed as a fact with its reason — the
 hostname not routed yet, the Worker without its secret, the mode off, or the
 row under a minute old.
+
+A portal host attached as a custom hostname ((c), the third way) is judged
+from the platform zone and its custom hostname record — never from the
+routes or Custom Domains of a zone its name's last two labels say, which is
+not ours — and gcloud is not asked about a road of its own (the line `the
+road of <host> (a PORTAL host attached as a custom hostname)  none of its
+own, and none is asked for` says so):
+
+- GO `is a portal host attached as a custom hostname: the platform zone is
+  in order and Cloudflare reports its custom hostname active, and without a
+  key it answers as the app's key gate` → (e).
+- NO-GO `nothing proven yet, and nothing wrong: … the tenant's DNS is not
+  pointed at the platform yet` (exit 1): attached, the tenant's record not
+  added. Not a fault; `hostname status` says what is awaited.
+- GO `its custom hostname is not ready at Cloudflare` → `hostname status`.
+- GO `asked without a key the host does not answer as the app's key gate` →
+  the tenant's DNS record, something of the tenant's in front of us, or a
+  host list an instance has not read yet; never to `prove`.
+- NO-GO `Cloudflare no longer has its custom hostname as ours` → `hostname
+  release`. NO-GO `its custom hostname was not read at Cloudflare` → the API
+  token or Cloudflare; run it again.
+- A portal row that holds the id and NO adoption mark is a ✗: no stage
+  writes that state. Look at the row in the SU db console.
 
 **(e) `prove --host <host>`**
 
@@ -1370,6 +1586,37 @@ diagnostic path as written are "not sent".
   `from_front_door`: step 3. On any NO-GO that is not this machine's
   network, take the routing off before finding out why.
 
+For a portal host attached as a custom hostname ((c), the third way) `prove`
+is KEYLESS: the name's zone is not ours, the tenant's own DNS, proxy or
+Cloudflare zone can stand in front of us, and NO request of the run carries
+the session key — none is needed, one in the environment is not used, and
+`--tenant` is refused (the tenant is in the keyed answer only). It refuses
+before asking the host anything unless the platform zone is in order and
+Cloudflare reports the hostname and its certificate active under the id the
+row holds (attached and not yet pointed is `NO-GO — nothing to prove yet,
+and nothing wrong`). Then, over EACH address family that has a road:
+
+- the diagnostic path answers the app's `401` through Cloudflare (the four
+  marks of the section above);
+- `/` is a 302 to `/portal/`, `/portal/login.html` is 200 html, and the six
+  paths of step 3 above are 404 — a failure is a NO-GO naming the path;
+- `/portal/portal.js` twice, not from Cloudflare's cache, and byte for byte
+  the app's own host's file (`cache`, `asset`);
+- `/api/portal/branding` twice: 200, not from Cloudflare's cache, with the
+  `Cache-Control` the app sets for the row's owner — `no-store` for a
+  brand's portal, `public, max-age=300` for the firm's (`branding`).
+
+The GO line and the report name what was NOT proven, each needing the key:
+the mode the origin reports, the host and the kind the app derived, the
+tenant it entered the request as, the secret header gone before any route,
+the client address it saw, the 20 MB upload, the path forms. Not asked
+either: `/p` arriving as the 302 to the public host. The Worker, its secret and the app
+are the same for every hostname: those are proven with the key by `node
+scripts/frontDoor.js prove --host <an app host>`. On a `cache` NO-GO read
+(b); on `branding`, the row's brand; on any NO-GO that is not this
+machine's network, have the tenant delete the record ((c)'s undo, step 1)
+before finding out why.
+
 **(f) (by hand) The portal in a browser**
 
 Open `https://<host>/portal/login.html`. The logo is the brand's (the
@@ -1421,6 +1668,11 @@ Worker. In the database it is a `hosts` row of role `public` that also
 carries Cloudflare's id of the custom hostname
 (`hosts.cf_custom_hostname_id`) — that id is what makes it a client
 hostname to `check`, `prove`, `hostname remove` and `hostname release`.
+One other kind of row carries the id: a PORTAL row whose hostname is under
+a tenant's own domain, attached as it stands by `hostname add --adopt` ("A
+portal host", (c), the third way). It is a portal host attached as a custom
+hostname, not a public one: this section's platform zone, API token and
+no-key rule hold for it, and the stages read its role from the row.
 Below, `<host>` is the client's hostname and `<pz>` the platform zone.
 "Client" and "tenant" mean the same here; the firm itself is the first one
 ("The firm's own hosts (4lsg.com, www)").
@@ -1429,7 +1681,8 @@ Rehearsed against a stand-in API, then run against the real accounts: the
 platform zone is set up, an apex (`michtax.net`) was added, proven and
 removed on 2026-12-17, and the firm's own two hosts were adopted on
 2026-12-19 ("The firm's own hosts (4lsg.com, www)"). Not run against the
-real accounts: `hostname release`, and the fallback. Every Cloudflare fact below was read in
+real accounts: `hostname release`, the fallback, and a portal row attached
+as a custom hostname. Every Cloudflare fact below was read in
 Cloudflare's documentation on 2026-12-10 — the apex, TXT validation and
 what applies to a client whose own zone is at Cloudflare on 2026-12-16 —
 unless it is marked UNVERIFIED.
@@ -1660,7 +1913,11 @@ What differs from every other kind of host:
 
 A name with an ACTIVE public row and a road of its own to the app — a Cloud
 Run domain mapping of the service, Ready, its certificate provisioned — is
-attached without ever leaving service:
+attached without ever leaving service. (An ACTIVE PORTAL row is attached by
+the same command and gets the same two columns, with no road of its own
+asked for: "A portal host", (c), the third way, has its steps, its verdicts
+and its undo. The points below are written for a public row; where a portal
+row differs, that section says so.)
 
 ```
 node scripts/frontDoor.js hostname add --host <host> --adopt [--dcv txt] [--apex]
@@ -1691,15 +1948,18 @@ gcloud says of a domain mapping decides nothing about what a row IS.
   `hostname status --apply` turning it on) also restate `cf_adopted_at IS
   NULL`, so a marked row is written by neither.
 - Refused, nothing written: no row, or a row that is not an active public
-  row without an id (a plain `hostname add` over an active row names
-  `--adopt`; an active row that holds an id without the mark is a client
-  hostname already and is not marked afterwards); `--brand` naming another
-  owner than the row's; a name with no domain mapping (an active public row
-  without one is attached by path routes or a Worker route — adopting it is
-  not built), a mapping of another service, one that is not ready, or one
-  gcloud could not read. gcloud is asked here because adoption keeps the
-  name's own road as its undo: the question is whether that road stands
-  today.
+  or portal row without an id (a plain `hostname add` over an active row
+  names `--adopt`; an active row that holds an id without the mark is a
+  client hostname already and is not marked afterwards — for a portal row
+  that state is one no stage writes); `--brand` naming another owner than
+  the row's; for a public row, a name with no domain mapping (an active
+  public row without one is attached by path routes or a Worker route —
+  adopting it is not built), a mapping of another service, one that is not
+  ready, or one gcloud could not read. gcloud is asked there because
+  adoption of a public host keeps the name's own road as its undo: the
+  question is whether that road stands today. A portal row is not asked
+  that question; it is refused when its zone is in the platform's own
+  account, and with `--apex`.
 - `hostname status` never changes an adopted row's status or primary.
   Until the tenant's DNS changes it ends `GO — <host> is ATTACHED at
   Cloudflare and the tenant's DNS is not pointed at the platform …` (exit
@@ -1739,8 +1999,10 @@ gcloud says of a domain mapping decides nothing about what a row IS.
   this machine, still answers with a `cf-ray` (put the old DNS record back
   and wait out its TTL), when the name could not be asked at all, for a row
   that holds an id without the mark (a client hostname: `remove` is its way
-  out), and for a name without a ready mapping of its own — release would
-  leave an active host that nothing serves. Rerun after a failure it
+  out), and for a public row's name without a ready mapping of its own —
+  release would leave an active host that nothing serves. (A released
+  portal row IS left active and unreached, said in the verdict; its row is
+  switched off by hand as the last step of the portal undo.) Rerun after a failure it
   finishes what is left: a hostname Cloudflare no longer has, an id still
   in the row.
 - **An adopted host whose domain mapping is gone has no scripted way off
@@ -1812,7 +2074,9 @@ answers there are invented and marked so in
 - the answer for a fallback origin that was never set, and the envelope of
   the quota and DELETE answers beyond the documented `result`;
 - the dashboard wording of steps 2 to 6 beyond what is quoted;
-- that the zone's Cache Rule applies to a custom hostname's requests.
+- that the zone's Cache Rule applies to a custom hostname's requests;
+- everything about a PORTAL row attached as a custom hostname beyond the
+  rehearsal: no such host has been run against the real accounts.
 
 ### The firm's own hosts (4lsg.com, www)
 
@@ -2822,4 +3086,12 @@ item stands, and what comes between the firm's public hosts and `enforce`:
     an expired login never run there (the read-only `check` is what shows the
     real login works);
   - the git check of `--apply` (the rehearsal skips it with a flag the script
-    accepts in a rehearsal only).
+    accepts in a rehearsal only);
+  - a portal host attached as a custom hostname (step 15b): the stand-in
+    turns the hostname and its certificate active when the rehearsal says
+    the tenant's record exists, answers the name from the same copy of the
+    portal allowlist, and "the name does not resolve" is a table the
+    rehearsal hands the script. It shows what the stages send, write and
+    conclude — not that Cloudflare validates over HTTP once a tenant's
+    `CNAME` exists, that the platform zone's Cache Rule keeps a `.js` file
+    of a custom hostname out of the cache, or what a resolver answers.

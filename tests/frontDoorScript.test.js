@@ -1255,9 +1255,16 @@ describe('prove', () => {
       const target = (role) => FD.proveTarget({ stub: false, env: {}, appUrl: async () => `https://${HOST}`, db: async () => fakeConn({ appUrl: `https://${HOST}`, hosts: [{ hostname: HOST, role, brand_id: 7 }], client: { [HOST]: 'c'.repeat(36) } }) }, HOST);
       expect(await target('public')).toMatchObject({ kind: 'client', via: `https://${HOST}` });
       expect((await target('public')).own).toBeUndefined();
-      for (const role of ['app', 'portal']) {
-        await expect(target(role)).rejects.toThrow(new RegExp(`^the hosts row of ${HOST.replace(/\./g, '\\.')} \\(id 1\\) holds a custom hostname id and its role is '${role}', not public — .* Nothing was sent$`));
+      for (const [role, said] of [['app', 'not public'], ['portal', 'with no adoption mark']]) {
+        await expect(target(role)).rejects.toThrow(new RegExp(`^the hosts row of ${HOST.replace(/\./g, '\\.')} \\(id 1\\) holds a custom hostname id and its role is '${role}', ${said} — .* Nothing was sent$`));
       }
+      // a PORTAL row that carries the id AND the adoption mark is a portal host attached as a custom hostname: the
+      // keyless kind too, never the app's own host — and an app row with the mark is still a Stop
+      const marked = (role) => FD.proveTarget({ stub: false, env: {}, appUrl: async () => `https://${HOST}`, db: async () => fakeConn({ appUrl: `https://${HOST}`, hosts: [{ hostname: HOST, role, brand_id: 7 }], client: { [HOST]: 'c'.repeat(36) }, adopted: [HOST] }) }, HOST);
+      expect(await marked('portal')).toEqual({ app: `https://${HOST}`, via: `https://${HOST}`, kind: 'client', brand: 7, firm: false, redirect: false, primary: null, portalClient: true });
+      await expect(marked('app')).rejects.toThrow(/its role is 'app', not public — a state no stage of this script writes/);
+      // …and on a table that has no adoption mark yet a portal row with an id is not guessed at: the migration is named
+      await expect(FD.proveTarget({ stub: false, env: {}, appUrl: async () => `https://${HOST}`, db: async () => fakeConn({ appUrl: `https://${HOST}`, hosts: [{ hostname: HOST, role: 'portal' }], client: { [HOST]: 'c'.repeat(36) }, mark: false }) }, HOST)).rejects.toThrow(/hosts has no column `cf_adopted_at` — .*hostsS5eAdoptedAt\.js.* Nothing was sent$/);
       // …and without an id the shortcut is what it was: no row is read
       const conn = fakeConn({ appUrl: `https://${HOST}`, hosts: [{ hostname: HOST, role: 'public' }], client: {} });
       expect(await FD.proveTarget({ stub: false, env: {}, appUrl: async () => `https://${HOST}`, db: async () => conn }, HOST)).toEqual({ app: `https://${HOST}`, via: `https://${HOST}`, kind: 'app', own: true });
@@ -2801,7 +2808,11 @@ describe('a row\'s role, read as the app reads it', () => {
   test('no role is compared raw anywhere in the script: every comparison is roleOf\'s, or of a row readHosts returned', () => {
     const lib = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'front-door', 'lib.js'), 'utf8');
     expect(lib.match(/\b\w+\.role\s*[!=]==?/g) || []).toEqual(['row.role ==']);          // roleOf's own null test
-    expect(lib.match(/roleOf\((row|made)\) !== '(app|public|portal)'/g)).toHaveLength(13);          // S5e: planAdoption and releaseRefusal read it the same way
+    expect(lib.match(/roleOf\((row|made)\) !== '(app|public|portal)'/g)).toHaveLength(11);
+    // S5e + hosts-s12: planAdoption, releaseRefusal and releaseClientHost take a public OR a portal row — by roleOf, against the one list
+    expect(lib.match(/ADOPTABLE_ROLES\.includes\((role|roleOf\(was\))\)/g)).toHaveLength(3);
+    expect(L.ADOPTABLE_ROLES).toEqual(['public', 'portal']);
+    expect(lib.match(/roleOf\(row\) === 'portal'/g)).toHaveLength(5);          // adoptedNotAdded, portalIdWithoutMark, planClientHost, clientRowRefusal, removalRefusal
     const fd = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
     // the script's comparisons are all of rows from L.readHosts (stageCheck, hostApp, stageRoutes, stagePlatform, hostnameStatus, proveTarget) or go through L.roleOf / L.hostRole (nextStep, proveTarget, hostnameRelease)
     expect(fd.match(/\bL\.readHosts\(conn\)/g)).toHaveLength(6);
@@ -3033,6 +3044,12 @@ describe('check: what comes next', () => {
     ['the routes or the Custom Domains were not read — even when "routed"', { routed: true, unread: true }, /^GO — mode accept, firm\.example-platform\.test is a portal host; its routes or its Custom Domains were not read \(the ! line above\)\. Next: put that right, then node scripts\/frontDoor\.js check --host firm\.example-platform\.test$/],
     ['nobody said whether they were read', { routed: true }, /were not read/],
     ['unread is null', { routed: true, unread: null }, /were not read/],
+    // the zone list answered with nothing for the name: no Custom Domain and no route of ours can name the host —
+    // the next step is the other stage, never "put that right"
+    ['unread because its zone is not in the configured account', { routed: false, unread: true, zoneNotOurs: true }, /^GO — mode accept, firm\.example-platform\.test is a portal host and its zone is not in the platform's Cloudflare account \(the ! line above\): no Custom Domain and no route of ours can name it\. Next: node scripts\/frontDoor\.js hostname add --host firm\.example-platform\.test --adopt \(runbook, "A portal host", \(c\), the third way\), then node scripts\/frontDoor\.js hostname status --host firm\.example-platform\.test$/],
+    ['zoneNotOurs is not literally true', { routed: false, unread: true, zoneNotOurs: 'yes' }, /were not read \(the ! line above\)\. Next: put that right, then/],
+    ['zoneNotOurs is false', { routed: false, unread: true, zoneNotOurs: false }, /were not read \(the ! line above\)\. Next: put that right, then/],
+    ['zoneNotOurs on a row whose lists WERE read changes nothing', { routed: true, unread: false, zoneNotOurs: true }, /the whole hostname goes to the Worker\. Next: node scripts\/frontDoor\.js prove --host/],
   ])('a portal row, %s', (_n, over, re) => {
     const r = FD.nextStep({ ...full, hosts: PORROW, ...over });
     expect(r.ok).toBe(true);
@@ -4670,9 +4687,9 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
       ['hostname add with no --host', ['hostname', 'add'], /hostname needs --host/],
       ['--brand on status', ['hostname', 'status', '--host', CLIENT, '--brand', '7'], /--brand goes with hostname add/],
       ['--brand on remove', ['hostname', 'remove', '--host', CLIENT, '--brand', '7'], /--brand goes with hostname add/],
-      ['--public on hostname', ['hostname', 'add', '--host', CLIENT, '--public'], /a client hostname is always a public host/],
-      ['--portal on hostname', ['hostname', 'add', '--host', CLIENT, '--portal'], /a client hostname is always a public host/],
-      ['--allow-other-zone on hostname', ['hostname', 'add', '--host', CLIENT, '--allow-other-zone'], /a client hostname is always a public host/],
+      ['--public on hostname', ['hostname', 'add', '--host', CLIENT, '--public'], /^hostname takes --host, --apply and \(add only\) --brand: the row says what the host is — a new client hostname is a public host, and a portal row is made by host --portal and then attached with hostname add --adopt$/],
+      ['--portal on hostname', ['hostname', 'add', '--host', CLIENT, '--portal'], /^hostname takes --host, --apply and \(add only\) --brand: the row says what the host is — a new client hostname is a public host, and a portal row is made by host --portal and then attached with hostname add --adopt$/],
+      ['--allow-other-zone on hostname', ['hostname', 'add', '--host', CLIENT, '--allow-other-zone'], /^hostname takes --host, --apply and \(add only\) --brand: the row says what the host is — a new client hostname is a public host, and a portal row is made by host --portal and then attached with hostname add --adopt$/],
       ['an action word after another stage', ['check', 'add'], /one stage at a time/],
       ['--brand on platform', ['platform', '--brand', '7'], /--public and --brand belong to host/],
     ])('refused: %s', (_n, argv, re) => {
@@ -6079,6 +6096,450 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
         expect(r.reqs).toEqual([]);
         expect(r.text).not.toContain(real);
         expect(r.text).not.toContain(real.slice(0, 12));
+      });
+    });
+  });
+
+  describe('a PORTAL row attached as a custom hostname (host --portal, then hostname add --adopt): check and prove', () => {
+    // the row is a portal row, active, with the custom hostname id AND the adoption mark; the stand-in app answers the
+    // host as a portal host (its allowlist, its files, the branding route's Cache-Control by the row's brand)
+    const portalApp = (brand = 7, over = {}) => ({ key: KEY, host: CLIENT, kind: 'portal', portal: true, brand, mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, ...over });
+    const portalConn = (brand = 7, more = {}) => ({ hosts: [{ hostname: 'firm.example-platform.test' }, { hostname: CLIENT, role: 'portal', status: 'active', brand_id: brand }], client: { [CLIENT]: CF_ID }, adopted: [CLIENT], ...more });
+    const ENV = { FRONT_DOOR_CF_API_TOKEN: API_TOKEN, YC_SESSION_KEY: KEY };
+    const check = (o = {}) => run(['check', '--host', CLIENT], { conn: portalConn(), ...o });
+    const prove = (o = {}) => run(['prove', '--host', CLIENT], { conn: portalConn(), env: ENV, ...o });
+    const mappingCalls = (r) => r.f.calls.filter((c) => /^gcloud beta run domain-mappings/.test(c.line));
+    const attached = (ssl = 'pending_validation') => { seed({ status: 'pending', ssl: { id: 's', status: ssl, method: 'txt', type: 'dv' } }); stub.app.on = null; };
+    const ROAD = /the road of book\.client-firm\.test \(a PORTAL host attached as a custom hostname\)\s+none of its own, and none is asked for: the platform is the name's only road, from the moment the tenant's DNS record points at it/;
+    // judged as a client hostname: nothing is asked about a zone named by the name's last two labels, nor of gcloud
+    const judgedAsAClientHostname = (r) => {
+      expect([...new Set(r.sent.filter((q) => /zones\?name=/.test(q.url)).map((q) => new URL(q.url).searchParams.get('name')))].sort()).toEqual([PZ, 'example-platform.test'].sort());
+      expect(r.sent.some((q) => /workers\/domains\?hostname=/.test(q.url))).toBe(false);
+      expect(r.text).not.toMatch(/expected routes of|route covering book\.client-firm\.test|Custom Domain book\.client-firm\.test|zone client-firm\.test/);
+      expect(mappingCalls(r)).toEqual([]);
+      expect(r.text).not.toMatch(/road of its own of|Cloud Run domain mapping/);
+    };
+    const noKey = (r) => {
+      expect(r.keyed).toEqual([]);
+      expect(r.sent.some((q) => Object.keys(q.opts.headers || {}).some((h) => h.toLowerCase() === 'x-readonly-api-key'))).toBe(false);
+      expect(r.reqs.some((q) => 'x-readonly-api-key' in q.headers)).toBe(false);
+      expect(r.text).not.toContain(KEY);
+    };
+
+    describe('check --host', () => {
+      test('active at Cloudflare, the keyless question answered by our key gate: GO naming prove — with no road condition and gcloud never asked about a mapping', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const r = await check();
+        expectOneVerdict(r, true);
+        expect(r.verdicts[0]).toBe(`GO — mode accept, ${CLIENT} is a portal host attached as a custom hostname: the platform zone is in order and Cloudflare reports its custom hostname active, and without a key it answers as the app's key gate. Next: node scripts/frontDoor.js prove --host ${CLIENT}`);
+        expect(r.text).toMatch(/hosts rows\s+firm\.example-platform\.test \[app\]; book\.client-firm\.test \[portal\]/);
+        expect(r.text).toMatch(/client hostnames \(rows with a custom hostname id\)\s+book\.client-firm\.test \[active\]/);
+        expect(r.text).toMatch(/✓ custom hostname book\.client-firm\.test\s+status "active", ssl\.status "active"/);
+        expect(r.text).toMatch(ROAD);
+        expect(r.lines.filter((l) => /^ {2}[✗!] /.test(l))).toEqual([]);
+        expect(through(r).map((q) => q.url)).toEqual([FD.DIAG]);
+        expect(r.reqs.every((q) => q.method === 'GET')).toBe(true);
+        judgedAsAClientHostname(r);
+        noKey(r);
+        expect(stub.unmodelled).toEqual([]);
+      });
+
+      test.each([['pending_validation', 'NOT READY \\(ssl\\.status "pending_validation"\\)'], ['active', 'READY \\(ssl\\.status "active"\\)']])('attached, the tenant\'s record not added, the certificate %s: the NO-GO that says "nothing proven yet, and nothing wrong" — no road condition, never prove, never a ✗', async (ssl, cert) => {
+        attached(ssl);
+        const r = await check();
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toBe(`NO-GO — nothing proven yet, and nothing wrong: mode accept, ${CLIENT} is a portal host attached as a custom hostname, and the tenant's DNS is not pointed at the platform yet — nothing serves the name until it is, and nothing about it is proven through the Worker. Next: node scripts/frontDoor.js hostname status --host ${CLIENT} (the certificate, and the record the tenant adds).`);
+        expect(r.text).toMatch(new RegExp(`! custom hostname book\\.client-firm\\.test\\s+ATTACHED, the tenant's DNS not yet pointed at the platform: status "pending" \\(id ${CF_ID}\\); the certificate is ${cert}\\. Not a fault — nothing serves a portal host attached this way until the tenant adds its record`));
+        expect(r.text).toMatch(ROAD);
+        expect(r.text).not.toMatch(/served on its own road|ADOPTED host|own road answered/);
+        expect(r.text).toMatch(/https:\/\/book\.client-firm\.test\/api\/readonly\/front-door\s+.* — as expected while the tenant's DNS is not pointed at the platform$/m);
+        expect(r.verdicts[0]).not.toMatch(/prove --host|remove|does not stand|was not read/);
+        expect(r.lines.filter((l) => l.startsWith('  ✗ '))).toEqual([]);
+        expect(r.reqs.every((q) => q.method === 'GET')).toBe(true);
+        judgedAsAClientHostname(r);
+        noKey(r);
+      });
+
+      test('whatever gcloud would say of a mapping changes nothing: it is not asked, attached or in service', async () => {
+        for (const mapping of ['none', 'unread', 'notready', 'other', 'own']) {
+          pz.saas.hostnames.length = 0;
+          attached();
+          let r = await check({ mapping });
+          expect(r.verdicts[0]).toMatch(/^NO-GO — nothing proven yet, and nothing wrong: /);
+          expect(mappingCalls(r)).toEqual([]);
+          pz.saas.hostnames.length = 0;
+          seed();
+          stub.app.on = portalApp();
+          r = await check({ mapping });
+          expectOneVerdict(r, true);
+          expect(r.verdicts[0]).toMatch(/prove --host book\.client-firm\.test$/);
+          expect(mappingCalls(r)).toEqual([]);
+        }
+      });
+
+      test.each([
+        ['Cloudflare has none of that name', () => {}, /✗ custom hostname book\.client-firm\.test\s+Cloudflare has NO custom hostname of that name, and the row is active/],
+        ['Cloudflare reports it moved', () => { seed({ status: 'moved' }); }, /✗ custom hostname book\.client-firm\.test\s+Cloudflare reports it "moved" and the row is active/],
+        ['Cloudflare holds ANOTHER id under the name', () => { seed({ id: '9'.repeat(8) + CF_ID.slice(8) }); }, /✗ custom hostname book\.client-firm\.test\s+Cloudflare has another custom hostname under that name than the one the row holds/],
+      ])('%s: a ✗ and the NO-GO that names hostname release — never remove, never prove', async (_n, arrange, re) => {
+        arrange();
+        stub.app.on = portalApp();
+        const r = await check();
+        expectOneVerdict(r, false);
+        expect(r.text).toMatch(re);
+        expect(r.verdicts[0]).toBe(`NO-GO — ${CLIENT} is a portal host attached as a custom hostname and Cloudflare no longer has its custom hostname as ours (the ✗ line above) — it is an ADOPTED host, so its row stays active: node scripts/frontDoor.js hostname release --host ${CLIENT} --apply deletes the custom hostname and clears the id and the adoption mark (the undo of the adoption).`);
+        expect(r.text).not.toMatch(/hostname remove|prove --host/);
+        judgedAsAClientHostname(r);
+      });
+
+      test('in service at Cloudflare with the certificate not active: a !, GO naming hostname status — never prove', async () => {
+        seed({ status: 'active', ssl: { id: 's', status: 'pending_validation', method: 'txt', type: 'dv' } });
+        stub.app.on = portalApp();
+        const r = await check();
+        expectOneVerdict(r, true);
+        expect(r.text).toMatch(/! custom hostname book\.client-firm\.test\s+status "active", ssl\.status "pending_validation" — not both active/);
+        expect(r.verdicts[0]).toBe(`GO — mode accept, ${CLIENT} is a portal host attached as a custom hostname; its custom hostname is not ready at Cloudflare — both statuses must read active (the ! line above). Next: node scripts/frontDoor.js hostname status --host ${CLIENT}`);
+        judgedAsAClientHostname(r);
+      });
+
+      test('the custom hostname is not read at Cloudflare: a NO-GO that says so — whether the platform serves the name is not shown', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const wrap = (inner) => async (url, opts = {}) => { if (url.includes(`custom_hostnames?hostname=${CLIENT}`)) throw new Error('no answer within 20 s'); return inner(url, opts); };
+        const r = await check({ wrap });
+        expectOneVerdict(r, false);
+        expect(r.text).toMatch(/! custom hostname book\.client-firm\.test\s+unread \(/);
+        expect(r.verdicts[0]).toBe(`NO-GO — ${CLIENT} is a portal host attached as a custom hostname and its custom hostname was not read at Cloudflare (the ! line above) — whether the platform serves the name is not shown. Put the read right, then node scripts/frontDoor.js check --host ${CLIENT}.`);
+      });
+
+      test.each([['a 404', { keyless: 404 }], ['a bare 401 with no cf-ray', { keyless: 'bare401' }]])('in service and the keyless question answered by %s: GO, but to the tenant\'s DNS record — never to prove', async (_n, over) => {
+        seed();
+        stub.app.on = portalApp(7, over);
+        const r = await check();
+        expectOneVerdict(r, true);
+        expect(r.verdicts[0]).toMatch(/is a portal host attached as a custom hostname and Cloudflare reports its custom hostname active, but asked without a key the host does not answer as the app's key gate/);
+        expect(r.verdicts[0]).toMatch(new RegExp(`Next: look at the tenant's DNS record, wait a minute, then node scripts/frontDoor\\.js check --host ${CLIENT.replace(/\./g, '\\.')}$`));
+        expect(r.verdicts[0]).not.toMatch(/prove --host/);
+      });
+
+      test('a portal row with the id and NO adoption mark: a ✗ — a state no stage writes — and never a GO', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const r = await check({ conn: portalConn(7, { adopted: [] }) });
+        expectOneVerdict(r, false);
+        expect(r.text).toMatch(/✗ custom hostname book\.client-firm\.test\s+the row of book\.client-firm\.test is a PORTAL row that holds a custom hostname id and NO adoption mark — a state no stage of this script writes\. Look at the row in the SU db console/);
+        expect(r.verdicts[0]).toBe('NO-GO — a line above is marked ✗ — put that right before any stage.');
+        expect(mappingCalls(r)).toEqual([]);
+      });
+
+      test('a hosts table that has no cf_adopted_at yet: check is a ✗ and a NO-GO naming the migration — said of a portal host — and prove refuses before anything is sent', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const before = portalConn(7, { adopted: undefined, mark: false });
+        let r = await check({ conn: before });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toMatch(/^NO-GO — book\.client-firm\.test is a portal host attached as a custom hostname, and hosts has no column `cf_adopted_at` — .*node scripts\/hostsS5eAdoptedAt\.js.* Nothing about its row was judged\.$/);
+        expect(r.text).toMatch(/✗ custom hostname book\.client-firm\.test\s+hosts has no column `cf_adopted_at`/);
+        expect(r.text).not.toMatch(/Unknown column|hostname remove --host|hostname release --host|prove --host/);
+        expect(saasReqs(r)).toEqual([]);
+        expect(mappingCalls(r)).toEqual([]);
+        r = await prove({ conn: before });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toMatch(/^NO-GO — hosts has no column `cf_adopted_at` — .*\. Nothing was sent$/);
+        expect(r.verdicts[0]).not.toMatch(/a state no stage of this script writes/);
+        expect(r.sent).toEqual([]);
+        noKey(r);
+      });
+
+      test('a portal row with NO id is judged as it was: by the zone its name says — and a custom hostname Cloudflare holds for it is the half-way NO-GO', async () => {
+        stub.app.on = portalApp();
+        const plain = portalConn(7, { adopted: [], client: {} });
+        let r = await check({ conn: plain });
+        expectOneVerdict(r, true);
+        expect(r.sent.some((q) => /zones\?name=client-firm\.test/.test(q.url))).toBe(true);
+        expect(r.text).toMatch(/! Cloudflare \(read\)\s+zone client-firm\.test is not in the configured account/);
+        // the zone list answered with NOTHING for the name: the Next names the stage that attaches it, not "put that right"
+        expect(r.verdicts[0]).toBe(`GO — mode accept, ${CLIENT} is a portal host and its zone is not in the platform's Cloudflare account (the ! line above): no Custom Domain and no route of ours can name it. Next: node scripts/frontDoor.js hostname add --host ${CLIENT} --adopt (runbook, "A portal host", (c), the third way), then node scripts/frontDoor.js hostname status --host ${CLIENT}`);
+        expect(r.text).not.toMatch(/client hostnames \(rows with a custom hostname id\)\s+book/);
+        expect(r.text).not.toMatch(/attached as a custom hostname/);
+        // a zone Cloudflare RETURNED without saying it is the account's is not "not ours": the read is put right, and
+        // nothing is attached on that answer's word
+        for (const account of [null, { id: 'b2'.repeat(16) }]) {
+          stub.addZone('client-firm.test').account = account;
+          r = await check({ conn: plain });
+          expectOneVerdict(r, true);
+          expect(r.text).toMatch(/! Cloudflare \(read\)\s+zone client-firm\.test is not in the configured account \(Cloudflare lists it under another account, or under none\)/);
+          expect(r.verdicts[0]).toBe(`GO — mode accept, ${CLIENT} is a portal host; its routes or its Custom Domains were not read (the ! line above). Next: put that right, then node scripts/frontDoor.js check --host ${CLIENT}`);
+          stub.zones.delete('client-firm.test');
+        }
+        // Cloudflare has the hostname and the row holds no id: add --adopt stopped between its two writes
+        seed();
+        r = await check({ conn: plain });
+        expectOneVerdict(r, false);
+        expect(r.text).toMatch(/✗ custom hostname book\.client-firm\.test\s+Cloudflare HAS one, and the row holds no id — an adoption that stopped half-way/);
+        expect(r.verdicts[0]).toMatch(new RegExp(`^NO-GO — ${CLIENT.replace(/\./g, '\\.')} is an active portal row with NO custom hostname id, and Cloudflare HAS a custom hostname of that name \\(id ${CF_ID}, status "active"\\) — an adoption that stopped half-way`));
+        expect(r.verdicts[0]).toMatch(/hostname add --host book\.client-firm\.test --adopt --apply goes on from there/);
+        expect(r.verdicts[0]).not.toMatch(/hostname remove/);
+      });
+    });
+
+    describe('nextStep, state by state', () => {
+      const base = { accountProven: true, host: CLIENT, worker: { deployed: true }, secretSet: true, workerReady: true, mode: 'accept', hosts: [{ hostname: CLIENT, role: 'portal', status: 'active' }], log: { unread: null } };
+      const next = (client, over = {}) => FD.nextStep({ ...base, ...over, client });
+      test('each state of the record has its own verdict, and only "ready" names prove', () => {
+        expect(next({ platform: false, record: 'ready', keyless: true })).toMatchObject({ ok: false, line: `NO-GO — ${CLIENT} is a portal host attached as a custom hostname and the platform zone is not in order (the lines above) — node scripts/frontDoor.js platform.` });
+        expect(next({ platform: true, record: 'gone', keyless: null, out: 'THE WAY OUT' })).toMatchObject({ ok: false, line: `NO-GO — ${CLIENT} is a portal host attached as a custom hostname and Cloudflare no longer has its custom hostname as ours (the ✗ line above) — THE WAY OUT.` });
+        expect(next({ platform: true, record: 'gone', keyless: null }).line).toMatch(/hostname status --host book\.client-firm\.test names the way out\.$/);
+        expect(next({ platform: true, record: 'attached', keyless: false })).toMatchObject({ ok: false });
+        expect(next({ platform: true, record: 'attached', keyless: false }).line).toMatch(/^NO-GO — nothing proven yet, and nothing wrong: mode accept, /);
+        expect(next({ platform: true, record: 'unread', keyless: true })).toMatchObject({ ok: false });
+        expect(next({ platform: true, record: 'notready', keyless: true })).toMatchObject({ ok: true });
+        expect(next({ platform: true, record: 'notready', keyless: true }).line).toMatch(/hostname status --host book\.client-firm\.test$/);
+        expect(next({ platform: true, record: 'ready', keyless: false }).line).toMatch(/does not answer as the app's key gate/);
+        expect(next({ platform: true, record: 'ready', keyless: null }).line).toMatch(/this machine got no answer from the host itself — the ! line above\)\. Next: node scripts\/frontDoor\.js prove --host book\.client-firm\.test$/);
+        expect(next({ platform: true, record: 'ready', keyless: true })).toMatchObject({ ok: true });
+        for (const c of [{ platform: false, record: 'ready' }, { platform: true, record: 'gone' }, { platform: true, record: 'attached' }, { platform: true, record: 'unread' }, { platform: true, record: 'notready' }, { platform: true, record: 'ready', keyless: false }]) expect(next(c).line).not.toMatch(/prove --host/);
+      });
+      test('no state of it speaks of a road of its own, of a primary or of minted links — and the whole-host rungs of a plain portal row are not reached', () => {
+        for (const record of ['ready', 'notready', 'unread', 'gone', 'attached']) {
+          for (const keyless of [true, false, null]) {
+            const line = next({ platform: true, record, keyless, road: 'none' }, { routed: false, unread: true }).line;
+            expect(line).not.toMatch(/road of its own|does not stand|primary|minted|Custom Domain|whole hostname|routes or its/);
+            expect(line).toMatch(/is a portal host attached as a custom hostname/);
+          }
+        }
+        // without st.client the same row is the plain portal row it was
+        expect(FD.nextStep({ ...base, routed: true, unread: false }).line).toBe(`GO — mode accept, ${CLIENT} is a portal host and the whole hostname goes to the Worker. Next: node scripts/frontDoor.js prove --host ${CLIENT}`);
+      });
+    });
+
+    describe('prove --host: keyless, the portal\'s own proofs per address family', () => {
+      test.each([[7, 'no-store', 'the portal of brand 7', "brand 7's", "brand's"], [null, 'public, max-age=300', "the firm's portal", "the firm's", "firm's"]])('GO (brand %s): the key gate, / → /portal/, the login page, the refused paths, portal.js twice uncached and byte-identical, the branding route twice with "%s" — and not one keyed request', async (brand, cc, whose, whoseHost, logo) => {
+        seed();
+        stub.app.on = portalApp(brand);
+        const r = await prove({ conn: portalConn(brand) });
+        expectOneVerdict(r, true);
+        expect(r.verdicts[0]).toBe(`GO — every keyless proof passed through the portal host ${CLIENT} (a custom hostname), over IPv4; no request carried the session key. NOT proven, each needing the key: the host and kind the app derived, the tenant it entered, the client address it saw, uploads, the path forms. Next: Fred: open https://${CLIENT}/portal/login.html by hand — the ${logo} logo, then request a code (runbook, "A portal host")`);
+        noKey(r);
+        expect(r.text).toContain(`${CLIENT} is a PORTAL host attached as a custom hostname (Cloudflare for SaaS; ${whoseHost} client portal)`);
+        expect(r.text).toMatch(/NO request of this run carries the session key/);
+        expect(r.text).toMatch(new RegExp(`✓ Cloudflare reports the custom hostname active with an active certificate \\(id ${CF_ID}, the one the row holds\\)`));
+        expect(r.text).toMatch(/✓ without a key \/api\/readonly\/front-door answers 401 \(the app's key gate, through Cloudflare\) over IPv4/);
+        expect(r.text).toMatch(/✓ GET \/ is a 302 to \/portal\/, passed on unfollowed; \/portal\/login\.html is 200 html/);
+        expect(r.text).toMatch(/✓ 404, as on a portal host they must be: \/login {2}\/index\.html {2}\/scripts\.js {2}\/api\/version {2}/);
+        expect(r.text).toMatch(/✓ IPv4: \/portal\/portal\.js twice: cf-cache-status ABSENT, ABSENT — not served from Cloudflare's cache/);
+        expect(r.text).toMatch(/✓ IPv4: \/portal\/portal\.js through the host is byte-for-byte what the app's own host answers, both times/);
+        expect(r.text).toMatch(/✓ IPv4: \/api\/portal\/branding twice: 200, cf-cache-status ABSENT, ABSENT — Cloudflare neither served nor stored it/);
+        expect(r.text).toContain(`✓ IPv4: /api/portal/branding carries Cache-Control "${cc}" both times: the app took the request for ${whose}`);
+        // what reached the host: the keyless question, the gate's paths, then each pair — every one a GET with no key
+        const got = through(r).map((q) => `${q.method} ${q.url}`);
+        expect(got[0]).toBe(`GET ${FD.DIAG}`);
+        expect(got.slice(-4)).toEqual(['GET /portal/portal.js', 'GET /portal/portal.js', 'GET /api/portal/branding', 'GET /api/portal/branding']);
+        expect(got).toEqual(expect.arrayContaining(['GET /', 'GET /portal/login.html', 'GET /index.html', 'GET /scripts.js']));
+        expect(r.reqs.every((q) => q.method === 'GET' || q.method === 'HEAD')).toBe(true);
+        // the app's own host is asked for the file once, to compare the bytes — without a key
+        expect(r.sent.filter((q) => q.url === `${APP}/portal/portal.js`)).toHaveLength(1);
+        expect(mappingCalls(r)).toEqual([]);
+        expect(stub.unmodelled).toEqual([]);
+      });
+
+      test('both address families have a road: EVERY proof is made over each — the gate, both pairs — and the GO names both', async () => {
+        seed();
+        stub.app.on = portalApp();
+        // the bridge of these tests has no IPv6 road; this one hands an IPv6 request on as the stand-in's own
+        const wrap = (inner) => async (url, opts = {}) => inner(url, opts.family === 6 ? { ...opts, family: 4 } : opts);
+        const r = await prove({ wrap });
+        expectOneVerdict(r, true);
+        expect(r.verdicts[0]).toMatch(/^GO — every keyless proof passed through the portal host book\.client-firm\.test \(a custom hostname\), over IPv4 and IPv6; /);
+        const got = through(r).map((q) => q.url);
+        expect(got.filter((u) => u === FD.DIAG)).toHaveLength(2);
+        for (const u of ['/', '/portal/login.html', '/index.html']) expect(got.filter((x) => x === u)).toHaveLength(2);
+        expect(got.filter((u) => u === '/portal/portal.js')).toHaveLength(4);
+        expect(got.filter((u) => u === '/api/portal/branding')).toHaveLength(4);
+        expect(r.lines.filter((l) => /^ {2}· over IPv[46]:$/.test(l))).toEqual(['  · over IPv4:', '  · over IPv6:']);
+        for (const on of ['IPv4', 'IPv6']) {
+          expect(r.text).toContain(`✓ ${on}: /portal/portal.js through the host is byte-for-byte what the app's own host answers, both times`);
+          expect(r.text).toContain(`✓ ${on}: /api/portal/branding carries Cache-Control "no-store" both times`);
+        }
+        noKey(r);
+      });
+
+      test('it names what it could NOT prove without a key, in the report and in the GO line', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const r = await prove();
+        expectOneVerdict(r, true);
+        const not = r.lines.filter((l) => /NOT proven here/.test(l));
+        expect(not).toHaveLength(1);
+        expect(not[0]).toMatch(/each needs the session key, which never goes to a name whose zone is not ours: the mode the origin reports; the host and the kind the app derived; the tenant it entered the request as; the secret header gone before any route; the client address it saw; a 20 MB upload; the path forms\./);
+        expect(r.text).toMatch(/those proofs are made WITH the key on a host whose zone is in our account — node scripts\/frontDoor\.js prove --host <an app host>/);
+        expect(r.text).toMatch(/NOT tested here: the portal in a browser \(the logo, a login code\)/);
+        expect(r.verdicts[0]).toMatch(/NOT proven, each needing the key: /);
+      });
+
+      test('it needs NO session key: with none in the environment the run is the same GO', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const r = await prove({ env: { FRONT_DOOR_CF_API_TOKEN: API_TOKEN } });
+        expectOneVerdict(r, true);
+        expect(r.verdicts[0]).toMatch(/^GO — every keyless proof passed through the portal host /);
+      });
+
+      test('--tenant: refused up front — the tenant is in the keyed answer only — and nothing is asked of anyone', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const r = await run(['prove', '--host', CLIENT, '--tenant', '4lsg'], { conn: portalConn(), env: ENV });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toBe(`NO-GO — --tenant asks for a proof this run cannot make: the tenant the origin entered a request as is in the keyed answer only, and no request carrying the session key goes to ${CLIENT} — its zone is not in our account. Run node scripts/frontDoor.js prove --host ${CLIENT} without --tenant; the tenant is proven with the key on a host whose zone is ours. Nothing was asked of ${CLIENT}.`);
+        expect(r.sent).toEqual([]);
+        noKey(r);
+      });
+
+      test('attached, the tenant\'s record not added: "nothing to prove yet, and nothing wrong" — a NO-GO, and nothing is asked of the host', async () => {
+        attached();
+        const r = await prove();
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toBe(`NO-GO — nothing to prove yet, and nothing wrong: ${CLIENT} is a PORTAL host ATTACHED at Cloudflare, and the tenant's DNS is not pointed at the platform (status "pending"; the certificate is NOT READY (ssl.status "pending_validation")) — nothing serves the name until the tenant adds its record. After the tenant's DNS change: node scripts/frontDoor.js hostname status --host ${CLIENT}, then this stage. Nothing was asked of ${CLIENT}.`);
+        expect(through(r)).toEqual([]);
+        expect(mappingCalls(r)).toEqual([]);
+        noKey(r);
+      });
+
+      test.each([
+        ['Cloudflare has none of that name', () => {}, /^NO-GO — Cloudflare has no custom hostname book\.client-firm\.test, and the row is active — it is an ADOPTED host, so its row stays active: node scripts\/frontDoor\.js hostname release --host book\.client-firm\.test --apply /],
+        ['Cloudflare reports it moved', () => { seed({ status: 'moved' }); }, /^NO-GO — Cloudflare reports the custom hostname book\.client-firm\.test "moved", and the row is active — /],
+        ['Cloudflare holds ANOTHER id under the name', () => { seed({ id: '9'.repeat(8) + CF_ID.slice(8) }); }, /^NO-GO — Cloudflare has another custom hostname under the name book\.client-firm\.test than the one the row holds, and the row is active — /],
+        ['in service, the certificate not active', () => { seed({ status: 'active', ssl: { id: 's', status: 'pending_validation', method: 'txt', type: 'dv' } }); }, /^NO-GO — the custom hostname book\.client-firm\.test is not ready at Cloudflare — status "active", ssl\.status "pending_validation"; both must read active/],
+      ])('%s: a NO-GO before anything is asked of the host', async (_n, arrange, re) => {
+        arrange();
+        stub.app.on = portalApp();
+        const r = await prove();
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toMatch(re);
+        expect(r.verdicts[0]).toMatch(/Nothing was asked of book\.client-firm\.test\.$/);
+        expect(r.verdicts[0]).not.toMatch(/hostname remove/);
+        expect(through(r)).toEqual([]);
+        noKey(r);
+      });
+
+      test('a row with the id and no adoption mark: refused before any request — a state no stage writes', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const r = await prove({ conn: portalConn(7, { adopted: [] }) });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toMatch(/holds a custom hostname id and its role is 'portal', with no adoption mark — a state no stage of this script writes/);
+        expect(r.sent).toEqual([]);
+      });
+
+      test('the keyless question is not answered by our key gate: a NO-GO, and no portal proof is asked', async () => {
+        seed();
+        stub.app.on = portalApp(7, { keyless: 404 });
+        const r = await prove();
+        expectOneVerdict(r, false);
+        expect(through(r).map((q) => q.url)).toEqual([FD.DIAG]);
+        expect(r.text).not.toMatch(/portal\.js twice/);
+        noKey(r);
+      });
+
+      test('a path the portal\'s allowlist must refuse answers 200: a NO-GO that names it — the host is not served as a portal host', async () => {
+        seed();
+        stub.app.on = portalApp(7, { open: '/index.html' });
+        const r = await prove();
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toMatch(/\/index\.html/);
+        expect(r.verdicts[0]).not.toMatch(/every keyless proof passed/);
+        expect(r.text).not.toMatch(/portal\.js twice/);
+        noKey(r);
+      });
+
+      test('a cache in the path (cf-cache-status HIT on both pairs): the NO-GO names "cache" once, and the other proofs are still reported', async () => {
+        seed();
+        stub.app.on = portalApp(7, { cache: 'HIT' });
+        const r = await prove();
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toBe(`NO-GO — 2 proof(s) failed through the portal host ${CLIENT}: cache. No request carried the session key.`);
+        expect(r.text).toMatch(/✗ cache: IPv4: \/portal\/portal\.js twice: cf-cache-status HIT, HIT — a cache is in the path: the platform zone's Cache Rule \(.*\), or one of the tenant's own in front of us/);
+        expect(r.text).toMatch(/✗ cache: IPv4: \/api\/portal\/branding twice: cf-cache-status HIT, HIT — a cache is in the path/);
+        expect(r.text).toMatch(/✓ IPv4: \/portal\/portal\.js through the host is byte-for-byte what the app's own host answers, both times/);
+        expect(r.text).toMatch(/✓ IPv4: \/api\/portal\/branding carries Cache-Control "no-store" both times/);
+        noKey(r);
+      });
+
+      test.each([
+        ['the row says brand 7 and the app answers as the firm\'s portal', 7, null, 'public, max-age=300', 'no-store', 'the portal of brand 7'],
+        ['the row says the firm and the app answers as a brand\'s portal', null, 7, 'no-store', 'public, max-age=300', "the firm's portal"],
+      ])('whose portal: %s — the branding route\'s Cache-Control is the proof, and it fails', async (_n, rowBrand, appBrand, got, want, whose) => {
+        seed();
+        stub.app.on = portalApp(appBrand);
+        const r = await prove({ conn: portalConn(rowBrand) });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toBe(`NO-GO — 1 proof(s) failed through the portal host ${CLIENT}: branding. No request carried the session key.`);
+        expect(r.text).toContain(`✗ branding: IPv4: /api/portal/branding carries Cache-Control "${got}", "${got}", not "${want}" twice — the app did not take the request for ${whose}`);
+        noKey(r);
+      });
+
+      test('portal.js through the host is not the bytes of the app\'s own host: the NO-GO names "asset"', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const wrap = (inner) => async (url, opts = {}) => { const a = await inner(url, opts); return url === `${APP}/portal/portal.js` ? { ...a, body: Buffer.from('console.log("another build")') } : a; };
+        const r = await prove({ wrap });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toBe(`NO-GO — 1 proof(s) failed through the portal host ${CLIENT}: asset. No request carried the session key.`);
+        expect(r.text).toMatch(/✗ asset: IPv4: \/portal\/portal\.js is not what the app's own host answers \(through the host 200, 200 \| the app's own 200, other bytes\)/);
+        noKey(r);
+      });
+
+      // only the SECOND answer of a pair is wrong: "both times" is every answer, never one of them
+      const second = (path, bend) => { let n = 0; return (inner) => async (url, opts = {}) => { const a = await inner(url, opts); if (url !== `https://${CLIENT}${path}`) return a; n += 1; return n === 2 ? bend(a) : a; }; };
+      test('portal.js through the host: the FIRST answer is the app\'s bytes and the SECOND is not — still "asset"', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const r = await prove({ wrap: second('/portal/portal.js', (a) => ({ ...a, body: Buffer.from('console.log("another build")') })) });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toBe(`NO-GO — 1 proof(s) failed through the portal host ${CLIENT}: asset. No request carried the session key.`);
+        expect(r.text).toMatch(/✗ asset: IPv4: \/portal\/portal\.js is not what the app's own host answers \(through the host 200, 200 \| the app's own 200, other bytes\)/);
+        expect(r.text).not.toMatch(/byte-for-byte what the app's own host answers, both times/);
+        noKey(r);
+      });
+
+      test('the branding route: the FIRST answer carries the owner\'s Cache-Control and the SECOND another — still "branding"', async () => {
+        seed();
+        stub.app.on = portalApp(7);
+        const r = await prove({ conn: portalConn(7), wrap: second('/api/portal/branding', (a) => ({ ...a, headers: { ...a.headers, 'cache-control': 'public, max-age=300' } })) });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toBe(`NO-GO — 1 proof(s) failed through the portal host ${CLIENT}: branding. No request carried the session key.`);
+        expect(r.text).toContain('✗ branding: IPv4: /api/portal/branding carries Cache-Control "no-store", "public, max-age=300", not "no-store" twice — the app did not take the request for the portal of brand 7');
+        expect(r.text).not.toMatch(/carries Cache-Control "no-store" both times/);
+        noKey(r);
+      });
+
+      test('the branding route does not answer 200: the NO-GO names "branding"', async () => {
+        seed();
+        stub.app.on = portalApp();
+        const wrap = (inner) => async (url, opts = {}) => { const a = await inner(url, opts); return url === `https://${CLIENT}/api/portal/branding` ? { ...a, status: 503 } : a; };
+        const r = await prove({ wrap });
+        expectOneVerdict(r, false);
+        expect(r.text).toMatch(/✗ branding: IPv4: \/api\/portal\/branding answered 503, 503, not 200 twice/);
+        expect(r.verdicts[0]).toMatch(/1 proof\(s\) failed through the portal host book\.client-firm\.test: branding\./);
+      });
+
+      test('the SOURCE of stageProvePortalClient builds no keyed sender and reads no key, and stageProve hands over before it reads one', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
+        const start = src.indexOf('\nasync function stageProvePortalClient(');
+        expect(start).toBeGreaterThan(-1);
+        const fn = src.slice(start, src.indexOf('\n}\n', start));
+        expect(fn).toMatch(/assertPortalGateHolds\(ctx, host, via, fam\)/);
+        expect(fn).not.toMatch(/keyedSender|sessionKey\(|x-readonly-api-key|diag\(|headers:/i);
+        // the one mention of the key: masking a value that happens to be in the environment
+        expect(fn.match(/YC_SESSION_KEY/g)).toHaveLength(1);
+        expect(fn).toMatch(/ctx\.masker\.add\(String\(ctx\.env\.YC_SESSION_KEY/);
+        const sp = src.slice(src.indexOf('\nasync function stageProve('));
+        const hand = sp.indexOf("if (kind === 'client' && portalClient === true) return stageProvePortalClient(");
+        expect(hand).toBeGreaterThan(-1);
+        expect(hand).toBeLessThan(sp.indexOf('sessionKey(ctx)'));
+        // …and before the client variant's own hand-over, which would take the row for a public host
+        expect(hand).toBeLessThan(sp.indexOf("if (kind === 'client') return stageProveClient("));
       });
     });
   });

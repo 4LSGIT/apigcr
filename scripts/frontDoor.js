@@ -48,9 +48,9 @@
  *                                                         zone's apex (allowed only when the zone is hosted at
  *                                                         Cloudflare); --dcv txt: the certificate by a TXT record
  *   node scripts/frontDoor.js hostname add --adopt --host H [--apex] [--dcv http|txt] [--apply]
- *                                                         an EXISTING active public row attached as it stands: the
- *                                                         custom hostname, and TWO columns of the row — its id
- *                                                         and the adoption mark
+ *                                                         an EXISTING active public or portal row attached as it
+ *                                                         stands: the custom hostname, and TWO columns of the row
+ *                                                         — its id and the adoption mark
  *   node scripts/frontDoor.js hostname status --host H [--apply]
  *                                                         what Cloudflare says of it; --apply turns the row active
  *                                                         once Cloudflare reports it ready
@@ -117,6 +117,12 @@
  * that exist on a portal host — and before any request carries the session
  * key it reads the routes, asks the keyless question a public host is asked,
  * and holds the host to the portal's allowlist (runbook, "A portal host").
+ * A portal host whose zone is NOT in our account cannot take a Custom Domain
+ * or a route: its ACTIVE row is attached as a custom hostname by `hostname
+ * add --adopt` (below), and from then on it is judged and proved as a client
+ * hostname is — from the platform zone and the custom hostname record, and
+ * with NO request carrying the session key — while the app goes on serving
+ * it as a portal host.
  * A CLIENT'S OWN hostname (Cloudflare for SaaS: a custom hostname on the
  * platform zone, whose route `*` + `/*` sends every hostname of that zone to
  * the Worker) is a public row that also carries Cloudflare's id of the custom
@@ -144,6 +150,12 @@
  * The name's ROAD OF ITS OWN (a Cloud Run domain mapping of the service) is
  * read (directRoad) only where the question is of this moment: `--adopt` and
  * `release` both leave the row active on that road, so it must stand NOW.
+ * A PORTAL row is adopted the same way and carries the same mark, with one
+ * difference: it has NO road of its own and none is asked for. Nothing
+ * serves its name until the tenant ADDS the DNS record, the undo is the
+ * tenant deleting that record and then `hostname release`, and the released
+ * row stays active and reached by nothing (switched off by hand: the
+ * runbook's portal undo).
  * Until scripts/hostsS5eAdoptedAt.js has run, every stage that reads or
  * writes a client hostname's row is a NO-GO naming it.
  *
@@ -358,7 +370,7 @@ function parseArgs(argv) {
   if (a.adopt && a.brand != null) throw new Stop('--adopt takes no --brand: it attaches an existing row as it stands, and the row says whose host it is');
   if (a.stage === 'hostname') {
     if (!HOSTNAME_ACTIONS.includes(a.action)) throw new Stop(`hostname takes one of ${HOSTNAME_ACTIONS.join(' | ')} — as in ${CMD} hostname add --host <the client's hostname>`);
-    if (a.public || a.portal || a.allowOtherZone) throw new Stop('hostname takes --host, --apply and (add only) --brand: a client hostname is always a public host outside our zones');
+    if (a.public || a.portal || a.allowOtherZone) throw new Stop('hostname takes --host, --apply and (add only) --brand: the row says what the host is — a new client hostname is a public host, and a portal row is made by host --portal and then attached with hostname add --adopt');
     if (a.brand != null && !adds) throw new Stop('--brand goes with hostname add: afterwards the row says whose host it is');
     if (!a.host) throw new Stop('hostname needs --host <hostname>');
   }
@@ -889,7 +901,9 @@ function listCutShort(body) {
  */
 async function cloudflareTriggers(ctx, host) {
   const cfg = await ctx.loadConfig();
-  const res = { zone: null, routes: null, domains: null, subdomain: null, notes: [] };
+  // zoneNotOurs: true ONLY when Cloudflare answered the account-filtered question with an empty list — never for a
+  // zone it returned under another account or under none, and never for a list that was not read
+  const res = { zone: null, routes: null, domains: null, subdomain: null, notes: [], zoneNotOurs: false };
   const sub = await ctx.cfGet(`/accounts/${cfg.account}/workers/scripts/${WORKER}/subdomain`);
   if (sub.error || !sub.body) res.notes.push(`workers.dev state unread (${sub.error || 'HTTP ' + sub.status})`);
   else if (sub.body.success) res.subdomain = { enabled: !!sub.body.result.enabled, previews: !!sub.body.result.previews_enabled };
@@ -897,7 +911,7 @@ async function cloudflareTriggers(ctx, host) {
   if (!zoneName) { res.notes.push('no zone to look in (FRONT_DOOR_APP_ZONE unset)'); return res; }
   const z = await ctx.cfGet(`/zones?name=${encodeURIComponent(zoneName)}&account.id=${cfg.account}`);
   if (z.error || !z.body || !z.body.success || !Array.isArray(z.body.result)) { res.notes.push(`zone ${zoneName} unread (${z.error || 'HTTP ' + z.status})`); return res; }
-  if (!z.body.result.length) { res.notes.push(`zone ${zoneName} is not in the configured account`); return res; }
+  if (!z.body.result.length) { res.zoneNotOurs = true; res.notes.push(`zone ${zoneName} is not in the configured account`); return res; }
   // [docs 2026-12-10, List Zones: result[].name, result[].status = initializing | pending | active | moved]
   const zr = z.body.result.find((x) => x && x.name === zoneName);
   if (!zr) { res.notes.push(`zone ${zoneName} unread (Cloudflare answered with another zone's name)`); return res; }
@@ -1010,9 +1024,23 @@ function nextStep(st) {
   if (!row && st.clientPending) return go(`mode ${st.mode}; ${hostArg} is a PENDING client hostname — Cloudflare had not reported it ready when its row was last written, and the app does not serve it.`, `${CMD} hostname status --host ${hostArg}`);
   if (row && !L.HOST_ROLES.includes(role)) return noGo(`the hosts row of ${hostArg} has role '${String(row.role).slice(0, 40)}' — not app, public or portal: the app serves no such host and this script will not guess what it is. Correct the row.`);
   if (!row) return go(`mode ${st.mode}; no hosts row for the host yet.`, `${CMD} host --apply --host ${hostArg} (an app host under the platform domain), or ${CMD} host --public --brand <id> --host ${hostArg} (a brand's public host), or ${CMD} host --portal [--brand <id>] --host ${hostArg} (a client-portal host)`);
+  if (role === 'portal' && st.client) {
+    // a portal row attached as a custom hostname: its zone is not ours to read — judged as a client hostname is, with
+    // no road of its own to ask about
+    const what = `${hostArg} is a portal host attached as a custom hostname`;
+    if (!st.client.platform) return noGo(`${what} and the platform zone is not in order (the lines above) — ${CMD} platform.`);
+    if (st.client.record === 'gone') return noGo(`${what} and Cloudflare no longer has its custom hostname as ours (the ✗ line above) — ${st.client.out || `${CMD} hostname status --host ${hostArg} names the way out`}.`);
+    // never a GO: nothing was proven, and a wrapper that reads the first word (or the exit code) must not take it for one
+    if (st.client.record === 'attached') return noGo(`nothing proven yet, and nothing wrong: mode ${st.mode}, ${what}, and the tenant's DNS is not pointed at the platform yet — nothing serves the name until it is, and nothing about it is proven through the Worker. Next: ${CMD} hostname status --host ${hostArg} (the certificate, and the record the tenant adds).`);
+    if (st.client.record === 'unread') return noGo(`${what} and its custom hostname was not read at Cloudflare (the ! line above) — whether the platform serves the name is not shown. Put the read right, then ${CMD} check --host ${hostArg}.`);
+    if (st.client.record !== 'ready') return go(`mode ${st.mode}, ${what}; its custom hostname is not ready at Cloudflare — both statuses must read active (the ! line above).`, `${CMD} hostname status --host ${hostArg}`);
+    if (st.client.keyless === false) return go(`mode ${st.mode}, ${what} and Cloudflare reports its custom hostname active, but asked without a key the host does not answer as the app's key gate (the line above): the tenant's DNS record, something of the tenant's in front of us, or a host list an instance has not read yet.`, `look at the tenant's DNS record, wait a minute, then ${CMD} check --host ${hostArg}`);
+    return go(`mode ${st.mode}, ${what}: the platform zone is in order and Cloudflare reports its custom hostname active${st.client.keyless === true ? ', and without a key it answers as the app\'s key gate' : ' (this machine got no answer from the host itself — the ! line above)'}.`, `${CMD} prove --host ${hostArg}`);
+  }
   if (role === 'portal') {
     // the WHOLE hostname or nothing: the portal keeps its login token in the browser, so whatever answers any path of
     // this origin can read it. st.unread: false only when both the routes and the Custom Domains were read
+    if (st.unread !== false && st.zoneNotOurs === true) return go(`mode ${st.mode}, ${hostArg} is a portal host and its zone is not in the platform's Cloudflare account (the ! line above): no Custom Domain and no route of ours can name it.`, `${CMD} hostname add --host ${hostArg} --adopt (${PORTAL_RUNBOOK}, (c), the third way), then ${CMD} hostname status --host ${hostArg}`);
     if (st.unread !== false) return go(`mode ${st.mode}, ${hostArg} is a portal host; its routes or its Custom Domains were not read (the ! line above).`, `put that right, then ${CMD} check --host ${hostArg}`);
     if (st.routed !== true) return go(`mode ${st.mode}, ${hostArg} is a portal host; the whole hostname does not go to the Worker yet (no Custom Domain and no route ${hostArg}/* names it).`, `Fred: ${PORTAL_RUNBOOK} (the Cache Rule, then the Custom Domain or the route ${hostArg}/*), then ${CMD} check --host ${hostArg}`);
     return go(`mode ${st.mode}, ${hostArg} is a portal host and the whole hostname goes to the Worker.`, `${CMD} prove --host ${hostArg}`);
@@ -1172,7 +1200,11 @@ async function stageCheck(ctx) {
   // account, so nothing about it is read from a zone found by its last two labels, nor from path routes.
   const clientIds = await L.clientHostIds(conn);
   const isClientRow = (status) => !!host && clientIds.has(host) && hosts.some((h) => h.hostname === host && h.status === status && h.role === 'public');
-  const hostIsClient = isClientRow('active');
+  // …and a PORTAL row that carries one: a portal host whose zone is in another account, attached by hostname add --adopt.
+  // Judged as a client hostname (the platform zone, the custom hostname record, the keyless ask) — never by the
+  // routes or Custom Domains of a zone found by its last two labels
+  const hostIsPortalClient = !!host && clientIds.has(host) && hosts.some((h) => h.hostname === host && h.status === 'active' && h.role === 'portal');
+  const hostIsClient = isClientRow('active') || hostIsPortalClient;
   st.clientPending = isClientRow('pending');
   const clientAny = hostIsClient || st.clientPending;
   if (clientIds.size) row('client hostnames (rows with a custom hostname id)', [...clientIds].map(([h, c]) => `${h} [${c.status}]`).join('; '));
@@ -1184,11 +1216,15 @@ async function stageCheck(ctx) {
   const hostIsPublic = !!pubRow && !hostIsFirm;
   const firmRedirects = hostIsFirm && redirectsToPrimary(hosts, pubRow);
   // a portal host: the whole hostname is ours, as an app host's — and nothing but the Worker may answer any of it
-  const hostIsPortal = !!host && hosts.some((h) => h.hostname === host && h.status === 'active' && h.role === 'portal');
+  const portalRow = !hostIsPortalClient && !!host ? hosts.find((h) => h.hostname === host && h.status === 'active' && h.role === 'portal') || null : null;
+  const hostIsPortal = !!portalRow;
   const trig = await cloudflareTriggers(ctx, clientAny ? null : host);
   st.trig = trig;
   // an app host and a portal host: the whole hostname or nothing, and never "routed" on a list that was not read
   if (host && !hostIsPublic && !clientAny) st.unread = !trig.routes || !trig.domains;
+  // a plain portal row whose zone the configured account does not hold: no Custom Domain and no route of ours can name
+  // it, and the next step is another stage (nextStep) — the fact as cloudflareTriggers established it, not its printed note
+  st.zoneNotOurs = hostIsPortal && trig.zoneNotOurs === true;
   if (trig.subdomain) row('workers.dev address', trig.subdomain.enabled || trig.subdomain.previews ? 'ENABLED — the Worker has an address nobody routed' : 'off (and preview URLs off)', trig.subdomain.enabled || trig.subdomain.previews ? '✗' : '✓');
   if (trig.zone) row(`zone ${trig.zone.name}`, `in the configured account, plan ${trig.zone.plan || 'unknown'}`, '✓');
   if (hostIsClient) st.client = await clientHostFacts(ctx, conn, host, clientIds.get(host).cf, row);
@@ -1273,7 +1309,8 @@ async function stageCheck(ctx) {
       st.hostStatus = r.status;
       const why = notOurKeyGate(r);
       st.client.keyless = !why;
-      const notYet = st.client.record === 'attached' ? ' — as expected while the tenant\'s DNS is not pointed at the platform: the name\'s own road answered' : ' — the name does not reach the app, through Cloudflare, as a host the app knows';
+      const notYet = st.client.record !== 'attached' ? ' — the name does not reach the app, through Cloudflare, as a host the app knows'
+        : hostIsPortalClient ? ' — as expected while the tenant\'s DNS is not pointed at the platform' : ' — as expected while the tenant\'s DNS is not pointed at the platform: the name\'s own road answered';
       row(`https://${host}${DIAG}${clientRedirects ? ' (POST: the row redirects a GET to its primary)' : ''}`, why ? `${why}${notYet}` : '401 without a key, through Cloudflare — the app\'s key gate: the name reaches the Worker and the app', why ? ' ' : '✓');
     } catch (e) {
       row(`https://${host}`, `no answer (${e.message})`, '!');
@@ -1326,8 +1363,8 @@ async function stageCheck(ctx) {
   // nothing — the ✗ stays as loud and the verdict is the routing's. Not read at all: a `!` with the reason.
   // an active public row with no custom hostname id, and a custom hostname of that name at Cloudflare all the same:
   // an adoption that stopped half-way. Read-only, and asked only where a platform zone is configured and a token at hand
-  if (pubRow) {
-    const half = await halfAdopted(ctx, host);
+  if (pubRow || portalRow) {
+    const half = await halfAdopted(ctx, host, portalRow ? 'portal' : 'public');
     st.half = (half && half.text) || null;
     if (half && half.unread) row(`custom hostname ${host}`, `Cloudflare was not read (${half.unread}) — whether an adoption of ${host} stopped half-way, leaving a custom hostname of that name, is not shown`, '!');
     if (st.half) row(`custom hostname ${host}`, 'Cloudflare HAS one, and the row holds no id — an adoption that stopped half-way (the last line says how to go on)', '✗');
@@ -1392,9 +1429,9 @@ async function stageCheck(ctx) {
   out('');
   if (st.half) return noGo(`${st.half}.`);
   // a client hostname on a table that has no adoption mark yet: nothing about its row is judged, and the last line names the migration
-  if (st.client && st.client.migration) return noGo(`${host} is a client hostname, and ${st.client.migration}. Nothing about its row was judged.`);
+  if (st.client && st.client.migration) return noGo(`${host} is ${hostIsPortalClient ? 'a portal host attached as a custom hostname' : 'a client hostname'}, and ${st.client.migration}. Nothing about its row was judged.`);
   // a client hostname Cloudflare no longer has as ours: its ✗ has ONE way out, and the last line names it
-  if (st.client && st.client.record === 'gone') return noGo(`${host} is an active client hostname and Cloudflare no longer has its custom hostname as ours (the ✗ line above) — ${st.client.out || `${CMD} hostname status --host ${host} names the way out`}.`);
+  if (st.client && st.client.record === 'gone') return noGo(`${host} is ${hostIsPortalClient ? 'a portal host attached as a custom hostname' : 'an active client hostname'} and Cloudflare no longer has its custom hostname as ours (the ✗ line above) — ${st.client.out || `${CMD} hostname status --host ${host} names the way out`}.`);
   if (rows.some((r) => r[0] === '✗' && !r[3])) return noGo('a line above is marked ✗ — put that right before any stage.');
 
   st.host = host;
@@ -1835,13 +1872,23 @@ async function stageRoutes(ctx) {
 async function hostPortal(ctx, conn, host, reg) {
   const { out, args } = ctx;
   const brandId = args.brand == null ? null : args.brand;
-  const next = `Fred: ${PORTAL_RUNBOOK} (the Cache Rule, then the Custom Domain or the route ${host}/*), then ${CMD} check --host ${host}`;
+  const cfg = await ctx.loadConfig();
+  const routed = `Fred: ${PORTAL_RUNBOOK} (the Cache Rule, then the Custom Domain or the route ${host}/*), then ${CMD} check --host ${host}`;
+  // a host outside the platform domain may be in a zone the platform's account does not hold: then neither a Custom
+  // Domain nor a route can name it, and the way is hostname add --adopt. Under the platform domain: the text as it was
+  const next = cfg.zone && L.isUnderZone(host, cfg.zone) ? routed
+    : `${routed} — or, when the zone of ${host} is not in the platform's Cloudflare account: ${CMD} hostname add --host ${host} --adopt ((c), the third way; no Cache Rule of its own)`;
+  // a row that holds a custom hostname id is ATTACHED already (hostname add --adopt): it takes no Cache Rule, Custom
+  // Domain or route of its own, and is never sent to them
+  const nextOf = async () => ((await L.clientHostIds(conn)).has(host)
+    ? `${CMD} hostname status --host ${host} (the row is attached as a custom hostname: no Cache Rule, Custom Domain or route of its own), then ${CMD} check --host ${host}`
+    : next);
   const of = (brand) => (brand ? `of ${L.brandLabel(brand)}` : 'of the firm (no brand)');
   if (!args.apply) {
     if (brandId !== null) await L.assertBrandsShape(conn);
     const p = await L.planPortalHost(conn, host, brandId);
     { const said = await registryPlanSaid(conn, reg, host, 'portal', 'active'); if (said) out(said); }
-    if (p.row) return go(`CHECK passed: ${host} is an active portal host ${of(p.brand)} already (id ${p.row.id}); nothing left to write.`, next);
+    if (p.row) return go(`CHECK passed: ${host} is an active portal host ${of(p.brand)} already (id ${p.row.id}); nothing left to write.`, await nextOf());
     out(`  ! before the row: a portal host answers 404 to every path that is not the portal's — look at the portal cards' links and the portal logo / favicon / logo-link settings first (${PORTAL_RUNBOOK}, "Before the row")`);
     return go(`CHECK passed, nothing written. --apply will insert ${host} as role 'portal', active, ${L.portalOwner(p.brand)}, not primary, no redirect.`,
       `${CMD} host --portal${brandId !== null ? ` --brand ${brandId}` : ''} --apply --host ${host}${args.allowOtherZone ? ' --allow-other-zone' : ''}`);
@@ -1849,7 +1896,7 @@ async function hostPortal(ctx, conn, host, reg) {
   await assertLandedTree(ctx, 'host');
   const r = await L.ensurePortalHost(conn, host, brandId, reg);
   { const said = registryDoneSaid(reg, host, r.registry, 'active'); if (said) out(said); }
-  if (!r.wrote) return go(`${host} is an active portal host ${of(r.brand)} already (id ${r.row.id}); nothing was written.`, next);
+  if (!r.wrote) return go(`${host} is an active portal host ${of(r.brand)} already (id ${r.row.id}); nothing was written.`, await nextOf());
   out(`  ✓ inserted ${host} as a portal host ${of(r.brand)} (id ${r.row.id})`);
   return go(`${host} is a portal host ${of(r.brand)} (id ${r.row.id}): the app serves the client portal there and nothing else. Every instance reads the host list again within 60 s — wait a minute before routing.`, next);
 }
@@ -2255,14 +2302,14 @@ async function directRoad(ctx, host) {
 const releaseCmd = (host) => `${CMD} hostname release --host ${host} --apply`;
 
 /**
- * An ACTIVE public row that holds no custom hostname id: does Cloudflare hold a custom hostname of that name all the
- * same? That is an ADOPTION that stopped half-way — the POST done, the row not written. Read-only (GET), and asked
+ * An ACTIVE public (or, `kind` 'portal', portal) row that holds no custom hostname id: does Cloudflare hold a custom
+ * hostname of that name all the same? That is an ADOPTION that stopped half-way — the POST done, the row not written. Read-only (GET), and asked
  * only where the platform zone is configured and an API token is at hand.
  * → null (not asked, or asked and Cloudflare has none: the caller's own judgement of the row stands)
  *   | { text }   the NO-GO text naming both ways on
  *   | { unread } asked and not answered — the caller says Cloudflare was not read, never "a host attached by path routes"
  */
-async function halfAdopted(ctx, host) {
+async function halfAdopted(ctx, host, kind = 'public') {
   // not asked at all — no platform zone configured, no token at hand: null, and the caller's own judgement stands
   try {
     const cfg = await ctx.loadConfig();
@@ -2284,7 +2331,7 @@ async function halfAdopted(ctx, host) {
   if (found.error) return { unread: String(found.error).slice(0, 200) };
   if (!found.rec) return null;
   const st = L.customHostnameState(found.rec);
-  return { text: `${host} is an active public row with NO custom hostname id, and Cloudflare HAS a custom hostname of that name (id ${String(st.id).slice(0, 36)}, status "${st.status}") — an adoption that stopped half-way: the hostname was created and the row was not written. The app serves the name as before. ${CMD} hostname add --host ${host} --adopt --apply goes on from there (it finds the hostname and writes only the row); ${releaseCmd(host)} deletes the custom hostname and leaves the row as it is. Nothing was written` };
+  return { text: `${host} is an active ${kind === 'portal' ? 'portal' : 'public'} row with NO custom hostname id, and Cloudflare HAS a custom hostname of that name (id ${String(st.id).slice(0, 36)}, status "${st.status}") — an adoption that stopped half-way: the hostname was created and the row was not written. ${kind === 'portal' ? 'The row is as it was' : 'The app serves the name as before'}. ${CMD} hostname add --host ${host} --adopt --apply goes on from there (it finds the hostname and writes only the row); ${releaseCmd(host)} deletes the custom hostname and leaves the row as it is. Nothing was written` };
 }
 /**
  * The way out for a row whose custom hostname no longer serves — chosen from the ROW's adoption mark, never from
@@ -2312,6 +2359,46 @@ function showTxt(ctx, st) {
 const certSaid = (st) => (st.ssl === 'active' ? 'the certificate is READY (ssl.status "active")' : `the certificate is NOT READY (ssl.status "${st.ssl}")`);
 
 /**
+ * `hostname add --adopt` on a PORTAL row: the way for a portal host whose zone
+ * is in ANOTHER Cloudflare account. One whose zone is in the platform's
+ * account is routed by a Custom Domain or the route `<host>/*` (runbook, "A
+ * portal host") and is refused here — as is one the Worker already holds
+ * whole. A zone can sit at any depth (`x.co.uk`, a delegated subdomain), so
+ * EVERY suffix of the host that has two labels or more — the host itself
+ * included — is asked of Cloudflare's zone list, by name and account. Only
+ * an EMPTY answer shows a suffix is no zone of ours: an answer that could
+ * not be read, one naming another zone, and one that returns the zone with
+ * another account's id or with none are all "not shown", and a refusal.
+ */
+async function assertPortalZoneNotOurs(ctx, host, tail) {
+  const cfg = await ctx.loadConfig();
+  const labels = host.split('.');
+  const suffixes = [];
+  for (let i = 0; i + 2 <= labels.length; i += 1) suffixes.push(labels.slice(i).join('.'));
+  const notShown = (why) => new Stop(`whether the zone of ${host} is in the platform's own Cloudflare account was not shown (${why}) — a portal host there is routed by a Custom Domain or a route, never attached as a custom hostname. Put the read right and run the stage again. ${tail}`);
+  for (const name of suffixes) {
+    const z = await ctx.cfGet(`/zones?name=${encodeURIComponent(name)}&account.id=${cfg.account}`);
+    if (z.error || !z.body || z.body.success !== true || !Array.isArray(z.body.result)) throw notShown(`zone ${name} unread (${z.error || 'HTTP ' + z.status})`);
+    if (!z.body.result.length) continue;
+    const zr = z.body.result.find((x) => x && x.name === name);
+    if (!zr) throw notShown(`zone ${name} unread (Cloudflare answered with another zone's name)`);
+    // the answer's own account, as accountZone compares it: the `account.id` filter of the request is not proof
+    if (String((zr.account || {}).id || '').toLowerCase() !== cfg.account) throw notShown(`Cloudflare returned the zone ${name} to a question about the configured account and lists it under another account, or under none`);
+    // ours. What the Worker already holds of the host is said when it can be read; unread, the refusal stands without it
+    let domains = null;
+    let routes = null;
+    const dm = await ctx.cfGet(`/accounts/${cfg.account}/workers/domains?hostname=${encodeURIComponent(host)}`);
+    if (!dm.error && dm.body && dm.body.success && Array.isArray(dm.body.result)) domains = dm.body.result.map((x) => ({ hostname: String(x.hostname || '').toLowerCase(), service: x.service || null }));
+    const rt = await ctx.cfGet(`/zones/${zr.id}/workers/routes`);
+    if (!rt.error && rt.body && rt.body.success && Array.isArray(rt.body.result)) routes = rt.body.result.map((x) => ({ pattern: x.pattern, script: x.script || null }));
+    const ws = wholeHostState(routes, domains, host);
+    const held = ws.domain ? `, and ${host} is a Custom Domain of ${WORKER} already` : ws.whole.length ? `, and a route of ${WORKER} takes the whole host already (${ws.whole.map((r) => r.pattern).join(', ')})` : '';
+    throw new Stop(`${host} is under ${name}, a zone of the platform's own Cloudflare account${held} — a portal host there goes to the Worker by a Custom Domain or the route ${host}/* (${PORTAL_RUNBOOK}), not by a custom hostname: that is for a name whose zone is in another account. ${tail}`);
+  }
+  ctx.out(`  ✓ no zone of the platform's Cloudflare account holds ${host} (asked by name: ${suffixes.join(', ')}): it cannot take a Custom Domain or a route of the Worker, and is attached as a custom hostname`);
+}
+
+/**
  * `hostname add`: the custom hostname at Cloudflare, then the row.
  * Read-only it refuses what --apply refuses and names what --apply does.
  * --apply: (a) the custom hostname is found by its exact name, or created
@@ -2327,7 +2414,12 @@ const certSaid = (st) => (st.ssl === 'active' ? 'the certificate is READY (ssl.s
  *     TWO columns are written in one statement, the id and the adoption
  *     mark (lib adoptClientHost). The row stays active — the app keeps
  *     serving the name on its own road (directRoad, required here) until
- *     the tenant's DNS changes.
+ *     the tenant's DNS changes;
+ *   - with --adopt an EXISTING active PORTAL row is attached the same way
+ *     (the same two columns). It has no road of its own and gcloud is not
+ *     asked: nothing serves the name until the tenant ADDS the DNS record.
+ *     Refused when the name's zone is in the platform's own account
+ *     (assertPortalZoneNotOurs), and with --apex.
  * Run again in any half-done state it goes on from where the last run
  * stopped and writes nothing twice.
  */
@@ -2348,11 +2440,18 @@ async function hostnameAdd(ctx) {
   if (brandId !== null) await L.assertBrandsShape(conn);
   let plan;
   let reg;          // the tenant registry: read for a NEW client hostname only — an adoption changes neither a name's owner nor its status
+  let portal = false;   // --adopt on a PORTAL row: no road of its own, the tenant ADDS the record
   if (adopt) {
     const p = await L.planAdoption(conn, host);
     plan = { row: p.row, brand: null };
-    out(`  · ${ctx.dbLabel || 'the database'}: ${host} is an active public row (id ${p.row.id}) of ${ownerOfRow(p.row)}${Number(p.row.is_primary) === 1 ? ', primary' : ''}${Number(p.row.redirect_to_primary) === 1 ? ', redirecting to its primary' : ''}${p.already ? ' — it holds a custom hostname id already' : ''}`);
-    if (!p.already) {
+    portal = L.roleOf(p.row) === 'portal';
+    out(`  · ${ctx.dbLabel || 'the database'}: ${host} is an active ${portal ? 'portal' : 'public'} row (id ${p.row.id}) of ${ownerOfRow(p.row)}${Number(p.row.is_primary) === 1 ? ', primary' : ''}${Number(p.row.redirect_to_primary) === 1 ? ', redirecting to its primary' : ''}${p.already ? ' — it holds a custom hostname id already' : ''}`);
+    if (portal && apex) throw new Stop(`${host} is a portal row, and --apex is for a public host that is its zone's apex: a portal host serves the client portal and nothing else, and a zone's apex is not handed to it. Nothing was written`);
+    if (portal && !p.already) {
+      await assertPortalZoneNotOurs(ctx, host, 'Nothing was written.');
+      // no directRoad: a portal row is not served on a Cloud Run domain mapping, and gcloud is not asked
+      out(`  · a portal row has no road of its own, and none is asked for: nothing serves ${host} until the tenant's DNS record points at the platform`);
+    } else if (!p.already) {
       // the row stays active through the whole adoption, so the name must have its own road to the app until its DNS changes
       const road = await directRoad(ctx, host);
       if (road.road !== 'own') throw new Stop(`--adopt attaches a host the app serves on a road of its own and keeps that road as the undo, and ${road.text}. ${road.road === 'none' ? 'An active public row without one is a host attached by path routes or a Worker route: adopting it is not built' : 'Put that right and run the stage again'}. Nothing was written`);
@@ -2395,9 +2494,11 @@ async function hostnameAdd(ctx) {
     const made = dcv === 'txt' ? 'a certificate by TXT validation: hostname status then prints the TXT record the tenant creates' : 'a certificate by HTTP validation';
     const steps = [
       st ? `use the custom hostname Cloudflare already has for the name (status "${st.status}")` : `create the custom hostname at Cloudflare (${made})`,
-      adopt ? `write Cloudflare's id and the adoption mark into the ACTIVE row (id ${plan.row.id}) and nothing else of it — status, is_primary, redirect_to_primary and brand_id stay as they are, and the app goes on serving ${host} on its own road`
+      portal ? `write Cloudflare's id and the adoption mark into the ACTIVE portal row (id ${plan.row.id}) and nothing else of it — status, is_primary, redirect_to_primary and brand_id stay as they are`
+        : adopt ? `write Cloudflare's id and the adoption mark into the ACTIVE row (id ${plan.row.id}) and nothing else of it — status, is_primary, redirect_to_primary and brand_id stay as they are, and the app goes on serving ${host} on its own road`
         : plan.row ? `fill Cloudflare's id into the pending row (id ${plan.row.id})` : `insert ${host} as role 'public', status 'pending', ${owner}, not primary, no redirect`,
     ];
+    if (portal) return go(`CHECK passed, nothing written. --apply will: ${steps.join('; ')}. Nothing serves ${host} until the tenant ADDS one DNS record — ${record}, DNS only: a portal row has no road of its own, so there is no present record to replace.`, applyCmd);
     if (adopt) return go(`CHECK passed, nothing written. --apply will: ${steps.join('; ')}. The tenant's DNS is NOT changed yet: the record ${record} replaces the name's present one only once hostname status reads the certificate ready.`, applyCmd);
     return go(`CHECK passed, nothing written. --apply will: ${steps.join('; ')}. The client then adds ONE DNS record: ${record}.`, applyCmd);
   }
@@ -2425,9 +2526,14 @@ async function hostnameAdd(ctx) {
     let a;
     try { a = await L.adoptClientHost(conn, host, st.id); } catch (e) {
       const why = e instanceof Stop ? e.message : `the database write failed (${String(e && e.message).replace(/\s+/g, ' ').slice(0, 200)})`;
-      throw new Stop(`${why}. The custom hostname ${host} EXISTS at Cloudflare (id ${st.id}) and the row does not hold its id; the row is as it was, and the app serves ${host} as before. Run ${applyCmd} again (it finds the hostname and writes only the id and the adoption mark), or ${CMD} hostname release --host ${host} --apply to delete the custom hostname again`);
+      throw new Stop(`${why}. The custom hostname ${host} EXISTS at Cloudflare (id ${st.id}) and the row does not hold its id; the row is as it was${portal ? '' : `, and the app serves ${host} as before`}. Run ${applyCmd} again (it finds the hostname and writes only the id and the adoption mark), or ${CMD} hostname release --host ${host} --apply to delete the custom hostname again`);
     }
     out(a.wrote ? `  ✓ wrote Cloudflare's id and the adoption mark into the row of ${host} (id ${a.row.id}) and nothing else: it is ${a.row.status}${Number(a.row.is_primary) === 1 ? ', primary' : ''}${Number(a.row.redirect_to_primary) === 1 ? ', redirecting to its primary' : ''}, of ${ownerOfRow(a.row)} — as before` : `  ✓ the row holds that id and the adoption mark already (id ${a.row.id}, ${a.row.status}); nothing was written to it`);
+    if (portal) {
+      out(`  · nothing serves ${host} yet. The ONE DNS record the tenant ADDS, at whoever runs their DNS (there is no present record to replace):   ${record}`);
+      out(`  · leave that record DNS only (grey cloud). ${dcv === 'txt' ? `${CMD} hostname status --host ${host} prints the TXT record the certificate is validated by: with it in place the certificate is ready before the name resolves` : 'With HTTP validation the certificate is issued only after the record is added: until it is, https on the name fails — nothing is served there today, so nothing is interrupted'}. Deleting the record is the undo.`);
+      return go(`${host} is ATTACHED at Cloudflare (custom hostname ${st.id}) and its portal row is what it was but for that id and the adoption mark (row id ${a.row.id}, ${a.row.status}). Nothing serves the name until the tenant's DNS record points at the platform.`, `${CMD} hostname status --host ${host} — the certificate, and the record the tenant adds: ${record}`);
+    }
     out(`  · the tenant's DNS is NOT touched yet. Once ${CMD} hostname status --host ${host} reads the certificate READY, the tenant REPLACES the name's present record with:   ${record}`);
     out('  · leave that record DNS only (grey cloud). For a zone hosted at Cloudflare there is no pre-validation of the hostname: the moment the record changes, traffic for the name goes to the platform — that change IS the cutover, and putting the old record back is its undo.');
     return go(`${host} is ATTACHED at Cloudflare (custom hostname ${st.id}) and its row is what it was but for that id and the adoption mark (row id ${a.row.id}, ${a.row.status}). The app serves it on its own road until the tenant's DNS changes.`, `${CMD} hostname status --host ${host} — until the certificate reads READY; only then the tenant's record: ${record}`);
@@ -2472,9 +2578,20 @@ async function hostnameStatus(ctx) {
   // a row that carries the adoption mark and is NOT active is a hand state: no line below is true of it (its row does
   // not "stay active", release refuses it, and it is never removed) — said as it is, before anything is asked
   if (row && L.isAdopted(row) && row.status !== 'active') throw new Stop(`${L.releaseRefusal(row)}. Nothing was written`);
+  // …and the mark with NO id is another (public or portal): not "an add that stopped half-way" — one statement writes
+  // the id and the mark together — and nothing fills it. The sentence add --adopt and release say of it
+  if (row && L.markWithoutId(row)) throw new Stop(`${L.markWithoutId(row)}. Nothing was written`);
   const notClient = L.clientRowRefusal(row);
   // an ACTIVE public row with no id is a host attached by path routes or a Worker route — or an ADOPTION that stopped
   // between Cloudflare's POST and the row: then a custom hostname of that name exists. Asked, read-only, before refusing
+  const isPortal = !!row && L.roleOf(row) === 'portal';
+  // …and an ACTIVE portal row with no id and no mark the same: a portal host routed in our own account, or an adoption
+  // of it that stopped half-way
+  if (notClient && isPortal && row.status === 'active' && row[L.CF_ID_COLUMN] == null && !L.isAdopted(row)) {
+    const half = await halfAdopted(ctx, host, 'portal');
+    if (half && half.text) return noGo(half.text);
+    if (half && half.unread) throw new Stop(`${host} is an active portal row with no custom hostname id (id ${row.id}), and Cloudflare was not read (${half.unread}) — whether it is a portal host routed in the platform's own account or an adoption that stopped half-way, with a custom hostname of that name left at Cloudflare, is not shown. Nothing was written`);
+  }
   if (notClient && row && L.roleOf(row) === 'public' && row.status === 'active') {
     const half = await halfAdopted(ctx, host);
     if (half && half.text) return noGo(half.text);
@@ -2493,7 +2610,9 @@ async function hostnameStatus(ctx) {
     return noGo(`${host} is not a client hostname: it has no hosts row and Cloudflare has no custom hostname of that name. ${CMD} hostname add --host ${host} [--brand <id>]`);
   }
   const rowId = row[L.CF_ID_COLUMN] == null ? null : String(row[L.CF_ID_COLUMN]);
-  out(`  · ${ctx.dbLabel || 'the database'}: ${host} is a ${row.status} row (id ${row.id}) of ${row.brand_id == null ? 'the firm (no brand)' : `brand ${row.brand_id}`}${Number(row.is_primary) === 1 ? ', primary' : ''}`);
+  out(`  · ${ctx.dbLabel || 'the database'}: ${host} is a ${row.status}${isPortal ? ' portal' : ''} row (id ${row.id}) of ${row.brand_id == null ? 'the firm (no brand)' : `brand ${row.brand_id}`}${Number(row.is_primary) === 1 ? ', primary' : ''}`);
+  // what an ACTIVE row is called in a verdict: a portal row is never "a client hostname", and no link is minted on it
+  const activeSaid = isPortal ? 'an active portal host attached as a custom hostname' : 'an active client hostname';
   if (row.status === 'off') {
     if (st) return noGo(`${host} was switched off (row id ${row.id}) and Cloudflare still has its custom hostname (status "${st.status}") — the name keeps coming to the Worker, where the app refuses it. ${removeCmd} finishes the removal.`);
     return go(`${host} was removed: its row is off (id ${row.id}) and Cloudflare has no custom hostname of that name. Nothing to do.`, null);
@@ -2506,7 +2625,7 @@ async function hostnameStatus(ctx) {
   if (st.id !== rowId) return noGo(`the row of ${host} (id ${row.id}) holds the id of another custom hostname than the one Cloudflare has under that name — an earlier one. ${removeCmd}`);
   if (st.gone) {
     const means = { moved: 'the client\'s DNS no longer points at us, or it never did within Cloudflare\'s validation schedule (deleted after seven days in this state)', deleted: 'Cloudflare deleted it', pending_deletion: 'Cloudflare is deleting it', blocked: 'Cloudflare will not serve the name (flagged; its support is the way)', pending_blocked: 'Cloudflare is blocking the name (flagged; its support is the way)', test_blocked: 'Cloudflare will not serve the name (flagged; its support is the way)' }[st.status];
-    return noGo(`Cloudflare reports ${host} "${st.status}" — ${means}. Its row is ${row.status} (id ${row.id})${row.status === 'active' ? ': the app still counts it as a host, and links are still minted on it if it is a primary' : ''}. ${removeCmd}`);
+    return noGo(`Cloudflare reports ${host} "${st.status}" — ${means}. Its row is ${row.status} (id ${row.id})${row.status !== 'active' ? '' : isPortal ? ': the app still counts it as a portal host' : ': the app still counts it as a host, and links are still minted on it if it is a primary'}. ${removeCmd}`);
   }
   if (!st.ready) {
     const say = `status "${st.status}", ssl.status "${st.ssl}"`;
@@ -2515,6 +2634,17 @@ async function hostnameStatus(ctx) {
       // adoption leaves until the tenant's DNS changes: attached, not pointed — not a fault, and nothing is written.
       // Whether the name's own road still stands is a question of this moment, asked of gcloud: without it nothing
       // is shown to serve the name, and that is said as a NO-GO — whose way out is never `remove`
+      // A PORTAL row in that state has no road of its own and none is asked for (gcloud is not run): nothing serves
+      // the name until the tenant adds its record — the normal waiting state, a GO that says so
+      if (L.isAdopted(row) && isPortal) {
+        if (apexNote(host)) out(`  · the tenant's record is ${record} — ${apexNote(host)}`);
+        const lead = `${host} is a PORTAL host ATTACHED at Cloudflare, and the tenant's DNS is not pointed at the platform (Cloudflare: status "${st.status}"): nothing serves the name yet — a portal row has no road of its own — and its row is untouched (id ${row.id}, active). ${certSaid(st)}.`;
+        const add = `the tenant ADDS the record ${record} — DNS only; there is no present record to replace, the name is served from the moment it resolves, and deleting the record is the undo`;
+        if (st.ssl === 'active') return go(`${lead} Now ${add}.`, `after the DNS change: ${CMD} hostname status --host ${host}, then ${CMD} check --host ${host}`);
+        if (txtShown) return go(`${lead} The name's own record is NOT added yet.`, `the tenant creates the TXT record${st.txt.length === 1 ? '' : 's'} printed above; then ${CMD} hostname status --host ${host} until the certificate reads READY, and only then ${add}`);
+        if (st.method === 'txt') return go(`${lead} The name's own record is NOT added yet. Cloudflare has not answered the TXT validation record yet: it is ready a few seconds after the hostname is created.`, `${CMD} hostname status --host ${host} again`);
+        return go(`${lead} With HTTP validation the certificate is issued only AFTER the name points at the platform, and nothing is served on the name today, so nothing is interrupted: ${add}. Until the certificate is issued, https on the name fails; to have it first, release the hostname and adopt it again with --dcv txt.`, `after the DNS change: ${CMD} hostname status --host ${host} until both statuses read active, then ${CMD} check --host ${host}`);
+      }
       if (L.isAdopted(row)) {
         const rd = await directRoad(ctx, host);
         if (rd.road !== 'own') return noGo(`${host} is an ADOPTED host, ATTACHED at Cloudflare (status "${st.status}"; ${certSaid(st)}), and ${rd.text} — until the tenant's DNS points at the platform, nothing is shown to serve the name. Its row is untouched (id ${row.id}, active) and this script never switches it off. ${rd.road === 'unread' ? `Put the read right and run ${CMD} hostname status --host ${host} again` : `Put the domain mapping right (${FIRM_RUNBOOK}), or — if the name is to be served by the platform alone — go on to the tenant's DNS change once the certificate reads READY`}.`);
@@ -2530,7 +2660,7 @@ async function hostnameStatus(ctx) {
     if (apexNote(host)) out(`  · ${apexNote(host)}`);
     if (row.status === 'active') {
       // the hostname itself still reads as serving (active, or active and being redeployed): the certificate is in flux
-      if (L.CUSTOM_HOSTNAME_SERVING.includes(st.status)) return go(`${host} is an active client hostname (row id ${row.id}); Cloudflare reports ${say} — the hostname is in service and its certificate is not active at this moment, as while one is renewed or redeployed. The row is left as it is.`, `${CMD} hostname status --host ${host} again; if it stays so, the client's DNS record: ${record}`);
+      if (L.CUSTOM_HOSTNAME_SERVING.includes(st.status)) return go(`${host} is ${activeSaid} (row id ${row.id}); Cloudflare reports ${say} — the hostname is in service and its certificate is not active at this moment, as while one is ${isPortal ? 'issued, renewed' : 'renewed'} or redeployed. The row is left as it is.`, `${CMD} hostname status --host ${host} again; if it stays so, the client's DNS record: ${record}`);
       return noGo(`${host} is an ACTIVE client hostname (row id ${row.id}) and Cloudflare reports ${say} — not a hostname in service: the app serves the name, and mints links on it if it is a primary, while Cloudflare does not report it in service. Nothing was written. Look at it in the dashboard; if it does not come back: ${removeCmd}`);
     }
     if (args.apply) return noGo(`${host} is not ready — Cloudflare reports ${say}, and both must read active. The row stays pending and nothing was written. The client's DNS record: ${record}. Then ${CMD} hostname status --host ${host} until both read active.`);
@@ -2542,7 +2672,7 @@ async function hostnameStatus(ctx) {
     const hosts = await L.readHosts(conn);
     const full = hosts.find((h) => h.hostname === host) || null;
     for (const line of await arrivalLines(ctx, host, !!full && redirectsToPrimary(hosts, full))) out(line);
-    return go(`${host} is an active client hostname (row id ${row.id}${Number(row.is_primary) === 1 ? ', primary' : ''}) and Cloudflare reports both statuses active; nothing to write.`, `${CMD} check --host ${host}`);
+    return go(`${host} is ${activeSaid} (row id ${row.id}${Number(row.is_primary) === 1 ? ', primary' : ''}) and Cloudflare reports both statuses active; nothing to write.`, `${CMD} check --host ${host}`);
   }
   const plan = await L.planActivation(conn, host, st.id);
   const reg = await registryOf(ctx, conn);
@@ -2762,21 +2892,36 @@ async function arrivalLines(ctx, host, post) {
  * untested; any other failure, and no family asked at all, is "not shown" —
  * a refusal too. What it does not see: other resolvers, which follow within
  * the old record's TTL — the runbook's wait.
+ * `portal`: for a portal row a name that does not RESOLVE over a family (the
+ * DNS seam answers ENODATA / ENOTFOUND) is shown not to arrive over it, and
+ * a name that resolves over neither arrives nowhere: the stage goes on.
  */
-async function assertNotThroughCloudflare(ctx, host, tail) {
+async function assertNotThroughCloudflare(ctx, host, tail, { portal = false } = {}) {
   const via = hostVia(ctx, host);
   const asked = [];
+  // a PORTAL row only: its one record is the tenant's CNAME to the platform, so once that is deleted the name does
+  // not RESOLVE — and a name with no address arrives nowhere. Asked of DNS first, per family; only "no such name /
+  // no such record" counts (DNS_NONE): a question that failed any other way shows nothing, and the family is asked
+  // over https as before. A public row is never asked this: it keeps a record of its own
+  const unresolved = [];
   for (const fam of [4, 6]) {
+    if (portal) {
+      const type = fam === 4 ? 'A' : 'AAAA';
+      let none = false;
+      try { await ctx.dns(null, host, type); } catch (e) { none = !!e && DNS_NONE.has(e.code); }
+      if (none) { unresolved.push(fam); ctx.out(`  · IPv${fam}: ${host} has no ${type} answer in DNS — it does not resolve over it, so nothing arrives there`); continue; }
+    }
     let r;
     try { r = await ctx.req(via + DIAG, { family: fam }); } catch (e) {
       if (NO_ROAD.has(e.code)) { ctx.out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code}) — untested`); continue; }
       throw new Stop(`over IPv${fam}, ${host} asked without a key ended in ${String(e.code || e.message).slice(0, 60)} — that the name no longer arrives through Cloudflare is not shown. ${tail}`);
     }
-    if (r.headers['cf-ray']) throw new Stop(`over IPv${fam}, ${host} still answers THROUGH Cloudflare (a cf-ray header, status ${r.status}): the tenant's DNS points at the platform, and deleting the custom hostname now would leave the name with nobody to serve it. First the tenant puts the name's old record back (the undo of the cutover) and its TTL passes; then run this again. ${tail}`);
+    if (r.headers['cf-ray']) throw new Stop(`over IPv${fam}, ${host} still answers THROUGH Cloudflare (a cf-ray header, status ${r.status}): the tenant's DNS points at the platform, and deleting the custom hostname now would leave the name with nobody to serve it. ${portal ? "First the tenant DELETES the name's record (a portal host attached this way has no older record to put back) and its TTL passes" : "First the tenant puts the name's old record back (the undo of the cutover) and its TTL passes"}; then run this again. ${tail}`);
     asked.push(fam);
   }
+  if (portal && !asked.length && unresolved.length === 2) { ctx.out(`  ✓ ${host} does not resolve over IPv4 or IPv6 (no A and no AAAA answer): the tenant's record is gone, and from here the name arrives nowhere — not through Cloudflare`); return; }
   if (!asked.length) throw new Stop(`${host} was not reachable over either address family from this machine — that the name no longer arrives through Cloudflare is not shown. ${tail}`);
-  ctx.out(`  ✓ asked without a key over ${asked.map((f) => 'IPv' + f).join(' and ')}, ${host} does not answer through Cloudflare (no cf-ray): from here the name is on its own road`);
+  ctx.out(`  ✓ asked without a key over ${asked.map((f) => 'IPv' + f).join(' and ')}, ${host} does not answer through Cloudflare (no cf-ray)${portal ? '' : ': from here the name is on its own road'}`);
 }
 
 /**
@@ -2791,6 +2936,11 @@ async function assertNotThroughCloudflare(ctx, host, tail) {
  * leaves a row holding the id of a hostname that is gone, which `hostname
  * status` names and this stage finishes. It also finishes an adoption that
  * stopped half-way (a custom hostname, and an active row without its id).
+ * A PORTAL row is released the same way with two differences: no road of
+ * its own is asked for (it never had one — the released row is active and
+ * reached by nothing, and switching it off is the runbook's portal undo, by
+ * hand), and a name that no longer RESOLVES is shown not to arrive
+ * (assertNotThroughCloudflare, `portal`).
  */
 async function hostnameRelease(ctx) {
   const { out, args } = ctx;
@@ -2800,27 +2950,36 @@ async function hostnameRelease(ctx) {
   // an active public row with no id and no mark is let through: an adoption that stopped half-way leaves exactly that,
   // with a custom hostname at Cloudflare to delete. Every row that HOLDS an id is judged by releaseRefusal — and one
   // without the adoption mark is refused there: it is `hostname remove`'s
-  const halfWay = !!row && L.roleOf(row) === 'public' && row.status === 'active' && row[L.CF_ID_COLUMN] == null && !L.isAdopted(row);
+  // …and an active PORTAL row with no id and no mark the same way: its adoption stopped half-way, or it was never attached
+  const halfWay = !!row && L.ADOPTABLE_ROLES.includes(L.roleOf(row)) && row.status === 'active' && row[L.CF_ID_COLUMN] == null && !L.isAdopted(row);
   const why = halfWay ? null : L.releaseRefusal(row);
   if (why) throw new Stop(`${why}. Nothing was written`);
+  const portal = L.roleOf(row) === 'portal';
   const rowId = row[L.CF_ID_COLUMN] == null ? null : String(row[L.CF_ID_COLUMN]);
-  out(`  · ${ctx.dbLabel || 'the database'}: ${host} is an active public row (id ${row.id}) of ${ownerOfRow(row)}${Number(row.is_primary) === 1 ? ', primary' : ''}${Number(row.redirect_to_primary) === 1 ? ', redirecting to its primary' : ''}; custom hostname id ${rowId || 'none'}`);
-  const rd = await directRoad(ctx, host);
-  if (rd.road !== 'own') throw new Stop(`release leaves ${host} an ACTIVE host of the app without its custom hostname — right only for a name that reaches the app on a road of its own, and ${rd.text}. ${rd.road === 'none' ? `The row is not switched off by this script either: put the domain mapping back first (${FIRM_RUNBOOK}), or leave the hostname attached — the platform is then the name's only road` : 'Put that right and run the stage again'}. Nothing was written`);
-  out(`  ✓ ${rd.text}: the row stays a host of the app`);
+  out(`  · ${ctx.dbLabel || 'the database'}: ${host} is an active ${portal ? 'portal' : 'public'} row (id ${row.id}) of ${ownerOfRow(row)}${Number(row.is_primary) === 1 ? ', primary' : ''}${Number(row.redirect_to_primary) === 1 ? ', redirecting to its primary' : ''}; custom hostname id ${rowId || 'none'}`);
+  if (portal) {
+    // a portal row never had a road of its own: gcloud is not asked, and the released row is active and reached by nothing
+    out(`  · a portal row has no road of its own, and release asks for none: once released the row stays ACTIVE and nothing reaches ${host}. Switching the row off is the last step of the portal undo, by hand (${PORTAL_RUNBOOK})`);
+  } else {
+    const rd = await directRoad(ctx, host);
+    if (rd.road !== 'own') throw new Stop(`release leaves ${host} an ACTIVE host of the app without its custom hostname — right only for a name that reaches the app on a road of its own, and ${rd.text}. ${rd.road === 'none' ? `The row is not switched off by this script either: put the domain mapping back first (${FIRM_RUNBOOK}), or leave the hostname attached — the platform is then the name's only road` : 'Put that right and run the stage again'}. Nothing was written`);
+    out(`  ✓ ${rd.text}: the row stays a host of the app`);
+  }
   const zid = await platformZoneId(ctx, 'Nothing was written.');
   const found = await findCustomHostname(ctx, zid, host);
   if (found.error) throw new Stop(`Cloudflare did not say whether it has a custom hostname ${host} (${found.error}) — nothing was written`);
   const rec = found.rec;
   const st = rec ? L.customHostnameState(rec) : null;
   if (rec && !L.RE_CUSTOM_HOSTNAME_ID.test(String(st.id))) throw new Stop(`Cloudflare's record for ${host} carries no id to delete it by — nothing was written`);
-  if (!rec && rowId == null) return go(`nothing to release: ${host} is an active public row with no custom hostname id, and Cloudflare has no custom hostname of that name.`, `${CMD} check --host ${host}`);
+  if (!rec && rowId == null) return go(`nothing to release: ${host} is an active ${portal ? 'portal' : 'public'} row with no custom hostname id, and Cloudflare has no custom hostname of that name.`, `${CMD} check --host ${host}`);
   out(`  · Cloudflare: ${st ? `custom hostname ${st.id}, status "${st.status}", ssl.status "${st.ssl}"${rowId && st.id !== rowId ? ' — NOT the id the row holds' : ''}` : 'no custom hostname of that name (the row holds the id of one that is gone)'}`);
-  if (rec) await assertNotThroughCloudflare(ctx, host, 'Nothing was written.');
+  if (rec) await assertNotThroughCloudflare(ctx, host, 'Nothing was written.', { portal });
   const steps = [];
   if (rec) steps.push(`delete the custom hostname at Cloudflare (id ${st.id}; its certificate is revoked)`);
   if (rowId != null) steps.push(`clear the custom hostname id and the adoption mark of the row (id ${row.id})`);
-  const stays = `The row stays ACTIVE — status, is_primary, redirect_to_primary and brand_id are not written — and the app goes on serving ${host} on its own road.`;
+  const stays = portal
+    ? `The row stays ACTIVE — status, is_primary, redirect_to_primary and brand_id are not written — and NOTHING reaches ${host}: a portal row has no road of its own. Switching the row off is the last step of the portal undo, by hand in the SU db console (${PORTAL_RUNBOOK}).`
+    : `The row stays ACTIVE — status, is_primary, redirect_to_primary and brand_id are not written — and the app goes on serving ${host} on its own road.`;
   const again = `${CMD} hostname release --host ${host} --apply`;
   if (!args.apply) return go(`CHECK passed, nothing written. --apply will: ${steps.join('; then ')}. ${stays}`, again);
 
@@ -2838,11 +2997,11 @@ async function hostnameRelease(ctx) {
     let r;
     try { r = await L.releaseClientHost(conn, host, rowId); } catch (e) {
       const said = e instanceof Stop ? e.message : `the database write failed (${String(e && e.message).replace(/\s+/g, ' ').slice(0, 200)})`;
-      throw new Stop(`${said}. The custom hostname is gone at Cloudflare and the row of ${host} still holds its id; the row is active and the app serves the name as before. Run ${again} again: it clears the id`);
+      throw new Stop(`${said}. The custom hostname is gone at Cloudflare and the row of ${host} still holds its id; the row is active${portal ? '' : ' and the app serves the name as before'}. Run ${again} again: it clears the id`);
     }
     out(r.wrote ? `  ✓ cleared the custom hostname id and the adoption mark of the row (id ${r.row.id}); it is ${r.row.status}${Number(r.row.is_primary) === 1 ? ', primary' : ''}${Number(r.row.redirect_to_primary) === 1 ? ', redirecting to its primary' : ''} — as before` : `  ✓ the row holds no custom hostname id already (id ${r.row.id}, ${r.row.status})`);
   }
-  return go(`${host} is released: Cloudflare has no custom hostname of that name and the row holds no id. ${stays}`, `${CMD} check --host ${host}`);
+  return go(`${host} is released: Cloudflare has no custom hostname of that name and the row holds no id. ${stays}`, portal ? `Fred: switch the row of ${host} off in the SU db console unless the host is to be attached again (${PORTAL_RUNBOOK})` : `${CMD} check --host ${host}`);
 }
 
 const stageHostname = (ctx) => ({ add: hostnameAdd, status: hostnameStatus, remove: hostnameRemove, release: hostnameRelease })[ctx.args.action](ctx);
@@ -2862,13 +3021,18 @@ async function clientHostFacts(ctx, conn, host, cfId, row) {
   if (missing) { res.migration = missing; row(what, missing, '✗'); return res; }
   const own = await L.readClientHost(conn, host);
   res.adopted = L.isAdopted(own);
+  // a PORTAL row attached as a custom hostname (hostname add --adopt): no road of its own, and none is asked about
+  const portal = !!own && L.roleOf(own) === 'portal';
+  res.portal = portal;
+  if (portal && !res.adopted) { row(what, `the row of ${host} is a PORTAL row that holds a custom hostname id and NO adoption mark — a state no stage of this script writes. Look at the row in the SU db console`, '✗'); return res; }
   try { ctx.apiToken(); } catch (e) { row(what, e.message, '✗'); return res; }
   const pf = await platformFacts(ctx);
   for (const [mark, w, text] of pf.rows) row(w, text, mark);
   res.platform = pf.problems.length === 0;
   // an ADOPTED host keeps a road of its own to the app — the undo of its adoption, and what serves it until its DNS
   // points at the platform. Whether that road stands TODAY is asked of gcloud; what the row IS comes from its mark
-  if (res.adopted) {
+  if (portal) row(`the road of ${host} (a PORTAL host attached as a custom hostname)`, 'none of its own, and none is asked for: the platform is the name\'s only road, from the moment the tenant\'s DNS record points at it');
+  else if (res.adopted) {
     const rd = await directRoad(ctx, host);
     res.road = rd.road;
     row(`the road of its own of ${host} (an ADOPTED host)`, rd.road === 'own' ? `${rd.text} — the app serves the name there whenever its DNS is not pointed at the platform, and ${CMD} hostname release is the undo` : `${rd.text} — the undo of the adoption does not stand${rd.road === 'unread' ? ', or was not read' : ''}: ${CMD} hostname release refuses until it does, and the row is never switched off`, rd.road === 'own' ? '✓' : '!');
@@ -2884,7 +3048,7 @@ async function clientHostFacts(ctx, conn, host, cfId, row) {
   if (s.gone) { res.record = 'gone'; row(what, `Cloudflare reports it "${s.status}" and the row is active — ${removeCmd}`, '✗'); return res; }
   if (!s.ready && !L.CUSTOM_HOSTNAME_SERVING.includes(s.status) && res.adopted) {
     res.record = 'attached';
-    row(what, `ATTACHED, the tenant's DNS not yet pointed at the platform: status "${s.status}" (id ${s.id}); ${certSaid(s)}. Not a fault — an adopted host is served on its own road until its record changes`, '!');
+    row(what, `ATTACHED, the tenant's DNS not yet pointed at the platform: status "${s.status}" (id ${s.id}); ${certSaid(s)}. Not a fault — ${portal ? 'nothing serves a portal host attached this way until the tenant adds its record' : 'an adopted host is served on its own road until its record changes'}`, '!');
     return res;
   }
   res.record = s.ready ? 'ready' : 'notready';
@@ -3006,7 +3170,9 @@ async function stageProveDirect(ctx) {
  * 'portal' (the client portal and nothing else; `brand` is then the row's
  * brand id, null = the firm's), 'client' when the public row also carries a
  * custom hostname id (a client's own hostname: no key is ever sent in that
- * run), 'app' for an app row and for the app's own host, which is never
+ * run) — and when a PORTAL row carries one with the adoption mark
+ * (`portalClient` true: the same keyless run, with the portal's proofs),
+ * 'app' for an app row and for the app's own host, which is never
  * looked up.
  */
 async function proveTarget(ctx, host) {
@@ -3020,8 +3186,13 @@ async function proveTarget(ctx, host) {
     // a public row that carries a custom hostname id is a CLIENT's own hostname: a zone that is not ours
     const client = (await L.clientHostIds(conn)).get(host);
     if (row && L.roleOf(row) === 'public' && client) return { ...row, client: true };
-    // …and an id on a row that is NOT public is a state no stage writes: nothing is proved, and no key goes to the name
-    if (row && client) throw new Stop(`the hosts row of ${host} (id ${row.id}) holds a custom hostname id and its role is '${String(L.roleOf(row)).slice(0, 20)}', not public — a state no stage of this script writes, and a session key is never sent to a name Cloudflare may hand to another zone's Worker. Correct the row (${CMD} hostname status --host ${host}). Nothing was sent`);
+    // a PORTAL row that carries the id AND the adoption mark is a portal host attached as a custom hostname (hostname
+    // add --adopt): a zone that is not ours either — the same keyless run, with the portal's proofs
+    if (row && L.roleOf(row) === 'portal' && client && client.adopted === true) return { ...row, client: true, portalClient: true };
+    // …a table that has no adoption mark yet: whether the portal row is an adopted one is not known, and never guessed
+    if (row && L.roleOf(row) === 'portal' && client && client.adopted == null) throw new Stop(`${(await L.clientColumnsMissing(conn)) || `the adoption mark of the row of ${host} was not read`}. Nothing was sent`);
+    // …and an id on any other row is a state no stage writes: nothing is proved, and no key goes to the name
+    if (row && client) throw new Stop(`the hosts row of ${host} (id ${row.id}) holds a custom hostname id and its role is '${String(L.roleOf(row)).slice(0, 20)}', ${L.roleOf(row) === 'portal' ? 'with no adoption mark' : 'not public'} — a state no stage of this script writes, and a session key is never sent to a name Cloudflare may hand to another zone's Worker. Correct the row (${CMD} hostname status --host ${host}). Nothing was sent`);
     // …and one whose row is not active is proved by nothing: the app does not serve it, and no key ever goes to such a name
     if (!row && client) throw new Stop(`${host} is a client hostname whose row is ${String(client.status).slice(0, 20)}, not active — the app does not serve it, so there is nothing to prove (${CMD} hostname status --host ${host}). Nothing was sent`);
     return row;
@@ -3033,6 +3204,7 @@ async function proveTarget(ctx, host) {
   // app answers a GET there with a 302 to `primary`; `appHosts`: the active app rows, for the cross-host cache proof
   const firmOf = (row) => {
     // a client hostname whose row redirects to its primary (an adopted `www`): its proofs are asked by POST too
+    if (row && row.portalClient === true) return { firm: false, redirect: false, primary: null, portalClient: true };
     if (row && kindOf(row) === 'client') return { firm: false, redirect: redirectsToPrimary(row.hosts, row), primary: groupPrimary(row.hosts, row) };
     if (!row || kindOf(row) !== 'public' || row.brand_id != null) return { firm: false };
     return { firm: true, redirect: redirectsToPrimary(row.hosts, row), primary: groupPrimary(row.hosts, row), appHosts: row.hosts.filter((h) => h.status === 'active' && L.roleOf(h) === 'app').map((h) => h.hostname) };
@@ -3353,6 +3525,97 @@ async function cacheTwice(ctx, via, path, opts) {
 }
 
 /**
+ * `prove --host` for a PORTAL host attached as a custom hostname (`hostname
+ * add --adopt` on a portal row). Its zone is not in our account, exactly as
+ * a client hostname's: KEYLESS BY CONSTRUCTION like stageProveClient — no
+ * session key is read, no keyed sender is built, every request to the host
+ * is ctx.req with no key header (pinned by tests/frontDoorScript.test.js;
+ * keyedSender refuses the kind besides).
+ * What it proves without a key:
+ *   - the platform zone is in order and Cloudflare reports the custom
+ *     hostname active with an active certificate, under the id the row holds;
+ *   - per address family that answered: the diagnostic path is OUR app's key
+ *     gate through Cloudflare (keylessFamilies), and the app serves the host
+ *     as a PORTAL host — GET / is the 302 to /portal/ passed on unfollowed,
+ *     the login page 200 html, each of PORTAL_404 a 404 (assertPortalGateHolds);
+ *     the portal's script twice, not from Cloudflare's cache and byte for
+ *     byte the app's own; the branding answer 200 twice, not from the cache,
+ *     with the Cache-Control of the row's owner (the brand seam).
+ * What it CANNOT prove, and says so in its last line: the mode and the host
+ * and kind the app derived, the tenant it entered (--tenant is refused up
+ * front: it would be a proof this run cannot make), the stripped secret
+ * header and the Worker's headers, the client address, uploads, the path
+ * forms — each is in the keyed answer only.
+ */
+async function stageProvePortalClient(ctx, host, via, { brand = null, app } = {}) {
+  const { out, args } = ctx;
+  const whose = brand == null ? "the firm's" : `brand ${brand}'s`;
+  out(`  · ${host} is a PORTAL host attached as a custom hostname (Cloudflare for SaaS; ${whose} client portal): its zone is not in our account, and the tenant's own DNS, proxy or Cloudflare zone can stand in front of us. NO request of this run carries the session key`);
+  // a key that happens to be in the environment is not used — and is masked, like every value this script knows
+  ctx.masker.add(String(ctx.env.YC_SESSION_KEY || '').trim(), { label: 'session key' });
+  const asked = `Nothing was asked of ${host}.`;
+  if (args.tenant != null) throw new Stop(`--tenant asks for a proof this run cannot make: the tenant the origin entered a request as is in the keyed answer only, and no request carrying the session key goes to ${host} — its zone is not in our account. Run ${CMD} prove --host ${host} without --tenant; the tenant is proven with the key on a host whose zone is ours. ${asked}`);
+  ctx.apiToken();
+  const conn = await ctx.db();
+  const row = await L.readClientHost(conn, host);
+  const rowId = row && row[L.CF_ID_COLUMN] != null ? String(row[L.CF_ID_COLUMN]) : null;
+  const pf = await assertPlatform(ctx, asked);
+  const found = await findCustomHostname(ctx, pf.zone.id, host);
+  if (found.error) throw new Stop(`Cloudflare did not say what it holds for ${host} (${found.error}). ${asked}`);
+  const st = found.rec ? L.customHostnameState(found.rec) : null;
+  if (!st || st.id !== rowId || st.gone) throw new Stop(`${!st ? `Cloudflare has no custom hostname ${host}` : st.gone ? `Cloudflare reports the custom hostname ${host} "${st.status}"` : `Cloudflare has another custom hostname under the name ${host} than the one the row holds`}, and the row is active — ${wayOut(host, row)}. ${asked}`);
+  // attached, the tenant's record not added yet: nothing arrives anywhere, so there is nothing to prove — and no fault
+  if (!st.ready && !L.CUSTOM_HOSTNAME_SERVING.includes(st.status)) throw new Stop(`nothing to prove yet, and nothing wrong: ${host} is a PORTAL host ATTACHED at Cloudflare, and the tenant's DNS is not pointed at the platform (status "${st.status}"; ${certSaid(st)}) — nothing serves the name until the tenant adds its record. After the tenant's DNS change: ${CMD} hostname status --host ${host}, then this stage. ${asked}`);
+  if (!st.ready) throw new Stop(`the custom hostname ${host} is not ready at Cloudflare — status "${st.status}", ssl.status "${st.ssl}"; both must read active (${CMD} hostname status --host ${host}). ${asked}`);
+  out(`  ✓ Cloudflare reports the custom hostname active with an active certificate (id ${st.id}, the one the row holds)`);
+
+  const families = await keylessFamilies(ctx, host, via, 'Nothing else was asked of it, and no request of this run carries the session key.');
+  const over = families.map((f) => 'IPv' + f).join(' and ');
+  out(`  ✓ without a key ${DIAG} answers 401 (the app's key gate, through Cloudflare) over ${over}: the name reaches the Worker, the Worker's secret is the app's, and the app knows the host`);
+  const fails = [];
+  const fail = (name, why) => { fails.push(name); out(`  ✗ ${name}: ${why}`); };
+  const pass = (text) => out(`  ✓ ${text}`);
+  const sha = (r) => crypto.createHash('sha256').update(r.body).digest('hex');
+  const squeeze = (v) => String(v == null ? '' : v).toLowerCase().replace(/\s+/g, '');
+  const want = brand == null ? 'public, max-age=300' : 'no-store';
+  const whosePortal = brand == null ? "the firm's portal" : `the portal of brand ${brand}`;
+  // every proof over EACH family that answered: each is its own road to the host
+  for (const fam of families) {
+    const pin = { family: fam };
+    const on = `IPv${fam}`;
+    out(`  · over ${on}:`);
+    // the portal's allowlist: a Stop naming every path that was wrong — the app does not serve the host as a portal host
+    await assertPortalGateHolds(ctx, host, via, fam);
+    try {
+      // a .js file is what Cloudflare caches unasked: this pair shows the platform zone's Cache Rule covers the name
+      const c = await cacheTwice(ctx, via, PORTAL_ASSET, pin);
+      if (c.ok) pass(`${on}: ${PORTAL_ASSET} twice: cf-cache-status ${c.seen.join(', ')} — not served from Cloudflare's cache`);
+      else fail('cache', `${on}: ${PORTAL_ASSET} twice: cf-cache-status ${c.seen.join(', ')} — a cache is in the path: the platform zone's Cache Rule (${CLIENT_RUNBOOK}), or one of the tenant's own in front of us`);
+      const d = await ctx.req(app + PORTAL_ASSET);
+      if (c.statuses.every((x) => x === 200) && d.status === 200 && c.all.every((r) => sha(r) === sha(d))) pass(`${on}: ${PORTAL_ASSET} through the host is byte-for-byte what the app's own host answers, both times`);
+      else fail('asset', `${on}: ${PORTAL_ASSET} is not what the app's own host answers (through the host ${c.statuses.join(', ')} | the app's own ${d.status}${c.statuses.every((x) => x === 200) && d.status === 200 ? ', other bytes' : ''})`);
+    } catch (e) { fail('asset', `${on}: ${e.message}`); }
+    try {
+      // the app's own Cache-Control on this answer says whose portal it took the request for (routes/portal.branding.js)
+      const c = await cacheTwice(ctx, via, PORTAL_BRANDING, pin);
+      const ccs = c.all.map((r) => String(r.headers['cache-control'] == null ? '' : r.headers['cache-control']));
+      if (!c.statuses.every((x) => x === 200)) fail('branding', `${on}: ${PORTAL_BRANDING} answered ${c.statuses.join(', ')}, not 200 twice`);
+      else if (c.ok) pass(`${on}: ${PORTAL_BRANDING} twice: 200, cf-cache-status ${c.seen.join(', ')} — Cloudflare neither served nor stored it`);
+      else fail('cache', `${on}: ${PORTAL_BRANDING} twice: cf-cache-status ${c.seen.join(', ')} — a cache is in the path: the platform zone's Cache Rule (${CLIENT_RUNBOOK}), or one of the tenant's own in front of us`);
+      if (ccs.every((cc) => squeeze(cc) === squeeze(want))) pass(`${on}: ${PORTAL_BRANDING} carries Cache-Control "${want}" both times: the app took the request for ${whosePortal}`);
+      else fail('branding', `${on}: ${PORTAL_BRANDING} carries Cache-Control ${ccs.map((cc) => `"${cc.slice(0, 60)}"`).join(', ')}, not "${want}" twice — the app did not take the request for ${whosePortal} (the row's brand, or the host list an instance holds)`);
+    } catch (e) { fail('branding', `${on}: ${e.message}`); }
+  }
+
+  const unproven = 'the mode the origin reports; the host and the kind the app derived; the tenant it entered the request as; the secret header gone before any route; the client address it saw; a 20 MB upload; the path forms';
+  out(`  · NOT proven here — each needs the session key, which never goes to a name whose zone is not ours: ${unproven}.`);
+  out(`  · The Worker, its secret and the app are the same for every hostname: those proofs are made WITH the key on a host whose zone is in our account — ${CMD} prove --host <an app host>. What differs here is the tenant's DNS, the certificate and whatever the tenant put in front, and that is what was asked above.`);
+  out(`  · NOT tested here: the portal in a browser (the logo, a login code) — ${PORTAL_RUNBOOK}, "What prove cannot see".`);
+  if (fails.length) return noGo(`${fails.length} proof(s) failed through the portal host ${host}: ${[...new Set(fails)].join(', ')}. No request carried the session key.`);
+  return go(`every keyless proof passed through the portal host ${host} (a custom hostname), over ${over}; no request carried the session key. NOT proven, each needing the key: the host and kind the app derived, the tenant it entered, the client address it saw, uploads, the path forms.`, `Fred: open https://${host}${PORTAL_PAGE} by hand — the ${brand == null ? "firm's" : "brand's"} logo, then request a code (${PORTAL_RUNBOOK})`);
+}
+
+/**
  * `prove --host` for a CLIENT's own hostname. The hostname's zone is not in
  * our account: its DNS is the client's, and the client's own proxy or
  * Cloudflare zone can stand in front of us and read whatever is sent to the
@@ -3460,7 +3723,8 @@ async function stageProve(ctx) {
   if (args.direct) return stageProveDirect(ctx);
   const host = args.host;
   // the kind of the host comes first: a client hostname's variant needs no session key and never reads one
-  const { app, via, kind, brand, own, firm: firmRow, redirect, primary, appHosts } = await proveTarget(ctx, host);
+  const { app, via, kind, brand, own, firm: firmRow, redirect, primary, appHosts, portalClient } = await proveTarget(ctx, host);
+  if (kind === 'client' && portalClient === true) return stageProvePortalClient(ctx, host, via, { brand, app });
   if (kind === 'client') return stageProveClient(ctx, host, via, { redirect: redirect === true, primary });
   const key = sessionKey(ctx);
   // a FIRM's public host: the whole hostname is the app's (a landing host on every path) — its own proofs
