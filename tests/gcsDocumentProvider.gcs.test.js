@@ -22,8 +22,11 @@
  *                       loads part of itself with import(), which jest's
  *                       module sandbox refuses without it (plain node, and so
  *                       the server, needs no flag).
- *   YC_TEST_GCS_ORIGIN  optional; an origin the bucket's CORS rule allows
- *                       (default https://app.4lsg.com).
+ *   YC_TEST_GCS_ORIGIN  optional; the origin the preflight is sent from
+ *                       (default https://app.4lsg.com). The bucket's rule allows
+ *                       ANY origin (Fred, 2026-12-29: the signed URL is the
+ *                       permission), and Google answers such a rule with
+ *                       `access-control-allow-origin: *`, read on the bucket.
  *
  * Every object it makes is under a key the provider minted (doc/<uuid>) and is
  * deleted in afterAll; the bucket's 30-day soft delete keeps them recoverable.
@@ -220,20 +223,24 @@ gated('gcsDocumentProvider against a real bucket', () => {
       headers: { Origin: G.origin, 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': asked.join(',') },
     });
     expect(pre.status).toBe(200);
-    expect(pre.headers.get('access-control-allow-origin')).toBe(G.origin);
+    expect(pre.headers.get('access-control-allow-origin')).toBe('*');
     expect((pre.headers.get('access-control-allow-methods') || '').split(',').map((s) => s.trim())).toContain('PUT');
     const allowed = (pre.headers.get('access-control-allow-headers') || '').split(',').map((s) => s.trim().toLowerCase());
     expect(asked.filter((h) => !allowed.includes(h))).toEqual([]);
 
+    // an origin nobody ever named is answered the same way: a firm's own host needs no bucket change
     const other = await fetch(u.url, {
       method: 'OPTIONS', signal: net(),
-      headers: { Origin: 'https://not-allowed.example', 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': asked.join(',') },
+      headers: { Origin: 'https://never-named.example', 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': asked.join(',') },
     });
-    expect(other.headers.get('access-control-allow-origin')).toBeNull();
+    expect(other.status).toBe(200);
+    expect(other.headers.get('access-control-allow-origin')).toBe('*');
+    const otherAllowed = (other.headers.get('access-control-allow-headers') || '').split(',').map((s) => s.trim().toLowerCase());
+    expect(asked.filter((h) => !otherAllowed.includes(h))).toEqual([]);
 
     const r = await fetch(u.url, { method: 'PUT', body: 'x', signal: net(), headers: { ...u.headers, Origin: G.origin } });
     expect(r.status).toBe(200);
-    expect(r.headers.get('access-control-allow-origin')).toBe(G.origin);
+    expect(r.headers.get('access-control-allow-origin')).toBe('*');
   });
 
   test('the size cap directUpload signs is enforced by Google: a body over it is refused with nothing stored, one at it is taken', async () => {
