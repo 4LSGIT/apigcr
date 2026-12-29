@@ -51,6 +51,15 @@ const BIN_COLUMNS = [
   // MCP OAuth (ref/migrations/2026-12-23_mcp_oauth_p1a1_tables.sql): hashes,
   // URLs and opaque values compared exactly — a client id or return address
   // differing only in case is another client, another address.
+  // Billing (ref/migrations/2026-12-29_billing_b1a_ledger.sql): another system's
+  // ids, a processor's idempotency key and the key that groups one action's
+  // entries are compared exactly — an id differing only in case is another row.
+  ['billing_invoices',  'external_id'],
+  ['billing_charges',   'external_id'],
+  ['billing_payments',  'external_id'],
+  ['billing_payments',  'idempotency_key'],
+  ['billing_ledger',    'external_id'],
+  ['billing_ledger',    'group_key'],
   ['mcp_clients',       'client_id'],
   ['mcp_auth_requests', 'request_hash'],
   ['mcp_auth_requests', 'redirect_uri'],

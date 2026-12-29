@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-29T07:36:57.677Z
+-- Generated: 2026-12-29T09:32:15.440Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:07701395858cfd519f203ec1da03cac0
+-- Fingerprint: sha256:20a2180792498fee862162b903b32ee8
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -296,6 +296,320 @@ CREATE TABLE `availability_blocks` (
   `active` tinyint(1) NOT NULL DEFAULT '1',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `billing_charges`
+--
+
+DROP TABLE IF EXISTS `billing_charges`;
+CREATE TABLE `billing_charges` (
+  `charge_id` bigint unsigned NOT NULL,
+  `case_id` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'cases.case_id (by convention, no FK). The writer checks the case exists: a longer value would be cut to 20 characters silently',
+  `payer_contact_id` int unsigned NOT NULL COMMENT 'contacts.contact_id of who owes it (by convention, no FK)',
+  `invoice_id` bigint unsigned DEFAULT NULL COMMENT 'The invoice it is on, if any. The one column that may change after posting',
+  `item_id` int unsigned DEFAULT NULL COMMENT 'The catalog item it was made from, if any; kind, description and amount are copied here and do not follow later catalog edits',
+  `kind` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'service | expense | fee | adjustment | tax (CHECK). An adjustment may be negative (a discount line)',
+  `description` varchar(500) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '',
+  `quantity` decimal(12,4) NOT NULL DEFAULT '1.0000' COMMENT 'Units, or hours for a time entry',
+  `unit_amount_minor` bigint DEFAULT NULL COMMENT 'Price per unit or per hour in minor units; NULL for a flat amount',
+  `amount_minor` bigint NOT NULL COMMENT 'What is owed for this line in minor units, already rounded; posting writes exactly this to the ledger. Zero is allowed (a no-charge line) and then posting writes no ledger entry',
+  `currency` char(3) COLLATE utf8mb4_general_ci NOT NULL,
+  `charge_date` date NOT NULL COMMENT 'The date of the work or cost, firm-local',
+  `posted_at` datetime DEFAULT NULL COMMENT 'UTC. NULL = a draft, not owed and freely editable. Once set the row is fixed (triggers), invoice_id excepted: a correction is a reversing ledger entry and a new charge',
+  `staff_user` int DEFAULT NULL COMMENT 'users.user who did the work, for a time entry',
+  `duration_minutes` int DEFAULT NULL COMMENT 'Minutes worked, for a time entry; quantity carries the billed hours',
+  `attributes` json DEFAULT NULL COMMENT 'Copied from the item and added to by the tenant; what the tenant''s collection rules read',
+  `source` varchar(30) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'native' COMMENT 'native, or the driver that imported it (clio_mirror)',
+  `external_id` varchar(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'The charge''s id in the system named by source; makes an import repeatable. utf8mb4_bin: an opaque provider id whose case is meaningful, never a join key to core tables',
+  `external_rev` smallint unsigned NOT NULL DEFAULT '0' COMMENT 'Which import of that external id this row is. 0 first; a row that replaces a reversed or voided import of the same external id takes the next number',
+  `created_by` int DEFAULT NULL COMMENT 'users.user; NULL = automation or import',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT `ck_billing_charges_case` CHECK (((`case_id` is null) or (`case_id` <> _utf8mb4''))),
+  CONSTRAINT `ck_billing_charges_currency` CHECK (regexp_like(`currency`,_utf8mb4'^[A-Z]{3}$',_utf8mb4'c')),
+  CONSTRAINT `ck_billing_charges_date` CHECK ((`charge_date` >= _utf8mb4'2000-01-01')),
+  CONSTRAINT `ck_billing_charges_kind` CHECK ((cast(`kind` as char charset binary) in (_utf8mb4'service',_utf8mb4'expense',_utf8mb4'fee',_utf8mb4'adjustment',_utf8mb4'tax'))),
+  CONSTRAINT `ck_billing_charges_payer` CHECK ((`payer_contact_id` > 0)),
+  CONSTRAINT `ck_billing_charges_posted` CHECK (((`posted_at` is null) or (`posted_at` >= _utf8mb4'2000-01-01')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Something owed, or a draft of it. A charge is owed from the moment it is posted, which writes its billing_ledger entry in the same transaction';
+
+--
+-- Triggers for table `billing_charges`
+--
+DELIMITER $$
+CREATE TRIGGER `billing_charges_posted_no_delete` BEFORE DELETE ON `billing_charges` FOR EACH ROW BEGIN
+  IF OLD.posted_at IS NOT NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a posted charge is fixed: reverse it in billing_ledger';
+  END IF;
+END
+$$
+DELIMITER ;
+DELIMITER $$
+CREATE TRIGGER `billing_charges_posted_no_update` BEFORE UPDATE ON `billing_charges` FOR EACH ROW BEGIN
+  IF OLD.posted_at IS NOT NULL AND NOT (
+        NEW.charge_id = OLD.charge_id
+    AND CAST(NEW.case_id AS BINARY) <=> CAST(OLD.case_id AS BINARY)
+    AND NEW.payer_contact_id = OLD.payer_contact_id
+    AND NEW.item_id <=> OLD.item_id
+    AND CAST(NEW.kind AS BINARY) = CAST(OLD.kind AS BINARY)
+    AND CAST(NEW.description AS BINARY) <=> CAST(OLD.description AS BINARY)
+    AND NEW.quantity = OLD.quantity
+    AND NEW.unit_amount_minor <=> OLD.unit_amount_minor
+    AND NEW.amount_minor = OLD.amount_minor
+    AND CAST(NEW.currency AS BINARY) = CAST(OLD.currency AS BINARY)
+    AND NEW.charge_date = OLD.charge_date
+    AND NEW.posted_at <=> OLD.posted_at
+    AND NEW.staff_user <=> OLD.staff_user
+    AND NEW.duration_minutes <=> OLD.duration_minutes
+    AND NEW.attributes <=> OLD.attributes
+    AND CAST(NEW.source AS BINARY) = CAST(OLD.source AS BINARY)
+    AND NEW.external_id <=> OLD.external_id
+    AND NEW.external_rev = OLD.external_rev
+    AND NEW.created_by <=> OLD.created_by
+    AND NEW.created_at = OLD.created_at
+  ) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a posted charge is fixed (only its invoice may change): reverse it in billing_ledger';
+  END IF;
+END
+$$
+DELIMITER ;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `billing_funds`
+--
+
+DROP TABLE IF EXISTS `billing_funds`;
+CREATE TABLE `billing_funds` (
+  `fund_id` int unsigned NOT NULL,
+  `code` varchar(40) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'Stable short name used by configuration and automations; unique',
+  `label` varchar(120) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'What staff see',
+  `kind` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'operating | trust | other (CHECK). trust: money in it is the client''s until it is applied. Cannot change once a payment or ledger entry names the fund (trigger)',
+  `legal_entity` varchar(160) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'The legal owner of the destination account when it is not the firm itself',
+  `currency` char(3) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'ISO 4217 code of the account, upper case (CHECK). Cannot change once the fund is used (trigger)',
+  `attributes` json DEFAULT NULL COMMENT 'Tenant- and driver-defined facts about the destination (a processor account id, an imported system''s id)',
+  `active` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT `ck_billing_funds_code` CHECK ((`code` <> _utf8mb4'')),
+  CONSTRAINT `ck_billing_funds_currency` CHECK (regexp_like(`currency`,_utf8mb4'^[A-Z]{3}$',_utf8mb4'c')),
+  CONSTRAINT `ck_billing_funds_kind` CHECK ((cast(`kind` as char charset binary) in (_utf8mb4'operating',_utf8mb4'trust',_utf8mb4'other')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Where money lands: the firm''s own record of a destination account. Named on every payment; there is no default fund';
+
+--
+-- Triggers for table `billing_funds`
+--
+DELIMITER $$
+CREATE TRIGGER `billing_funds_used_update` BEFORE UPDATE ON `billing_funds` FOR EACH ROW BEGIN
+  IF NOT (NEW.fund_id = OLD.fund_id AND CAST(NEW.kind AS BINARY) = CAST(OLD.kind AS BINARY) AND CAST(NEW.currency AS BINARY) = CAST(OLD.currency AS BINARY))
+     AND (EXISTS (SELECT 1 FROM billing_payments WHERE fund_id = OLD.fund_id)
+       OR EXISTS (SELECT 1 FROM billing_ledger WHERE fund_id = OLD.fund_id)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a fund that holds money history keeps its kind and currency';
+  END IF;
+END
+$$
+DELIMITER ;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `billing_invoices`
+--
+
+DROP TABLE IF EXISTS `billing_invoices`;
+CREATE TABLE `billing_invoices` (
+  `invoice_id` bigint unsigned NOT NULL,
+  `case_id` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'cases.case_id (by convention, no FK); NULL for an invoice not tied to a case. The writer checks the case exists: a longer value would be cut to 20 characters silently',
+  `payer_contact_id` int unsigned NOT NULL COMMENT 'contacts.contact_id of who owes it (by convention, no FK); not always the client',
+  `number` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'The number printed on the document; unique; NULL until issued',
+  `state` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'draft | issued | void (CHECK). Paid and overdue are derived from the ledger and due_date, never stored',
+  `issued_date` date DEFAULT NULL,
+  `due_date` date DEFAULT NULL,
+  `currency` char(3) COLLATE utf8mb4_general_ci NOT NULL,
+  `attributes` json DEFAULT NULL,
+  `source` varchar(30) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'native' COMMENT 'native, or the driver that imported it (clio_mirror)',
+  `external_id` varchar(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'The invoice''s id in the system named by source; makes an import repeatable. utf8mb4_bin: an opaque provider id whose case is meaningful, never a join key to core tables',
+  `external_rev` smallint unsigned NOT NULL DEFAULT '0' COMMENT 'Which import of that external id this row is. 0 first; a row that replaces a reversed or voided import of the same external id takes the next number',
+  `created_by` int DEFAULT NULL COMMENT 'users.user; NULL = automation or import',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT `ck_billing_invoices_case` CHECK (((`case_id` is null) or (`case_id` <> _utf8mb4''))),
+  CONSTRAINT `ck_billing_invoices_currency` CHECK (regexp_like(`currency`,_utf8mb4'^[A-Z]{3}$',_utf8mb4'c')),
+  CONSTRAINT `ck_billing_invoices_dates` CHECK ((((`issued_date` is null) or (`issued_date` >= _utf8mb4'2000-01-01')) and ((`due_date` is null) or (`due_date` >= _utf8mb4'2000-01-01')))),
+  CONSTRAINT `ck_billing_invoices_payer` CHECK ((`payer_contact_id` > 0)),
+  CONSTRAINT `ck_billing_invoices_state` CHECK ((cast(`state` as char charset binary) in (_utf8mb4'draft',_utf8mb4'issued',_utf8mb4'void')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='A document that lists charges. It holds no amounts: its total and what is still due are sums over its charges and the ledger. A charge may be put on an invoice after it is posted';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `billing_items`
+--
+
+DROP TABLE IF EXISTS `billing_items`;
+CREATE TABLE `billing_items` (
+  `item_id` int unsigned NOT NULL,
+  `code` varchar(60) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'Stable short name; unique',
+  `label` varchar(160) COLLATE utf8mb4_general_ci NOT NULL,
+  `kind` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'service | expense | fee | adjustment | tax (CHECK); copied to a charge made from the item',
+  `pricing` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'flat | hourly | unit (CHECK)',
+  `default_amount_minor` bigint DEFAULT NULL COMMENT 'Default price in minor units: the whole amount for flat, the rate per hour or per unit otherwise. NULL = entered each time',
+  `currency` char(3) COLLATE utf8mb4_general_ci NOT NULL,
+  `default_fund_id` int unsigned DEFAULT NULL COMMENT 'billing_funds.fund_id a payment for this item is expected to land in; a suggestion, never applied silently',
+  `attributes` json DEFAULT NULL COMMENT 'Tenant-defined facts the tenant''s rules read (for a bankruptcy firm, whether a fee is pre- or post-petition). The engine gives them no meaning',
+  `active` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT `ck_billing_items_code` CHECK ((`code` <> _utf8mb4'')),
+  CONSTRAINT `ck_billing_items_currency` CHECK (regexp_like(`currency`,_utf8mb4'^[A-Z]{3}$',_utf8mb4'c')),
+  CONSTRAINT `ck_billing_items_kind` CHECK ((cast(`kind` as char charset binary) in (_utf8mb4'service',_utf8mb4'expense',_utf8mb4'fee',_utf8mb4'adjustment',_utf8mb4'tax'))),
+  CONSTRAINT `ck_billing_items_pricing` CHECK ((cast(`pricing` as char charset binary) in (_utf8mb4'flat',_utf8mb4'hourly',_utf8mb4'unit')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The catalog: what the firm sells or passes on. Data, never code: no fee name or amount lives in the application';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `billing_ledger`
+--
+
+DROP TABLE IF EXISTS `billing_ledger`;
+CREATE TABLE `billing_ledger` (
+  `entry_id` bigint unsigned NOT NULL,
+  `entry_type` varchar(30) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'charge | payment | refund | chargeback | credit | writeoff | transfer | reversal, lower case (CHECK). Each type has its sign and account (CHECKs): credit and writeoff lower the receivable; refund and chargeback name their payment and fund and raise the receivable or lower what is held',
+  `account` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'receivable | held (CHECK). receivable: what is owed to the firm. held: money received and not yet applied to anything owed (a deposit, trust money, an overpayment); it is still the payer''s. What a case owes is the sum of its receivable entries only',
+  `payer_contact_id` int unsigned NOT NULL COMMENT 'contacts.contact_id whose balance this changes (by convention, no FK)',
+  `case_id` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'cases.case_id whose balance this changes (by convention, no FK); NULL = for the payer and no one case. The writer checks the case exists: a longer value would be cut to 20 characters silently, for good',
+  `invoice_id` bigint unsigned DEFAULT NULL COMMENT 'The invoice it was applied to, when the application named one',
+  `charge_id` bigint unsigned DEFAULT NULL COMMENT 'The charge it posts, or the charge a payment was applied to when the application named one. NULL on a receivable payment = applied to the case by the tenant''s allocation order',
+  `posts_charge_id` bigint unsigned DEFAULT NULL COMMENT 'Set, equal to charge_id, on the one entry that posts a charge (type charge, or credit for a negative line). Unique: a charge is posted once',
+  `payment_id` bigint unsigned DEFAULT NULL COMMENT 'The attempt that moved the money; required on a payment entry',
+  `fund_id` int unsigned DEFAULT NULL COMMENT 'The fund the money is in; required on a payment entry and on every held entry',
+  `amount_minor` bigint NOT NULL COMMENT 'Signed, in minor units, never zero. On receivable: positive raises what is owed to the firm, negative lowers it. On held: positive raises the money held for the payer',
+  `currency` char(3) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'Sums are taken per currency',
+  `effective_date` date NOT NULL COMMENT 'The firm-local date the entry counts from',
+  `reverses_entry_id` bigint unsigned DEFAULT NULL COMMENT 'Set exactly on a reversal: the entry it undoes. The reversal has the opposite amount and the same account, payer, case, fund, charge, invoice, payment and currency (trigger); an entry is reversed at most once (unique) and a reversal is not reversed',
+  `group_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'Entries written as one operation share it: the two legs of a transfer, held money applied to a charge, one import run. It is how an operation is found and undone whole. utf8mb4_bin: an opaque token',
+  `memo` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `attributes` json DEFAULT NULL,
+  `source` varchar(30) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'native' COMMENT 'native, or the driver that imported it (clio_mirror)',
+  `external_id` varchar(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'The entry''s id in the system named by source; makes an import repeatable. utf8mb4_bin: an opaque provider id whose case is meaningful, never a join key to core tables',
+  `external_rev` smallint unsigned NOT NULL DEFAULT '0' COMMENT 'Which import of that external id this row is. 0 first; a row that replaces a reversed or voided import of the same external id takes the next number',
+  `created_by` int DEFAULT NULL COMMENT 'users.user; NULL = automation or import',
+  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT 'UTC',
+  CONSTRAINT `ck_billing_ledger_account` CHECK ((cast(`account` as char charset binary) in (_utf8mb4'receivable',_utf8mb4'held'))),
+  CONSTRAINT `ck_billing_ledger_amount` CHECK ((`amount_minor` <> 0)),
+  CONSTRAINT `ck_billing_ledger_case` CHECK (((`case_id` is null) or (`case_id` <> _utf8mb4''))),
+  CONSTRAINT `ck_billing_ledger_charge` CHECK (((`entry_type` <> _utf8mb4'charge') or ((`amount_minor` > 0) and (`account` = _utf8mb4'receivable') and (`posts_charge_id` is not null)))),
+  CONSTRAINT `ck_billing_ledger_credit` CHECK (((`entry_type` not in (_utf8mb4'credit',_utf8mb4'writeoff')) or ((`account` = _utf8mb4'receivable') and (`amount_minor` < 0)))),
+  CONSTRAINT `ck_billing_ledger_currency` CHECK (regexp_like(`currency`,_utf8mb4'^[A-Z]{3}$',_utf8mb4'c')),
+  CONSTRAINT `ck_billing_ledger_date` CHECK ((`effective_date` >= _utf8mb4'2000-01-01')),
+  CONSTRAINT `ck_billing_ledger_held` CHECK (((`account` <> _utf8mb4'held') or (`fund_id` is not null))),
+  CONSTRAINT `ck_billing_ledger_payer` CHECK ((`payer_contact_id` > 0)),
+  CONSTRAINT `ck_billing_ledger_payment` CHECK (((`entry_type` <> _utf8mb4'payment') or ((`payment_id` is not null) and (`fund_id` is not null) and (((`account` = _utf8mb4'receivable') and (`amount_minor` < 0)) or ((`account` = _utf8mb4'held') and (`amount_minor` > 0)))))),
+  CONSTRAINT `ck_billing_ledger_posts` CHECK (((`posts_charge_id` is null) or ((`posts_charge_id` = `charge_id`) and (`account` = _utf8mb4'receivable') and (`entry_type` in (_utf8mb4'charge',_utf8mb4'credit'))))),
+  CONSTRAINT `ck_billing_ledger_refund` CHECK (((`entry_type` not in (_utf8mb4'refund',_utf8mb4'chargeback')) or ((`payment_id` is not null) and (`fund_id` is not null) and (((`account` = _utf8mb4'receivable') and (`amount_minor` > 0)) or ((`account` = _utf8mb4'held') and (`amount_minor` < 0)))))),
+  CONSTRAINT `ck_billing_ledger_reversal` CHECK (((`entry_type` = _utf8mb4'reversal') = (`reverses_entry_id` is not null))),
+  CONSTRAINT `ck_billing_ledger_type` CHECK ((cast(`entry_type` as char charset binary) in (_utf8mb4'charge',_utf8mb4'payment',_utf8mb4'refund',_utf8mb4'chargeback',_utf8mb4'credit',_utf8mb4'writeoff',_utf8mb4'transfer',_utf8mb4'reversal')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The only source of what is owed and what is held. Append-only: triggers refuse UPDATE and DELETE, and a correction is a new entry naming the one it reverses. TRUNCATE and DROP bypass triggers and are never run on it';
+
+--
+-- Triggers for table `billing_ledger`
+--
+DELIMITER $$
+CREATE TRIGGER `billing_ledger_no_delete` BEFORE DELETE ON `billing_ledger` FOR EACH ROW BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'billing_ledger is append-only: write a reversing entry';
+END
+$$
+DELIMITER ;
+DELIMITER $$
+CREATE TRIGGER `billing_ledger_no_update` BEFORE UPDATE ON `billing_ledger` FOR EACH ROW BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'billing_ledger is append-only: write a reversing entry';
+END
+$$
+DELIMITER ;
+DELIMITER $$
+CREATE TRIGGER `billing_ledger_reversal_insert` BEFORE INSERT ON `billing_ledger` FOR EACH ROW BEGIN
+  DECLARE n INT DEFAULT 0;
+  IF NEW.reverses_entry_id IS NOT NULL THEN
+    SELECT COUNT(*) INTO n FROM billing_ledger
+     WHERE entry_id = NEW.reverses_entry_id
+       AND entry_type <> 'reversal'
+       AND amount_minor = -NEW.amount_minor
+       AND account = NEW.account
+       AND currency = NEW.currency
+       AND payer_contact_id = NEW.payer_contact_id
+       AND case_id <=> NEW.case_id
+       AND fund_id <=> NEW.fund_id
+       AND charge_id <=> NEW.charge_id
+       AND invoice_id <=> NEW.invoice_id
+       AND payment_id <=> NEW.payment_id;
+    IF n = 0 THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a reversal names an existing entry that is not a reversal, with the opposite amount and the same account, payer, case, fund, charge, invoice, payment and currency';
+    END IF;
+  END IF;
+END
+$$
+DELIMITER ;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `billing_payments`
+--
+
+DROP TABLE IF EXISTS `billing_payments`;
+CREATE TABLE `billing_payments` (
+  `payment_id` bigint unsigned NOT NULL,
+  `kind` varchar(20) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'payment' COMMENT 'payment | refund (CHECK). A refund is an attempt of its own, with its own key and status',
+  `refunds_payment_id` bigint unsigned DEFAULT NULL COMMENT 'The payment a refund gives back; set exactly when kind is refund (CHECK)',
+  `payer_contact_id` int unsigned NOT NULL COMMENT 'contacts.contact_id of who paid (by convention, no FK). Fixed once written (trigger)',
+  `case_id` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'cases.case_id it was taken for, when known at the time (by convention, no FK)',
+  `fund_id` int unsigned NOT NULL COMMENT 'Where the money lands, or leaves from for a refund. Required: there is no default fund. Fixed once written (trigger)',
+  `amount_minor` bigint NOT NULL COMMENT 'The attempt''s amount in minor units, always positive. Fixed once written (trigger): another amount is another attempt',
+  `currency` char(3) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'Fixed once written (trigger)',
+  `state` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'pending | succeeded | failed | refunded | disputed | voided (CHECK). The attempt''s status, which may change; its effect on what is owed is only ever a billing_ledger entry',
+  `driver` varchar(30) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'The driver that took or recorded it: manual, clio_mirror, test, a processor driver',
+  `method_kind` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'card | bank | cash | check | transfer_app | other (app-validated)',
+  `method_brand` varchar(30) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Card brand or app name. Never a card number',
+  `method_last4` char(4) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Last four digits only, cut by the writer (a longer value would be cut to its FIRST four silently). A full card or account number, a CVV or an expiry is never stored in any column of any billing table',
+  `method_holder` varchar(160) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Name on the method; differs from the payer for a third-party payment',
+  `received_at` datetime DEFAULT NULL COMMENT 'UTC, when the money was confirmed or recorded',
+  `failure_category` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'insufficient_funds | expired | refused | bank_return | other (app-validated), for a failed attempt',
+  `idempotency_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'This attempt''s own key, also sent to the processor; unique. utf8mb4_bin: an opaque token',
+  `attributes` json DEFAULT NULL,
+  `source` varchar(30) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'native' COMMENT 'native, or the driver that imported it (clio_mirror)',
+  `external_id` varchar(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'The payment''s id in the system named by source; makes an import repeatable. utf8mb4_bin: an opaque provider id whose case is meaningful, never a join key to core tables',
+  `external_rev` smallint unsigned NOT NULL DEFAULT '0' COMMENT 'Which import of that external id this row is. 0 first; a row that replaces a reversed or voided import of the same external id takes the next number',
+  `created_by` int DEFAULT NULL COMMENT 'users.user; NULL = automation or import',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT `ck_billing_payments_amount` CHECK ((`amount_minor` > 0)),
+  CONSTRAINT `ck_billing_payments_case` CHECK (((`case_id` is null) or (`case_id` <> _utf8mb4''))),
+  CONSTRAINT `ck_billing_payments_currency` CHECK (regexp_like(`currency`,_utf8mb4'^[A-Z]{3}$',_utf8mb4'c')),
+  CONSTRAINT `ck_billing_payments_driver` CHECK ((`driver` <> _utf8mb4'')),
+  CONSTRAINT `ck_billing_payments_kind` CHECK ((cast(`kind` as char charset binary) in (_utf8mb4'payment',_utf8mb4'refund'))),
+  CONSTRAINT `ck_billing_payments_payer` CHECK ((`payer_contact_id` > 0)),
+  CONSTRAINT `ck_billing_payments_received` CHECK (((`received_at` is null) or (`received_at` >= _utf8mb4'2000-01-01'))),
+  CONSTRAINT `ck_billing_payments_refund` CHECK (((`kind` = _utf8mb4'refund') = (`refunds_payment_id` is not null))),
+  CONSTRAINT `ck_billing_payments_state` CHECK ((cast(`state` as char charset binary) in (_utf8mb4'pending',_utf8mb4'succeeded',_utf8mb4'failed',_utf8mb4'refunded',_utf8mb4'disputed',_utf8mb4'voided')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='One row per attempt to take, record or give back money. Its status changes; the money it moved is in billing_ledger';
+
+--
+-- Triggers for table `billing_payments`
+--
+DELIMITER $$
+CREATE TRIGGER `billing_payments_fixed_update` BEFORE UPDATE ON `billing_payments` FOR EACH ROW BEGIN
+  IF NOT (NEW.payment_id = OLD.payment_id AND CAST(NEW.kind AS BINARY) = CAST(OLD.kind AS BINARY) AND NEW.refunds_payment_id <=> OLD.refunds_payment_id
+      AND NEW.payer_contact_id = OLD.payer_contact_id AND NEW.fund_id = OLD.fund_id
+      AND NEW.amount_minor = OLD.amount_minor AND CAST(NEW.currency AS BINARY) = CAST(OLD.currency AS BINARY)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a payment attempt keeps its kind, payer, fund, amount and currency: record another attempt';
+  END IF;
+END
+$$
+DELIMITER ;
 
 -- --------------------------------------------------------
 
@@ -5115,6 +5429,70 @@ ALTER TABLE `availability_blocks`
   ADD KEY `idx_ab_user_start` (`user`,`active`,`block_start`);
 
 --
+-- Indexes for table `billing_charges`
+--
+ALTER TABLE `billing_charges`
+  ADD PRIMARY KEY (`charge_id`),
+  ADD UNIQUE KEY `uk_billing_charges_ext` (`source`,`external_id`,`external_rev`),
+  ADD KEY `ix_billing_charges_case` (`case_id`),
+  ADD KEY `ix_billing_charges_payer` (`payer_contact_id`),
+  ADD KEY `ix_billing_charges_invoice` (`invoice_id`),
+  ADD KEY `ix_billing_charges_item` (`item_id`);
+
+--
+-- Indexes for table `billing_funds`
+--
+ALTER TABLE `billing_funds`
+  ADD PRIMARY KEY (`fund_id`),
+  ADD UNIQUE KEY `uk_billing_funds_code` (`code`);
+
+--
+-- Indexes for table `billing_invoices`
+--
+ALTER TABLE `billing_invoices`
+  ADD PRIMARY KEY (`invoice_id`),
+  ADD UNIQUE KEY `uk_billing_invoices_ext` (`source`,`external_id`,`external_rev`),
+  ADD UNIQUE KEY `uk_billing_invoices_number` (`number`),
+  ADD KEY `ix_billing_invoices_case` (`case_id`),
+  ADD KEY `ix_billing_invoices_payer` (`payer_contact_id`);
+
+--
+-- Indexes for table `billing_items`
+--
+ALTER TABLE `billing_items`
+  ADD PRIMARY KEY (`item_id`),
+  ADD UNIQUE KEY `uk_billing_items_code` (`code`),
+  ADD KEY `ix_billing_items_fund` (`default_fund_id`);
+
+--
+-- Indexes for table `billing_ledger`
+--
+ALTER TABLE `billing_ledger`
+  ADD PRIMARY KEY (`entry_id`),
+  ADD UNIQUE KEY `uk_billing_ledger_ext` (`source`,`external_id`,`external_rev`),
+  ADD UNIQUE KEY `uk_billing_ledger_reverses` (`reverses_entry_id`),
+  ADD UNIQUE KEY `uk_billing_ledger_posts` (`posts_charge_id`),
+  ADD KEY `ix_billing_ledger_case` (`case_id`,`account`),
+  ADD KEY `ix_billing_ledger_payer` (`payer_contact_id`,`account`),
+  ADD KEY `ix_billing_ledger_invoice` (`invoice_id`),
+  ADD KEY `ix_billing_ledger_charge` (`charge_id`),
+  ADD KEY `ix_billing_ledger_payment` (`payment_id`),
+  ADD KEY `ix_billing_ledger_fund` (`fund_id`),
+  ADD KEY `ix_billing_ledger_group` (`group_key`);
+
+--
+-- Indexes for table `billing_payments`
+--
+ALTER TABLE `billing_payments`
+  ADD PRIMARY KEY (`payment_id`),
+  ADD UNIQUE KEY `uk_billing_payments_ext` (`source`,`external_id`,`external_rev`),
+  ADD UNIQUE KEY `uk_billing_payments_idem` (`idempotency_key`),
+  ADD KEY `ix_billing_payments_payer` (`payer_contact_id`),
+  ADD KEY `ix_billing_payments_case` (`case_id`),
+  ADD KEY `ix_billing_payments_fund` (`fund_id`),
+  ADD KEY `ix_billing_payments_refunds` (`refunds_payment_id`);
+
+--
 -- Indexes for table `booking_views`
 --
 ALTER TABLE `booking_views`
@@ -6686,6 +7064,42 @@ ALTER TABLE `availability_blocks`
   MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;
 
 --
+-- AUTO_INCREMENT for table `billing_charges`
+--
+ALTER TABLE `billing_charges`
+  MODIFY `charge_id` bigint unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `billing_funds`
+--
+ALTER TABLE `billing_funds`
+  MODIFY `fund_id` int unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `billing_invoices`
+--
+ALTER TABLE `billing_invoices`
+  MODIFY `invoice_id` bigint unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `billing_items`
+--
+ALTER TABLE `billing_items`
+  MODIFY `item_id` int unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `billing_ledger`
+--
+ALTER TABLE `billing_ledger`
+  MODIFY `entry_id` bigint unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `billing_payments`
+--
+ALTER TABLE `billing_payments`
+  MODIFY `payment_id` bigint unsigned NOT NULL AUTO_INCREMENT;
+
+--
 -- AUTO_INCREMENT for table `booking_views`
 --
 ALTER TABLE `booking_views`
@@ -7666,6 +8080,36 @@ ALTER TABLE `workflows`
 --
 ALTER TABLE `ai_match_types`
   ADD CONSTRAINT `fk_amt_set` FOREIGN KEY (`set_id`) REFERENCES `ai_match_sets` (`id`);
+
+--
+-- Constraints for table `billing_charges`
+--
+ALTER TABLE `billing_charges`
+  ADD CONSTRAINT `fk_billing_charges_invoice` FOREIGN KEY (`invoice_id`) REFERENCES `billing_invoices` (`invoice_id`),
+  ADD CONSTRAINT `fk_billing_charges_item` FOREIGN KEY (`item_id`) REFERENCES `billing_items` (`item_id`);
+
+--
+-- Constraints for table `billing_items`
+--
+ALTER TABLE `billing_items`
+  ADD CONSTRAINT `fk_billing_items_fund` FOREIGN KEY (`default_fund_id`) REFERENCES `billing_funds` (`fund_id`);
+
+--
+-- Constraints for table `billing_ledger`
+--
+ALTER TABLE `billing_ledger`
+  ADD CONSTRAINT `fk_billing_ledger_charge` FOREIGN KEY (`charge_id`) REFERENCES `billing_charges` (`charge_id`),
+  ADD CONSTRAINT `fk_billing_ledger_fund` FOREIGN KEY (`fund_id`) REFERENCES `billing_funds` (`fund_id`),
+  ADD CONSTRAINT `fk_billing_ledger_invoice` FOREIGN KEY (`invoice_id`) REFERENCES `billing_invoices` (`invoice_id`),
+  ADD CONSTRAINT `fk_billing_ledger_payment` FOREIGN KEY (`payment_id`) REFERENCES `billing_payments` (`payment_id`),
+  ADD CONSTRAINT `fk_billing_ledger_reverses` FOREIGN KEY (`reverses_entry_id`) REFERENCES `billing_ledger` (`entry_id`);
+
+--
+-- Constraints for table `billing_payments`
+--
+ALTER TABLE `billing_payments`
+  ADD CONSTRAINT `fk_billing_payments_fund` FOREIGN KEY (`fund_id`) REFERENCES `billing_funds` (`fund_id`),
+  ADD CONSTRAINT `fk_billing_payments_refunds` FOREIGN KEY (`refunds_payment_id`) REFERENCES `billing_payments` (`payment_id`);
 
 --
 -- Constraints for table `campaign_contacts`

@@ -3,7 +3,8 @@
 Living document. It describes what is built and what is decided; figures about
 any firm's money do not belong here (the repository is public).
 
-**Built so far:** B1a, the schema below. Nothing reads or writes it yet.
+**Built so far:** B1a, the schema below, applied on every tenant. Nothing reads
+or writes it yet.
 
 ## What this is
 
