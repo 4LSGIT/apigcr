@@ -1973,6 +1973,7 @@ module.exports = {
   previewEmission,
   snapshotLabels,
   // exported for tests
+  listIngestMailboxes,
   planRekey,
   buildRow,
   buildEnvelope,

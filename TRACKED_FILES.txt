@@ -1321,6 +1321,8 @@ scripts/mobile-survey/fixtures/api/mail/views/counts.json
 scripts/mobile-survey/fixtures/api/mailboxes.json
 scripts/mobile-survey/fixtures/api/mailboxes.staff.json
 scripts/mobile-survey/fixtures/api/mailboxes/1/grants.json
+scripts/mobile-survey/fixtures/api/mailboxes/2/retire.json
+scripts/mobile-survey/fixtures/api/mailboxes/3/retire.json
 scripts/mobile-survey/fixtures/api/mcp-oauth/connections.json
 scripts/mobile-survey/fixtures/api/mcp-oauth/request/SurveyRequestId0000001.json
 scripts/mobile-survey/fixtures/api/pages.json
@@ -1603,6 +1605,7 @@ services/mailbox/mailboxIngestService.js
 services/mailbox/mailboxScheduledSendService.js
 services/mailbox/mailboxSendService.js
 services/mailboxLoginService.js
+services/mailboxRetireService.js
 services/mailboxService.js
 services/mcp/actTools.js
 services/mcp/grantTools.js
@@ -1650,6 +1653,7 @@ services/requirementService.js
 services/resolverService.js
 services/searchService.js
 services/sendGate.js
+services/senderUsageService.js
 services/settingsService.js
 services/sharedValuesService.js
 services/stepPreviewService.js
@@ -2585,6 +2589,9 @@ tests/mailboxPassword.pane.test.js
 tests/mailboxPassword.test.js
 tests/mailboxPoison.test.js
 tests/mailboxRepairShellRows.mysql.test.js
+tests/mailboxRetire.mysql.test.js
+tests/mailboxRetire.pane.test.js
+tests/mailboxRetire.test.js
 tests/mailboxS0.test.js
 tests/mailboxS1.ingest.test.js
 tests/mailboxS1.routes.test.js
@@ -2810,6 +2817,8 @@ tests/sendRoutes.idempotency.test.js
 tests/sendWhileClosed.test.js
 tests/senderOwnership.mysql.test.js
 tests/senderOwnership.routes.test.js
+tests/senderUsage.mysql.test.js
+tests/senderUsage.test.js
 tests/sendingDocsEmail.test.js
 tests/sendingDocsLink.test.js
 tests/sendingFormSinks.pane.test.js

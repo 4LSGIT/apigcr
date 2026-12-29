@@ -1,0 +1,21 @@
+{
+ "status": "success",
+ "mailbox": {
+  "id": 2,
+  "address": "a-very-long-intake-address-for-overflow@another-long-domain-name.test",
+  "active": false,
+  "alias": false,
+  "reading": false
+ },
+ "aliases": [
+  {
+   "id": 24,
+   "address": "another-very-long-send-as-address-that-was-retired-with-the-mailbox@another-long-domain-name.test"
+  },
+  {
+   "id": 25,
+   "address": "help@another-long-domain-name.test"
+  }
+ ],
+ "parent": null
+}

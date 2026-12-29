@@ -79,6 +79,9 @@ const FNS = ['cfg', 'cfgList', 'cfgJson'];
 const EXPECTED_DYNAMIC = [
   'lib/firmConfig.js:cfg(key)',   // inside cfgList()
   'lib/firmConfig.js:cfg(key)',   // inside cfgJson()
+  // fromSettings(): key comes only from that module's fixed FROM_SETTINGS list,
+  // and only when REGISTRY has it (the env fallback of a blank From setting).
+  'services/senderUsageService.js:cfg(key)',
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────

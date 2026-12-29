@@ -225,6 +225,12 @@
   .mp-say ul { margin: 0 0 8px; padding-left: 18px; }
   .mp-say li { margin-bottom: 4px; }
   .mp-next { margin: 0 0 12px; }
+  .mp-say li > ul { margin: 4px 0 0; }
+
+  /* ── A retired mailbox: its badge says so, its address is struck through ── */
+  tr.retired .name-cell .addr { color: var(--text-muted); text-decoration: line-through; }
+  .mbr-aliases .check { display: flex; align-items: flex-start; margin: 0 0 6px; }
+  .mbr-aliases .check span { min-width: 0; overflow-wrap: anywhere; }
 
   /* ── Phone (≤768px, the shell's one breakpoint) ────────────── */
   @media (max-width: 768px) {
@@ -263,6 +269,10 @@
         set, sends from). The row holds only connection data — host, user, secret — so moving a box to
         another provider is just editing it. An active mailbox with <b>Ingest enabled</b> is read every few
         minutes, and people with <i>Read</i> see its mail in Comms.
+      </p>
+      <p>
+        <b>Retire</b> switches a mailbox off in YisraCase and leaves it alone at the mail provider: it is no
+        longer read and nobody can send from it in Comms. Nothing is deleted, and <b>Bring back</b> undoes it.
       </p>
       <p>
         <b>Access</b> is per mailbox and per person: <i>read</i>, <i>send</i>, <i>manage</i> (grant
@@ -395,6 +405,19 @@
     <div class="modal-actions">
       <button class="btn" type="button" id="mpa-close">Cancel</button>
       <button class="btn primary" type="button" id="mpa-go">Add to YisraCase</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Retire a mailbox, or bring it back (openRetire() fills it) ── -->
+<div class="modal-backdrop" id="mbr-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mbr-title">
+    <h3 id="mbr-title"></h3>
+    <div class="modal-err" id="mbr-msg" role="alert"></div>
+    <div class="mp-say" id="mbr-body" role="status" tabindex="-1"></div>
+    <div class="modal-actions">
+      <button class="btn" type="button" id="mbr-close">Cancel</button>
+      <button class="btn primary" type="button" id="mbr-go"></button>
     </div>
   </div>
 </div>
@@ -565,12 +588,6 @@
           <button class="btn small" type="button" id="mb-add-folder">+ Add folder</button>
           <span class="yc-hint">Every listed folder is polled and stored. <i>Emit to rules</i> also feeds it into the rules pipeline. Untick <i>Store history</i> on very large folders: only mail arriving after the first read is stored (decided at that first read).</span>
         </div>
-      </div>
-
-      <div class="form-section" id="mb-active-section" hidden>
-        <h4>Status</h4>
-        <label class="check"><input type="checkbox" id="mb-active"> Active</label>
-        <span class="yc-hint">Mailboxes are never deleted (their stored mail references them) — deactivate instead.</span>
       </div>
     </form>
     <div class="modal-actions">
@@ -847,6 +864,7 @@ const state = {
   adding: null,      // the open "Add to YisraCase" dialog: {address, domain, senderId, firstOnDomain, contactEmail, url, reload, focus, busy}
   providerDomains: [], // the names of its active domains, as last drawn: where a mailbox can be created
   providerPanels: new Map(), // domain → its panel in the section, as last drawn (providerDomain)
+  retiring: null,    // the open Retire / Bring back dialog: {id, address, back, provider, parent, busy, ticks}
   creating: null,    // the open "Create a mailbox" dialog: {face, typed, focus}; a typed password is never in here
   phone: {
     rows: [], failed: false, // the lines, as the last read left them; failed: nothing is known
@@ -1133,8 +1151,8 @@ function renderList() {
       : (r.ingest_enabled ? 'on' : '<span class="muted">off</span>') +
         `<span class="sub">${esc(folders.join(', ') || 'no folders')}${emitting.length ? ` · rules: ${esc(emitting.join(', '))}` : ''}` +
         `${noHistory.length ? ` · no history: ${esc(noHistory.join(', '))}` : ''}${emitAs}</span>`;
-    const status = r.active ? '<span class="badge ok">active</span>' : '<span class="badge off">inactive</span>';
-    const sel = state.accessFor && state.accessFor.id === r.id ? ' class="selected"' : '';
+    const status = r.active ? '<span class="badge ok">active</span>' : '<span class="badge off">retired</span>';
+    const look = [state.accessFor && state.accessFor.id === r.id ? 'selected' : '', r.active ? '' : 'retired'].filter(Boolean).join(' ');
     const manages = canManage(r);
     const phoneBits = [];
     if (alias) phoneBits.push(`send-as of ${r.alias_of_address || ('mailbox ' + r.alias_of)}`);
@@ -1144,7 +1162,7 @@ function renderList() {
     const swatch = manages
       ? `<input type="color" class="swatch" data-act="color" value="${esc(r.color || NONE_SWATCH)}" aria-label="Colour for ${esc(r.address)}" title="${r.color ? 'Comms hub colour — click to change' : 'No colour yet — click to pick one'}">`
       : `<span class="mdot" data-color="${esc(r.color || '')}" title="Comms hub colour"></span>`;
-    return `<tr data-id="${esc(r.id)}"${sel}>
+    return `<tr data-id="${esc(r.id)}"${look ? ` class="${look}"` : ''}>
       <td class="name-cell"><span class="name-line">${swatch}<span class="addr">${esc(r.address)}</span></span>${r.display_name ? `<span class="sub">${esc(r.display_name)}</span>` : ''}${phoneBits.length ? `<span class="sub sub-phone">${esc(phoneBits.join(' · '))}</span>` : ''}${sender ? `<div class="sub sub-phone used-by">${sender}</div>` : ''}</td>
       <td class="col-wide">${imap}</td>
       <td class="col-wide">${secret}</td>
@@ -1154,7 +1172,8 @@ function renderList() {
       <td>${status}</td>
       <td class="actions-cell">${manages ? `<div class="acts">
         <button class="btn small" type="button" data-act="grants">Access</button>
-        ${state.su ? '<button class="btn small" type="button" data-act="edit">Edit</button>' : ''}</div>` : ''}
+        ${state.su ? '<button class="btn small" type="button" data-act="edit">Edit</button>' : ''}
+        ${state.su ? `<button class="btn small" type="button" data-act="retire" aria-label="${r.active ? 'Retire' : 'Bring back'} ${esc(r.address)}">${r.active ? 'Retire' : 'Bring back'}</button>` : ''}</div>` : ''}
       </td>
     </tr>`;
   }).join('');
@@ -1388,8 +1407,8 @@ const SAYS = {
   login: () => `YisraCase makes a separate login for itself on this mailbox at ${providerName()}, and tests it.`,
   reading: 'No mail is read until you switch reading on.',
   access: 'You give people access on the mailbox\'s own row in the list. Staff with the attorney role need no access given: they see the mailbox as soon as it is added, and its mail once reading is on.',
-  first: (domain, start = `This is the first mailbox at ${domain} in YisraCase. From`) => `${start} then on every address at ${domain} counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.`,
-  contact: (start = "This address is also a contact's email. Once") => `${start} it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this.`,
+  first: (domain, start = `This is the first mailbox at ${domain} in YisraCase. From`) => `${start} then on every address at ${domain} counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Retiring the mailbox does not undo this.`,
+  contact: (start = "This address is also a contact's email. Once") => `${start} it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Retiring the mailbox does not undo this.`,
 };
 /**
  * What is left to do for a mailbox that was just brought in, each thing done from
@@ -1548,6 +1567,199 @@ async function sendAdd() {
   E('mpa-close').focus();
   sendersChanged();                  // the row, or whatever is there now, and the sender it names
   a.reload();
+}
+
+// ── Retire a mailbox, and bring it back (GET and POST /api/mailboxes/:id/retire, POST …/bring-back) ──
+// One dialog: the question, filled from the read; its press; what was switched.
+// Here only: the mail provider is never asked anything. Every string goes in as text.
+const USES = {                       // how "and N more" names a kind of senderUsageService
+  workflow: ['workflow step', 'workflow steps'], sequence: ['sequence step', 'sequence steps'], job: ['scheduled job', 'scheduled jobs'],
+  trigger: ['trigger action', 'trigger actions'], email_rule: ['email rule action', 'email rule actions'], phone_rule: ['phone rule action', 'phone rule actions'],
+  hook: ['hook target', 'hook targets'], action_link: ['action link', 'action links'], campaign: ['campaign', 'campaigns'], brand: ['brand', 'brands'],
+  user: ["person's default sender", "people's default sender"], mailbox: ['mailbox', 'mailboxes'],
+};
+const USES_LIMIT = 'YisraCase finds only what names the address. Something that works out its sender only when it runs (a placeholder, code, text made for another system), or sends from an address built into YisraCase, is not found.';
+
+/** The sender's part of "What does not change": one entry per sender. */
+function senderStays(senders) {
+  if (!senders) return [mk('li', '', 'Its sender still works. What sends from it could not be read just now, so it is not listed here.')];
+  return senders.map((s) => {
+    const li = mk('li', '', s.marketing ? `The marketing sender ${s.address} stays as it is outside Comms, for campaigns and automations.`
+      : `The sender ${s.address} still works outside Comms, for automations and for staff who have Send.`);
+    if (!s.uses.length) { li.append(' Nothing was found that names it.'); return li; }
+    li.append(' What sends from it now:', bullets([
+      ...s.uses.map((u) => u.label),
+      ...s.more.map((m) => `and ${m.n} more ${(USES[m.kind] || ['of this kind', 'of this kind'])[m.n === 1 ? 0 : 1]}`),
+    ]));
+    return li;
+  });
+}
+
+const some = (n, one, many) => (n === 1 ? one : many);
+const lineList = (list) => mk('ul', '', ...list.map((t) => (typeof t === 'string' ? mk('li', '', t) : t)));
+
+function retireQuestion(view, r) {
+  const { alias, reading } = view.mailbox;
+  const n = view.scheduled;
+  const going = view.aliases.length
+    ? [mk('li', '', some(view.aliases.length, 'This send-as address of it is switched off too:', 'These send-as addresses of it are switched off too:'), bullets(view.aliases.map((a) => a.address)))] : [];
+  return [
+    mk('h4', '', 'What changes'),
+    lineList([
+      ...(alias ? [] : [reading ? 'YisraCase stops reading its mail.' : 'YisraCase does not read its mail now, and cannot while it is retired.']),
+      'Nobody can send from it in Comms.',
+      ...going,
+      ...(n > 0 ? [`${n} scheduled ${some(n, 'message', 'messages')} will not be sent, unless you bring it back before ${some(n, 'its', 'their')} time.`] : []),
+    ]),
+    mk('h4', '', 'What does not change'),
+    lineList([
+      alias ? `Mail to it still arrives in ${r.parent}, and is read there as before.`
+        : `The mailbox and its mail at ${r.provider} are untouched, and mail keeps arriving there.`,
+      'People with access can still read what YisraCase stored.',
+      ...(alias ? [] : [`Attachments of that mail are fetched from ${r.provider} each time one is opened. If the mailbox is removed there, they no longer open.`]),
+      ...senderStays(view.senders),
+      "The address still counts as the firm's own.",
+    ]),
+    ...(!view.senders || view.senders.length ? [mk('p', 'muted', USES_LIMIT)] : []),
+    mk('p', '', 'Bring back, on its row, undoes this.'),
+  ];
+}
+
+function bringBackQuestion(view, r) {
+  const { alias, reading } = view.mailbox;
+  const out = [
+    mk('h4', '', 'What changes'),
+    bullets([
+      ...(alias ? [] : [reading
+        ? 'YisraCase reads its mail again. What arrived in the meantime is stored too, and goes through the email rules where a folder is set to.'
+        : 'Reading is switched off on it, so no mail is read until you press Edit and tick "Ingest enabled".']),
+      'Sending from it in Comms works again as it did before.',
+      'A message scheduled to go out from it is sent if its time has not passed yet.',
+    ]),
+  ];
+  if (view.aliases.length) {
+    r.ticks = view.aliases.map((a) => {
+      const tick = mk('input');
+      tick.type = 'checkbox';
+      tick.checked = true;
+      return { id: a.id, tick, address: a.address };
+    });
+    out.push(mk('h4', '', 'Bring back with it'),
+      mk('div', 'mbr-aliases', ...r.ticks.map((t) => mk('label', 'check', t.tick, mk('span', '', t.address)))),
+      mk('span', 'yc-hint', 'Its retired send-as addresses. One you untick stays retired, and can be brought back later on its own row.'));
+  }
+  return out;
+}
+
+function drawRetire({ title, error = '', body, go = '', close = 'Close' }) {
+  const r = state.retiring;
+  E('mbr-title').textContent = title;
+  retireSays(error);
+  E('mbr-body').replaceChildren(...body);
+  E('mbr-go').hidden = !go;
+  E('mbr-go').textContent = go;
+  E('mbr-close').textContent = close;
+  E('mbr-go').disabled = E('mbr-close').disabled = r.busy;
+}
+
+function retireSays(error) {
+  E('mbr-msg').textContent = error;
+  E('mbr-msg').classList.toggle('show', !!error);
+}
+
+function openRetire(row) {
+  if (state.retiring || document.querySelector('.modal-backdrop.open')) return;
+  state.retiring = {
+    id: row.id, address: row.address, back: !row.active, busy: false, ticks: [],
+    provider: row.provider_login ? row.provider_login.provider : 'the mail provider',
+    parent: row.alias_of_address || 'its mailbox',
+  };
+  E('mbr-backdrop').classList.add('open');
+  askRetire();
+}
+
+/** The question, from the read. A read that is late for a dialog closed meanwhile draws nothing. */
+async function askRetire() {
+  const r = state.retiring;
+  const title = r.back ? `Bring back ${r.address}?` : `Retire ${r.address}?`;
+  drawRetire({ title, body: [mk('p', 'muted', 'Loading…')], close: 'Cancel' });
+  E('mbr-close').focus();
+  let face;
+  try {
+    const view = await api(`/api/mailboxes/${encodeURIComponent(r.id)}/retire`, 'GET');
+    if (state.retiring !== r) return;
+    if (view.mailbox.active === r.back) {
+      face = { title: r.back ? `${r.address} is not retired` : `${r.address} is already retired`, body: [mk('p', '', 'It was changed since the list was read. The list is read again now.')] };
+      loadList({ silent: true });
+    } else if (view.parent) {
+      face = { title, error: `Bring back ${view.parent.address} first.`, body: [mk('p', '', `${r.address} is a send-as address of that mailbox, which is retired.`)] };
+    } else {
+      face = { title, close: 'Cancel', go: r.back ? 'Bring back' : 'Retire', body: r.back ? bringBackQuestion(view, r) : retireQuestion(view, r) };
+    }
+  } catch (err) {
+    if (state.retiring !== r) return;
+    const again = providerButton('Try again', askRetire);
+    face = { title, error: `Could not read what this would change: ${err.message}`, body: [again], close: 'Cancel' };
+  }
+  drawRetire(face);
+}
+
+function closeRetire() {
+  const r = state.retiring;
+  if (!r || r.busy) return;          // the answer would have nowhere to go
+  state.retiring = null;
+  E('mbr-backdrop').classList.remove('open');
+  focusRetire(r.id);
+}
+
+/** Its row may have been drawn again since, or be filtered out. */
+function focusRetire(id) {
+  const btn = [...E('mb-tbody').querySelectorAll('[data-act="retire"]')].find((b) => b.closest('tr').dataset.id === String(id));
+  (btn || E('refresh-btn')).focus();
+}
+
+async function sendRetire() {
+  const r = state.retiring;
+  if (!r || r.busy) return;
+  const go = E('mbr-go');
+  const hold = (on) => {
+    r.busy = go.disabled = E('mbr-close').disabled = on;
+    r.ticks.forEach((t) => { t.tick.disabled = on; });
+  };
+  hold(true);
+  retireSays('');
+  go.textContent = r.back ? 'Bringing back…' : 'Retiring…';
+  E('mbr-body').focus();             // both buttons are disabled now: keep focus in here
+  let face = null;
+  let failed = null;
+  try {
+    const url = `/api/mailboxes/${encodeURIComponent(r.id)}/`;
+    const out = r.back
+      ? await api(`${url}bring-back`, 'POST', { alias_ids: r.ticks.filter((t) => t.tick.checked).map((t) => t.id) })
+      : await api(`${url}retire`, 'POST', {});
+    face = {
+      title: r.back ? `${r.address} is back` : `${r.address} is retired`,
+      body: [mk('h4', '', r.back ? 'Switched on' : 'Switched off'), bullets(out.switched.map((b) => b.address)),
+        ...(r.back ? [] : [mk('p', '', 'Bring back, on its row, undoes this.')])],
+    };
+  } catch (err) {
+    failed = err;
+  }
+  hold(false);
+  if (face) {
+    drawRetire(face);
+    E('mbr-close').focus();
+    loadList({ silent: true });
+    return;
+  }
+  // The question stays, ticks and all: it may be pressed again.
+  go.textContent = r.back ? 'Bring back' : 'Retire';
+  go.focus();
+  if (declined(failed)) return;
+  const refused = failed.status >= 400 && failed.status < 500;
+  retireSays(refused ? failed.message
+    : `YisraCase did not say whether ${r.address} was ${r.back ? 'brought back' : 'retired'}. Its row in the list shows it; pressing the button again is safe.`);
+  loadList({ silent: true });
 }
 
 // ── "Create a mailbox" (POST /api/mail-provider/mailboxes) ──
@@ -1866,9 +2078,10 @@ function aliasMode() {
 }
 
 function renderParentOptions(selected) {
-  const parents = state.rows.filter((r) => r.alias_of == null);
+  // A retired one takes no new alias; the one this alias has already stays on offer, or a save would lose it.
+  const parents = state.rows.filter((r) => r.alias_of == null && (r.active || r.id === selected));
   E('mb-parent').innerHTML = ['<option value="">— choose a box —</option>']
-    .concat(parents.map((r) => `<option value="${esc(r.id)}">${esc(r.address)}</option>`)).join('');
+    .concat(parents.map((r) => `<option value="${esc(r.id)}">${esc(r.address)}${r.active ? '' : ' (retired)'}</option>`)).join('');
   E('mb-parent').value = selected ? String(selected) : '';
 }
 
@@ -1920,8 +2133,6 @@ async function openForm(row) {
   syncOwnLogin();
   E('mb-ingest').checked = row ? !!row.ingest_enabled : true;
   renderFolders(row ? row.ingest_folders : DEFAULT_FOLDERS);
-  E('mb-active-section').hidden = !row;
-  E('mb-active').checked = row ? !!row.active : true;
   E('mb-type-full').checked = !(row && row.alias_of != null);
   E('mb-type-alias').checked = !!(row && row.alias_of != null);
   renderParentOptions(row && row.alias_of != null ? row.alias_of : null);
@@ -2076,7 +2287,6 @@ function buildBody() {
     ingest_enabled: E('mb-ingest').checked,
     ingest_folders: folders,
   };
-  if (row) fields.active = E('mb-active').checked;
 
   const secret = E('mb-secret').value;
   const clear = !!(row && E('mb-clear').checked);
@@ -2097,7 +2307,6 @@ function buildBody() {
     send_credential_id: row.send_credential_id == null ? null : Number(row.send_credential_id),
     ingest_enabled: !!row.ingest_enabled,
     ingest_folders: row.ingest_folders || null,
-    active: !!row.active,
   };
   for (const [k, v] of Object.entries(fields)) {
     const cur = k === 'imap_host' ? String(v).toLowerCase() : (k === 'address' ? String(v).toLowerCase() : v);
@@ -2129,7 +2338,6 @@ function buildAliasBody() {
     if (body.alias_label == null) delete body.alias_label;
     return body;
   }
-  fields.active = E('mb-active').checked;
   if (E('mb-parent').value !== '') fields.alias_of = Number(E('mb-parent').value); // re-point (never cleared)
   const was = {
     address: row.address || '',
@@ -2137,7 +2345,6 @@ function buildAliasBody() {
     color: row.color ? String(row.color).toLowerCase() : null,
     alias_label: row.alias_label || null,
     send_credential_id: row.send_credential_id == null ? null : Number(row.send_credential_id),
-    active: !!row.active,
     alias_of: Number(row.alias_of),
   };
   const body = {};
@@ -3222,6 +3429,7 @@ function init() {
     if (!row) return;
     if (b.dataset.act === 'edit') openForm(row);
     else if (b.dataset.act === 'grants') openAccess(row);
+    else if (b.dataset.act === 'retire') openRetire(row);
     else if (b.dataset.act === 'link') linkSender(row);
     else if (b.dataset.act === 'sender') openSender(row.sender.id, row);
   });
@@ -3272,11 +3480,15 @@ function init() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && E('mb-backdrop').classList.contains('open')) closeForm();
     if (e.key === 'Escape') closeAdd();
+    if (e.key === 'Escape') closeRetire();
     if (e.key === 'Escape') leaveCreate();
   });
   E('mpa-go').addEventListener('click', sendAdd);
   E('mpa-close').addEventListener('click', closeAdd);
   E('mpa-backdrop').addEventListener('click', (e) => { if (e.target === E('mpa-backdrop')) closeAdd(); });
+  E('mbr-go').addEventListener('click', sendRetire);
+  E('mbr-close').addEventListener('click', closeRetire);
+  E('mbr-backdrop').addEventListener('click', (e) => { if (e.target === E('mbr-backdrop')) closeRetire(); });
   E('mp-create').addEventListener('click', () => openCreate('', () => E('mp-create').focus()));
   E('mpc-form').addEventListener('input', () => { if (state.creating) state.creating.typed = true; syncCreate(); });
   E('mpc-form').addEventListener('submit', (e) => { e.preventDefault(); sendCreate(); });

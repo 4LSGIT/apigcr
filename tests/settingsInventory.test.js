@@ -123,7 +123,6 @@ const SCAN_BLIND = {
   web_ack_email_subject: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
   web_ack_email_body: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
   web_ack_sms_body: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
-  web_ack_email_from: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
   web_ack_sms_from: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
 };
 
@@ -144,7 +143,6 @@ const EXEMPT = {
   web_ack_email_subject: 'read by automation definitions only ({{setting.web_ack_email_subject}}, the website-lead workflow — Follow-ups F0), not by code',
   web_ack_email_body: 'read by automation definitions only ({{setting.web_ack_email_body}}, the website-lead workflow — Follow-ups F0), not by code',
   web_ack_sms_body: 'read by automation definitions only ({{setting.web_ack_sms_body}}, the website-lead workflow — Follow-ups F0), not by code',
-  web_ack_email_from: 'read by automation definitions only ({{setting.web_ack_email_from}}, the website-lead workflow — Follow-ups F0), not by code',
   web_ack_sms_from: 'read by automation definitions only ({{setting.web_ack_sms_from}}, the website-lead workflow — Follow-ups F0), not by code',
 };
 

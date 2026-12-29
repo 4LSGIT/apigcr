@@ -13,6 +13,7 @@
  *   scheduleSend(db, userId, body, opts)     every pre-dispatch check the send
  *                                            runs, in its order, then the row
  *   listScheduled(db, userId)                the CALLER's rows (own only — SU too)
+ *   countWaiting(db, mailboxIds)             how many wait on these mailboxes, anyone's
  *   cancelScheduled(db, userId, id)          ONE conditional UPDATE (pending only)
  *   runScheduledSend(db, job)                the executor: the send behind the
  *                                            idempotency fence, the outcome on the row
@@ -98,6 +99,8 @@ const SQL = {
   outcome:
     "UPDATE scheduled_jobs SET data = JSON_SET(data, '$.outcome', CAST(? AS JSON)) WHERE id = ?",
   mailboxes: 'SELECT id, address FROM mailboxes WHERE id IN (?)',
+  waiting:
+    "SELECT COUNT(*) AS n FROM scheduled_jobs WHERE type = 'one_time' AND status = 'pending' AND JSON_EXTRACT(data, '$.type') = ? AND CAST(JSON_EXTRACT(data, '$.mailbox_id') AS UNSIGNED) IN (?)",
   documents: 'SELECT id, name, status FROM documents WHERE id IN (?)',
   senderEmail: 'SELECT email FROM users WHERE user = ? LIMIT 1',
 };
@@ -233,6 +236,12 @@ async function listScheduled(db, userId) {
     for (const d of ds) docs.set(Number(d.id), { name: d.name, status: d.status });
   }
   return { scheduled: rows.map(r => shapeRow(r, mailboxes, docs)) };
+}
+
+/** How many scheduled sends, whoever's, wait to go out as these mailboxes. */
+async function countWaiting(db, mailboxIds) {
+  const [[row]] = await db.query(SQL.waiting, [JOB_TYPE, mailboxIds]);
+  return Number(row.n);
 }
 
 /**
@@ -387,6 +396,7 @@ module.exports = {
   parseSendAt,
   scheduleSend,
   listScheduled,
+  countWaiting,
   cancelScheduled,
   runScheduledSend,
   JOB_TYPE,

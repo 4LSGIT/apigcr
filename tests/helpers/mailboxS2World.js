@@ -652,10 +652,12 @@ function makeWorld() {
             case_id: c ? c.case_id : null, case_number: c ? c.case_number : null, case_number_full: c ? c.case_number_full : null };
         })];
     }
-    if (sql === 'SELECT id, ingest_enabled, ingest_folders, ingest_state FROM mailboxes WHERE id IN (?)') {
+    // Two reads, one with `active` (summary, for syncOf) and one without: each gets the columns it named.
+    const cfgRead = /^SELECT id, (active, )?ingest_enabled, ingest_folders, ingest_state FROM mailboxes WHERE id IN \(\?\)$/.exec(sql);
+    if (cfgRead) {
       const ids = new Set(p[0].map(Number));
       return [T.mailboxes.filter(b => ids.has(Number(b.id)))
-        .map(b => ({ id: b.id, ingest_enabled: b.ingest_enabled !== undefined ? b.ingest_enabled : 1,
+        .map(b => ({ id: b.id, ...(cfgRead[1] ? { active: b.active !== undefined ? b.active : 1 } : {}), ingest_enabled: b.ingest_enabled !== undefined ? b.ingest_enabled : 1,
           ingest_folders: parseJsonCol(b.ingest_folders), ingest_state: parseJsonCol(b.ingest_state) }))];
     }
 

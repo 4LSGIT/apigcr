@@ -33,6 +33,12 @@
  *                                              Gmail labels of one polled folder's
  *                                              stored rows {folder?, after_uid?, limit?};
  *                                              bounded, under the ingest lock (S2-L)
+ *   GET    /api/mailboxes/:id/retire           SU only — what a retire, or for a retired one
+ *                                              a bring back, would touch
+ *   POST   /api/mailboxes/:id/retire           SU only (+ elevation), empty body — switch it
+ *                                              and its active aliases off (M5c-1)
+ *   POST   /api/mailboxes/:id/bring-back       SU only (+ elevation) {alias_ids?} — switch it
+ *                                              and the aliases named on again
  *   POST   /api/mailboxes/:id/provider-login   SU only (+ elevation), empty body — make
  *                                              YisraCase a (new) login of its own at the
  *                                              mail host, test it, store it, remove
@@ -94,6 +100,7 @@ const {
 } = require('../services/mailbox/mailboxIngestService');
 
 const { adoptProviderLogin, changeProviderPassword } = require('../services/mailboxLoginService');
+const { retireView, retireMailbox, bringBackMailbox } = require('../services/mailboxRetireService');
 const { makeLimiter, tenantKey } = require('../lib/rateLimiter');
 
 const TOOL = 'mailboxes';
@@ -324,6 +331,57 @@ router.patch('/api/mailboxes/:id', jwtOrApiKey, requireJwt, async (req, res) => 
     res.json({ status: 'success', mailbox: { ...result.mailbox, access: ctx.access } });
   } catch (err) {
     sendError(res, 'PATCH /api/mailboxes/:id', err);
+  }
+});
+
+
+// ─── GET /api/mailboxes/:id/retire ───  SU only; a read, so no elevation
+router.get('/api/mailboxes/:id/retire', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    const id = await resolveSuOnly(req, res);
+    if (!id) return;
+    res.json({ status: 'success', ...(await retireView(req.db, id)) });
+  } catch (err) {
+    sendError(res, 'GET /api/mailboxes/:id/retire', err);
+  }
+});
+
+/** The two actions: SU, elevated, a body of `fields` only. → the mailbox id, or null when answered. */
+async function retireGate(req, res, fields) {
+  const id = await resolveSuOnly(req, res);
+  if (!id) return null;
+  if (!isElevated(req)) { rejectNoElevation(req, res); return null; }
+  const body = req.body == null ? {} : req.body;
+  if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !fields.includes(k))) {
+    res.status(400).json({ status: 'error', message: fields.length ? `this call takes only: ${fields.join(', ')}` : 'this call takes no fields' });
+    return null;
+  }
+  return id;
+}
+
+// ─── POST /api/mailboxes/:id/retire ───  SU only, elevated
+router.post('/api/mailboxes/:id/retire', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    const id = await retireGate(req, res, []);
+    if (!id) return;
+    const out = await retireMailbox(req.db, id);
+    audit(req, 'success', { action: 'mailbox_retire', mailbox_id: id, address: out.mailbox.address, switched: out.switched.map((r) => r.id) });
+    res.json({ status: 'success', ...out });
+  } catch (err) {
+    sendError(res, 'POST /api/mailboxes/:id/retire', err);
+  }
+});
+
+// ─── POST /api/mailboxes/:id/bring-back ───  SU only, elevated
+router.post('/api/mailboxes/:id/bring-back', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    const id = await retireGate(req, res, ['alias_ids']);
+    if (!id) return;
+    const out = await bringBackMailbox(req.db, id, (req.body || {}).alias_ids);
+    audit(req, 'success', { action: 'mailbox_bring_back', mailbox_id: id, address: out.mailbox.address, switched: out.switched.map((r) => r.id) });
+    res.json({ status: 'success', ...out });
+  } catch (err) {
+    sendError(res, 'POST /api/mailboxes/:id/bring-back', err);
   }
 });
 

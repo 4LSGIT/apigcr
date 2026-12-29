@@ -349,6 +349,15 @@ describe('C — sync freshness', () => {
     expect(by[4]).toEqual(by[2]); // the alias's mail lives in the parent box
     expect(by[4].stale).toBe(false);
   });
+
+  test('a retired mailbox has no sync at all, nor has its alias: nothing to be stale', async () => {
+    W.mailbox(4, { address: 'it@firm.test', alias_of: 1, alias_label: 'IT', ingest_enabled: 0, ingest_state: null });
+    W.grant(READER, 4, { read: 1 });
+    const syncs = async () => { const r = await call('GET', '/api/mail/mailboxes', { t: tok(READER) }); return Object.fromEntries(r.json.mailboxes.map((m) => [m.id, m.sync && m.sync.stale])); };
+    expect(await syncs()).toMatchObject({ 1: true, 2: false, 4: true });
+    W.T.mailboxes.find((x) => x.id === 1).active = 0;
+    expect(await syncs()).toMatchObject({ 1: null, 2: false, 4: null });
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

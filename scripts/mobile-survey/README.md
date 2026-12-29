@@ -198,7 +198,10 @@ mailbox on that page (`panel:mailboxesDiv:sender-lines`, from `mailboxes` and `e
 — one row per thing the line can say; one that does not show is a failure); a mailbox's Access on
 that page, open to Everyone and with a long-named person (`panel:mailboxesDiv:access`,
 from `mailboxes/1/grants.json` — the Everyone entry, its hint or that person not
-showing is a failure); the mail provider's
+showing is a failure); Retire and Bring back on that page (`panel:mailboxesDiv:retire`, from
+`mailboxes/3/retire.json` — a long address, two aliases, a sender with things that send from it; `:retire-refused`,
+a refusal over it; `:bring-back`, from `mailboxes/2/retire.json`, two ticks — a button, a line, a tick
+or the retired row's badge not showing is a failure, nothing sent); the mail provider's
 section of that page with one domain shown (`panel:mailboxesDiv:provider`, from
 `mail-provider.json` and `mail-provider/domains/example-firm.test.json` — a section, DNS line,
 table or "not at the provider" row that is not showing is a failure) and the "Add to

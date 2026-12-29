@@ -103,7 +103,8 @@
  * filter files the alias's mail in the parent (the slice's label half —
  * mailReadService ALIAS SLICE); SU-editable, alias rows only, a USER label —
  * a system label (\Inbox, \Sent …) would hand the alias the parent's whole
- * folder. Never an alias of an alias.
+ * folder. Never an alias of an alias, nor of a retired box (one it has already
+ * may stay its parent).
  *
  * COLOUR (S2). `color` is the box's comms-hub colour ('#rrggbb', NULL = none):
  * cosmetic, never an access or routing input, so it sits with display_name in
@@ -699,6 +700,12 @@ async function senderOwners(db) {
   return owners;
 }
 
+/** Ids of the senders these mailboxes have, linked or by address (SENDER_BOXES), marketing ones too. */
+async function senderIdsOf(db, mailboxIds) {
+  const [rows] = await db.query(`SELECT DISTINCT ec.id ${SENDER_BOXES} WHERE m.id IN (?) ORDER BY ec.id`, [mailboxIds]);
+  return rows.map((r) => Number(r.id));
+}
+
 /**
  * Delete a sender, unless a mailbox links to it: 409 naming the mailboxes, and
  * nothing deleted (header, THE SENDER LINK). A mailbox that only has its address
@@ -1277,9 +1284,9 @@ async function assertSinglePoller(db, id, row) {
     [Number(id) || 0, String(row.imap_host || '').toLowerCase(), String(row.imap_user || '')]
   );
   if (dup) {
-    throw httpError(409, `${row.imap_user} on ${row.imap_host} is already checked by mailbox #${dup.id} (${dup.address}) — ` +
+    throw Object.assign(httpError(409, `${row.imap_user} on ${row.imap_host} is already checked by mailbox #${dup.id} (${dup.address}) — ` +
       'a second box polling it would store, log and fire rules twice. For a send-as address of that account, create it ' +
-      `as a send-as address of #${dup.id} instead (Add → Send-as address of an existing box).`);
+      `as a send-as address of #${dup.id} instead (Add → Send-as address of an existing box).`), { polledBy: dup.address });
   }
 }
 
@@ -1288,15 +1295,19 @@ async function assertSinglePoller(db, id, row) {
  * and be a real box (never an alias, never the alias itself) — and the
  * connection the alias copies from it: {imap_host, imap_port, imap_user}.
  */
-async function aliasParentConnection(db, parentId, selfId = null) {
+/** A retired mailbox takes no new alias; `current` = the parent the alias has already, which it may keep. */
+async function aliasParentConnection(db, parentId, selfId = null, current = null) {
   if (selfId != null && Number(parentId) === Number(selfId)) throw httpError(400, 'a mailbox cannot be an alias of itself');
   const [[parent]] = await db.query(
-    'SELECT id, address, imap_host, imap_port, imap_user, alias_of FROM mailboxes WHERE id = ? LIMIT 1',
+    'SELECT id, address, active, imap_host, imap_port, imap_user, alias_of FROM mailboxes WHERE id = ? LIMIT 1',
     [parentId]
   );
   if (!parent) throw httpError(400, `alias_of ${parentId} is not a mailbox`);
   if (parent.alias_of != null) {
     throw httpError(400, `${parent.address} is itself an alias box — point alias_of at the real box (#${parent.alias_of})`);
+  }
+  if (!Number(parent.active) && Number(parent.id) !== Number(current)) {
+    throw httpError(409, `${parent.address} is retired, so it cannot take a send-as address. Bring it back first, or choose another mailbox.`);
   }
   return {
     imap_host: String(parent.imap_host).toLowerCase(),
@@ -1413,7 +1424,7 @@ async function updateMailbox(db, mailboxId, body, { su = false } = {}) {
   // the new parent. After the redirect guard on purpose: these host/login
   // columns are copied plumbing on a row with no secret, never a credential
   // destination (ALIAS_FORBIDDEN_FIELDS above refused them from the body).
-  if (has(clean, 'alias_of')) Object.assign(clean, await aliasParentConnection(db, clean.alias_of, id));
+  if (has(clean, 'alias_of')) Object.assign(clean, await aliasParentConnection(db, clean.alias_of, id, cur.alias_of));
 
   const before = await getMailbox(db, id, { su });
   const { cols, vals } = toDbAssignments(clean);
@@ -1637,6 +1648,7 @@ module.exports = {
   staffEmailSenderIdGate,
   listEmailSendable,
   senderOwners,
+  senderIdsOf,
   deleteSender,
   // mailboxes
   listMailboxesFor,
@@ -1645,6 +1657,7 @@ module.exports = {
   channelExists,
   createMailbox,
   updateMailbox,
+  assertSinglePoller,
   // grants
   listGrants,
   granteeOf,

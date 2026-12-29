@@ -94,8 +94,8 @@ describe('the question', () => {
   const NEEDS = `Staff who send as ${ADDRESS} now need Send on this mailbox to do it.`;
   const SENDER = `A sender for this address is there already (#9), and is left as it is. Whether the mailbox could be linked to it is said after the press. ${NEEDS}`;
   const MADE = 'A sender for the address is made and linked to the mailbox.';
-  const FIRST = "This is the first mailbox at example-firm.test in YisraCase. From then on every address at example-firm.test counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Switching the mailbox off does not undo this.";
-  const CONTACT = "This address is also a contact's email. Once it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Switching the mailbox off does not undo this.";
+  const FIRST = "This is the first mailbox at example-firm.test in YisraCase. From then on every address at example-firm.test counts as firm mail for password recovery: a staff member can no longer save a recovery address there. Retiring the mailbox does not undo this.";
+  const CONTACT = "This address is also a contact's email. Once it is added, YisraCase counts mail from it as the firm's own: it is no longer matched to that contact's cases by its address, only when it names a case. Retiring the mailbox does not undo this.";
   const asked = async (top, box) => {
     const p = await boot({ [DOMAIN_URL]: view(top, box) });
     p.addButtons()[0].click();

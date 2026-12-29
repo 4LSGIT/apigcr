@@ -867,7 +867,7 @@ describe('a confirmed request the route answers with a question for the person',
       'lib/codeRunGate.js': 1,                    // isQuestion: one line that reads the two, and answers neither
       'routes/api.mail.js': 2,                    // send and scheduled send: first thing in the handler, before validation and dispatch
       'routes/api.codeBox.js': 1,                 // the list of named people (PUT snippet-openers): never-allowed to a sealed run, and answered before the list is written
-      'routes/api.mailboxes.js': 1,               // rejectNoElevation: called before a route's first write (three callers, and api.mailProvider's one)
+      'routes/api.mailboxes.js': 1,               // rejectNoElevation: called before a route's first write (four callers, and api.mailProvider's one)
       'routes/api.mcpOauthConnections.js': 1,     // never-allowed to a sealed run
       'routes/api.mcpOauthConsent.js': 1,         // never-allowed to a sealed run
       'routes/api.phoneComms.js': 1,              // rejectNoElevation: before the opt-out gate, the limiter and the send
@@ -885,7 +885,7 @@ describe('a confirmed request the route answers with a question for the person',
       },
       'rejectNoElevation(': {
         'routes/api.mailProvider.js': 2,          // the add route: after the superuser check, before the body is read; the create route: after its body was judged and the superuser check, before the limiter and the act
-        'routes/api.mailboxes.js': 4,             // the definition; the access helper (a write asked for); labels/snapshot and provider-login, each before its body is read
+        'routes/api.mailboxes.js': 5,             // the definition; the access helper (a write asked for); labels/snapshot, provider-login and retire / bring-back's one gate, each before its body is read
         'routes/api.phoneComms.js': 3,            // the definition; the access helper; the send, before the opt-out gate, the limiter and the dispatch
       },
     };

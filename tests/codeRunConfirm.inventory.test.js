@@ -136,6 +136,8 @@ const ASKED_ROUTES = Object.freeze([
   ['POST /api/mail/send', 'send', EMAIL],
   ['POST /api/mail/send/schedule', 'send', EMAIL],
   ['POST /api/mailboxes', 'sender', SENDER],
+  ['POST /api/mailboxes/:id/bring-back', 'sender', SENDER],
+  ['POST /api/mailboxes/:id/retire', 'sender', SENDER],
   ['POST /api/phone-lines/:id/sms', 'send', TEXT],
   ['POST /api/phone-lines/admin', 'sender', SENDER],
   ['POST /api/phone-lines/admin/:id/test-sms', 'send', TEXT],
@@ -225,7 +227,7 @@ const KIND_ROUTES = Object.freeze({
   ],
   sender: [
     'POST /api/credentials', 'PUT /api/credentials/:id', 'POST /api/credentials/:id/revoke', 'POST /api/email-credentials', 'PUT /api/email-credentials/:id',
-    'POST /api/mailboxes', 'PATCH /api/mailboxes/:id', 'POST /api/phone-lines/admin', 'PUT /api/phone-lines/admin/:id',
+    'POST /api/mailboxes', 'PATCH /api/mailboxes/:id', 'POST /api/mailboxes/:id/retire', 'POST /api/mailboxes/:id/bring-back', 'POST /api/phone-lines/admin', 'PUT /api/phone-lines/admin/:id',
   ],
   settings: [
     'POST /api/app-settings', 'PUT /api/app-settings/:key', 'POST /api/app-settings/:key/restore', 'PUT /api/closed-days',
@@ -282,7 +284,7 @@ describe('which requests a run asks its user about', () => {
     }
     found.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     expect(found).toEqual(ASKED_ROUTES.map((a) => [...a]));
-    expect(ASKED_ROUTES.length).toBe(28);
+    expect(ASKED_ROUTES.length).toBe(30);
     for (const [, , label] of ASKED_ROUTES) expect(label).toMatch(/^[a-z][A-Za-z ,']{8,119}$/);
   });
 
@@ -290,7 +292,7 @@ describe('which requests a run asks its user about', () => {
     expect(rules.ASKED).toBeUndefined();
     for (const r of rules.CONFIRM) expect([String(r.re), r.ask === true || r.ask === undefined]).toEqual([String(r.re), true]);
     const flagged = rules.CONFIRM.filter((r) => r.ask === true);
-    expect(flagged.length).toBe(23);
+    expect(flagged.length).toBe(24);
     for (const r of flagged) {
       const hits = ASKED_ROUTES.filter(([key]) => r.re.test(`${key.slice(0, key.indexOf(' '))} ${concreteOf(key.slice(key.indexOf(' ') + 1)).toLowerCase()}`));
       expect([String(r.re), hits.length > 0]).toEqual([String(r.re), true]);

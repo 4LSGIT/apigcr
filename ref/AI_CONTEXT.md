@@ -954,6 +954,23 @@ body. Governing migrations in `ref/migrations/`.*
     MAILBOX row, then the SENDER row; the key itself takes the sender before the index
     entry, so the two can deadlock, and each is run again once. Design §4.2 "Senders and
     their mailboxes".
+  - **Retire a mailbox / bring it back** (`services/mailboxRetireService.js`;
+    `GET` / `POST /api/mailboxes/:id/retire`, `POST …/bring-back` `{alias_ids?}`; SU, the
+    two POSTs step-up; audit actions `mailbox_retire`, `mailbox_bring_back`). Retired is
+    `mailboxes.active` = 0 and nothing else; the provider is never asked. A retire takes
+    the ACTIVE aliases with it in one transaction, because an alias's own row is all the
+    hub looks at when it sends. Which went together is not recorded: a bring back names the
+    aliases, each an inactive one of this mailbox or nothing is written, and an alias
+    does not come back before its mailbox. A retired mailbox takes no new alias (a create or a
+    re-point is a 409); one it has already may keep it. `PATCH {active}` still does one row
+    only; no page sends it. The chain of the read is `staff`, so `NEVER_AUTO_GET` keeps Casey
+    and connected AI apps off it.
+  - **What names a sender by its address** is `services/senderUsageService.js` (read-only,
+    asked by the Retire dialog for the mailbox's senders, marketing ones too): one source per
+    place that stores a From, listing only what can still send, not an address written in our own code
+    (`lib/tenantDefaults`). A new internal-function parameter or `type: 'email'` setting that holds a From
+    is put on a side in `tests/senderUsage.test.js`; a new TABLE that stores one needs a source
+    there, and nothing fails without it.
   - **`logService.createLogEntry` takes an optional `date`** (UTC instant →
     the firm's zone, like NOW()); omitted = NOW(), unchanged for every other caller.
     The case-link route uses it for store-only mail logged after the fact.

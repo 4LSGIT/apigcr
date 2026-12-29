@@ -4655,8 +4655,25 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   It is a foreign key; the words change with the next migration that touches the table.
 - **A deleted sender can still be named by its address**: `campaigns.sender`,
   `brands.email_from` and `brands.marketing_sender`, `users.default_email`, the settings that
-  hold a From, and the From of workflow, sequence, job and trigger steps. None is checked
+  hold a From, and the From of workflow and sequence steps, jobs, trigger, email and phone rule
+  actions, hook targets and action links. None is checked
   when a sender is deleted; those sends then fail as an unknown sender.
+  `services/senderUsageService.js` lists them (the Retire dialog asks it); `deleteSender` does not
+  ask it. To wire it: decide whether a use refuses the delete or is only shown before it, and
+  show its limit with it (a From worked out at run time is not seen).
+- **`PATCH /api/mailboxes/:id {active}` still switches one row**, with none of Retire's rules: its aliases
+  stay as they are, and an alias can be switched on while its mailbox is off. No page sends it; an API caller can.
+  To close: refuse `active` there, once the tests that use it call the two actions.
+- **Two PATCHes at one moment can leave two mailboxes reading one account.** `assertSinglePoller`
+  reads the other rows without a lock, so two that each switch a mailbox of the same IMAP login on can
+  each find the other one off. A PATCH racing a "Bring back" can do it too: the PATCH's check takes no
+  lock and its write only waits for the other's commit. Two "Bring back" presses cannot: they lock the
+  table's rows first.
+- **More than two Retire presses at one moment can answer a 500.** They deadlock on the same rows and
+  each is run again once only; with four at once, 27 of 60 presses failed (review, 2026-12-29). A
+  failed one changed nothing and can be pressed again.
+- **A send-as address made at the moment its mailbox is retired** can end up active under it: the
+  check that its parent is not retired reads without a lock.
 - **A mailbox linked to a marketing sender reads as an ordinary link.** Its `sender.state` is
   `linked` (`mailboxService.takeSender` does not look at the linked row's `bulk_ok`), while the
   sender list shows that sender as `kind: 'marketing', mailboxes: []`. Saving a mailbox refuses
@@ -4682,8 +4699,9 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   is linked without testing that it signs in, so an old one may not work; and a provider that
   echoed an altered form of the password in its error text would not be redacted. M5c, retire one: it is
   switched off in YisraCase, and the provider's mailbox and its mail are left
-  untouched, with an optional second step that stops it receiving there; never a
-  delete (both ruled 2026-12-26). Then aliases, forwards and catch-all; domain
+  untouched; never a delete (ruled 2026-12-26). Built: that, and bringing it back (M5c-1, "Retire" and
+  "Bring back" on its row). Still owed, M5c-2: the optional second step that stops it receiving at
+  the provider. Then aliases, forwards and catch-all; domain
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).

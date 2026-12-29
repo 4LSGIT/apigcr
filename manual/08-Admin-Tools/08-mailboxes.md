@@ -36,8 +36,51 @@ from one host to another is just editing the row.
   used only when the sender's own address is the box's; a shared domain
   sender sends as the box's bare address, without a signature. The list says
   how each box stands ([below](#the-sender-on-each-mailbox)).
-- **Mailboxes are never deleted** — stored mail will reference them. Untick
-  **Active** to retire one.
+- **Mailboxes are never deleted** — stored mail references them. Press
+  **Retire** on a mailbox's row to stop using it ([below](#retiring-a-mailbox-and-bringing-it-back)).
+
+### Retiring a mailbox, and bringing it back
+
+**Retire**, on a mailbox's row, switches it off in YisraCase. The dialog says what
+that would change for this mailbox before you press; nothing happens until you do,
+and it asks for your password. The mail provider is not told anything.
+
+**What changes:**
+
+- YisraCase stops reading its mail.
+- Nobody can send from it in Comms. The dialog says how many **scheduled messages**
+  wait to go out from it. One whose time comes while it is retired is not sent.
+- Its **send-as addresses** that are active are switched off with it. The dialog names them.
+
+**What does not change:**
+
+- The mailbox and its mail at the provider. Mail keeps arriving there.
+- People with access still read what YisraCase stored. **Attachments** of that mail
+  are fetched from the provider each time one is opened, so they no longer open if
+  the mailbox is removed there.
+- **Its sender still works** outside Comms, for automations and for staff who have
+  **Send**. The dialog lists what sends from the address now: workflows, sequences,
+  scheduled jobs, trigger, email and phone rules, hooks, action links, campaigns not finished,
+  brands, people's default sender, other mailboxes linked to it, and settings. Change
+  those first if the address should no longer be used. Something that works out its
+  sender only when it runs (a placeholder, code, a text written for another system), or
+  sends from an address built into YisraCase, is not found, so "Nothing was found" is not
+  a promise.
+- **A marketing sender** with the mailbox's address is listed too, with the campaigns and
+  brands that use it. It stays as it is, for campaigns and automations.
+- The address still counts as the firm's own.
+
+A retired mailbox stays in the list, struck through and marked **retired**.
+
+**Bring back**, on its row, undoes it. The dialog lists the mailbox's retired send-as
+addresses, all ticked; untick one to leave it retired. If **Ingest enabled** is on,
+reading goes on from where it stopped: mail that arrived in the meantime is stored
+too, and goes through the email rules where a folder has **Emit to rules**. A message
+scheduled to go out from it is sent if its time has not passed yet.
+
+A send-as address can be retired and brought back alone, but not brought back while its
+mailbox is retired. A retired mailbox takes no new send-as address. If another mailbox reads the same account by now, **Bring back**
+is refused and says which: switch **Ingest enabled** off on one of the two first.
 
 ## The sender on each mailbox
 
@@ -55,7 +98,7 @@ mailbox sends through:
 | **Linked to** *address*, **which is not in the list of senders** | The list was read before the sender was made. Press **Refresh** |
 | **The sender it was linked to no longer exists** | Choose another with **Edit** |
 
-"When active" is added while the mailbox is switched off. If the senders could
+"When active" is added while the mailbox is retired. If the senders could
 not be read, the row says so and names the linked address only; press **Refresh**.
 
 - **Link it** links the mailbox to the sender with its own address, in one press.
@@ -254,10 +297,10 @@ with YisraCase's own login. No mail is read and nobody is given access: a person
 With the first two, everyone who sends as that address now needs **Send** on this
 mailbox. Until then every staff member could, or, when the sender was linked to another
 mailbox, those with **Send** on that one. Give it to them with **Access** right away.
-Switching the mailbox off does not undo that. YisraCase does not test a sender that was
+Retiring the mailbox does not undo that. YisraCase does not test a sender that was
 there already.
 
-**Two things that switching the mailbox off does not undo.** A mailbox in the list
+**Two things that retiring the mailbox does not undo.** A mailbox in the list
 is never deleted, and these hold from the moment it is added, read or not. The
 question names each one when it applies:
 
@@ -674,7 +717,7 @@ Click **Access** on a row. Each person gets any mix of:
 - A **Manage** holder who is not a superuser may change who has access to that
   box, its display name, its colour and
   [the mailbox's password](#changing-a-mailboxs-password) — nothing else; host,
-  login, secret, send credential, folders and Active stay superuser-only. Their
+  login, secret, send credential, folders, Retire and Bring back stay superuser-only. Their
   screen for the grants and the password is **Settings → Manage access** (More → Settings): one card per box
   or line they manage, with the same ticks (Everyone included), **Remove** and an **Add** row
   (active staff not already on it). It needs no elevation — a Manage grant is

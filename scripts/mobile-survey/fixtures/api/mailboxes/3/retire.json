@@ -1,0 +1,53 @@
+{
+ "status": "success",
+ "mailbox": {
+  "id": 3,
+  "address": "a-second-very-long-address-for-the-password-dialog@another-long-domain-name.test",
+  "active": true,
+  "alias": false,
+  "reading": true
+ },
+ "aliases": [
+  {
+   "id": 21,
+   "address": "a-very-long-send-as-address-of-that-mailbox-to-be-switched-off-too@another-long-domain-name.test"
+  },
+  {
+   "id": 22,
+   "address": "info@another-long-domain-name.test"
+  }
+ ],
+ "scheduled": 3,
+ "senders": [
+  {
+   "sender_id": 3,
+   "address": "a-second-very-long-address-for-the-password-dialog@another-long-domain-name.test",
+   "uses": [
+    {
+     "kind": "workflow",
+     "label": "Workflow 27 (A workflow with a long name that goes on for the wrapping check), step 12"
+    },
+    {
+     "kind": "trigger",
+     "label": "Trigger rule 9 (AnUnbrokenRuleNameThatHoldsNoSpaceAnywhereAtAllForTheWrappingCheck), action Tell the client"
+    },
+    {
+     "kind": "setting",
+     "label": "Setting: Acknowledgement email: sender"
+    }
+   ],
+   "more": [
+    {
+     "kind": "workflow",
+     "n": 14
+    }
+   ]
+  },
+  {
+   "sender_id": 23,
+   "address": "info@another-long-domain-name.test",
+   "uses": [],
+   "more": []
+  }
+ ]
+}

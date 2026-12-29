@@ -199,6 +199,7 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
       '^(GET|HEAD) \\/api\\/comms-eval\\/items\\/:id\\/audio$',
       '^(GET|HEAD) \\/api\\/cause_error$',
       '^(GET|HEAD) \\/api\\/mail-provider(\\/|$)',
+      '^(GET|HEAD) \\/api\\/mailboxes\\/[^/]+\\/retire$',
     ]);
   });
   test('lists are frozen', () => {

@@ -783,6 +783,37 @@ async function walk(page, W, record) {
         await sleep(300);
         await record('panel:mailboxesDiv:access', await measure(page, fr), await shot('panel_mailboxes_access'));
         await fr.evaluate(() => document.querySelector('#access-host [data-acc-act="close"]').click());
+        // Retire (fixtures/api/mailboxes/3/retire.json: a long address, two aliases, scheduled messages, a sender with
+        // users and one without), a refusal over it drawn by the page's own function, and Bring back (…/2/retire.json: two retired aliases). Pressed on
+        // the rendered buttons, nothing sent. The retired row must say so where the list is narrow too.
+        const opened = async (rowId) => {
+          const there = await fr.evaluate((rowId) => {
+            const b = document.querySelector(`#mb-tbody tr[data-id="${rowId}"] [data-act="retire"]`);
+            if (!b || !(b.getBoundingClientRect().height > 0)) return false;
+            b.click();
+            return true;
+          }, rowId);
+          if (!there) throw new Error(`mailboxesDiv: mailbox ${rowId} does not show its Retire / Bring back button`);
+          await sleep(1000);
+          return fr.evaluate(() => {
+            const tall = (n) => n.getBoundingClientRect().height > 0;
+            const body = document.getElementById('mbr-body');
+            return { go: tall(document.getElementById('mbr-go')) && document.getElementById('mbr-go').textContent, lines: [...body.querySelectorAll('li')].filter(tall).length, ticks: [...body.querySelectorAll('input')].filter(tall).length };
+          });
+        };
+        const badge = await fr.evaluate(() => { const b = document.querySelector('#mb-tbody tr[data-id="2"] .badge.off'); return !!b && b.getBoundingClientRect().height > 0 && b.textContent; });
+        if (badge !== 'retired') throw new Error('mailboxesDiv: the retired mailbox does not say so on its row');
+        const retire = await opened(3);
+        if (retire.go !== 'Retire' || retire.lines !== 16) throw new Error(`mailboxesDiv: the Retire dialog did not draw its lines (${JSON.stringify(retire)})`);
+        await record('panel:mailboxesDiv:retire', await measure(page, fr), await shot('panel_mailboxes_retire'));
+        await fr.evaluate(() => { retireSays(`${state.retiring.address} is already retired.`); document.getElementById('mbr-go').scrollIntoView({ block: 'end' }); });
+        await sleep(300);
+        await record('panel:mailboxesDiv:retire-refused', await measure(page, fr), await shot('panel_mailboxes_retire_refused'));
+        await fr.evaluate(() => closeRetire());
+        const back = await opened(2);
+        if (back.go !== 'Bring back' || back.ticks !== 2) throw new Error(`mailboxesDiv: the Bring back dialog did not draw its two ticks (${JSON.stringify(back)})`);
+        await record('panel:mailboxesDiv:bring-back', await measure(page, fr), await shot('panel_mailboxes_bring_back'));
+        await fr.evaluate(() => closeRetire());
         // "At the mail provider" (fixtures/api/mail-provider.json) with one domain shown
         // (fixtures/api/mail-provider/domains/example-firm.test.json): the failing DNS checks, both tables and the
         // "not at the provider" list. Pressed on the rendered button; not showing is a failure.

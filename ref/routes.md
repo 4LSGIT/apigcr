@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-29T01:16:41.650Z_  
-_932 routes total — DELETE: 73, GET: 389, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_
+_Generated 2026-12-29T08:27:29.707Z_  
+_935 routes total — DELETE: 73, GET: 390, PATCH: 61, POST: 364, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -558,6 +558,7 @@ _932 routes total — DELETE: 73, GET: 389, PATCH: 61, POST: 362, PUT: 45, _ALL:
 | GET | `/api/mailboxes` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mailboxes` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | PATCH | `/api/mailboxes/:id` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/mailboxes/:id/bring-back` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mailboxes/:id/folders` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mailboxes/:id/grants` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mailboxes/:id/grants` | `jwtOrApiKey`, `requireJwt` | — |
@@ -568,6 +569,8 @@ _932 routes total — DELETE: 73, GET: 389, PATCH: 61, POST: 362, PUT: 45, _ALL:
 | GET | `/api/mailboxes/:id/messages/:mid/parts/:part` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mailboxes/:id/provider-login` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mailboxes/:id/provider-password` | `jwtOrApiKey`, `requireJwt` | — |
+| GET | `/api/mailboxes/:id/retire` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/mailboxes/:id/retire` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/manage-config` | — | — |
 | GET | `/api/mcp-oauth/connections` | `staffAuth` | — |
 | POST | `/api/mcp-oauth/connections/:id/levels/:level/remove` | `staffAuth` | — |
@@ -1197,4 +1200,4 @@ _932 routes total — DELETE: 73, GET: 389, PATCH: 61, POST: 362, PUT: 45, _ALL:
 
 ---
 
-_932 routes total — DELETE: 73, GET: 389, PATCH: 61, POST: 362, PUT: 45, _ALL: 2_
+_935 routes total — DELETE: 73, GET: 390, PATCH: 61, POST: 364, PUT: 45, _ALL: 2_

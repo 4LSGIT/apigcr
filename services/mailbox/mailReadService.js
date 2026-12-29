@@ -726,10 +726,10 @@ const SYNC_STALE_MIN = 15; // three missed 5-minute ticks
  *   failing     a failure newer than the folder's last good check
  *   error_at    the newest such failure's time
  *   error       its text — SU only (the caller passes su)
- * Returns null for a box that polls nothing (ingest off / no folders).
+ * Returns null for a box that polls nothing (retired / ingest off / no folders).
  */
 function syncOf(mb, { su = false, now = Date.now() } = {}) {
-  if (!mb || !Number(mb.ingest_enabled)) return null;
+  if (!mb || !Number(mb.active) || !Number(mb.ingest_enabled)) return null;
   const folders = folderConfig(mb.ingest_folders).map(([name]) => name);
   if (!folders.length) return null;
   const states = parseJson(mb.ingest_state) || {};
@@ -877,7 +877,7 @@ async function summary(db, userId) {
   const syncById = new Map();
   if (syncIds.length) {
     const [cfg] = await db.query(
-      'SELECT id, ingest_enabled, ingest_folders, ingest_state FROM mailboxes WHERE id IN (?)', [syncIds]
+      'SELECT id, active, ingest_enabled, ingest_folders, ingest_state FROM mailboxes WHERE id IN (?)', [syncIds]
     );
     for (const b of cfg) syncById.set(Number(b.id), syncOf(b, { su: viewer.su }));
   }
