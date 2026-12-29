@@ -103,9 +103,9 @@ describe('buildTemplate on the real dump', () => {
     expect(trg).toMatch(/VALUES \('update', COALESCE\(CONVERT_TZ\(NOW\(\), 'UTC', log_zone\), NOW\(\)\), NEW\.contact_id, 0, log_data\);\s+END IF;\s+END$/);
     expect(trg.slice(trg.indexOf('INSERT INTO log'))).not.toMatch(/SELECT/i);
     expect(SYSTEM_USER).toBe(0);
-    // and it is the only statement that differs from the dump's own text
+    // and, with the two entity tables (below), it is the only statement that differs from the dump's own text
     const dumped = new Set(splitSql(DUMP));
-    expect(tpl.statements.filter((s) => !dumped.has(s.sql)).map((s) => s.name)).toEqual(['after_contact_update']);
+    expect(tpl.statements.filter((s) => !dumped.has(s.sql)).map((s) => s.name)).toEqual(['cases', 'contacts', 'after_contact_update']);
     // it is the only trigger that converts a time zone at all, and none names one
     expect(tpl.statements.filter((x) => x.kind === 'trigger' && /CONVERT_TZ|time_zone/i.test(x.sql)).map((x) => x.name)).toEqual(['after_contact_update']);
   });
@@ -121,6 +121,78 @@ describe('buildTemplate on the real dump', () => {
     expect(buildTemplate(DUMP).hash).toBe(tpl.hash);
     expect(tpl.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(buildTemplate(DUMP.replace('CREATE TABLE `app_settings` (', 'CREATE TABLE `app_settings` (\n  `extra` int DEFAULT NULL,')).hash).not.toBe(tpl.hash);
+  });
+});
+
+describe('tenant 1\'s custom-field columns are not a new firm\'s (PC2.5)', () => {
+  const reconciler = require('../services/fieldDefReconciler');
+  const { ENTITY_TABLES } = require('../services/fieldDefService');
+  const tpl = buildTemplate(DUMP);
+  const table = (t, name) => t.statements.find((x) => x.kind === 'table' && x.name === name).sql;
+  const alter = (t, name) => t.statements.filter((x) => x.kind === 'alter' && x.name === name).map((x) => x.sql);
+  // a custom column as the dump writes one, and the same dump with more of them
+  const CF = (name, how = 'VIRTUAL') => `  \`${name}\` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci GENERATED ALWAYS AS (json_value(\`custom\`, _utf8mb4'$.${name}' returning char(255) character set utf8mb4)) ${how}`;
+  const LAST = CF('cf_intake_channel');
+  const CASES_KEYS = '  ADD KEY `idx_cases_trustee_contact` (`case_trustee_contact_id`);';
+
+  test('the dump still carries them, on the entity tables the reconciler names, in the shape this test edits', () => {
+    expect(Object.values(ENTITY_TABLES).sort()).toEqual(['cases', 'contacts']);
+    expect(DUMP.split(LAST + '\n)').length).toBe(2);
+    expect(DUMP.split(CASES_KEYS).length).toBe(2);
+    const dumped = splitSql(DUMP).filter((x) => /^CREATE TABLE `(cases|contacts)` /.test(x)).join('\n');
+    expect((dumped.match(/^ {2}`cf_[a-z0-9_]+` .* VIRTUAL,?$/gm) || []).length).toBe(tpl.customColumns);
+    expect(tpl.customColumns).toBeGreaterThan(0);
+  });
+
+  test('every VIRTUAL GENERATED cf_ column of an entity table is left out, and the statement still closes its list', () => {
+    for (const t of Object.values(ENTITY_TABLES)) {
+      const sql = table(tpl, t);
+      expect(sql).not.toMatch(/`cf_/);
+      const lines = sql.split('\n');
+      expect(lines[lines.length - 1]).toMatch(/^\) ENGINE=InnoDB /);
+      expect(lines[lines.length - 2]).toMatch(/^ {2}`custom` json NOT NULL .*[^,]$/);      // the column before them ends the list now
+      expect(lines.slice(1, -2).filter((l) => !/,$/.test(l))).toEqual([]);
+      // nothing else of the statement changed
+      const dumped = splitSql(DUMP).find((x) => x.startsWith(`CREATE TABLE \`${t}\` (`)).split('\n');
+      expect(dumped.filter((l) => !/^ {2}`cf_/.test(l)).map((l) => l.replace(/,$/, ''))).toEqual(lines.map((l) => l.replace(/,$/, '')));
+    }
+    expect(tpl.counts).toEqual({ tables: 208, triggers: 13, views: 1 });   // counts of objects are what they were: a tenant built before this change reads the same
+  });
+
+  test('a column that only looks like one stays: another table\'s, one that is not generated, one that is STORED', () => {
+    expect(table(tpl, 'hosts')).toContain('`cf_custom_hostname_id`');
+    const plain = buildTemplate(DUMP.replace(LAST + '\n)', LAST + ',\n  `cf_plain` int DEFAULT NULL,\n' + CF('cf_kept', 'STORED') + '\n)'));
+    expect(plain.customColumns).toBe(tpl.customColumns);
+    const sql = table(plain, 'cases').split('\n');
+    expect(sql.slice(-3, -1)).toEqual(['  `cf_plain` int DEFAULT NULL,', CF('cf_kept', 'STORED')]);
+    expect(sql.filter((l) => / VIRTUAL/.test(l))).toEqual([]);
+    // a VIRTUAL GENERATED column that is not named as the reconciler names one, and one that is — on a table that is not an entity table
+    const other = buildTemplate(DUMP
+      .replace(LAST + '\n)', LAST + ',\n' + CF('shown_name') + '\n)')
+      .replace('CREATE TABLE `hosts` (\n', 'CREATE TABLE `hosts` (\n' + CF('cf_on_hosts') + ',\n'));
+    expect(other.customColumns).toBe(tpl.customColumns);
+    expect(table(other, 'cases').split('\n').slice(-2, -1)).toEqual([CF('shown_name')]);
+    expect(table(other, 'hosts').split('\n')[1]).toBe(CF('cf_on_hosts') + ',');
+  });
+
+  test('a custom column in the middle of the list, and the index the reconciler gives one — in the table or in its ALTER', () => {
+    expect(reconciler.indexName('cf_court')).toBe('idx_cf_court');
+    const mid = buildTemplate(DUMP.replace(LAST + '\n)', LAST + ',\n  `after_them` int DEFAULT NULL,\n  KEY `idx_cf_court` (`cf_court`)\n)'));
+    expect(table(mid, 'cases').split('\n').slice(-2, -1)).toEqual(['  `after_them` int DEFAULT NULL']);
+    const keyed = buildTemplate(DUMP.replace(CASES_KEYS, CASES_KEYS.replace(/;$/, ',') + '\n  ADD KEY `idx_cf_court` (`cf_court`),\n  ADD KEY `IDX_CF_CLIO_MATTER` (`cf_clio_matter`);'));
+    expect(alter(keyed, 'cases')[0]).toBe(alter(tpl, 'cases')[0]);
+    expect(keyed.statements.length).toBe(tpl.statements.length);
+    // an ALTER that added nothing else is not sent at all
+    const only = buildTemplate(DUMP.replace(CASES_KEYS, CASES_KEYS + '\nALTER TABLE `cases`\n  ADD KEY `idx_cf_court` (`cf_court`);'));
+    expect(only.statements.map((x) => x.sql)).toEqual(tpl.statements.map((x) => x.sql));
+    expect(only.hash).toBe(tpl.hash);
+  });
+
+  test('anything else that names a left-out column is refused, not built without it', () => {
+    expect(refusal(() => buildTemplate(DUMP.replace(CASES_KEYS, CASES_KEYS.replace(/;$/, ',') + '\n  ADD KEY `idx_other_name` (`cf_court`);')))).toBe('custom_column');
+    expect(refusal(() => buildTemplate(DUMP.replace(CASES_KEYS, CASES_KEYS.replace(/;$/, ',') + '\n  ADD KEY `idx_cf_court` (`cf_court`,`cf_clio_matter`),\n  ADD KEY `idx_two` (`case_number`,`cf_clio_matter`);')))).toBe('custom_column');
+    // the same index name on a table that is not an entity table is that table's own
+    expect(refusal(() => buildTemplate(DUMP.replace(CASES_KEYS, CASES_KEYS + '\nALTER TABLE `hosts`\n  ADD KEY `idx_cf_court` (`cf_custom_hostname_id`);')))).toBe('built');
   });
 });
 

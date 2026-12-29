@@ -155,8 +155,10 @@ is who does it now.
 
 - **Today:** the same `--apply` run, step `schema`.
 - **What it does:** runs the statements of `ref/database.sql` as
-  `schemaTemplate.buildTemplate()` cuts them — without the `test` table, and
-  with the contacts trigger reading the zone from the tenant's own
+  `schemaTemplate.buildTemplate()` cuts them — without the `test` table,
+  without tenant 1's custom-field columns (the generated `cf_` columns of
+  `cases` and `contacts` and their indexes: a new firm's own fields make its
+  own), and with the contacts trigger reading the zone from the tenant's own
   `firm_timezone` setting and logging as user 0. The count of statements done
   and the template's hash go to the ledger after each statement; a run that
   stopped resumes at that statement. If `ref/database.sql` changed in between,
@@ -623,7 +625,12 @@ node scripts/tenants.js migrations                           # what is recorded;
   one tenant and not on another — with the command that catches it up; it
   answers NO-GO while any tenant is behind. `--script <path>` narrows it to
   one script. A migration applied before the ledger existed, or by running
-  its script directly, is in no row: tenant 1 is not called behind on those.
+  its script directly, is in no row: no tenant is called behind on it while
+  no tenant has a row for it. Once it is run through the runner on one
+  tenant alone (`--only`), every tenant without a row reads BEHIND — tenant
+  1 included, though it has had the change all along. The ledger knows what
+  was recorded, not what a schema holds: `tenants.js drift` (below) reads
+  the schemas, and the first line `migrations` prints says so.
   `status <slug>` shows the tenant's last ten rows.
 - **The lock.** An `--apply` holds the registry's named lock for the whole
   run: a `provision` or another `migrate --apply` at the same moment is
@@ -631,12 +638,104 @@ node scripts/tenants.js migrations                           # what is recorded;
   two CHECKs beside each other.
 - **Automates it:** the deploy pipeline running `migrate` as its SQL step.
 
+## Is a tenant behind?
+
+The ledger answers for the migrations that went through the runner. The
+schemas themselves answer for everything: a script run directly, a change
+made by hand, a tenant created from a dump older than tenant 1's schema.
+
+```
+node scripts/tenants.js drift [--only <slug>] [--json]
+```
+
+- **What it compares.** Each `active` and `suspended` tenant's schema with
+  tenant 1's as the server describes them now (`information_schema`):
+  tables, columns (type, nullability, default, extra, character set and
+  collation, generation expression), indexes, foreign keys, CHECK
+  constraints, triggers and views. Tenant 1 is the reference because every
+  migration is applied there first; nothing is read from `ref/database.sql`.
+  It reads only, takes no lock and can run beside anything.
+- **What is not a difference.** Row counters and sizes (`AUTO_INCREMENT`),
+  a DEFINER, the order of columns, the schema's own name inside a view or a
+  trigger, tenant 1's dead `test` table and its triggers (only the table of
+  that name: a column or a view called `test` is compared), and the four words
+  provisioning rewrites in the `after_contact_update` trigger
+  (`services/platform/schemaTemplate.js`). A custom-field column or index is
+  each firm's own: it is in order wherever that schema's own active
+  `field_defs` rows account for it, and it is reported (`orphan_custom`, on
+  either side) where no field does — a `cf_` column with no field, and an
+  index over `cf_` columns alone whose field is not indexed or that the
+  reconciler did not make.
+- **What it does not see.** Table options other than engine and collation
+  (`ROW_FORMAT`, partitions), an index's comment, the order of two triggers
+  on one event and the `sql_mode` a trigger was created under, stored
+  routines and events, grants, and rows. For custom fields: a column whose
+  type is not what its field asks for, and a field definition whose column
+  is not there yet — the field reconciler repairs and reports both.
+- **Reading the answer.** Per tenant: *behind* (tenant 1 has something the
+  tenant lacks, or the two differ), *ahead* (the tenant has a table, a
+  column or an index tenant 1 does not), custom columns no field accounts
+  for, and comments that differ. A foreign key, a CHECK, a trigger or a view
+  has one class each (`fk_differs`, `check_differs`, `trigger_differs`,
+  `view_differs`) whichever side holds it, so one that exists ONLY on the
+  tenant counts as *behind* too — and can raise the daily alert; its detail
+  says "only on this tenant". The findings follow by class, 50 at most on the screen; `--json`
+  prints every one. A view or a trigger body that differs is shown as two
+  short hashes, never as text. The last line is `GO` when every tenant is in
+  step — comments alone are a note, not a NO-GO — and `NO-GO` naming each
+  tenant with its counts otherwise. A tenant whose schema could not be read
+  is a NO-GO with a code. Tenant 1's schema name is never printed. With
+  `--json` the output is the JSON document and nothing else — the heading
+  and the GO / NO-GO line go to the error stream, the exit code is the
+  verdict (0 = GO). `drift --apply` is refused: there is nothing to apply.
+- **What to do about a NO-GO.** *Behind*: find the migration
+  (`node scripts/tenants.js migrations`) and run it through `tenants.js
+  migrate`. *Ahead*: something was applied to that tenant and not to tenant
+  1 — apply it to tenant 1, or undo it. *A custom column no field accounts
+  for*: on a tenant created before 2026-12-29 these are tenant 1's custom
+  columns, which the template then still carried; the field reconciler
+  drops them the first time it runs for that tenant (a start of the
+  service, or any custom-field change), and the report is clean after that.
+  On any tenant later: a column left by a field that was deleted while the
+  reconciler could not run — the same repair. The command changes nothing
+  in any case.
+- **In the app.** The Tenants page shows the same counts per active tenant
+  under "Schema check", and the list of differences (200 at most) when the
+  tenant is opened. Opening a tenant compares; the list never does — it
+  shows what this instance compared in the last ten minutes, else "not
+  checked". "Check now" compares again. It reads through the tenant's own
+  app account, which must hold TRIGGER and SHOW VIEW on its schema (the
+  account provisioning creates does); an account without them is refused
+  with `DRIFT_BLIND`, never read as "no triggers".
+- **Once a day, unasked.** The alert sweep of tenant 1 compares every active
+  tenant once in 24 hours (`services/platform/schemaDriftWatch.js`): tenant
+  1's schema is read once and each tenant compared with that reading. A
+  tenant that is behind raises one alert a day in tenant 1's alerts, kind
+  `schema_drift`: a warning on the first day, an error from the second
+  (errors are emailed). A tenant that is only ahead, or differs only in
+  comments or unaccounted custom columns, raises nothing: this command and
+  the page show it. A schema that could not be read raises
+  `schema_drift_unread` — per tenant, or ONE alert (`…:unread:reference`)
+  when it is tenant 1's and nothing could be compared: an error at once
+  when the cause does not pass by itself (the account cannot see triggers
+  or views, the schema is gone, access denied), else a warning the first
+  day and an error from the second day in a row, so the watch cannot stay
+  blind unnoticed. Across instances one run takes the turn (a 30-minute
+  lease in a state row of tenant 1's settings); the day is stamped when the
+  run finishes, so a run that died — or could not read tenant 1 — is tried
+  again half an hour later. A run has 60 seconds; tenants it did not reach
+  come first the next day. Setting `schema_drift_watch` = `0` on tenant 1
+  turns it off.
+- **Automates it:** `drift` after every `migrate --apply` in the deploy
+  pipeline, as the proof that the run reached everyone.
+
 ## Seeing tenants in the app
 
 The **Tenants** page shows what `tenants.js list`, `status` and `migrations`
 show, without a terminal: every tenant with its hosts, which credentials are
 stored (the roles, never a value or an account name), where provisioning and
-migrations stand, and whether its database answers. It changes nothing;
+migrations stand, whether its database answers, and whether its schema is
+in step with tenant 1's ("Is a tenant behind?", above). It changes nothing;
 every change is still a command above.
 
 - **Who sees it.** A superuser of tenant 1, after the password step-up. On
@@ -659,9 +758,13 @@ every change is still a command above.
   database in 2 seconds — the other rows are unaffected, and that tenant's
   database is left with nothing of the page's waiting on it (the server ends
   the question itself after 1.5 seconds). A suspended tenant reads
-  "suspended": its jobs do not run and its database is not asked. "Behind" counts
-  migrations recorded applied on another tenant and not on this one (the
-  rule of `tenants.js migrations`).
+  "suspended": its jobs do not run and its database is not asked. Under
+  Migrations, "N not recorded here" counts scripts recorded applied on
+  another tenant with no recorded run on this one (the rule of `tenants.js
+  migrations`) — a statement about the ledger, which cannot know what a
+  schema holds: tenant 1 reads that way for every script it ran before the
+  ledger existed and another tenant ran through it. "Behind" is said only
+  by the Schema check, which reads the schemas.
 - **The registry switch unset:** the page says so and lists nothing.
 - **Automates it:** nothing to automate; it is a view.
 

@@ -213,6 +213,16 @@ MySQL-native).
    schema = base migrations + the generated columns derivable from its own
    `field_defs` manifest — never tenant-vs-tenant (custom fields make physical
    schemas legitimately diverge).
+   **The drift check as built (PC2.5, 2026-12-29)** stands in for "base
+   migrations" with tenant 1's LIVE schema, because there are no versioned
+   base migrations yet to derive an expected schema from: each tenant is
+   compared with tenant 1 after the template's own differences are taken out,
+   and custom-field columns are judged per schema from that schema's own
+   `field_defs`, so the legitimate divergence is not a finding
+   (`services/platform/schemaDrift.js`; `node scripts/tenants.js drift`; the
+   Tenants page; a daily alert). When versioned migrations exist, the
+   reference becomes the expected schema they produce and tenant 1 is
+   checked like every other tenant — today nothing checks tenant 1.
    **What exists (PC1, 2026-12-29):** a runner, `node scripts/tenants.js
    migrate <script>`, that starts one existing migration script per tenant in
    canary order (tenant 1, then by id) with that tenant's schema in its
@@ -221,14 +231,16 @@ MySQL-native).
    (`services/platform/migrateTenants.js`; `ref/TENANCY_RUNBOOK.md`).
    **Still owed:** versioned ids and checksums as the ONLY path — a script can
    still be run directly, on tenant 1 alone, and leaves no row; nothing orders
-   migrations or refuses one whose predecessor is missing; the drift check;
+   migrations or refuses one whose predecessor is missing;
    the expand → deploy → migrate → contract discipline as something enforced
    rather than followed; `tenants.schema_version` is still read by nothing.
    **The platform console (arc in progress).** PC1 (2026-12-29): the
    migration runner and its ledger, above. PC2 (2026-12-29): a read-only
    Tenants page for the operator (`routes/admin.platform.js`,
    `public/platformTenants.html`; `ref/AI_CONTEXT.md` §40, "Seeing tenants in
-   the app"). **Owed next, in no ruled order:** registry writes from the page
+   the app"). PC2.5 (2026-12-29): the schema drift check — the command, the
+   page's "Schema check" and the daily alert (`ref/AI_CONTEXT.md` §40, "Is a
+   tenant's schema in step"). **Owed next, in no ruled order:** registry writes from the page
    (suspend / activate, a host, the document bucket — today `tenants.js`
    only); entering a tenant as the operator from the page (today
    `tenants.js operator-login`); provisioning from the web; operator
@@ -242,6 +254,32 @@ MySQL-native).
    (SU)" item shows under More actions and Ctrl-K for superusers of EVERY
    tenant (the page then says one sentence) — hiding it needs a
    platform-firm signal in the shell, which has none today.
+   **Known and left (PC2.5):** (a) tenant 1's production app account has not
+   been shown to hold TRIGGER and SHOW VIEW on its schema — if it lacks
+   either, the page and the daily watch read `DRIFT_BLIND` (side
+   `reference`) and only `tenants.js drift` works; the first look at the
+   page after the deploy settles it; (b) the page's list shows a result only
+   on the instance that compared, for ten minutes — nearly always "not
+   checked" until a tenant is opened; a shared store (the watch's state row
+   could carry the counts) would make the list useful by itself; (c) the daily
+   watch alerts on BEHIND only, and only for active tenants; a suspended
+   tenant that falls behind is seen by the command alone; (d) not compared:
+   a trigger's `sql_mode` and order, table options (`ROW_FORMAT`), an
+   index's comment, a custom column's type against its field definition, a
+   tenant's GRANTs and its rows of seeded configuration (the list is in the
+   runbook, "Is a tenant behind?"); (e) a tenant the watch's 60 s budget did
+   not reach raises nothing that day — it is first the next day; with
+   enough tenants that every day leaves a tail, each is still checked every
+   few days, and nothing says the budget is too small.
+   **Forward note — the reference is the IMPLICIT tenant, not "id 1".** Fred
+   has ruled (2026-12-29) that a platform tenant will hold id 1 and 4LSG
+   becomes id 3, staying the environment-wired tenant. The drift code
+   already means `tenant.implicit()` wherever it says "tenant 1" (the route's
+   `implicitId`, `lib/alerting.js`'s hook, `rules.IMPLICIT_ID` in the
+   command; no literal 1). What that slice changes here: the WORDS "tenant
+   1" in the command's output, the alert titles, the page and these docs,
+   the group key `schema_drift:<id>` of rows already written, and
+   `lib/tenant.js` `IMPLICIT_ID` itself.
 8. **Provisioning requirements** (audit §E5): relaxed sql_mode (no
    STRICT_TRANS_TABLES / ONLY_FULL_GROUP_BY / NO_BACKSLASH_ESCAPES — MySQL 8.4
    defaults are strict and break `listCases` + `cases` inserts on day one);

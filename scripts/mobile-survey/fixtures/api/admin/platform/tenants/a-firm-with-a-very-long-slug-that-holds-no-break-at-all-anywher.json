@@ -62,6 +62,77 @@
    "alertSweepAt": null,
    "error": null
   },
+  "drift": {
+   "behind": 212,
+   "ahead": 3,
+   "comments": 14,
+   "orphans": 2,
+   "checkedAt": "2026-12-29T11:52:00.000Z",
+   "error": null,
+   "total": 231,
+   "findings": [
+    {
+     "class": "missing_table",
+     "object": "a_table_with_a_very_long_name_that_holds_no_break_at_all_anywhere",
+     "detail": "tenant 1 has it, this tenant does not"
+    },
+    {
+     "class": "missing_column",
+     "object": "a_table_with_a_very_long_name_that_holds_no_break_at_all_anywhere.a_column_with_a_very_long_name_that_holds_no_break_at_all_anywhere",
+     "detail": "tenant 1 has it, this tenant does not"
+    },
+    {
+     "class": "extra_column",
+     "object": "cases.added_by_hand",
+     "detail": "this tenant has it, tenant 1 does not"
+    },
+    {
+     "class": "column_differs",
+     "object": "contacts.contact_name",
+     "detail": "type: varchar(200) → varchar(100); dflt: null → xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+     "class": "missing_index",
+     "object": "log.idx_log_a_column_with_a_very_long_name_that_holds_no_break_at_all_anywhere",
+     "detail": "tenant 1 has it, this tenant does not"
+    },
+    {
+     "class": "index_differs",
+     "object": "appts.idx_appt_date",
+     "detail": "columns: appt_date,appt_status → appt_date"
+    },
+    {
+     "class": "fk_differs",
+     "object": "tasks.fk_tasks_case",
+     "detail": "onDelete: CASCADE → RESTRICT"
+    },
+    {
+     "class": "check_differs",
+     "object": "hosts.chk_hosts_role",
+     "detail": "only on tenant 1"
+    },
+    {
+     "class": "trigger_differs",
+     "object": "trigger.after_contact_update",
+     "detail": "body differs (tenant 1 0a1b2c3d, this tenant 4e5f6a7b)"
+    },
+    {
+     "class": "view_differs",
+     "object": "view.ai_spend",
+     "detail": "definition differs (tenant 1 89abcdef, this tenant 01234567)"
+    },
+    {
+     "class": "comment_differs",
+     "object": "cases.case_number",
+     "detail": "comment: Opaque free text; never parsed on the server. → "
+    },
+    {
+     "class": "orphan_custom",
+     "object": "cases.cf_a_column_with_a_very_long_name_that_holds_no_break",
+     "detail": "on this tenant: no active field definition accounts for this column"
+    }
+   ]
+  },
   "provisioningSteps": [
    {
     "step": "validate",
@@ -108,7 +179,7 @@
     "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "outcome": "failed",
     "exitCode": 1,
-    "lastLine": "NO-GO \u2014 the page_visits table could not be created: a long last line that says what went wrong and what to run next, as scripts do",
+    "lastLine": "NO-GO — the page_visits table could not be created: a long last line that says what went wrong and what to run next, as scripts do",
     "startedAt": "2026-12-28T19:00:00.000Z",
     "finishedAt": "2026-12-28T19:00:04.000Z"
    },
@@ -118,7 +189,7 @@
     "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "outcome": "applied",
     "exitCode": 0,
-    "lastLine": "GO \u2014 nothing to do",
+    "lastLine": "GO — nothing to do",
     "startedAt": "2026-12-22T19:00:00.000Z",
     "finishedAt": "2026-12-22T19:00:02.000Z"
    }

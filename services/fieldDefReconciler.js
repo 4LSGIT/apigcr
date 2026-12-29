@@ -574,4 +574,7 @@ module.exports = {
   // exported for tests
   columnExpression,
   columnMatches,
+  // the naming rule of a managed column and its index, for the schema template (services/platform/schemaTemplate.js)
+  COLUMN_NAME_RE,
+  indexName,
 };

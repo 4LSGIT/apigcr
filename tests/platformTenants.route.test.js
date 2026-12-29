@@ -34,6 +34,13 @@ jest.mock('../startup/db', () => ({ query: (...a) => mockOneQuery(...a) }));
 jest.mock('../startup/dbReadonly', () => { throw new Error('not in this suite'); });
 jest.mock('../startup/dbReport', () => { throw new Error('not in this suite'); });
 jest.mock('../lib/alerting', () => ({ alert: jest.fn() }));
+// PC2.5: tenant 2's own pool is a handle that answers the schema drift statements (a real one needs a credential
+// and a server). lib/tenantDb is the real module with that one seam; tenant 1's pool stays the mocked startup/db.
+const mockTwo = { handle: null };
+jest.mock('../lib/tenantDb', () => {
+  const real = jest.requireActual('../lib/tenantDb');
+  return Object.freeze({ ...real, getDb: (t) => (t && t.id === 2 && mockTwo.handle ? mockTwo.handle : real.getDb(t)) });
+});
 
 const fs = require('fs');
 const path = require('path');
@@ -228,6 +235,61 @@ describe('tenant 1: superuserOnlyFor(platform)', () => {
     expect(body.tenant).toMatchObject({ id: 2, slug: 'acme', dbName: 'yc_acme', provisioningSteps: [], recentMigrations: null, health: null });
     const none = await su(`${LIST}/nobody`);
     expect([none.status, await none.json()]).toEqual([404, { error: 'No tenant with that slug is on the registry.', code: 'tenant_not_found' }]);
+  });
+
+  describe('schema drift (PC2.5)', () => {
+    const fake = require('./helpers/schemaDriftFake');
+    const activeAcme = (real) => async (arg) => (arg.sql === svc.TENANTS_SQL
+      ? [[{ id: 1, slug: '4lsg', db_name: 'yc_one', status: 'active', created_at: null, doc_bucket: null }, { id: 2, slug: 'acme', db_name: 'yc_acme', status: 'active', created_at: null, doc_bucket: null }], []]
+      : real(arg));
+    let real; let one;
+    beforeEach(() => {
+      svc._test({ resetDrift: true });
+      real = master.query;
+      master.query = activeAcme(real);
+      const behind = fake.base();
+      delete behind.columns.log.log_data;
+      mockTwo.handle = fake.handle(behind);
+      one = fake.handle(fake.base());
+      // tenant 1's pool: its health rows, and its own schema
+      mockOneQuery.mockImplementation(async (arg) => (arg.sql === svc.HEALTH_SQL ? [[], []] : one.query(arg)));
+    });
+    afterEach(() => { master.query = real; mockTwo.handle = null; svc._test({ resetDrift: true }); });
+    const schemaReads = () => mockTwo.handle.sent.filter((a) => a.sql !== svc.HEALTH_SQL).length;
+
+    test('the list computes nothing: drift is null until a detail has been asked, then the counts', async () => {
+      const body = await (await su(LIST)).json();
+      expect(body.tenants.map((t) => [t.slug, t.drift])).toEqual([['4lsg', null], ['acme', null]]);
+      expect([schemaReads(), one.sent.length]).toEqual([0, 0]);
+      const dt = await (await su(`${LIST}/acme`)).json();
+      expect(dt.tenant.drift).toMatchObject({ behind: 1, ahead: 0, comments: 0, orphans: 0, error: null, total: 1, findings: [{ class: 'missing_column', object: 'log.log_data', detail: 'tenant 1 has it, this tenant does not' }] });
+      expect([schemaReads(), one.sent.length]).toEqual([11, 11]);
+      const again = await (await su(LIST)).json();
+      expect(again.tenants[1].drift).toMatchObject({ behind: 1, ahead: 0, error: null });
+      expect(again.tenants[1].drift).not.toHaveProperty('findings');
+      expect(schemaReads()).toBe(11);
+    });
+
+    test('?fresh=1 compares again; no parameter, or any other value of it, answers what is kept', async () => {
+      await su(`${LIST}/acme`);
+      expect(schemaReads()).toBe(11);
+      for (const q of ['', '?fresh=0', '?fresh=true', '?fresh=1&fresh=1', '?fresh[]=1']) {
+        expect((await su(`${LIST}/acme${q}`)).status).toBe(200);
+        expect([q, schemaReads()]).toEqual([q, 11]);
+      }
+      const res = await su(`${LIST}/acme?fresh=1`);
+      expect((await res.json()).tenant.drift).toMatchObject({ behind: 1, total: 1 });
+      expect(schemaReads()).toBe(22);
+    });
+
+    test('a schema that cannot be read is a code in a 200, never a 503 and never text', async () => {
+      mockTwo.handle = fake.handle(fake.base(), { fail: { on: 'columns', err: Object.assign(new Error("Table 'yc_acme.x' for 'yc_t2_app'@'10.0.0.9'"), { code: 'ER_NO_SUCH_TABLE' }) } });
+      const res = await su(`${LIST}/acme`);
+      const text = await res.text();
+      expect(res.status).toBe(200);
+      expect(JSON.parse(text).tenant.drift).toMatchObject({ error: 'ER_NO_SUCH_TABLE', side: 'tenant', behind: null, findings: [] });
+      expect(text).not.toMatch(/yc_t2_app|10\.0\.0\.9|Table '/);
+    });
   });
 
   test.each(['ACME', 'a_b', '-acme', 'a.b', 'acme%20', "acme'--", 'a'.repeat(64), '%3Cimg%3E'])('a slug that is not one (%s): 400 before anything is read', async (slug) => {

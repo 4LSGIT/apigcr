@@ -18,7 +18,11 @@
 //   - a click on a row (or its slug button) asks for that tenant and draws
 //     its detail; a slug that is not one is never put in a path; Close; a
 //     late answer for a tenant no longer open draws nothing;
-//   - Refresh reads again, and nothing reads by itself.
+//   - Refresh reads again, and nothing reads by itself;
+//   - the schema check (PC2.5): the list's word for what the server has kept
+//     (in step / N behind / N ahead / N unaccounted / not checked / could not
+//     check), the detail's findings as text, and "Check now", which asks for
+//     that tenant with ?fresh=1 and brings the list's cell up to date.
 //
 // Every name is made up (example.test; yc_*).
 'use strict';
@@ -101,7 +105,7 @@ describe('where it may run', () => {
     expect(SCRIPT.split('const P = window.parent;')).toHaveLength(2);
     expect(SCRIPT.match(/apiSend\('/g)).toEqual(["apiSend('", "apiSend('"]);
     expect(SCRIPT).toContain("P.apiSend('/api/admin/platform/tenants', 'GET')");
-    expect(SCRIPT).toContain("P.apiSend('/api/admin/platform/tenants/' + slug, 'GET')");
+    expect(SCRIPT).toContain("P.apiSend('/api/admin/platform/tenants/' + slug + (fresh === true ? '?fresh=1' : ''), 'GET')");
     expect(HTML).toContain('<link rel="stylesheet" href="/theme.css">');
     expect(HTML).not.toMatch(/style\.css/);
   });
@@ -112,10 +116,10 @@ describe('the list', () => {
     const p = await page();
     expect(p.calls).toEqual([{ p: '/api/admin/platform/tenants', method: 'GET', body: undefined }]);
     expect(p.rows().map(p.cells)).toEqual([
-      ['4lsg (this firm)', 'active', 'one.example.test', 'yc_one', '—', 'ok · 30 s ago', 'up to date', '—'],
-      ['acme', 'active', 'acme.platform.example.testwww.acme.example.test (pending)', 'yc_acme', 'acme-docs', 'ok · 30 s ago', 'up to date', 'activate: done'],
+      ['4lsg (this firm)', 'active', 'one.example.test', 'yc_one', '—', 'ok · 30 s ago', 'all recorded', 'the reference', '—'],
+      ['acme', 'active', 'acme.platform.example.testwww.acme.example.test (pending)', 'yc_acme', 'acme-docs', 'ok · 30 s ago', 'all recorded', 'not checked', 'activate: done'],
     ]);
-    expect([...p.d.querySelectorAll('#tenants thead th')].map((th) => th.textContent)).toEqual(['Tenant', 'Status', 'Hosts', 'Schema', 'Document bucket', 'Job runner', 'Migrations', 'Provisioning']);
+    expect([...p.d.querySelectorAll('#tenants thead th')].map((th) => th.textContent)).toEqual(['Tenant', 'Status', 'Hosts', 'Schema', 'Document bucket', 'Job runner', 'Migrations', 'Schema check', 'Provisioning']);
     expect(p.shown('tableBox')).toBe(true);
     expect(p.shown('notice')).toBe(false);
     expect(p.E('status').textContent).toBe('');
@@ -130,6 +134,7 @@ describe('the list', () => {
       hosts: [{ hostname: EVIL, role: EVIL, kind: EVIL, status: EVIL, verifiedAt: null }],
       provisioning: { lastStep: EVIL, lastStatus: EVIL, at: null },
       health: { ok: false, heartbeatAt: null, heartbeatAgeSec: null, alertSweepAt: null, error: EVIL },
+      drift: { behind: null, ahead: null, comments: null, orphans: null, checkedAt: EVIL, error: EVIL },
     });
     const p = await page({ get: list([bad], { registry: { ...REG, consecutiveFailures: 2, lastErrorCode: EVIL } }) });
     expect(p.rows()).toHaveLength(1);
@@ -141,7 +146,8 @@ describe('the list', () => {
     expect(c[2]).toBe(`${EVIL} (${EVIL})`);
     expect([c[3], c[4]]).toEqual([EVIL, EVIL]);
     expect(c[5]).toBe(`no answer (${EVIL})`);
-    expect(c[7]).toBe(`${EVIL}: ${EVIL}`);
+    expect(c[7]).toBe('—');                                                              // its status is not "active": the schema check has no word for it
+    expect(c[8]).toBe(`${EVIL}: ${EVIL}`);
     expect(p.E('registryLine').textContent).toContain(`2 reads in a row failed (${EVIL}); the last good list is in use.`);
     expect(p.rows()[0].querySelector('.badge').className).toBe('badge');               // an unknown status is no class name
     // and a click on it asks for nothing: that text is not a slug
@@ -170,9 +176,9 @@ describe('the list', () => {
 
   test.each([
     [null, 'not recorded'],
-    [{ recorded: 4, walked: true, behind: [] }, 'up to date'],
-    [{ recorded: 4, walked: true, behind: ['scripts/a.js'] }, '1 behind'],
-    [{ recorded: 0, walked: true, behind: ['scripts/a.js', 'scripts/b.js'] }, '2 behind'],
+    [{ recorded: 4, walked: true, behind: [] }, 'all recorded'],
+    [{ recorded: 4, walked: true, behind: ['scripts/a.js'] }, '1 not recorded here'],
+    [{ recorded: 0, walked: true, behind: ['scripts/a.js', 'scripts/b.js'] }, '2 not recorded here'],
     [{ recorded: 0, walked: true, behind: [] }, 'not recorded'],
     [{ recorded: 0, walked: false, behind: [] }, '—'],
   ])('migrations: %j → "%s"', async (migrations, words) => {
@@ -235,6 +241,94 @@ describe('the sentences', () => {
   });
 });
 
+describe('the schema check (PC2.5)', () => {
+  const D = (over = {}) => ({ behind: 0, ahead: 0, comments: 0, orphans: 0, checkedAt: '2026-12-29T11:58:00.000Z', error: null, ...over });
+  const FINDINGS = [
+    { class: 'missing_column', object: 'log.log_data', detail: 'tenant 1 has it, this tenant does not' },
+    { class: 'orphan_custom', object: 'cases.cf_stray', detail: 'on this tenant: no active field definition accounts for this column' },
+    { class: 'some_new_class', object: 'x.y', detail: 'a class this page has no words for' },
+  ];
+
+  test.each([
+    [{ drift: null }, 'not checked', 'word'],
+    [{ drift: D() }, 'in step', 'word good'],
+    [{ drift: D({ comments: 1 }) }, 'in step · 1 comment differs', 'word good'],
+    [{ drift: D({ comments: 3 }) }, 'in step · 3 comments differ', 'word good'],
+    [{ drift: D({ behind: 2 }) }, '2 behind', 'word bad'],
+    [{ drift: D({ ahead: 4 }) }, '4 ahead', 'word'],
+    [{ drift: D({ behind: 2, ahead: 1, orphans: 3, comments: 9 }) }, '2 behind, 1 ahead, 3 unaccounted', 'word bad'],
+    [{ drift: D({ orphans: 1 }) }, '1 unaccounted', 'word'],
+    [{ drift: D({ behind: null, ahead: null, comments: null, orphans: null, error: 'DRIFT_TIMEOUT' }) }, 'could not check (DRIFT_TIMEOUT)', 'word bad'],
+    [{ drift: D({ behind: 2 }), isImplicit: true }, 'the reference', 'word'],
+    [{ drift: D({ behind: 2 }), status: 'suspended', health: null }, '—', 'word'],
+    [{ drift: null, status: 'provisioning', health: null }, '—', 'word'],
+    [{ drift: D({ behind: '7', ahead: -1, orphans: NaN }) }, 'in step', 'word good'],   // a count is a count: anything else is none
+  ])('the list: %j → "%s"', async (over, words, cls) => {
+    const p = await page({ get: list([tenant(over)]) });
+    const td = p.rows()[0].children[7];
+    expect([td.textContent, td.querySelector('.word').className]).toEqual([words, cls]);
+  });
+
+  test('the detail: the word, when it was checked, every finding as a line of text, and how many are not shown', async () => {
+    const t = tenant({ drift: D({ behind: 1, orphans: 1, total: 240, findings: FINDINGS }) });
+    const p = await page({ get: list([ONE, tenant()]), one: detail(t) });
+    await p.click(p.rows()[1]);
+    const body = p.E('detailBody');
+    const h2 = [...body.querySelectorAll('h2')].find((h) => h.textContent === 'Schema check');
+    const row = h2.nextElementSibling;
+    expect(row.className).toBe('row');
+    expect(row.querySelector('.word').textContent).toBe('1 behind, 1 unaccounted');
+    expect(row.children[1].textContent).toMatch(/^Checked /);
+    expect(row.querySelector('button#driftCheck').textContent).toBe('Check now');
+    expect([...body.querySelectorAll('ul.plain li')].map((li) => li.textContent)).toEqual([
+      'Column missing: log.log_data — tenant 1 has it, this tenant does not',
+      'Custom column with no field: cases.cf_stray — on this tenant: no active field definition accounts for this column',
+      'some_new_class: x.y — a class this page has no words for',
+    ]);
+    expect(body.textContent).toContain('The first 3 of 240 differences. All of them: node scripts/tenants.js drift --only acme --json');
+    // what the detail learned is in the list too
+    expect(p.rows()[1].children[7].textContent).toBe('1 behind, 1 unaccounted');
+  });
+
+  test('"Check now" asks for that tenant again with ?fresh=1, once, and draws the new answer in the detail and in the list', async () => {
+    let n = 0;
+    const p = await page({ one: () => { n += 1; return detail(tenant({ drift: n === 1 ? D({ behind: 3, total: 3, findings: FINDINGS }) : D({ total: 0, findings: [] }) })); } });
+    await p.click(p.rows()[1]);
+    expect(p.rows()[1].children[7].textContent).toBe('3 behind');
+    await p.click(p.E('driftCheck'));
+    expect(p.calls.map((c) => c.p)).toEqual(['/api/admin/platform/tenants', '/api/admin/platform/tenants/acme', '/api/admin/platform/tenants/acme?fresh=1']);
+    expect(p.E('detailBody').querySelectorAll('ul.plain li')).toHaveLength(0);
+    expect(p.E('detailBody').querySelector('.row .word').textContent).toBe('in step');
+    expect(p.rows()[1].children[7].textContent).toBe('in step');
+    expect(p.E('detailStatus').textContent).toBe('');
+  });
+
+  test.each([
+    [{ drift: null }, 'not checked', null],
+    [{ drift: D({ behind: null, error: 'ER_BAD_DB_ERROR', side: 'tenant', findings: [] }) }, 'could not check (ER_BAD_DB_ERROR)', 'The two schemas could not be compared (the tenant\'s schema could not be read).'],
+    [{ drift: D({ behind: null, error: 'DRIFT_BLIND:triggers', side: 'reference', findings: [] }) }, 'could not check (DRIFT_BLIND:triggers)', 'The two schemas could not be compared (this firm\'s own schema could not be read).'],
+    [{ drift: D({ behind: null, error: 'DRIFT_TIMEOUT', side: null, findings: [] }) }, 'could not check (DRIFT_TIMEOUT)', 'The two schemas could not be compared.'],
+  ])('the detail of a tenant whose drift is %j: "%s", and the button is still there', async (over, word, sentence) => {
+    const p = await page({ one: detail(tenant(over)) });
+    await p.click(p.rows()[1]);
+    const body = p.E('detailBody');
+    expect(body.querySelector('.row').children[0].textContent).toBe(word);
+    expect(body.querySelector('#driftCheck')).not.toBeNull();
+    if (sentence) expect(body.textContent).toContain(sentence);
+    expect(body.querySelectorAll('ul.plain li')).toHaveLength(0);
+  });
+
+  test.each([
+    [{ isImplicit: true }, 'This firm is the reference: every other tenant\'s schema is compared with this one.'],
+    [{ status: 'suspended', health: null }, 'The schema of a tenant that is suspended is not compared here. On the command line: node scripts/tenants.js drift'],
+  ])('no button where nothing is compared: %j', async (over, sentence) => {
+    const p = await page({ one: detail(tenant({ ...over, drift: null })) });
+    await p.click(p.rows()[1]);
+    expect(p.E('detailBody').textContent).toContain(sentence);
+    expect(p.E('detailBody').querySelector('#driftCheck')).toBeNull();
+  });
+});
+
 describe('one tenant', () => {
   test('a click on the row asks for that tenant and draws its detail; the slug button does the same, once', async () => {
     const p = await page();
@@ -243,7 +337,7 @@ describe('one tenant', () => {
     expect(p.shown('detailCard')).toBe(true);
     expect(p.E('detailTitle').textContent).toBe('acme');
     const body = p.E('detailBody');
-    expect([...body.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Hosts', 'Stored database credentials', 'Provisioning', 'Migrations']);
+    expect([...body.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Hosts', 'Stored database credentials', 'Provisioning', 'Migrations', 'Schema check']);
     const facts = [...body.querySelector('.facts').children].map((x) => x.textContent);
     expect(facts.slice(0, 4)).toEqual(['Status active', 'Tenant number 2', 'Schema yc_acme', 'Document bucket acme-docs']);
     expect(facts[5]).toBe('Job runner ok · 30 s ago');
@@ -254,7 +348,7 @@ describe('one tenant', () => {
     expect(tables[2].map((r) => [r[0], r[1], r[3]])).toEqual([['Script', 'Outcome', 'Its last line'], ['scripts/b.js', 'applied', 'GO — b']]);
     expect(body.textContent).toContain('Stored for: app, ro.');
     expect(body.textContent).toContain('Which accounts are stored, never their passwords.');
-    expect(body.textContent).toContain('Up to date with every script recorded as applied on another tenant.');
+    expect(body.textContent).toContain('Every script recorded as applied on another tenant is recorded here too.');
     expect([...body.querySelectorAll('.scroll')]).toHaveLength(3);                       // every table inside its own scroll box
 
     await p.click(p.rows()[0].querySelector('button.slug'));
@@ -263,7 +357,7 @@ describe('one tenant', () => {
   });
 
   test('the detail\'s text is text too; behind scripts are listed; states have their sentences', async () => {
-    const t = tenant({ migrations: { recorded: 1, walked: true, behind: [EVIL, 'scripts/b.js'] }, credentialRoles: [] });
+    const t = tenant({ migrations: { recorded: 1, walked: true, behind: [EVIL, 'scripts/b.js'] }, credentialRoles: [], drift: { behind: 1, ahead: 0, comments: 0, orphans: 0, checkedAt: EVIL, error: null, total: 1, findings: [{ class: EVIL, object: EVIL, detail: EVIL }] } });
     const dt = detail(t);
     dt.tenant.provisioningSteps = [{ step: EVIL, status: EVIL, startedAt: null, finishedAt: null, detail: { note: EVIL } }];
     dt.tenant.recentMigrations = [{ id: 1, script: EVIL, sha256: 'x', outcome: EVIL, exitCode: 1, lastLine: EVIL, startedAt: null, finishedAt: null }];
@@ -273,8 +367,14 @@ describe('one tenant', () => {
     const body = p.E('detailBody');
     expect([p.d.querySelectorAll('img, b').length, p.d.querySelectorAll('script').length]).toEqual([0, 1]);   // the one script is the page's own
     expect(p.w.__pwned).toBeUndefined();
-    expect([...body.querySelectorAll('ul.plain li')].map((li) => li.textContent)).toEqual([EVIL, 'scripts/b.js']);
-    expect(body.textContent).toContain('Behind on 2 scripts:');
+    expect([...body.querySelectorAll('ul.plain li')].map((li) => li.textContent)).toEqual([EVIL, 'scripts/b.js', `${EVIL}: ${EVIL} — ${EVIL}`]);
+    expect(body.textContent).toContain('2 scripts are recorded as applied on another tenant and not here:');
+    expect(body.textContent).toContain('No recorded run is not the same as not applied');
+    // "behind" is the schema check's word: the Migrations part never says it
+    const said = [];
+    for (let n = [...body.querySelectorAll('h2')].find((h) => h.textContent === 'Migrations').nextElementSibling; n && n.tagName !== 'H2'; n = n.nextElementSibling) said.push(n.tagName === 'TABLE' ? '' : n.textContent);
+    expect(said.length).toBeGreaterThan(2);
+    expect(said.join(' ')).not.toMatch(/behind|up to date/i);
     expect(body.textContent).toContain('None stored.');
     expect(body.textContent).toContain(JSON.stringify({ note: EVIL }));
   });
@@ -284,6 +384,8 @@ describe('one tenant', () => {
     [{ provisioningTable: false }, {}, 'The registry has no provisioning ledger.'],
     [{}, { migrations: { recorded: 0, walked: false, behind: [] }, status: 'provisioning', health: null }, 'Migrations are not run on a tenant that is provisioning.'],
     [{}, { migrations: { recorded: 0, walked: true, behind: [] } }, 'Nothing recorded for this tenant.'],
+    [{}, { migrations: { recorded: 2, walked: true, behind: [] } }, 'Every script recorded as applied on another tenant is recorded here too.'],
+    [{}, { migrations: { recorded: 2, walked: true, behind: ['scripts/a.js'] } }, '1 script is recorded as applied on another tenant and not here:'],
     [{ docBucketColumn: false }, { docBucket: null }, 'Document bucket the registry has no document bucket column yet'],
     [{}, { docBucket: null }, 'Document bucket none'],
     [{}, { isImplicit: true, credentialRoles: [] }, 'None: this firm uses the accounts of the service itself.'],

@@ -138,7 +138,11 @@ const STATE = {
   'services/oauthService.js': { inFlightRefreshes: 'T' },
   'services/pdfRenderService.js': { _puppeteer: 'P', _browser: 'P', _launching: 'P', _idleTimer: 'P', _queue: 'P', _resolvedPath: 'P' },
   'services/phoneIngestService.js': { _firmNumberCache: 'T' },
-  'services/platform/tenantOverview.js': { healthInFlight: 'T' },   // PC2: the one health question out on a tenant's pool, a WeakMap keyed by THAT pool (lib/tenantDb.js hands one pool to one tenant), emptied as the read settles (tests/tenantOverview.rules.test.js, and the real pool in tests/tenantOverview.mysql.test.js)
+  // PC2.5: the one schema read out on a pool, a WeakMap keyed by THAT pool, emptied as the read settles (tests/schemaDrift.rules.test.js)
+  'services/platform/schemaDrift.js': { readsOut: 'T' },
+  // PC2.5 driftCache: a tenant's last schema-drift result (table, column and index names of its schema and tenant 1's, counts), by tenant id, ten minutes, bounded;
+  // read only by the platform operator's route on tenant 1 (tests/tenantOverview.rules.test.js)
+  'services/platform/tenantOverview.js': { healthInFlight: 'T', driftCache: 'T' },   // PC2: the one health question out on a tenant's pool, a WeakMap keyed by THAT pool (lib/tenantDb.js hands one pool to one tenant), emptied as the read settles (tests/tenantOverview.rules.test.js, and the real pool in tests/tenantOverview.mysql.test.js)
   'services/videoService.js': { _jsonOverlapsSupported: 'O', eventLookupFailing: 'T' },
 };
 

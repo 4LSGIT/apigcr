@@ -882,7 +882,7 @@ describe('migrations: what is recorded, and who is behind', () => {
   test('the verb: read-only; its first line says what the ledger does not hold; NO-GO naming the catch-up command when a tenant is behind', async () => {
     const conn = fakeConn({ ledgerRows: [row(1, 1, 'scripts/a.js', 'applied'), row(2, 2, 'scripts/a.js', 'applied'), row(3, 3, 'scripts/a.js', 'applied'), row(4, 1, 'scripts/b.js', 'applied')] });
     const o = await run(['migrations'], { conn });
-    expect(o.lines[0]).toBe('  the ledger holds only runs made through `tenants.js migrate --apply`: a migration applied before the ledger existed, or by running its script directly, is not in it — a tenant is called behind only on a script recorded applied on another tenant');
+    expect(o.lines[0]).toBe('  the ledger holds only runs made through `tenants.js migrate --apply`: a migration applied before the ledger existed, or by running its script directly, is not in it — a tenant is called behind only on a script recorded applied on another tenant. Whether a tenant\'s schema really lacks something is judged by `node scripts/tenants.js drift`, not here');
     expect(o.text).toContain(`  tenant 1 (one), active: 2 script(s) recorded\n    scripts/a.js  applied  2026-12-29 09:01:00Z  sha256 aaaaaaaaaaaa…\n    scripts/b.js  applied  2026-12-29 09:04:00Z  sha256 aaaaaaaaaaaa…`);
     expect(o.text).toContain('  tenant 3 (birch), suspended: 1 script(s) recorded');
     expect(o.text).toContain('  ! BEHIND on scripts/b.js (applied on one): acme — no run recorded; birch — no run recorded');

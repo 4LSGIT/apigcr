@@ -98,6 +98,14 @@ jest.mock('../lib/tenantDb', () => {
     tenantOf: (h) => (h === mockTwoDb ? require('../lib/tenant').all().find((t) => t.id === 2) || null : real.tenantOf(h)),
   });
 });
+// PC2.5: the platform sweep's last step, the schema drift watch — a recorder here (its own rules:
+// tests/schemaDriftWatch.test.js). What this suite locks is WHEN the sweep calls it and WHAT it hands it.
+const mockDriftRuns = [];
+const mockDriftCtl = { fails: false };
+jest.mock('../services/platform/schemaDriftWatch', () => ({
+  run: async (db, o) => { mockDriftRuns.push({ db, o }); if (mockDriftCtl.fails) throw Object.assign(new Error('a text nobody should print'), { code: 'INVENTED_CODE' }); return { ran: true, checked: o.tenants.length, behind: 0, raised: 0, unread: 0 }; },
+}));
+
 jest.mock('../services/emailService', () => ({
   sendEmail: jest.fn(async (db, msg) => {
     mockEvents.push({ ev: 'email', label: mockLabel(db), amb: mockAmbient(), msg });
@@ -319,6 +327,44 @@ describe('a handle nobody handed out', () => {
     expect(out.email_sent).toBe(true);
     expect(of('gate').map((e) => [e.label, e.amb])).toEqual([['unowned', 2]]);
     expect(of('email').map((e) => [e.label, e.amb, e.msg.from])).toEqual([['unowned', 2, 'auto@second.example.test']]);
+  });
+});
+
+// ── PC2.5: the schema drift watch rides the PLATFORM's sweep, and no other ──
+
+describe('runErrorSweep and the schema drift watch', () => {
+  beforeEach(() => { mockDriftRuns.length = 0; mockDriftCtl.fails = false; });
+  afterAll(() => { mockDriftCtl.fails = false; });
+
+  test('a watch that throws does not reject the sweep: a code in the log, the sweep\'s own answer whole', async () => {
+    mockDriftCtl.fails = true;
+    const out = await alerting.runErrorSweep(platformDb());
+    expect(mockDriftRuns).toHaveLength(1);
+    expect(out).not.toHaveProperty('schema_drift');
+    expect(out.dry_run).toBe(false);
+    expect(lines).toContain('[alerting] the schema drift watch did not run: INVENTED_CODE');
+    expect(lines.join('\n')).not.toContain('a text nobody should print');
+  });
+
+  test('the platform\'s own sweep hands it tenant 1\'s handle, the other ACTIVE tenants by id and slug, and each one\'s own handle', async () => {
+    const out = await alerting.runErrorSweep(platformDb());
+    expect(mockDriftRuns).toHaveLength(1);
+    expect(mockDriftRuns[0].db).toBe(platformDb());
+    expect(mockDriftRuns[0].o.tenants).toEqual([{ id: 2, slug: T2.slug }]);
+    expect(mockDriftRuns[0].o.poolFor({ id: 2, slug: T2.slug })).toBe(mockTwoDb);
+    expect(out.schema_drift).toEqual({ ran: true, checked: 1, behind: 0, raised: 0, unread: 0 });
+    // whoever is ambient: the sweep runs as the handle's owner
+    await tenant.run(T2, () => alerting.runErrorSweep(platformDb()));
+    expect(mockDriftRuns).toHaveLength(2);
+  });
+
+  test('another tenant\'s sweep never calls it; neither does a dry run of the platform\'s', async () => {
+    const two = await alerting.runErrorSweep(tenantDb.getDb(T2));
+    await tenant.run(T1, () => alerting.runErrorSweep(tenantDb.getDb(T2)));
+    const dry = await alerting.runErrorSweep(platformDb(), { dry_run: true });
+    expect(mockDriftRuns).toEqual([]);
+    expect(two).not.toHaveProperty('schema_drift');
+    expect(dry).not.toHaveProperty('schema_drift');
   });
 });
 

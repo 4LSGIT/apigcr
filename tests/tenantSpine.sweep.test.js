@@ -837,8 +837,11 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
     expect(Object.keys(where(/\bpassword_enc\b/)).sort()).toEqual(['lib/tenantRegistry.js', 'services/platform/provisionTenant.js']);
   });
 
-  test('tenant.active() has one caller: the tick fan-out', () => {
-    expect(where(/\b(?:tenant|tenants)\.active\(/)).toEqual({ 'lib/tickFanOut.js': ["if (mayFanOut(req)) return tenants.active();   // a suspended firm's jobs do not run (T8a)"] });
+  test('tenant.active() has two callers: the tick fan-out, and the platform sweep\'s schema drift watch (PC2.5: the tenants whose schemas are compared with tenant 1\'s — ids and slugs handed on, never a record)', () => {
+    expect(where(/\b(?:tenant|tenants)\.active\(/)).toEqual({
+      'lib/alerting.js': ['const others = tenants.active().filter((t) => t !== tenants.implicit());'],
+      'lib/tickFanOut.js': ["if (mayFanOut(req)) return tenants.active();   // a suspended firm's jobs do not run (T8a)"],
+    });
   });
 
   test('lib/tenantRegistry is required by server.js, startup/init.js and the platform operator\'s route alone; boot() and enabled() are server.js\'s', () => {
@@ -848,7 +851,7 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
       'masterPool: registry().masterDb(),',
       'registryHealth: registry().health,',
       "if (!registry().health().enabled) return res.json({ registry: { enabled: false }, tenants: [] });",
-      'const out = registry().health().enabled ? await service().detail(slug) : null;',
+      "const out = registry().health().enabled ? await service().detail(slug, { fresh: req.query.fresh === '1' }) : null;",
     ]);
     expect(where(/\.masterDb\(/)).toEqual({ 'routes/admin.platform.js': ['masterPool: registry().masterDb(),'] });
     expect(Object.keys(where(/tenantRegistry\.(?:boot|enabled|refresh)\(/))).toEqual(['server.js']);

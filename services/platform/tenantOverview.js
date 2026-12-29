@@ -50,11 +50,26 @@
 // the command line's own rule, fed the LATEST ledger row of each tenant and
 // script (all it reads). A registry without the ledger table gives null.
 //
-// No tenant's data is kept here: every call reads again (the one module
-// value is `healthInFlight`, above).
+// SCHEMA DRIFT (PC2.5): is an ACTIVE tenant's schema in step with tenant 1's?
+// services/platform/schemaDrift.js reads both through their own pools — every
+// statement with the server's own time limit, one read out on a pool at a
+// time (a second asker waits for that read) — and compares. It costs some ten
+// statements on each of the two pools, so the LIST never computes it: the
+// list answers what `driftCache` holds for the tenant (a result is kept
+// DRIFT_TTL_MS, in this process) or null, "not checked yet". The DETAIL
+// computes when nothing fresh is kept, or when asked to (`fresh`), and keeps
+// the result. A check that fails is an error CODE for that tenant, is not
+// kept, and takes what was kept with it. The findings handed on are capped
+// (DRIFT_FINDINGS_MAX) and `total` says how many there are. They name
+// tables, columns and indexes of the two schemas — never a schema's name,
+// never a row.
+//
+// Apart from that no tenant's data is kept here: every call reads again (the
+// module values are `healthInFlight`, above, and `driftCache`).
 'use strict';
 
 const { behindOf, WALKED } = require('./migrateTenants');
+const schemaDrift = require('./schemaDrift');
 
 const STATEMENT_MS = 5000;             // each registry statement
 const REGISTRY_READ_MS = 15 * 1000;    // the whole registry read, the wait for a connection included
@@ -62,6 +77,9 @@ const HEALTH_MS = 2000;                // one tenant's health question, the wait
 const HEALTH_SERVER_MS = 1500;         // the server ends the health statement itself at this (below HEALTH_MS, so the driver never times out first)
 const STATEMENT_SERVER_MS = 4000;      // and a registry statement at this (below STATEMENT_MS)
 const RECENT_MIGRATIONS = 20;
+const DRIFT_TTL_MS = 10 * 60 * 1000;   // how long a tenant's drift result is kept
+const DRIFT_CACHE_MAX = 500;           // tenants kept at once: the oldest entry goes first
+const DRIFT_FINDINGS_MAX = 200;        // findings handed on for one tenant
 const HEARTBEAT_KEY = 'process_jobs_last_heartbeat_at';
 const SWEEP_KEY = 'alert_last_sweep_at';
 const CREDENTIAL_ROLES = Object.freeze(['app', 'ro', 'report']);
@@ -148,6 +166,11 @@ function askHealth(pool) {
   return asked;
 }
 
+// A tenant's last drift result, by tenant id: { at, slug, dbName, drift }. Bounded (DRIFT_CACHE_MAX); an entry is
+// dropped when it is older than DRIFT_TTL_MS, when the tenant's slug or schema is no longer the one it was made for,
+// and when a later check fails.
+const driftCache = new Map();
+
 function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = () => ({ enabled: true }), implicitId = 1 } = {}) {
   if (!masterPool || typeof masterPool.query !== 'function') throw new TypeError('tenantOverview: masterPool is required');
   if (typeof tenantPoolFor !== 'function') throw new TypeError('tenantOverview: tenantPoolFor is required');
@@ -227,16 +250,58 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
 
   const withHealth = async (row) => ({ ...row, health: row.status === 'active' ? await healthOf(row) : null });
 
+  // Drift is asked of an ACTIVE tenant other than tenant 1 (the reference): no pool is built for any other.
+  const driftable = (row) => row.status === 'active' && row.isImplicit !== true;
+
+  // What is kept for this tenant and still fresh, or null.
+  function keptDrift(row) {
+    const e = driftCache.get(row.id);
+    if (!e) return null;
+    if (Number(now()) - e.at >= DRIFT_TTL_MS || e.slug !== row.slug || e.dbName !== row.dbName) { driftCache.delete(row.id); return null; }
+    return e.drift;
+  }
+
+  // The list's part of a result: the counts, never the findings.
+  const driftCounts = (d) => (d === null ? null : { behind: d.behind, ahead: d.ahead, comments: d.comments, orphans: d.orphans, checkedAt: d.checkedAt, error: d.error });
+
+  // One tenant's schema against tenant 1's, now. Never throws: a failure is a code, and is not kept.
+  async function driftOf(row, reference) {
+    const checkedAt = iso(Number(now()));
+    try {
+      if (!reference) throw failure('DRIFT_NO_REFERENCE', 'tenant 1 is not on the registry');
+      const poolOf = (r) => tenantPoolFor({ id: r.id, slug: r.slug, status: r.status });
+      const res = await schemaDrift.check(poolOf(reference), poolOf(row));
+      const capped = schemaDrift.cap(res.findings, DRIFT_FINDINGS_MAX);
+      const drift = {
+        behind: res.summary.behind, ahead: res.summary.ahead, comments: res.summary.comments, orphans: res.summary.orphans, checkedAt, error: null,
+        total: capped.total, findings: capped.shown.map((f) => ({ class: String(f.class), object: String(f.object), detail: String(f.detail) })),
+      };
+      driftCache.delete(row.id);                                   // set again below: the newest entry is the last key
+      while (driftCache.size >= DRIFT_CACHE_MAX) driftCache.delete(driftCache.keys().next().value);
+      driftCache.set(row.id, { at: Number(now()), slug: row.slug, dbName: row.dbName, drift });
+      return drift;
+    } catch (e) {
+      driftCache.delete(row.id);
+      const code = codeOf(e);
+      const side = e && (e.side === 'reference' || e.side === 'tenant') ? e.side : null;
+      return { behind: null, ahead: null, comments: null, orphans: null, checkedAt, error: code === 'ER_QUERY_TIMEOUT' ? 'DRIFT_TIMEOUT' : code, side, total: null, findings: [] };
+    }
+  }
+
   /** Every tenant. Rejects (a code) when the registry cannot be read. */
   async function overview() {
     const ctl = { stopped: false };
     const reg = await bounded(() => registry(ctl), REGISTRY_READ_MS, 'REGISTRY_TIMEOUT', () => { ctl.stopped = true; });
-    const tenants = await Promise.all(reg.rows.map(withHealth));
+    // the list never computes drift: what is kept, or null
+    const tenants = (await Promise.all(reg.rows.map(withHealth))).map((t) => ({ ...t, drift: driftable(t) ? driftCounts(keptDrift(t)) : null }));
     return { asOf: iso(Number(now())), registry: registryHealth(), ledgerTable: reg.ledgerTable, provisioningTable: reg.provisioningTable, docBucketColumn: reg.docBucketColumn, tenants };
   }
 
-  /** One tenant by slug, with its ledgers: null when the slug is not a slug or names no tenant. */
-  async function detail(slug) {
+  /**
+   * One tenant by slug, with its ledgers and its schema drift: null when the slug is not a slug or names no tenant.
+   * `fresh` computes the drift again even when a result is kept.
+   */
+  async function detail(slug, { fresh = false } = {}) {
     if (!isSlug(slug)) return null;
     const ctl = { stopped: false };
     const found = await bounded(async () => {
@@ -249,6 +314,8 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
     }, REGISTRY_READ_MS, 'REGISTRY_TIMEOUT', () => { ctl.stopped = true; });
     if (found === null) return null;
     const { reg, row, steps, recent } = found;
+    let drift = null;
+    if (driftable(row)) drift = (fresh === true ? null : keptDrift(row)) || await driftOf(row, reg.rows.find((r) => r.isImplicit === true) || null);
     return {
       asOf: iso(Number(now())),
       registry: registryHealth(),
@@ -257,6 +324,7 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
       docBucketColumn: reg.docBucketColumn,
       tenant: {
         ...(await withHealth(row)),
+        drift,
         provisioningSteps: steps.map((s) => ({ step: String(s.step), status: String(s.status), startedAt: iso(s.started_at), finishedAt: iso(s.finished_at), detail: scrubDetail(s.detail) })),
         recentMigrations: reg.ledgerTable
           ? recent.map((m) => ({ id: Number(m.id), script: String(m.script), sha256: String(m.script_sha256), outcome: String(m.outcome), exitCode: m.exit_code == null ? null : Number(m.exit_code), lastLine: m.last_line == null ? null : String(m.last_line), startedAt: iso(m.started_at), finishedAt: iso(m.finished_at) }))
@@ -268,7 +336,13 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
   return Object.freeze({ overview, detail });
 }
 
+// Test seam: forget every kept drift result.
+function _test({ resetDrift } = {}) {
+  if (resetDrift) driftCache.clear();
+  return { driftKept: driftCache.size };
+}
+
 module.exports = Object.freeze({
-  create, isSlug, scrubDetail, codeOf, SLUG_RE, STATEMENT_MS, STATEMENT_SERVER_MS, REGISTRY_READ_MS, HEALTH_MS, HEALTH_SERVER_MS, RECENT_MIGRATIONS, HEARTBEAT_KEY, SWEEP_KEY, CREDENTIAL_ROLES,
+  create, isSlug, scrubDetail, codeOf, _test, DRIFT_TTL_MS, DRIFT_CACHE_MAX, DRIFT_FINDINGS_MAX, SLUG_RE, STATEMENT_MS, STATEMENT_SERVER_MS, REGISTRY_READ_MS, HEALTH_MS, HEALTH_SERVER_MS, RECENT_MIGRATIONS, HEARTBEAT_KEY, SWEEP_KEY, CREDENTIAL_ROLES,
   TABLES_SQL, BUCKET_COLUMN_SQL, TENANTS_SQL, TENANTS_SQL_NO_BUCKET, HOSTS_SQL, CREDENTIAL_ROLES_SQL, STEPS_SQL, STEPS_DETAIL_SQL, MIGRATIONS_LATEST_SQL, MIGRATIONS_COUNT_SQL, MIGRATIONS_RECENT_SQL, HEALTH_SQL,
 });

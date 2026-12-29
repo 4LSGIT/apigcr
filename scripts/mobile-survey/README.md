@@ -288,9 +288,12 @@ Connections → Email Senders and Phone Lines pointers to Channels
 Scratch Browser list (`admin/scratch` — an unbroken overlong key, a stale and
 an oversized row; plus `admin/scratch/fred/demo_state` for opening a value by
 hand), the platform operator's Tenants page (`admin/platform/tenants` — four
-tenants: a 63-character slug, long unbroken host names, two migrations behind,
-a database that gives no answer, one being provisioned, a failed registry read;
-and `admin/platform/tenants/<that slug>` for its detail; in no layout, opened by
+tenants: a 63-character slug, long unbroken host names, two migrations not recorded,
+a database that gives no answer, one being provisioned, a failed registry read,
+a schema check with three-digit counts on one tenant and none on the others;
+and `admin/platform/tenants/<that slug>` for its detail, whose schema check lists
+twelve differences of 231, one of each kind, with unbroken 65-character table and
+column names and a 90-character default; in no layout, opened by
 its deep link — `panel:platformTenantsDiv:list`, `:detail`), the Shared values list (`shared` — a 64-character name, an unbroken
 180-character description, a long sentence;
 `panel:sharedValuesDiv`), the Firm tab of YisraCase Config (`ui-config`, `ui-config/pickers`,

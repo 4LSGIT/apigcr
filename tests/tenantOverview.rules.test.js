@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 
 const svc = require('../services/platform/tenantOverview');
+const fake = require('./helpers/schemaDriftFake');
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'services', 'platform', 'tenantOverview.js'), 'utf8');
 
 const NOW = Date.parse('2026-12-29T12:00:00.000Z');
@@ -99,24 +100,40 @@ function master(state) {
   return { sent, query };
 }
 
-/** tenantPoolFor over per-tenant behaviours: rows | Error (the pool cannot be had) | 'throws' (the read fails) | 'hangs'. */
-function pools(by) {
+/**
+ * tenantPoolFor over per-tenant behaviours: rows | Error (the pool cannot be had) | 'throws' (the read fails) | 'hangs'.
+ * That is the HEALTH question. Any other statement is the schema drift check's (PC2.5): it is answered from
+ * `schemas[id]` — { snap, ...the fake handle's options } — or from a small healthy schema, by ONE handle per tenant
+ * (as lib/tenantDb.js hands out one pool), and noted in `drifted`, never in `sent`.
+ */
+function pools(by, schemas = {}) {
   const asked = [];
   const sent = [];
+  const drifted = [];
+  const handles = new Map();
+  const schemaOf = (id) => {
+    if (!handles.has(id)) { const { snap, ...opts } = schemas[id] || {}; handles.set(id, fake.handle(snap || fake.base(), opts)); }
+    return handles.get(id);
+  };
+  const made = new Map();
   const tenantPoolFor = (row) => {
     asked.push(row);
     const how = by[row.id];
     if (how instanceof Error) throw how;
-    return {
+    if (made.has(row.id)) return made.get(row.id);
+    const pool = {
       query: async (arg) => {
+        if (arg && arg.sql !== svc.HEALTH_SQL) { drifted.push({ id: row.id, key: schemaOf(row.id).keyOf(arg.sql) }); return schemaOf(row.id).query(arg); }
         sent.push({ id: row.id, arg });
         if (how === 'hangs') return new Promise(() => {});
         if (how === 'throws') throw Object.assign(new Error("Access denied for user 'yc_t3_app'@'10.1.2.3'"), { code: 'ER_ACCESS_DENIED_ERROR' });
         return [how, []];
       },
     };
+    made.set(row.id, pool);
+    return pool;
   };
-  return { asked, sent, tenantPoolFor };
+  return { asked, sent, drifted, tenantPoolFor };
 }
 
 const HB = (iso) => ({ key: 'process_jobs_last_heartbeat_at', value: iso });
@@ -124,13 +141,14 @@ const SW = (iso) => ({ key: 'alert_last_sweep_at', value: iso });
 const GOOD = { 1: [HB('2026-12-29T11:59:30.000Z'), SW('2026-12-29T11:00:00.000Z')], 2: [HB('2026-12-29T11:50:00.000Z')], 3: [] };
 const HEALTH = { enabled: true, loads: 3, lastLoadAt: '2026-12-29T11:59:00.000Z', lastOkAt: '2026-12-29T11:59:00.000Z', consecutiveFailures: 0, lastErrorCode: null, liveCount: 3, docBucketColumn: true };
 
-function make(state = registryState(), by = GOOD) {
+function make(state = registryState(), by = GOOD, schemas = {}, clock = { at: NOW }) {
   const m = master(state);
-  const p = pools(by);
-  const s = svc.create({ masterPool: m, tenantPoolFor: p.tenantPoolFor, now: () => NOW, registryHealth: () => HEALTH, implicitId: 1 });
-  return { s, m, p, state };
+  const p = pools(by, schemas);
+  const s = svc.create({ masterPool: m, tenantPoolFor: p.tenantPoolFor, now: () => clock.at, registryHealth: () => HEALTH, implicitId: 1 });
+  return { s, m, p, state, clock };
 }
 
+beforeEach(() => { svc._test({ resetDrift: true }); });
 afterEach(() => { jest.useRealTimers(); });
 
 describe('the overview', () => {
@@ -147,6 +165,7 @@ describe('the overview', () => {
         credentialRoles: [], provisioning: null,
         migrations: { recorded: 2, walked: true, behind: [] },
         health: { ok: true, heartbeatAt: '2026-12-29T11:59:30.000Z', heartbeatAgeSec: 30, alertSweepAt: '2026-12-29T11:00:00.000Z', error: null },
+        drift: null,                                                    // tenant 1 is what the others are compared with
       },
       {
         id: 2, slug: 'acme', status: 'active', isImplicit: false, dbName: 'yc_acme', docBucket: 'acme-docs', createdAt: '2026-12-01T00:00:00.000Z',
@@ -158,12 +177,14 @@ describe('the overview', () => {
         provisioning: { lastStep: 'activate', lastStatus: 'done', at: '2026-12-01T03:00:05.000Z' },
         migrations: { recorded: 3, walked: true, behind: ['scripts/b.js'] },
         health: { ok: true, heartbeatAt: '2026-12-29T11:50:00.000Z', heartbeatAgeSec: 600, alertSweepAt: null, error: null },
+        drift: null,                                                    // the list never computes it: nothing is kept yet
       },
       {
         id: 3, slug: 'birch', status: 'suspended', isImplicit: false, dbName: 'yc_birch', docBucket: null, createdAt: '2026-12-02T00:00:00.000Z',
         hosts: [], credentialRoles: ['app', 'report'], provisioning: null,
         migrations: { recorded: 0, walked: true, behind: ['scripts/a.js', 'scripts/b.js'] },
         health: null,                                                   // suspended: migrations still walk it, its database is not asked
+        drift: null,
       },
       {
         id: 4, slug: 'elm', status: 'provisioning', isImplicit: false, dbName: 'yc_elm', docBucket: null, createdAt: '2026-12-03T00:00:00.000Z',
@@ -171,6 +192,7 @@ describe('the overview', () => {
         provisioning: { lastStep: 'schema', lastStatus: 'running', at: '2026-12-03T02:00:00.000Z' },
         migrations: { recorded: 0, walked: false, behind: [] },
         health: null,
+        drift: null,
       },
     ]);
   });
@@ -420,15 +442,156 @@ describe('a registry made before a table or a column', () => {
   });
 });
 
+describe('schema drift (PC2.5)', () => {
+  // tenant 2's schema: one column short of tenant 1's, one table and one comment of its own
+  const behindSchema = () => {
+    const snap = fake.base();
+    delete snap.columns.log.log_data;
+    snap.tables.extra_one = { engine: 'InnoDB', collation: 'utf8mb4_general_ci', comment: '' };
+    snap.columns.cases.case_name.comment = 'Other words.';
+    snap.columns.cases.cf_stray = fake.col('int');
+    return snap;
+  };
+  const FOUND = [
+    { class: 'extra_table', object: 'extra_one', detail: 'this tenant has it, tenant 1 does not' },
+    { class: 'missing_column', object: 'log.log_data', detail: 'tenant 1 has it, this tenant does not' },
+    { class: 'comment_differs', object: 'cases.case_name', detail: 'comment: The name shown. → Other words.' },
+    { class: 'orphan_custom', object: 'cases.cf_stray', detail: 'on this tenant: no active field definition accounts for this column' },
+  ];
+  const COUNTS = { behind: 1, ahead: 1, comments: 1, orphans: 1, checkedAt: '2026-12-29T12:00:00.000Z', error: null };
+
+  test('the LIST never computes it: with nothing kept every tenant\'s drift is null and no schema statement is sent', async () => {
+    const { s, p } = make(registryState(), GOOD, { 2: { snap: behindSchema() } });
+    const o = await s.overview();
+    expect(o.tenants.map((t) => t.drift)).toEqual([null, null, null, null]);
+    expect(p.drifted).toEqual([]);
+    await s.overview();
+    expect(p.drifted).toEqual([]);
+  });
+
+  test('the DETAIL computes it, through tenant 1\'s pool and the tenant\'s own; the list then answers the counts it kept — and still sends nothing', async () => {
+    const { s, p } = make(registryState(), GOOD, { 2: { snap: behindSchema() } });
+    const dt = await s.detail('acme');
+    expect(dt.tenant.drift).toEqual({ ...COUNTS, total: 4, findings: FOUND });
+    expect([...new Set(p.drifted.map((x) => x.id))].sort()).toEqual([1, 2]);
+    expect(p.drifted.filter((x) => x.id === 2).map((x) => x.key)).toEqual(['self', 'privileges', 'tables', 'columns', 'indexes', 'fkColumns', 'fkRules', 'checks', 'triggers', 'views', 'defs']);
+    const n = p.drifted.length;
+    const o = await s.overview();
+    expect(o.tenants.map((t) => t.drift)).toEqual([null, COUNTS, null, null]);            // the counts, never the findings
+    expect(p.drifted).toHaveLength(n);
+  });
+
+  test('a kept result is answered for ten minutes; `fresh` compares again; after ten minutes the list says not checked and the detail compares again', async () => {
+    const { s, p, clock } = make(registryState(), GOOD, { 2: { snap: behindSchema() } });
+    await s.detail('acme');
+    const n = p.drifted.length;
+    clock.at = NOW + svc.DRIFT_TTL_MS - 1;
+    expect((await s.detail('acme')).tenant.drift).toEqual({ ...COUNTS, total: 4, findings: FOUND });   // checkedAt is when it WAS checked
+    expect(p.drifted).toHaveLength(n);
+    expect((await s.detail('acme', { fresh: true })).tenant.drift.checkedAt).toBe(new Date(clock.at).toISOString());
+    expect(p.drifted).toHaveLength(2 * n);
+    expect((await s.detail('acme', { fresh: 1 })).tenant.drift.checkedAt).toBe(new Date(clock.at).toISOString());   // only `true` is fresh
+    expect(p.drifted).toHaveLength(2 * n);
+    clock.at += svc.DRIFT_TTL_MS;
+    expect((await s.overview()).tenants[1].drift).toBeNull();
+    expect(p.drifted).toHaveLength(2 * n);
+    await s.detail('acme');
+    expect(p.drifted).toHaveLength(3 * n);
+    expect(svc.DRIFT_TTL_MS).toBe(600000);
+  });
+
+  test('only an ACTIVE tenant other than tenant 1 is compared: no pool is asked for a suspended one, one in provisioning, or tenant 1 itself', async () => {
+    const { s, p } = make();
+    for (const slug of ['birch', 'elm', '4lsg']) expect([slug, (await s.detail(slug)).tenant.drift]).toEqual([slug, null]);
+    expect(p.drifted).toEqual([]);
+    expect(p.asked.map((r) => r.id)).toEqual([1]);                      // tenant 1's own health, and nothing else
+  });
+
+  test('a check that fails is a code and a side, never text; it is not kept, and what was kept goes with it', async () => {
+    const schemas = { 2: { snap: behindSchema() } };
+    const { s, p } = make(registryState(), GOOD, schemas);
+    await s.detail('acme');
+    expect((await s.overview()).tenants[1].drift).toEqual(COUNTS);
+    const broken = make(registryState(), GOOD, { 2: { fail: { on: 'columns', err: Object.assign(new Error("Unknown database 'yc_acme' for 'yc_t2_app'@'10.1.2.3'"), { code: 'ER_BAD_DB_ERROR' }) } } });
+    const dt = await broken.s.detail('acme', { fresh: true });
+    expect(dt.tenant.drift).toEqual({ behind: null, ahead: null, comments: null, orphans: null, checkedAt: '2026-12-29T12:00:00.000Z', error: 'ER_BAD_DB_ERROR', side: 'tenant', total: null, findings: [] });
+    expect(JSON.stringify(dt)).not.toMatch(/Unknown database|yc_t2_app|10\.1\.2\.3/);
+    expect((await broken.s.overview()).tenants[1].drift).toBeNull();
+    expect((await s.overview()).tenants[1].drift).toBeNull();           // the same process: the earlier result is gone
+    expect(p.drifted.length).toBeGreaterThan(0);
+  });
+
+  test.each([
+    ['the server\'s own time limit', { 2: { fail: { on: 'indexes', err: Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_TIMEOUT' }) } } }, 'DRIFT_TIMEOUT', 'tenant'],
+    ['an account that cannot see triggers', { 2: { privileges: ['SHOW VIEW'] } }, 'DRIFT_BLIND:triggers', 'tenant'],
+    ['tenant 1\'s own schema unreadable', { 1: { fail: { on: 'tables', err: Object.assign(new Error('x'), { code: 'ER_DBACCESS_DENIED_ERROR' }) } } }, 'ER_DBACCESS_DENIED_ERROR', 'reference'],
+  ])('%s', async (_what, schemas, error, side) => {
+    const { s } = make(registryState(), GOOD, schemas);
+    expect((await s.detail('acme')).tenant.drift).toMatchObject({ error, side, behind: null, findings: [] });
+  });
+
+  test('a tenant with no pool, and a registry without tenant 1: codes', async () => {
+    const noPool = make(registryState(), { ...GOOD, 2: Object.assign(new Error('not a live tenant of this process'), { code: 'TENANT_NOT_LOADED' }) });
+    expect((await noPool.s.detail('acme')).tenant.drift).toMatchObject({ error: 'TENANT_NOT_LOADED', side: null });
+    const state = registryState();
+    state.tenants = state.tenants.filter((t) => t.id !== 1);
+    expect((await make(state).s.detail('acme')).tenant.drift).toMatchObject({ error: 'DRIFT_NO_REFERENCE', side: null });
+  });
+
+  test('the findings handed on are capped at 200, and total says how many there are', async () => {
+    const snap = fake.base();
+    for (let i = 0; i < 250; i += 1) snap.tables[`t_${String(i).padStart(3, '0')}`] = { engine: 'InnoDB', collation: 'utf8mb4_general_ci', comment: '' };
+    const { s } = make(registryState(), GOOD, { 2: { snap } });
+    const d = (await s.detail('acme')).tenant.drift;
+    expect([d.findings.length, d.total, d.ahead, d.behind, svc.DRIFT_FINDINGS_MAX]).toEqual([200, 250, 250, 0, 200]);
+    expect(d.findings[199].object).toBe('t_199');
+    expect((await s.overview()).tenants[1].drift).toEqual({ behind: 0, ahead: 250, comments: 0, orphans: 0, checkedAt: '2026-12-29T12:00:00.000Z', error: null });
+  });
+
+  test('what is kept is bounded: the oldest result goes first', async () => {
+    const state = registryState({ hosts: [], credentials: [], steps: [], migrations: [] });
+    state.tenants = [state.tenants[0]];
+    const extra = svc.DRIFT_CACHE_MAX + 1;
+    for (let i = 0; i < extra; i += 1) state.tenants.push({ id: 10 + i, slug: `t${i}`, db_name: `yc_t${i}`, status: 'active', created_at: d('2026-12-01T00:00:00Z'), doc_bucket: null });
+    const by = { 1: [] };
+    for (let i = 0; i < extra; i += 1) by[10 + i] = [];
+    const { s } = make(state, by);
+    for (let i = 0; i < extra; i += 1) await s.detail(`t${i}`);
+    expect([svc._test().driftKept, svc.DRIFT_CACHE_MAX]).toEqual([500, 500]);
+    const o = await s.overview();
+    expect([o.tenants[1].slug, o.tenants[1].drift]).toEqual(['t0', null]);
+    expect(o.tenants[2].drift).toMatchObject({ behind: 0, error: null });
+    expect(o.tenants[extra].drift).toMatchObject({ behind: 0, error: null });
+  });
+
+  test('a result kept for a slug whose schema is now another is not that tenant\'s', async () => {
+    const state = registryState();
+    const { s } = make(state, GOOD, { 2: { snap: behindSchema() } });
+    await s.detail('acme');
+    state.tenants[1].db_name = 'yc_acme_moved';
+    expect((await s.overview()).tenants[1].drift).toBeNull();
+  });
+
+  test('two details at once share one read of each pool', async () => {
+    const { s, p } = make(registryState(), GOOD, { 2: { snap: behindSchema() } });
+    const [a, b] = await Promise.all([s.detail('acme', { fresh: true }), s.detail('acme', { fresh: true })]);
+    expect(a.tenant.drift.findings).toEqual(FOUND);
+    expect(b.tenant.drift.findings).toEqual(FOUND);
+    expect(p.drifted.filter((x) => x.id === 2)).toHaveLength(11);
+    expect(p.drifted.filter((x) => x.id === 1)).toHaveLength(11);
+  });
+});
+
 describe('one tenant', () => {
   test('the same record, with its provisioning ledger (detail scrubbed) and its last migrations, newest first', async () => {
     const { s, p } = make();
     const o = await s.overview();
     p.asked.length = 0;
     const dt = await s.detail('acme');
-    const { provisioningSteps, recentMigrations, ...record } = dt.tenant;
-    expect(record).toEqual(o.tenants[1]);
-    expect(p.asked.map((r) => r.id)).toEqual([2]);                      // only this tenant's database is asked
+    const { provisioningSteps, recentMigrations, drift, ...record } = dt.tenant;
+    expect({ ...record, drift: null }).toEqual(o.tenants[1]);
+    expect(drift).toEqual({ behind: 0, ahead: 0, comments: 0, orphans: 0, checkedAt: '2026-12-29T12:00:00.000Z', error: null, total: 0, findings: [] });
+    expect(p.asked.map((r) => r.id)).toEqual([1, 2, 2]);                // tenant 1's schema and this tenant's (the drift check), then this tenant's health — no other tenant's database
     expect([dt.asOf, dt.registry, dt.ledgerTable, dt.provisioningTable, dt.docBucketColumn]).toEqual(['2026-12-29T12:00:00.000Z', HEALTH, true, true, true]);
     expect(provisioningSteps).toEqual([
       { step: 'schema', status: 'done', startedAt: '2026-12-01T01:00:00.000Z', finishedAt: '2026-12-01T01:10:00.000Z', detail: { statements: 412, template: 'v1', nested: { count: 2, list: [{ ok: true }] } } },
@@ -512,8 +675,9 @@ describe('the source: what is never read', () => {
     expect(code).toContain('.then(() => pool.query({ sql: HEALTH_SQL, values: [HEARTBEAT_KEY, SWEEP_KEY], timeout: HEALTH_MS }))');
     expect(code.match(/\bread\(ctl, (?!TABLES_SQL|BUCKET_COLUMN_SQL|docBucketColumn \? TENANTS_SQL : TENANTS_SQL_NO_BUCKET|HOSTS_SQL|CREDENTIAL_ROLES_SQL|STEPS_SQL|MIGRATIONS_LATEST_SQL|MIGRATIONS_COUNT_SQL|STEPS_DETAIL_SQL, \[row\.id\]|MIGRATIONS_RECENT_SQL, \[row\.id\])/g)).toBeNull();
     expect(code).not.toMatch(/createPool|createConnection|masterCredentials|startup\/|INSERT|UPDATE|DELETE|ALTER|DROP /);
-    expect(code.match(/require\(/g)).toHaveLength(1);
+    expect(code.match(/require\(/g)).toHaveLength(2);
     expect(code).toContain("require('./migrateTenants')");
+    expect(code).toContain("require('./schemaDrift')");
   });
 
   test('who is behind is the command line\'s own rule, not a second one', () => {

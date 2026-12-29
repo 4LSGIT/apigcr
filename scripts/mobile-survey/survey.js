@@ -1332,7 +1332,8 @@ async function walk(page, W, record) {
       await fr.evaluate(() => { document.querySelectorAll('#rows tr.tenant')[1].querySelector('button.slug').click(); });
       await sleep(1200);
       const opened = await fr.evaluate(() => !document.getElementById('detailCard').hidden && document.querySelectorAll('#detailBody table').length === 3
-        && document.querySelectorAll('#detailBody ul.plain li').length === 2);
+        && document.querySelectorAll('#detailBody ul.plain li.mono').length === 2
+        && !!document.getElementById('driftCheck') && document.querySelectorAll('#detailBody ul.plain li:not(.mono)').length === 12);
       if (!opened) throw new Error('platformTenantsDiv: a click on a tenant did not open its detail');
       await fr.evaluate(() => { document.getElementById('detailCard').scrollIntoView(); });
       await sleep(300);

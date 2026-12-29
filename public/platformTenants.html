@@ -18,7 +18,9 @@
     - no inline handlers — listeners only;
     - it asks only when the shell is its parent (the shell's apiSend carries
       the session and the password step-up);
-    - nothing refreshes by itself: the Refresh button reads again;
+    - nothing refreshes by itself: the Refresh button reads again, and a
+      tenant's schema is compared with tenant 1's when its detail is opened
+      with nothing kept, or when "Check now" is pressed — never by the list;
     - the wide table scrolls inside its own box, never the page.
 -->
 <style>
@@ -50,6 +52,8 @@
   .facts { margin: 8px 0 0; font-size: 14px; }
   .facts div { margin: 2px 0; }
   ul.plain { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+  ul.plain li { margin: 3px 0; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
   button { min-height: var(--ctl-h-lg, 40px); padding: 0 16px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 15px; cursor: pointer; }
   button:disabled { opacity: .55; cursor: not-allowed; }
   button.slug { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
@@ -70,7 +74,7 @@
   <div class="scroll" id="tableBox" hidden>
     <table id="tenants">
       <thead>
-        <tr><th>Tenant</th><th>Status</th><th>Hosts</th><th>Schema</th><th>Document bucket</th><th>Job runner</th><th>Migrations</th><th>Provisioning</th></tr>
+        <tr><th>Tenant</th><th>Status</th><th>Hosts</th><th>Schema</th><th>Document bucket</th><th>Job runner</th><th>Migrations</th><th>Schema check</th><th>Provisioning</th></tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
@@ -106,6 +110,7 @@
   let busy = false;
   let openSlug = null;   // the tenant whose detail is open
   let asked = 0;         // which detail request is the current one
+  let schemaCells = {};  // slug → the list's "Schema check" cell, so a check made in the detail shows in the list
 
   function say(id, text, bad) {
     const el = E(id);
@@ -166,9 +171,38 @@
     if (!m) return 'not recorded';
     if (m.walked === false) return '—';
     const n = Array.isArray(m.behind) ? m.behind.length : 0;
-    if (n > 0) return n + ' behind';
-    return Number(m.recorded) > 0 ? 'up to date' : 'not recorded';
+    // The ledger knows what was RECORDED, never what a schema holds: "behind" is the Schema check's word alone.
+    if (n > 0) return n + ' not recorded here';
+    return Number(m.recorded) > 0 ? 'all recorded' : 'not recorded';
   }
+  // A tenant's schema against tenant 1's → { word, tone, rest }. The list holds only what the server has kept.
+  function schemaWords(t) {
+    if (t.isImplicit === true) return { word: 'the reference', tone: '', rest: '' };
+    if (t.status !== 'active') return { word: '—', tone: '', rest: '' };
+    const d = t.drift;
+    if (!d) return { word: 'not checked', tone: '', rest: '' };
+    if (d.error) return { word: 'could not check', tone: 'bad', rest: ' (' + d.error + ')' };
+    const n = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : 0);
+    const parts = [];
+    if (n(d.behind)) parts.push(n(d.behind) + ' behind');
+    if (n(d.ahead)) parts.push(n(d.ahead) + ' ahead');
+    if (n(d.orphans)) parts.push(n(d.orphans) + ' unaccounted');
+    if (parts.length) return { word: parts.join(', '), tone: n(d.behind) ? 'bad' : '', rest: '' };
+    return { word: 'in step', tone: 'good', rest: n(d.comments) ? ' · ' + n(d.comments) + (n(d.comments) === 1 ? ' comment differs' : ' comments differ') : '' };
+  }
+  function fillSchemaCell(cell, t) {
+    const w = schemaWords(t);
+    empty(cell);
+    cell.appendChild(node('span', 'word' + (w.tone ? ' ' + w.tone : ''), w.word));
+    if (w.rest) cell.appendChild(document.createTextNode(w.rest));
+  }
+  const CLASS_WORDS = {
+    missing_table: 'Table missing', extra_table: 'Table only here', table_differs: 'Table differs',
+    missing_column: 'Column missing', extra_column: 'Column only here', column_differs: 'Column differs',
+    missing_index: 'Index missing', extra_index: 'Index only here', index_differs: 'Index differs',
+    fk_differs: 'Foreign key differs', check_differs: 'Check differs', trigger_differs: 'Trigger differs', view_differs: 'View differs',
+    comment_differs: 'Comment differs', orphan_custom: 'Custom column with no field',
+  };
   function provisioningWords(p) {
     return p && p.lastStep ? p.lastStep + ': ' + text(p.lastStatus) : '—';
   }
@@ -187,6 +221,7 @@
   function drawList(r) {
     const rows = E('rows');
     empty(rows);
+    schemaCells = {};
     const tenants = Array.isArray(r.tenants) ? r.tenants : [];
     const on = r.registry && r.registry.enabled === true;
     E('registryLine').textContent = registryWords(r.registry, r.asOf);
@@ -212,6 +247,10 @@
       tr.appendChild(node('td', 'mono', text(t.docBucket)));
       tr.appendChild(runnerCell(t));
       tr.appendChild(node('td', '', migrationWords(t.migrations)));
+      const sc = node('td');
+      fillSchemaCell(sc, t);
+      if (typeof t.slug === 'string') schemaCells[t.slug] = sc;
+      tr.appendChild(sc);
       tr.appendChild(node('td', '', provisioningWords(t.provisioning)));
       // the whole row opens the tenant; the slug is a real button for the keyboard (its click reaches the row)
       tr.addEventListener('click', () => openDetail(t.slug));
@@ -328,14 +367,56 @@
       const behind = Array.isArray(m.behind) ? m.behind : [];
       if (m.walked === false) body.appendChild(node('p', 'muted', 'Migrations are not run on a tenant that is ' + text(t.status) + '.'));
       else if (behind.length) {
-        body.appendChild(node('p', '', 'Behind on ' + behind.length + (behind.length === 1 ? ' script:' : ' scripts:')));
+        body.appendChild(node('p', '', behind.length + (behind.length === 1 ? ' script is' : ' scripts are') + ' recorded as applied on another tenant and not here:'));
         const ul = node('ul', 'plain');
         for (const s of behind) ul.appendChild(node('li', 'mono', s));
         body.appendChild(ul);
-      } else body.appendChild(node('p', '', Number(m.recorded) > 0 ? 'Up to date with every script recorded as applied on another tenant.' : 'Nothing recorded for this tenant.'));
+        body.appendChild(node('p', 'muted', 'No recorded run is not the same as not applied: a script run before the record existed, or run directly, is in no row. Whether the schema lacks anything is the Schema check, below.'));
+      } else body.appendChild(node('p', '', Number(m.recorded) > 0 ? 'Every script recorded as applied on another tenant is recorded here too.' : 'Nothing recorded for this tenant.'));
       const recent = Array.isArray(t.recentMigrations) ? t.recentMigrations : [];
       if (recent.length) table(body, ['Script', 'Outcome', 'Ended', 'Its last line'], recent.map((x) => [{ v: x.script, mono: true }, x.outcome, when(x.finishedAt), { v: x.lastLine, wrap: true }]));
     }
+
+    drawSchema(body, t);
+    // what the detail just learned shows in the list too
+    if (schemaCells[t.slug]) fillSchemaCell(schemaCells[t.slug], t);
+  }
+
+  // The detail's "Schema check" section: the counts, when it was checked, the findings as text, and "Check now".
+  function drawSchema(body, t) {
+    body.appendChild(node('h2', '', 'Schema check'));
+    if (t.isImplicit === true) { body.appendChild(node('p', 'muted', 'This firm is the reference: every other tenant\'s schema is compared with this one.')); return; }
+    if (t.status !== 'active') { body.appendChild(node('p', 'muted', 'The schema of a tenant that is ' + text(t.status) + ' is not compared here. On the command line: node scripts/tenants.js drift')); return; }
+    const d = t.drift;
+    const w = schemaWords(t);
+    const line = node('div', 'row');
+    const words = node('span');
+    words.appendChild(node('span', 'word' + (w.tone ? ' ' + w.tone : ''), w.word));
+    if (w.rest) words.appendChild(document.createTextNode(w.rest));
+    line.appendChild(words);
+    if (d && d.checkedAt) line.appendChild(node('span', 'muted', 'Checked ' + when(d.checkedAt)));
+    const again = node('button', '', 'Check now');
+    again.type = 'button';
+    again.id = 'driftCheck';
+    again.addEventListener('click', () => openDetail(t.slug, true));
+    line.appendChild(again);
+    body.appendChild(line);
+    body.appendChild(node('p', 'muted', 'Compared with this firm\'s own schema, where every migration is applied first. Behind = this firm has something the tenant lacks, or the two differ. A result is kept for ten minutes.'));
+    if (!d) return;
+    if (d.error) { body.appendChild(node('p', '', 'The two schemas could not be compared' + (d.side === 'reference' ? ' (this firm\'s own schema could not be read)' : (d.side === 'tenant' ? ' (the tenant\'s schema could not be read)' : '')) + '.')); return; }
+    const list = Array.isArray(d.findings) ? d.findings : [];
+    if (!list.length) return;
+    const total = typeof d.total === 'number' ? d.total : list.length;
+    if (total > list.length) body.appendChild(node('p', 'muted', 'The first ' + list.length + ' of ' + total + ' differences. All of them: node scripts/tenants.js drift --only ' + text(t.slug) + ' --json'));
+    const ul = node('ul', 'plain');
+    for (const f of list) {
+      const li = node('li');
+      li.appendChild(node('span', 'word', (CLASS_WORDS[f && f.class] || text(f && f.class)) + ': '));
+      li.appendChild(node('span', 'mono', text(f && f.object)));
+      li.appendChild(document.createTextNode(' — ' + text(f && f.detail)));
+      ul.appendChild(li);
+    }
+    body.appendChild(ul);
   }
 
   function closeDetail() {
@@ -345,16 +426,16 @@
     say('detailStatus', '');
   }
 
-  async function openDetail(slug) {
+  async function openDetail(slug, fresh) {
     if (typeof slug !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) return;   // never put anything else in a path
     openSlug = slug;
     const mine = ++asked;
     empty(E('detailBody'));
     E('detailTitle').textContent = slug;
     show('detailCard', true);
-    say('detailStatus', 'Loading…');
+    say('detailStatus', fresh === true ? 'Comparing the two schemas…' : 'Loading…');
     try {
-      const r = await P.apiSend('/api/admin/platform/tenants/' + slug, 'GET');
+      const r = await P.apiSend('/api/admin/platform/tenants/' + slug + (fresh === true ? '?fresh=1' : ''), 'GET');
       if (mine !== asked) return;                       // another tenant was opened, or this one closed, meanwhile
       if (!r || typeof r !== 'object' || !r.tenant) throw new Error(SENTENCE.failed);
       drawDetail(r);

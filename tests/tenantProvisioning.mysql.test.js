@@ -540,6 +540,13 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
     expect({ status: load.status, stderr: String(load.stderr).replace(/^.*Using a password.*$/gm, '').trim() }).toEqual({ status: 0, stderr: '' });
     const theirs = await snapshot(CLI_DB, { without: 'test', fixTrigger: true });
     expect((await snapshot(CLI_DB)).tables.map((t) => t.t)).toContain('test');
+    // tenant 1's custom-field columns (VIRTUAL GENERATED cf_ columns of the entity tables — the last columns of each,
+    // so no other column's position moves) are in the file and not in a new tenant: services/platform/schemaTemplate.js
+    const custom = (r) => ['cases', 'contacts'].includes(r.t) && /^cf_/i.test(r.c) && r.x === 'VIRTUAL GENERATED';
+    expect(theirs.columns.filter(custom)).toHaveLength(TEMPLATE.customColumns);
+    expect(TEMPLATE.customColumns).toBeGreaterThan(0);
+    expect(mine.columns.filter(custom)).toEqual([]);
+    theirs.columns = theirs.columns.filter((r) => !custom(r));
     for (const part of Object.keys(mine)) expect({ part, value: mine[part] }).toEqual({ part, value: theirs[part] });
   });
 

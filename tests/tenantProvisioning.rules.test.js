@@ -132,11 +132,11 @@ describe('scripts/tenants.js reads its arguments', () => {
     expect(cli.parseArgs(['provision', '--slug', 'acme', '--host', 'a.example.test:public', '--host', 'b.example.test:portal', '--apply'])).toEqual({
       verb: 'provision', positional: [], flags: { '--slug': ['acme'], '--host': ['a.example.test:public', 'b.example.test:portal'], '--apply': [true] } });
     expect(cli.parseArgs(['status', 'acme'])).toEqual({ verb: 'status', positional: ['acme'], flags: {} });
-    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'migrate', 'migrations']);
+    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'migrate', 'migrations', 'drift']);
   });
 
   test.each([
-    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend, operator-login, set-doc-bucket, migrate, migrations\. Nothing was changed\.$/],
+    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend, operator-login, set-doc-bucket, migrate, migrations, drift\. Nothing was changed\.$/],
     [[], /^\nNO-GO — the verb must be one of/],
     [['store-credentials', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],
     [['operator-login', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],
@@ -251,6 +251,47 @@ describe('the ledger\'s DDL', () => {
     const prov = require('../services/platform/provisionTenant');
     for (const name of [...prov.STEP_NAMES, 'credentials', 'activate']) expect(name).toMatch(/^[a-z][a-z_]{0,31}$/);
     expect(prov.STEPS.map((s) => s.name)).toEqual(['validate', 'registry', 'database', 'schema', 'seed', 'verify']);
+  });
+
+  // PC2.5 changed what the template builds (tenant 1's custom-field columns are left out), so its hash moved. A tenant
+  // whose schema step is DONE keeps the old hash in its ledger row for good: no check may hold that against it.
+  describe('a tenant built from an older template (its ledger row holds another hash)', () => {
+    const template = require('../services/platform/schemaTemplate').buildTemplate(require('fs').readFileSync(require('path').join(__dirname, '..', 'ref', 'database.sql'), 'utf8'));
+    const OLD = 'a'.repeat(64);
+    const prov = require('../services/platform/provisionTenant');
+    const schema = prov.STEPS.find((s) => s.name === 'schema');
+    const ctxWith = (led, counts, lived) => ({
+      m: '`yc_master`', tenantId: 2, lived, template, request: { dbName: 'yc_old' },
+      send: async (sql) => {
+        if (/information_schema\.schemata/.test(sql)) return [{ n: 1 }];
+        if (/tenant_provisioning_steps/.test(sql)) return [{ step: 'schema', status: led.status, detail: JSON.stringify(led.detail) }];
+        if (/information_schema\.tables/.test(sql)) return [{ tables: counts.tables, views: counts.views }];
+        if (/information_schema\.triggers/.test(sql)) return [{ n: counts.triggers }];
+        throw new Error('not scripted: ' + sql);
+      },
+    });
+    const done = { status: 'done', detail: { applied: 650, of: 650, hash: OLD, ...template.counts } };
+
+    test('the hash did move, and the counts of objects did not', () => {
+      expect(template.hash).not.toBe(OLD);
+      expect(template.customColumns).toBeGreaterThan(0);
+      expect(template.counts).toEqual({ tables: 208, triggers: 13, views: 1 });
+    });
+
+    test.each([[false], [true]])('schema step done under the old hash, lived=%s: done — the hash is not read, the counts are the row\'s own', async (lived) => {
+      expect(await schema.check(ctxWith(done, template.counts, lived))).toEqual({ state: 'done' });
+      // and a statement count that is not today's is nothing either
+      expect(await schema.check(ctxWith({ ...done, detail: { ...done.detail, applied: 1, of: 1 } }, template.counts, lived))).toEqual({ state: 'done' });
+    });
+
+    test('only a schema step that STOPPED HALF WAY is held to the hash: it cannot be resumed with other statements', async () => {
+      const half = await schema.check(ctxWith({ status: 'running', detail: { applied: 10, of: 650, hash: OLD } }, template.counts, false));
+      expect(half.state).toBe('problem');
+      expect(half.text).toContain('ref/database.sql changed after 10 of 650 statements had run');
+      const same = ctxWith({ status: 'running', detail: { applied: 10, of: 650, hash: template.hash } }, template.counts, false);
+      expect(await schema.check(same)).toEqual({ state: 'todo' });
+      expect(same.schemaApplied).toBe(10);
+    });
   });
 });
 

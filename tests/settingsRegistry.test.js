@@ -253,6 +253,8 @@ describe('classification snapshot', () => {
     "quo_api_key": "secret console console ui string",
     "rc_subscriptions": "secret console console ui json",
     "rc_token": "secret console console ui json",
+    "schema_drift_watch": "system system integrations ui bool",
+    "schema_drift_watch_state": "state system state console json",
     "shabbos_end_min": "firm firm booking page number",
     "shabbos_lead_min": "firm firm booking page number",
     "sms_default_from": "firm firm senders ui phone",

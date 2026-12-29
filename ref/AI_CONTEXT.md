@@ -6014,7 +6014,7 @@ COMMENTs are the schema's documentation).
 steps; its header is the contract), `services/platform/schemaTemplate.js`
 (the schema a new tenant gets), `scripts/tenants.js` (the command line: `list`,
 `status`, `provision`, `store-credentials`, `activate`, `suspend`,
-`operator-login`, `set-doc-bucket`, and `migrate` / `migrations`, below), the ledger
+`operator-login`, `set-doc-bucket`, `drift`, and `migrate` / `migrations`, below), the ledger
 `yc_master.tenant_provisioning_steps` (`scripts/ycMasterProvisioningLedger.js`;
 DDL in `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`). Who
 runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
@@ -6087,6 +6087,97 @@ route here writes anything. Operator's steps: `ref/TENANCY_RUNBOOK.md`,
 - **Closed to automation.** `lib/caseySensitivity.js` `NEVER_PROPOSABLE`
   names `/api/admin/platform`: no Casey card, AI connection or code run
   proposes it.
+
+**Is a tenant's schema in step (PC2.5)** — `services/platform/schemaDrift.js`
+(its header is the contract): `snapshot` / `expectedCustomColumns` / `diff` /
+`summary`, behind `node scripts/tenants.js drift [--only <slug>] [--json]`,
+the Tenants page's "Schema check", and the daily watch
+`services/platform/schemaDriftWatch.js`. Operator's steps:
+`ref/TENANCY_RUNBOOK.md`, "Is a tenant behind?". Read-only everywhere.
+- **The reference is tenant 1's LIVE schema**, read from `information_schema`
+  at the moment of the check — not `ref/database.sql`, not a stored
+  baseline. Migrations reach tenant 1 first, so a difference means "behind"
+  (tenant 1 has it, or the two differ) or "ahead" (only the tenant has it).
+- **What is taken out before comparing**, each pinned by a test: the
+  schema's own name in view / trigger / CHECK / generation text;
+  `AUTO_INCREMENT`, row counts, DEFINER, column position; tenant 1's
+  left-out `test` table with its triggers (the TABLE of that name only — a
+  column, index or view called `test` is compared); the `after_contact_update` edits
+  of `schemaTemplate.TRIGGER_FIX`, applied to the reference's body by
+  `schemaTemplate.tenantTriggerText` (the same edits provisioning makes — a
+  new edit there reaches the comparison with no change here). A trigger's
+  `sql_mode` and its order among triggers of one event are NOT compared.
+- **Custom-field columns are each schema's own.** A `cf_` column or
+  `idx_cf_` index is in order when that schema's own active `field_defs`
+  account for it — the reconciler's own plan is asked
+  (`fieldDefReconciler.planFor`), not re-derived — and is `orphan_custom`
+  otherwise, on either side: a `cf_` column with no field, and an index over
+  `cf_` columns alone that no field accounts for. Not judged: an accounted
+  column's type, and a field with no column yet (the reconciler's own
+  report). The template leaves tenant 1's custom columns out of a new
+  tenant (below, "Creating a tenant"); a tenant built before 2026-12-29
+  holds them and reports them until its first reconcile drops them.
+- **An account that cannot see is refused, not believed.** Without TRIGGER
+  on the schema `information_schema.TRIGGERS` is empty, and without SHOW
+  VIEW a view's definition is `''` (measured on 8.4): the snapshot reads the
+  account's own privileges first (`USER_PRIVILEGES`, `SCHEMA_PRIVILEGES` —
+  whose `TABLE_SCHEMA` holds the GRANT's pattern, hence `LIKE`) and throws
+  `DRIFT_BLIND`. The account provisioning creates holds both, and reads the
+  same snapshot as root. **Tenant 1's own app account has not been measured**
+  (a dev machine cannot ask production): if it lacks either, every check
+  reads `DRIFT_BLIND` with side `reference` and the command line — which
+  reads everything on the admin connection — is unaffected.
+- **One class per kind for FK / CHECK / trigger / view** (`*_differs`),
+  whichever side holds it: one that exists only on the TENANT is counted
+  *behind* (detail "only on this tenant") and can raise the daily alert.
+  Only tables, columns and indexes have an *ahead* class.
+- **Not seen:** table options other than engine and collation, an index's
+  comment, trigger order and `sql_mode`, routines, events, grants, rows.
+- **Cost and bounds.** Eleven statements per schema, each with
+  `MAX_EXECUTION_TIME(3000)` and a 4 s driver limit above it, 10 s per read,
+  12 s per comparison; one read per pool at a time (`readsOut`, a WeakMap by
+  pool). Measured: 81 ms for three 208-table schemas on a local 8.4.
+- **On the page** (`tenantOverview`): `drift` on each ACTIVE tenant other
+  than tenant 1 — `{ behind, ahead, comments, orphans, checkedAt, error }`,
+  and in the detail `total` and at most 200 `findings`. The LIST never
+  compares: it shows what `driftCache` holds (per process, by tenant id,
+  ten minutes, at most 500 entries, dropped when the tenant's slug or schema
+  changed), else `null` — "not checked". The detail compares when nothing is
+  kept, or always with `?fresh=1` ("Check now"). A failed comparison is a
+  code in a 200, is not kept, and removes what was kept. With more than one
+  instance the list shows what THAT instance compared.
+- **Once a day** the watch runs at the end of tenant 1's error sweep
+  (`lib/alerting.js` `_watchSchemaDrift`, as the mail-provider watch does;
+  never in a dry run, never in another tenant's sweep). The state row
+  `app_settings.schema_drift_watch_state` holds `lease` (one conditional
+  UPDATE takes the turn for 30 minutes, so of several instances one
+  compares), `at` (written when a run FINISHES — a run that died, or could
+  not read the reference, is tried again when its lease lapses), `behind`
+  and `unread` (since which day, per tenant or `reference`) and `next`
+  (the first tenant the 60 s budget did not reach: the next check starts
+  there). Not due = three statements. The reference is read ONCE per run.
+  BEHIND raises `schema_drift` on tenant 1 — one row per tenant and UTC day,
+  warning the first day, error after. A schema that cannot be read raises
+  `schema_drift_unread` (per tenant, or one `schema_drift:unread:reference`
+  and no comparison): error at once for a cause that does not pass
+  (`schemaDriftWatch.PERMANENT`: `DRIFT_BLIND`, a missing schema or table,
+  access denied), else warning the first day and error from the second in a
+  row — a warning mails nobody, and a blind watch must not stay quiet. A
+  result that cannot be written raises `schema_drift_state`. Ahead-only,
+  comments and orphans raise nothing. `schema_drift_watch` = `'0'` switches
+  it off. It is the second caller of `tenant.active()` outside the tenant
+  modules (`tests/tenantSpine.sweep.test.js` lists both).
+- **"Tenant 1" here means the implicit tenant** (`tenant.implicit()`), the
+  reference because it is the environment-wired one that migrations reach
+  first. No drift code compares an id with a literal 1: the route passes
+  `tenant.implicit().id`, the hook filters on `tenants.implicit()`, the
+  command reads `lib/tenant.js` `rules.IMPLICIT_ID`. When a platform tenant
+  takes id 1 (ruled 2026-12-29; `ref/plans.md`), the words in the texts and
+  docs change and the code follows the implicit tenant.
+- **Tests.** `tests/schemaDrift.rules.test.js`, `tests/schemaDriftWatch.test.js`,
+  and on a real engine `tests/schemaDrift.mysql.test.js`
+  (`YC_TEN_DRIFT_MYSQL_URL`; it loads the whole dump — a database prefix of
+  its own).
 
 **A migration on every tenant (PC1)** — `services/platform/migrateTenants.js`
 (its header is the contract) behind `scripts/tenants.js migrate <script>
@@ -6193,7 +6284,11 @@ Operator's steps: `ref/TENANCY_RUNBOOK.md`, "A migration on every tenant".
   exported `rules` — the objects its own row checks use; a new rule goes
   there.
 - **The template is `ref/database.sql`, read at run time**, cut by its own
-  splitter (`DELIMITER`, quotes, comments), without the `test` table, and with
+  splitter (`DELIMITER`, quotes, comments), without the `test` table,
+  without tenant 1's custom-field columns (a VIRTUAL GENERATED column of an
+  entity table named as `fieldDefReconciler.COLUMN_NAME_RE` names one, and
+  its `indexName` index — the reconciler's own constants; anything else that
+  still names such a column is refused, rule `custom_column`), and with
   the contacts trigger `after_contact_update` reading the zone from the
   tenant's `app_settings` key `firm_timezone` into a variable (UTC when the
   row is missing or the zone unknown) and logging as user 0. The conversion

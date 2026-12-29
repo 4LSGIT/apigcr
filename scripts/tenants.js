@@ -98,6 +98,26 @@
  *                                        applied on each live tenant, and which
  *                                        tenants are BEHIND on a script that is
  *                                        applied on another (NO-GO when any is)
+ *   drift [--only <slug>] [--json]       read-only (it refuses --apply), no lock:
+ *                                        with --json the output is the JSON
+ *                                        document alone and every other line goes
+ *                                        to the error stream. Is each active or
+ *                                        suspended tenant's schema in step with
+ *                                        tenant 1's? Reads the server's own
+ *                                        description of both (tables, columns,
+ *                                        indexes, foreign keys, checks, triggers,
+ *                                        views) and prints, per tenant, "in step"
+ *                                        or what differs, by class — the first 50,
+ *                                        every one with --json. A column a
+ *                                        tenant's own custom fields account for
+ *                                        is not a difference. NO-GO when a tenant
+ *                                        is behind, ahead, holds a custom column
+ *                                        no field accounts for, or cannot be
+ *                                        read; differing comments alone are a GO.
+ *                                        The ledger (`migrations`) says what was
+ *                                        RUN through `migrate`; this says what
+ *                                        each schema IS. The rules:
+ *                                        services/platform/schemaDrift.js.
  *   every verb: [--master <schema>]      the registry schema (default yc_master)
  *
  * ── INPUT THAT IS NOT AN ARGUMENT ────────────────────────────────────────────
@@ -136,8 +156,8 @@
 
 const path = require('path');
 
-const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'migrate', 'migrations'];
-const FLAGS = { '--only': 1, '--from': 1, '--timeout': 1, '--script': 1, '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--doc-bucket': 1, '--apply': 0, '--i-know-second-row': 0, '--stdin': 0, '--clear': 0 };
+const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'migrate', 'migrations', 'drift'];
+const FLAGS = { '--only': 1, '--from': 1, '--timeout': 1, '--script': 1, '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--doc-bucket': 1, '--apply': 0, '--json': 0, '--i-know-second-row': 0, '--stdin': 0, '--clear': 0 };
 const SHOWN = /^[A-Za-z0-9_.:,@/+-]*$/;       // an argument is echoed in a "Next:" line only when it is plain
 
 /**
@@ -225,8 +245,11 @@ async function main(argv, io) {
   const { conn, log, env = {} } = io;
   const provisioning = require('../services/platform/provisionTenant');
   const args = parseArgs(argv);
-  const noGo = (text) => { log(`\nNO-GO — ${text}`); return { ok: false }; };
-  const go = (text) => { log(`\nGO — ${text}`); return { ok: true }; };
+  // `drift --json`: the document is the ONLY thing on the output; every other line (the heading, the verdict, a
+  // refusal) goes to the error stream. The exit code is the verdict either way.
+  const say = args.verb === 'drift' && args.flags && args.flags['--json'] ? (io.errLog || (() => {})) : log;
+  const noGo = (text) => { say(`\nNO-GO — ${text}`); return { ok: false }; };
+  const go = (text) => { say(`\nGO — ${text}`); return { ok: true }; };
   if (args.error) return noGo(`${args.error}. Nothing was changed.`);
   const { verb, positional, flags } = args;
   const masterDb = one(flags, '--master') || provisioning.DEFAULT_MASTER;
@@ -301,7 +324,7 @@ async function main(argv, io) {
     const ledgerScript = `node ${migrating.LEDGER_SCRIPT}${masterDb === provisioning.DEFAULT_MASTER ? '' : ` --database ${show(masterDb)}`}`;
     if (!r.table) return go(`nothing is recorded: the registry ${masterDb} has no migration ledger yet. Next: ${ledgerScript}`);
     if (r.problem) return noGo(`${r.problem}. Nothing was changed.`);
-    log('  the ledger holds only runs made through `tenants.js migrate --apply`: a migration applied before the ledger existed, or by running its script directly, is not in it — a tenant is called behind only on a script recorded applied on another tenant');
+    log('  the ledger holds only runs made through `tenants.js migrate --apply`: a migration applied before the ledger existed, or by running its script directly, is not in it — a tenant is called behind only on a script recorded applied on another tenant. Whether a tenant\'s schema really lacks something is judged by `node scripts/tenants.js drift`, not here');
     for (const t of r.tenants) {
       log(`  tenant ${t.target.id} (${t.target.slug}), ${t.target.status}: ${t.scripts.length ? `${t.scripts.length} script(s) recorded` : 'none recorded'}`);
       for (const s of t.scripts) log(`    ${s.script}  ${s.outcome}  ${s.finished_at}  sha256 ${s.sha256.slice(0, 12)}…`);
@@ -314,6 +337,59 @@ async function main(argv, io) {
       return noGo(`${r.behind.length} script(s) are applied on one tenant and not on another (above). Nothing was changed. Next: ${base} migrate ${first.script} --only ${first.missing[0].slug}${tail}`);
     }
     return go(`${scripts.size} script(s) recorded applied${r.script ? ` (${r.script} only)` : ''} on ${r.tenants.length} live tenant(s); none is behind. Next: ${base} list${tail}`);
+  }
+
+  if (verb === 'drift') {
+    if (apply) return noGo('drift only reads: it takes no --apply. Nothing was changed.');
+    if (positional.length) return noGo('drift takes no tenant (--only <slug> narrows it to one). Nothing was changed.');
+    const drift = require('../services/platform/schemaDrift');
+    const PRINTED = 50;
+    const only = one(flags, '--only');
+    const rows = await provisioning.list(conn, { masterDb });
+    // The reference is the IMPLICIT tenant — today id 1, "tenant 1" in every text here. A platform tenant is to take
+    // id 1 (ruled); the id below follows lib/tenant.js, the words are changed then.
+    const referenceId = require('../lib/tenant').rules.IMPLICIT_ID;
+    const reference = rows.find((r) => Number(r.id) === referenceId);
+    if (!reference) return noGo(`tenant 1 is not on the registry ${masterDb}: there is nothing to compare with. Nothing was changed.`);
+    const walked = rows.filter((r) => Number(r.id) !== referenceId && (r.status === 'active' || r.status === 'suspended'));
+    if (only !== undefined && !walked.some((r) => r.slug === only)) return noGo(`--only ${show(only)} names no active or suspended tenant other than tenant 1. Nothing was changed. Next: ${base} list${tail}`);
+    const targets = only === undefined ? walked : walked.filter((r) => r.slug === only);
+    // a failure is said as a code: a database error's text can hold a schema's name
+    const codeOf = (e) => { const c = String((e && e.code) || 'ERROR') + (e && typeof e.reason === 'string' ? `:${e.reason}` : ''); return /^[A-Za-z0-9_:.-]{1,80}$/.test(c) ? c : 'ERROR'; };
+    let ref;
+    try { ref = await drift.read(conn, reference.db_name); } catch (e) { return noGo(`tenant 1's schema could not be read (${codeOf(e)}). Nothing was changed.`); }
+    say('drift — read-only; every tenant\'s schema against tenant 1\'s, as the server describes them');
+    const report = [];
+    for (const t of targets) {
+      const entry = { id: Number(t.id), slug: t.slug, status: t.status, error: null, summary: null, findings: [] };
+      try {
+        const got = await drift.read(conn, t.db_name);
+        entry.findings = drift.diff(ref.snap, got.snap, { refCustom: ref.custom, tenantCustom: got.custom });
+        entry.summary = drift.summary(entry.findings);
+      } catch (e) { entry.error = codeOf(e); }
+      report.push(entry);
+      if (flags['--json']) continue;
+      const who = `tenant ${entry.id} (${entry.slug}), ${entry.status}`;
+      if (entry.error) { log(`  ${who}: could not be read (${entry.error})`); continue; }
+      if (!entry.findings.length) { log(`  ${who}: in step`); continue; }
+      const sm = entry.summary;
+      log(`  ${who}: ${sm.behind} behind, ${sm.ahead} ahead, ${sm.orphans} custom column(s) no field accounts for, ${sm.comments} comment(s) differ`);
+      const { shown, more } = drift.cap(entry.findings, PRINTED);
+      let cls = null;
+      for (const f of shown) {
+        if (f.class !== cls) { cls = f.class; log(`    ${cls} (${sm.byClass[cls]})`); }
+        log(`      ${f.object} — ${f.detail}`);
+      }
+      if (more > 0) log(`    … and ${more} more (--json prints every one)`);
+    }
+    if (flags['--json']) log(JSON.stringify({ reference: 'tenant 1', tenants: report }, null, 2));
+    const off = report.filter((r) => r.error || r.summary.behind || r.summary.ahead || r.summary.orphans);
+    if (off.length) {
+      const said = off.map((r) => (r.error ? `${r.slug}: could not be read (${r.error})` : `${r.slug}: ${r.summary.behind} behind, ${r.summary.ahead} ahead${r.summary.orphans ? `, ${r.summary.orphans} custom column(s) no field accounts for` : ''}`));
+      return noGo(`${said.join('; ')}. Nothing was changed. Next: ${base} migrations${tail}`);
+    }
+    const notes = report.filter((r) => r.summary.comments).map((r) => `${r.slug}: ${r.summary.comments}`);
+    return go(`${report.length} tenant(s) in step with tenant 1${notes.length ? ` (note: comments differ and nothing else — ${notes.join(', ')})` : ''}. Next: ${base} migrations${tail}`);
   }
 
   const slug = positional[0];
@@ -443,7 +519,7 @@ if (require.main === module) {
         process.stdin.on('error', (e) => { clearTimeout(timer); reject(e); });
       });
       const login = connectLogin({ host: adminHost, port: adminPort });
-      const r = await main(process.argv.slice(2), { conn, log: console.log, readStdin, cipher, login, env: process.env, spawn: require('child_process').spawn });
+      const r = await main(process.argv.slice(2), { conn, log: console.log, errLog: console.error, readStdin, cipher, login, env: process.env, spawn: require('child_process').spawn });
       process.exitCode = r.ok ? 0 : 1;
     } catch (err) {
       console.log(`\n${err && err.code ? `${err.code}: ` : ''}${err.message}\n\nNO-GO — could not ${conn ? 'finish' : 'start'}. Nothing was changed unless a ✓ line says so. Run again to resume.`);

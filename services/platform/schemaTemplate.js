@@ -23,6 +23,17 @@
  *   - every `DROP TABLE / VIEW IF EXISTS` (the schema is new; provisioning never
  *     drops), and START TRANSACTION / COMMIT (DDL commits by itself);
  *   - the `test` table, its triggers and its ALTERs (a leftover of tenant 1);
+ *   - tenant 1's CUSTOM-FIELD columns: on the entity tables
+ *     (services/fieldDefService.js ENTITY_TABLES) a column that is named as
+ *     the field reconciler names one (services/fieldDefReconciler.js
+ *     COLUMN_NAME_RE) AND is VIRTUAL GENERATED, and the index the reconciler
+ *     gives such a column (indexName). They belong to tenant 1's field
+ *     definitions, which a new firm does not get; a new firm's own fields
+ *     make its own. Nothing else is taken: a column that is not generated,
+ *     or not on an entity table, stays whatever it is called. A statement
+ *     that still names a left-out column afterwards (another index over it, a
+ *     foreign key) is refused, rule `custom_column`. `counts.customColumns`
+ *     says how many were left out;
  *   - the contacts trigger `after_contact_update`, which in tenant 1 writes
  *     its log row in a hard-coded zone as user 1: the template's version
  *     reads the zone from the tenant's own setting into a variable
@@ -75,6 +86,23 @@ const TRIGGER_FIX = Object.freeze({
     Object.freeze({ from: ', NEW.contact_id, 1, log_data);', to: ', NEW.contact_id, ' + SYSTEM_USER + ', log_data);' }),
   ]),
 });
+
+/**
+ * The template's text of the edited trigger, from tenant 1's text of it: the
+ * four edits, each of which must match exactly once — else null (the text is
+ * not tenant 1's version; nothing is guessed). The edits all fall inside the
+ * trigger's body, so this takes the whole CREATE statement or the body alone
+ * (information_schema's ACTION_STATEMENT): services/platform/schemaDrift.js
+ * compares tenant 1's live trigger with another tenant's through it.
+ */
+function tenantTriggerText(text) {
+  let out = String(text);
+  for (const e of TRIGGER_FIX.edits) {
+    if (out.split(e.from).length !== 2) return null;
+    out = out.replace(e.from, () => e.to);
+  }
+  return out;
+}
 
 // Every SET the dump carries, to the letter.
 const SETS = Object.freeze([
@@ -221,11 +249,43 @@ const KINDS = Object.freeze([
   ['alter', /^ALTER TABLE `([^`]+)`\s/],
 ]);
 
+// One column line of a CREATE TABLE as the dump writes it: the name, then the rest of the line.
+const COLUMN_LINE = /^\s*`([^`]+)`\s(.*)$/;
+// A line that adds an index, in CREATE TABLE (`KEY …`) or in the dump's ALTER (`ADD KEY …`): its name.
+const INDEX_LINE = /^\s*(?:ADD\s+)?(?:UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?(?:KEY|INDEX)\s+`([^`]+)`\s*\(/i;
+
+/**
+ * A CREATE TABLE or ALTER TABLE of an entity table without tenant 1's custom-field columns and their indexes
+ * (see the header). `gone` collects the names of the columns left out, lower case, per table across statements.
+ * → the statement's text, or null when nothing of it is left (an ALTER that only added such indexes).
+ */
+function withoutCustomColumns(kind, sql, gone, names) {
+  const lines = sql.split('\n');
+  const kept = [];
+  for (const line of lines) {
+    const col = kind === 'table' ? COLUMN_LINE.exec(line) : null;
+    if (col && names.COLUMN_NAME_RE.test(col[1]) && /\sGENERATED ALWAYS AS \(.*\) VIRTUAL\b/i.test(col[2])) { gone.add(col[1].toLowerCase()); continue; }
+    const ix = INDEX_LINE.exec(line);
+    if (ix && [...gone].some((c) => names.indexName(c) === ix[1].toLowerCase())) continue;
+    kept.push(line);
+  }
+  if (kept.length === lines.length) return sql;
+  // the last clause of the list lost its successor: it ends the list now
+  let last = kept.length - 1;
+  if (kind === 'table') { while (last >= 0 && !/^\)/.test(kept[last])) last -= 1; last -= 1; }
+  if (last < 1) return kind === 'alter' ? null : sql;
+  kept[last] = kept[last].replace(/,\s*$/, '');
+  return kept.join('\n');
+}
+
 /** See the header. */
 function buildTemplate(text) {
   const statements = [];
   let leftOutTables = 0;
   let fixes = 0;
+  const names = require('../fieldDefReconciler');                 // lazy: it loads the field-definition service
+  const entityTables = new Set(Object.values(require('../fieldDefService').ENTITY_TABLES));
+  const customGone = new Map(entityTables.size ? [...entityTables].map((t) => [t, new Set()]) : []);
   for (const raw of splitSql(text)) {
     if (/^DROP (?:TABLE|VIEW) IF EXISTS `[^`]+`$/.test(raw)) continue;
     if (/^(START TRANSACTION|COMMIT)$/i.test(raw)) continue;
@@ -248,6 +308,10 @@ function buildTemplate(text) {
       }
       fixes += 1;
     }
+    if ((kind === 'table' || kind === 'alter') && entityTables.has(name)) {
+      sql = withoutCustomColumns(kind, sql, customGone.get(name), names);
+      if (sql === null) continue;
+    }
     statements.push(Object.freeze({ kind, name, sql }));
   }
   if (leftOutTables !== 1) throw refused('left_out_table', `expected one \`${LEFT_OUT_TABLE}\` table, found ${leftOutTables}`);
@@ -258,6 +322,9 @@ function buildTemplate(text) {
     if (s.sql.includes('/*!')) throw refused('conditional_comment', s.name);   // text the server runs and bare() would skip
     if (FORBIDDEN_WORD.test(bare(s.sql, { names: true }))) throw refused('forbidden_word', s.name);
     if (QUALIFIED.test(bare(s.sql))) throw refused('schema_qualified', s.name);
+    // a left-out custom column still named in its table's own statements: an index or a key this code did not expect
+    const gone = (s.kind === 'table' || s.kind === 'alter') ? customGone.get(s.name) : null;
+    if (gone) for (const c of gone) if (s.sql.toLowerCase().includes('`' + c + '`')) throw refused('custom_column', `${s.name}.${c}`);
     if (s.kind !== 'trigger') continue;
     // time zones: the one edit, and nothing else that names or converts one
     const fixed = s.name === TRIGGER_FIX.trigger;
@@ -269,9 +336,10 @@ function buildTemplate(text) {
   }
   const count = (k) => statements.filter((s) => s.kind === k).length;
   const counts = Object.freeze({ tables: count('table'), triggers: count('trigger'), views: count('view') });
+  const customColumns = [...customGone.values()].reduce((n, set) => n + set.size, 0);
   if (!counts.tables) throw refused('no_tables');
   const hash = crypto.createHash('sha256').update(statements.map((s) => s.sql).join('\n\u0000\n')).digest('hex');
-  return Object.freeze({ statements: Object.freeze(statements), counts, hash });
+  return Object.freeze({ statements: Object.freeze(statements), counts, hash, customColumns });
 }
 
-module.exports = Object.freeze({ splitSql, buildTemplate, TIMEZONE_KEY, SYSTEM_USER, LEFT_OUT_TABLE, TRIGGER_FIX, SETS });
+module.exports = Object.freeze({ splitSql, buildTemplate, tenantTriggerText, TIMEZONE_KEY, SYSTEM_USER, LEFT_OUT_TABLE, TRIGGER_FIX, SETS });

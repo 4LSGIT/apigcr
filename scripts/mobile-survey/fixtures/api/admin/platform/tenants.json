@@ -58,7 +58,8 @@
     "heartbeatAgeSec": 40,
     "alertSweepAt": "2026-12-29T11:05:00.000Z",
     "error": null
-   }
+   },
+   "drift": null
   },
   {
    "id": 2,
@@ -108,6 +109,14 @@
     "heartbeatAgeSec": null,
     "alertSweepAt": null,
     "error": "TENANT_DB_UNAVAILABLE:no_credentials"
+   },
+   "drift": {
+    "behind": 212,
+    "ahead": 3,
+    "comments": 14,
+    "orphans": 2,
+    "checkedAt": "2026-12-29T11:52:00.000Z",
+    "error": null
    }
   },
   {
@@ -143,7 +152,8 @@
      "scripts/leadsL3aMigrate.js"
     ]
    },
-   "health": null
+   "health": null,
+   "drift": null
   },
   {
    "id": 4,
@@ -165,7 +175,8 @@
     "walked": false,
     "behind": []
    },
-   "health": null
+   "health": null,
+   "drift": null
   }
  ]
 }

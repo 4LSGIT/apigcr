@@ -1628,6 +1628,8 @@ services/pipelineAdminService.js
 services/pipelineService.js
 services/platform/migrateTenants.js
 services/platform/provisionTenant.js
+services/platform/schemaDrift.js
+services/platform/schemaDriftWatch.js
 services/platform/schemaTemplate.js
 services/platform/tenantOverview.js
 services/portalAuthService.js
@@ -2357,6 +2359,7 @@ tests/helpers/quillListBrowser.js
 tests/helpers/recordingDropbox.js
 tests/helpers/renderSmoke.js
 tests/helpers/safeCodeMemoryProbe.js
+tests/helpers/schemaDriftFake.js
 tests/helpers/scriptGuard.js
 tests/helpers/sealedBoxBrowser.js
 tests/helpers/secretsFake.js
@@ -2771,6 +2774,9 @@ tests/scheduledJobs.engineData.test.js
 tests/scheduledJobs.sequenceStepGuard.test.js
 tests/schemaCollationBin.test.js
 tests/schemaConventions.test.js
+tests/schemaDrift.mysql.test.js
+tests/schemaDrift.rules.test.js
+tests/schemaDriftWatch.test.js
 tests/schemaTemplate.test.js
 tests/scratchWritePolicy.test.js
 tests/scriptGuard.setup.js

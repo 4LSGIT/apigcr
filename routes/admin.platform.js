@@ -7,7 +7,14 @@
 //                                            provisioning and migrations
 //                                            stand, whether its database answers
 //   GET /api/admin/platform/tenants/:slug    one tenant, with its provisioning
-//                                            ledger and its last migrations
+//                                            ledger, its last migrations and,
+//                                            for an active tenant other than
+//                                            tenant 1, how its schema differs
+//                                            from tenant 1's (PC2.5). `?fresh=1`
+//                                            compares again; without it a result
+//                                            kept for up to ten minutes is
+//                                            answered. The list answers only what
+//                                            is kept (`drift` null = not checked).
 //
 // WHO: a superuser of TENANT 1 — the platform operator's own firm — with the
 // password step-up, through superuserOnlyFor('platform') (a staff login only:
@@ -95,7 +102,7 @@ router.get('/api/admin/platform/tenants/:slug', ...guard, async (req, res) => {
   const slug = req.params.slug;
   if (!overviewService.isSlug(slug)) return res.status(400).json({ error: 'Not a tenant slug.', code: 'bad_slug' });
   try {
-    const out = registry().health().enabled ? await service().detail(slug) : null;
+    const out = registry().health().enabled ? await service().detail(slug, { fresh: req.query.fresh === '1' }) : null;
     if (out === null) return res.status(404).json({ error: 'No tenant with that slug is on the registry.', code: 'tenant_not_found' });
     return res.json(out);
   } catch (err) {
