@@ -81,22 +81,22 @@ test('caseFolderLink: the binding is the ONLY record of the link (D3d-2); `found
     return { calls, query: jest.fn(async (sql) => { calls.push(sql.replace(/\s+/g, ' ').trim()); return /FROM entity_folders/.test(sql) ? [bindingRow ? [bindingRow] : []] : [caseExists ? [{ case_id: 'c1' }] : []]; }) };
   };
   let db = scripted({ external_id: 'id:1', path_lower: '/a', human_link: ' https://b ' });
-  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: true, link: 'https://b', via: 'binding', externalId: 'id:1', pathLower: '/a' });
-  expect(db.calls).toEqual(['SELECT external_id, path_lower, human_link FROM entity_folders WHERE entity_kind = ? AND entity_id = ? AND source = ? LIMIT 1']);
+  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: true, link: 'https://b', via: 'binding', externalId: 'id:1', pathLower: '/a', path: '/a', bound: true });
+  expect(db.calls).toEqual(['SELECT external_id, path_lower, path_display, human_link FROM entity_folders WHERE entity_kind = ? AND entity_id = ? AND source = ? LIMIT 1']);
   // a binding row without a link (setError on a never-resolved case): found, no link, what it knows kept
   db = scripted({ external_id: 'id:2', path_lower: '/p', human_link: null });
-  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: true, link: null, via: null, externalId: 'id:2', pathLower: '/p' });
+  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: true, link: null, via: null, externalId: 'id:2', pathLower: '/p', path: '/p', bound: false });   // D5c-2b: on Dropbox a path without a link is not bound
   db = scripted({ external_id: null, path_lower: null, human_link: '   ' });
-  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: true, link: null, via: null, externalId: null, pathLower: null });
+  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: true, link: null, via: null, externalId: null, pathLower: null, path: null, bound: false });
   // no binding row: the case exists → unbound (the auto-create rung); the case does not exist → not found (the bin)
   db = scripted(null, true);
-  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: true, link: null, via: null, externalId: null, pathLower: null });
+  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: true, link: null, via: null, externalId: null, pathLower: null, path: null, bound: false });
   expect(db.calls).toEqual([
-    'SELECT external_id, path_lower, human_link FROM entity_folders WHERE entity_kind = ? AND entity_id = ? AND source = ? LIMIT 1',
+    'SELECT external_id, path_lower, path_display, human_link FROM entity_folders WHERE entity_kind = ? AND entity_id = ? AND source = ? LIMIT 1',
     'SELECT case_id FROM cases WHERE case_id = ? LIMIT 1',   // the PK, never the retired column
   ]);
   db = scripted(null, false);
-  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: false, link: null, via: null, externalId: null, pathLower: null });
+  expect(await svc.caseFolderLink(db, 'c1')).toEqual({ found: false, link: null, via: null, externalId: null, pathLower: null, path: null, bound: false });
   await expect(svc.caseFolderLink(db, '')).rejects.toThrow(/id is required/);
 });
 

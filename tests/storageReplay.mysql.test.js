@@ -207,16 +207,16 @@ suite('storage replay on real MySQL', () => {
     const live = (await bindings()).find((r) => r.entity_id === 'hjSFMabb').human_link;
     // the column is stale, the binding is live → the binding's link, with the handle and path it holds
     await q("UPDATE cases SET case_dropbox = 'https://www.dropbox.com/scl/fo/stale000?dl=0' WHERE case_id = 'hjSFMabb'");
-    expect(await entityFolders.caseFolderLink(db, 'hjSFMabb')).toEqual({ found: true, link: live, via: 'binding', externalId: a.id, pathLower: a.path_lower });
+    expect(await entityFolders.caseFolderLink(db, 'hjSFMabb')).toEqual({ found: true, link: live, via: 'binding', externalId: a.id, pathLower: a.path_lower, path: a.path_display, bound: true });
     expect((await caseService.getCase(db, 'hjSFMabb')).case.case_dropbox).toBe(live);   // the API alias reads the binding, not the stale column
     // column only (no binding row): UNBOUND, the case found — production has no such case (1105 = 1105, 2026-11-18)
     await q("INSERT INTO cases (case_id, case_dropbox) VALUES ('legacy01', ' https://www.dropbox.com/scl/fo/legacy01?dl=0 ')");
-    expect(await entityFolders.caseFolderLink(db, 'legacy01')).toEqual({ found: true, link: null, via: null, externalId: null, pathLower: null });
+    expect(await entityFolders.caseFolderLink(db, 'legacy01')).toEqual({ found: true, link: null, via: null, externalId: null, pathLower: null, path: null, bound: false });
     expect((await caseService.getCase(db, 'legacy01')).case.case_dropbox).toBeNull();
     // a case with neither (found, unbound); a case that does not exist (not found)
     await q("INSERT INTO cases (case_id) VALUES ('bare0001')");
-    expect(await entityFolders.caseFolderLink(db, 'bare0001')).toEqual({ found: true, link: null, via: null, externalId: null, pathLower: null });
-    expect(await entityFolders.caseFolderLink(db, 'noSuchCs')).toEqual({ found: false, link: null, via: null, externalId: null, pathLower: null });
+    expect(await entityFolders.caseFolderLink(db, 'bare0001')).toEqual({ found: true, link: null, via: null, externalId: null, pathLower: null, path: null, bound: false });
+    expect(await entityFolders.caseFolderLink(db, 'noSuchCs')).toEqual({ found: false, link: null, via: null, externalId: null, pathLower: null, path: null, bound: false });
     expect(await entityFolders.casePathLower(db, 'hjSFMabb')).toBe(a.path_lower);
     await q("UPDATE entity_folders SET resolve_error = 'x' WHERE entity_id = 'hjSFMabb'");
     expect(await entityFolders.casePathLower(db, 'hjSFMabb', { resolvedOnly: true })).toBeNull();

@@ -628,6 +628,9 @@ async function createCase(db, fields = {}, { attempts = 10 } = {}) {
   // after the INSERT (below). Split off before the column gate.
   const folderLink = _takeFolderLink(given);
   const folderLinkGiven = folderLink !== undefined && folderLink != null && String(folderLink).trim() !== '';
+  // D5c-2b: storage without folder links refuses one HERE, before the case is
+  // made — setHumanLink would refuse it after the INSERT, leaving a case behind.
+  if (folderLinkGiven) require('./entityFolderService').assertLinkWritable({ humanLink: folderLink });   // deferred require (convention)
 
   // The `updateCase` gate, for the same reason: an unknown key would otherwise
   // reach MySQL as ER_BAD_FIELD_ERROR — a 500 carrying SQL text.
@@ -837,6 +840,9 @@ async function updateCase(db, caseId, fields, { userId = null, source = null, cu
   // field name: the pages, yc-sync and rule authors read `case_dropbox`.
   const folderLink = _takeFolderLink(coreFields);
   const folderLinkGiven = folderLink !== undefined;
+  // D5c-2b: storage without folder links refuses one HERE, before the UPDATE
+  // (a 400 with nothing written); a blank one is accepted and changes nothing.
+  if (folderLinkGiven) require('./entityFolderService').assertLinkWritable({ humanLink: folderLink });   // deferred require (convention)
 
   // Block only the PK among real columns. Lower-cased: MySQL column names are
   // case-insensitive, so `CASE_ID` names the PK too.
@@ -994,7 +1000,8 @@ async function updateCase(db, caseId, fields, { userId = null, source = null, cu
 
   // The folder link (PATCH /api/cases/:id, the relink flow's step 4): the
   // binding IS the record (D3d-2) — a failure here is the write's failure. A
-  // blank link removes the binding (setHumanLink's contract).
+  // blank link removes the binding (setHumanLink's contract; on storage
+  // without folder links it changes nothing — the binding there is a path).
   if (folderLinkGiven) {
     await require('./entityFolderService').setHumanLink(db, { kind: 'case', id: caseId, humanLink: folderLink });   // deferred require (convention)
     safeFields.case_dropbox = folderLink == null ? null : (String(folderLink).trim() || null);
@@ -1557,7 +1564,9 @@ async function contactFolderTemplates(db) {
  * on first need (a contact-linked file, a case template naming
  * {{contact_folder}}). Idempotent: a bound contact returns its binding. Same
  * adopt-before-create probe as the case folder. Returns { enabled:false } when
- * the firm keeps no contact folders.
+ * the firm keeps no contact folders. On storage without human links (D5c-2b)
+ * the binding is the PATH: no probe, no link — shared_link is null, see
+ * ensureCaseDropboxFolder.
  * @returns {Promise<{enabled:boolean, existed?:boolean, path?:string|null, shared_link?:string|null, folder_existed?:boolean, subfolders_created?:Array}>}
  */
 async function ensureContactFolder(db, contactId, { force = false } = {}) {
@@ -1589,29 +1598,35 @@ async function ensureContactFolder(db, contactId, { force = false } = {}) {
   const path       = _substituteTemplate(templates.default, values);
   const subfolders = (Array.isArray(templates.subfolders) ? templates.subfolders : []).map((t) => _substituteTemplate(t, values));
 
+  const pathBound = entityFolders.noHumanLink();   // D5c-2b: storage without human links — the binding is the path
   // adopt before create (the case folder's rule, same reasons)
   let existingLink = null;
   let existingMeta = null;
-  try {
-    const meta = await storage.stat(db, path);
-    if (meta && (meta['.tag'] === 'folder' || meta.folderish || meta.id)) {
-      existingMeta = meta;
-      existingLink = await storage.ensureSharedLink(db, path);
-      console.log(`[CONTACT_FOLDER] adopted pre-existing folder for contact ${contactId}: ${path}`);
-    }
-  } catch (err) {
-    if (!storage.isNotFound(err)) {
-      console.warn(`[CONTACT_FOLDER] pre-existing folder probe failed for ${contactId}, creating: ${err.message}`);
+  if (!pathBound) {
+    try {
+      const meta = await storage.stat(db, path);
+      if (meta && (meta['.tag'] === 'folder' || meta.folderish || meta.id)) {
+        existingMeta = meta;
+        existingLink = await storage.ensureSharedLink(db, path);
+        console.log(`[CONTACT_FOLDER] adopted pre-existing folder for contact ${contactId}: ${path}`);
+      }
+    } catch (err) {
+      if (!storage.isNotFound(err)) {
+        console.warn(`[CONTACT_FOLDER] pre-existing folder probe failed for ${contactId}, creating: ${err.message}`);
+      }
     }
   }
   const result = existingLink
     ? { path, existed: true, subfolders_created: [], shared_link: existingLink, external_id: existingMeta && existingMeta.id ? String(existingMeta.id) : null }
     : await (async () => {
-        const made = await storage.ensureFolder(db, { path }, { subfolders, humanLink: true });
-        return { path: made.path, existed: made.existed, subfolders_created: made.subfolders, shared_link: made.humanLink, external_id: made.externalId || null };
+        const made = await storage.ensureFolder(db, { path }, pathBound ? { subfolders } : { subfolders, humanLink: true });
+        return { path: made.path, existed: made.existed, subfolders_created: made.subfolders, shared_link: pathBound ? null : made.humanLink, external_id: made.externalId || null };
       })();
-  if (!result.shared_link) {
+  if (!pathBound && !result.shared_link) {
     throw new Error(`ensureContactFolder: folder created at "${result.path}" but no shared link returned`);
+  }
+  if (pathBound && !result.path) {
+    throw new Error('ensureContactFolder: the storage provider returned no folder path');
   }
   await entityFolders.setResolved(db, {
     kind: 'contact', id: String(contactId), externalId: result.external_id || null,
@@ -1640,6 +1655,12 @@ async function _loadCaseFolderTemplates(db) {
  * if the case is already bound to a folder, returns its link without touching Dropbox
  * (pass force: true to create anyway and overwrite the saved link).
  *
+ * On storage without human links (capabilities.humanLink === false, D5c-2b)
+ * the binding is the folder's PATH: no adopt probe and no shared link are
+ * asked for (nobody but the app writes there, so no folder exists unbound),
+ * the row is stored with the path and no link, `shared_link` is null and
+ * `path` is the folder's path — also in the already-bound return.
+ *
  * Names come from the case's PRIMARY contact (case_relate_type 'Primary',
  * falling back to the lowest contact id — the petition-intake convention).
  *
@@ -1663,10 +1684,12 @@ async function ensureCaseDropboxFolder(db, caseId, { force = false } = {}) {
   if (!caseRow) throw new Error(`ensureCaseDropboxFolder: case ${caseId} not found`);
 
   // "Already has a folder" is the binding's word (entity_folders — the record).
-  const bound = await require('./entityFolderService').caseFolderLink(db, caseId);   // deferred require (convention)
-  if (bound.link && !force) {
-    return { existed: true, stage: null, path: null, shared_link: bound.link };
+  const entityFolders = require('./entityFolderService');   // deferred require (convention)
+  const bound = await entityFolders.caseFolderLink(db, caseId);
+  if (bound.bound && !force) {
+    return { existed: true, stage: null, path: bound.link ? null : bound.path, shared_link: bound.link };
   }
+  const pathBound = entityFolders.noHumanLink();   // D5c-2b: storage without human links — the binding is the path
 
   const [[contact]] = await db.query(
     `SELECT c.contact_id, c.contact_name, c.contact_lfm_name
@@ -1738,35 +1761,43 @@ async function ensureCaseDropboxFolder(db, caseId, { force = false } = {}) {
   // folder under a DIFFERENT name — nothing here can, since the old convention
   // is not derivable from the case row — but it does stop this function from
   // being the thing that creates the duplicate.
+  //
+  // Storage without human links has no such folder to find: the app is its
+  // only writer and a folder there is its binding, so the probe is skipped.
   let existingLink = null;
   let existingMeta = null;
-  try {
-    const meta = await storage.stat(db, path);
-    if (meta && (meta['.tag'] === 'folder' || meta.folderish || meta.id)) {
-      existingMeta = meta;
-      existingLink = await storage.ensureSharedLink(db, path);
-      console.log(`[CASE_DROPBOX] adopted pre-existing folder for case ${caseId}: ${path}`);
-    }
-  } catch (err) {
-    if (!storage.isNotFound(err)) {
-      console.warn(`[CASE_DROPBOX] pre-existing folder probe failed for ${caseId}, creating: ${err.message}`);
+  if (!pathBound) {
+    try {
+      const meta = await storage.stat(db, path);
+      if (meta && (meta['.tag'] === 'folder' || meta.folderish || meta.id)) {
+        existingMeta = meta;
+        existingLink = await storage.ensureSharedLink(db, path);
+        console.log(`[CASE_DROPBOX] adopted pre-existing folder for case ${caseId}: ${path}`);
+      }
+    } catch (err) {
+      if (!storage.isNotFound(err)) {
+        console.warn(`[CASE_DROPBOX] pre-existing folder probe failed for ${caseId}, creating: ${err.message}`);
+      }
     }
   }
 
   const result = existingLink
     ? { path, existed: true, subfolders_created: [], shared_link: existingLink, external_id: existingMeta && existingMeta.id ? String(existingMeta.id) : null }
     : await (async () => {
-        const made = await storage.ensureFolder(db, { path }, { subfolders, humanLink: true });
-        return { path: made.path, existed: made.existed, subfolders_created: made.subfolders, shared_link: made.humanLink, external_id: made.externalId || null };
+        const made = await storage.ensureFolder(db, { path }, pathBound ? { subfolders } : { subfolders, humanLink: true });
+        return { path: made.path, existed: made.existed, subfolders_created: made.subfolders, shared_link: pathBound ? null : made.humanLink, external_id: made.externalId || null };
       })();
-  if (!result.shared_link) {
+  if (!pathBound && !result.shared_link) {
     throw new Error(`ensureCaseDropboxFolder: folder created at "${result.path}" but no shared link returned`);
+  }
+  if (pathBound && !result.path) {
+    throw new Error('ensureCaseDropboxFolder: the storage provider returned no folder path');
   }
 
   // The binding row IS the record (ref/DOCUMENTS_V3_DESIGN.md §3; D3d-2). The
   // handle comes free from the create reply or the adopt probe; the path is the
   // one the folder was made at.
-  await require('./entityFolderService').setResolved(db, {   // deferred require (convention)
+  await entityFolders.setResolved(db, {
     kind: 'case', id: caseId, externalId: result.external_id || null,
     pathLower: result.path ? String(result.path).toLowerCase() : null, pathDisplay: result.path || null,
     humanLink: result.shared_link,

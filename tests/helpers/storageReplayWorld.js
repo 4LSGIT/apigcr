@@ -163,7 +163,7 @@ function makeDb(w) {
     // ── entity_folders (D3b-1): modelled as state so a later read sees an earlier write, as MySQL would ──
     // keyed by case_id for kind 'case' (the sync reads list them by case) and 'contact:<id>' for kind 'contact' (D3c-2)
     const efKey = (kind, id) => (kind === 'case' ? String(id) : `${kind}:${id}`);
-    if (/^SELECT external_id, path_lower, human_link FROM entity_folders WHERE entity_kind = \? AND entity_id = \? AND source = \?/.test(s)) {
+    if (/^SELECT external_id, path_lower, path_display, human_link FROM entity_folders WHERE entity_kind = \? AND entity_id = \? AND source = \?/.test(s)) {
       const b = w.entityFolders[efKey(params[0], params[1])];
       return rows(b ? [{ external_id: b.external_id ?? null, path_lower: b.path_lower ?? null, human_link: b.human_link ?? null }] : []);
     }

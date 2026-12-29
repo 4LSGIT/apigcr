@@ -158,7 +158,7 @@ function makeDb({
         const kase_ = cases.find(c => String(c.case_id) === String(params[0]));
         return [hit ? [{ ...hit, human_link: hit.human_link ?? (kase_ ? kase_.case_dropbox : null) }] : []];
       }
-      if (/^SELECT external_id, path_lower, human_link FROM entity_folders WHERE entity_kind = \? AND entity_id = \? AND source = \?/.test(flat)) {
+      if (/^SELECT external_id, path_lower, path_display, human_link FROM entity_folders WHERE entity_kind = \? AND entity_id = \? AND source = \?/.test(flat)) {
         const hit = cache.find(c => String(c.case_id) === String(params[1]));
         const kase_ = cases.find(c => String(c.case_id) === String(params[1]));
         const link = (hit && hit.human_link) || (kase_ ? kase_.case_dropbox : null);

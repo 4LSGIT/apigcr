@@ -4930,3 +4930,25 @@ appointment came from"). The rest:
   stale lead); a `role = 'case'` pipeline template for Mediation (without one a retained
   mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
   `storage_folders` (the default path gives `Potential - Mediation`).
+
+## From the storage-seam arc — D5c-2b folders without links (2026-12-29) — deferred
+
+- **`tests/storageReplay.mysql.test.js` cannot start.** It builds `case_folder_cache`
+  from `ref/database.sql` and writes `cases.case_dropbox`; both left the schema in
+  D3d-3, so its `beforeAll` fails on a real engine (it skips in CI, where no URL is
+  set, which is why nobody saw it). D5c-2b updated four of its pinned
+  `caseFolderLink` returns by reading only. Repair it on `entity_folders` alone, or
+  retire it in favour of the twins that replaced its cases.
+- **A firm moved onto storage without human links.** Bindings are per source, so
+  after a switch every case reads as unbound and the next filing binds a new path
+  with no task and no warning. The slice that moves a firm carries the bindings and
+  the documents across before the switch.
+- **`mergeCases` on storage without human links.** The loser's binding row is
+  removed and the survivor adopts only a link, so a path-bound loser's path is
+  dropped; its documents keep their old logical paths.
+- **`path_lower` is the lower-cased path on every provider** (`setResolved` callers).
+  Whether that is right for case-sensitive logical paths is undecided; the ladders
+  read `path_display`.
+- **The case page on storage without human links** still offers "Create Dropbox
+  Folder" (`case_dropbox` is null for a path binding), and
+  `storage_ensure_case_folder` returns `shared_link: null`. D5c-2e / D5c-3.

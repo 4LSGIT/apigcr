@@ -21,6 +21,13 @@
  *     and resolved_at go NULL, so a row never pairs a new link with the old
  *     folder's handle; the sweep re-resolves NULL-first. A blank link removes
  *     the row.
+ * A PROVIDER WITHOUT HUMAN LINKS (capabilities.humanLink === false — app-owned
+ * storage, D5c-2b): the binding is its stored PATH. There is no link to write:
+ * setHumanLink refuses a link and leaves the row alone on a blank one;
+ * `bound` (caseFolderLink, contactFolder) is true for a row with a path;
+ * folderPath answers that path with no provider call. A provider that has
+ * human links is bound by its link alone, as ever: a row with a path and no
+ * link there (a never-linked error row) is not bound.
  * READERS: caseFolderLink is the case folder's link (the API field
  * `case_dropbox` on the case payload is an alias of it — caseService.getCase
  * fills it from here, updateCase / createCase write it through setHumanLink);
@@ -43,6 +50,42 @@ const DEFAULT_SOURCE = () => require('./documentSourceService').configured();   
 const RESOLVE_ERROR_MAX = 255;
 const EXTERNAL_ID_MAX = 191;
 const HUMAN_LINK_MAX = 512;
+
+/**
+ * True when `source` names a registered provider that declares it has no human
+ * links. An unregistered source, or a provider that declares nothing, is
+ * treated as one that has them (the behaviour before D5c-2b). Only "no such
+ * provider" reads as false: any other failure (no tenant to ask the configured
+ * provider of) is the caller's error, so a pre-check never passes on a guess.
+ */
+function noHumanLink(source) {
+  const sources = require('./documentSourceService');   // deferred require (convention)
+  const name = source || DEFAULT_SOURCE();
+  let p;
+  try {
+    p = sources.get(name);
+  } catch (err) {
+    if (/^unknown document source\b/.test((err && err.message) || '')) return false;
+    throw err;
+  }
+  return !!(p && p.capabilities && p.capabilities.humanLink === false);
+}
+
+/**
+ * Refuse a link written to a provider that has none (D5c-2b). Throws an Error
+ * with code STORAGE_NO_HUMAN_LINK and status 400 (the status PATCH /api/cases/:id
+ * and createCase's own refusals carry); a blank link, or a provider with human
+ * links, passes. Sync, no database: updateCase / createCase call it BEFORE
+ * their first write, setHumanLink calls it again.
+ */
+function assertLinkWritable({ source, humanLink } = {}) {
+  const link = humanLink == null ? '' : String(humanLink).trim();
+  if (!link || !noHumanLink(source)) return;
+  const e = new Error('This firm\'s document storage has no folder links: a folder link cannot be saved.');
+  e.code = 'STORAGE_NO_HUMAN_LINK';
+  e.status = 400;
+  throw e;
+}
 
 function _clamp(v, n) {
   if (v == null) return null;
@@ -145,13 +188,19 @@ async function setRelinkDismissed(db, { kind, ids, source, dismissed, by }, { st
  * field `case_dropbox` IS this write — there is no column behind it). The same
  * link is a no-op; a changed link keeps ONLY the link (handle, paths, error, resolved_at
  * → NULL — the old folder's handle must not survive under a new link; the sweep
- * re-resolves NULL-first); a blank link removes the row. Assignment order
+ * re-resolves NULL-first); a blank link removes the row. On a provider without
+ * human links a link is refused (assertLinkWritable) and a blank one changes
+ * nothing — the row is a path binding the case form must not remove. Assignment order
  * matters: MySQL evaluates ON DUPLICATE KEY UPDATE left to right, so human_link
  * is compared in every IF and assigned LAST.
  */
 async function setHumanLink(db, { kind, id, source, humanLink }, { strict = true } = {}) {
   const k = _key({ kind, id, source });
   const link = humanLink == null ? '' : String(humanLink).trim();
+  if (noHumanLink(k.source)) {
+    assertLinkWritable({ source: k.source, humanLink: link });   // thrown whatever `strict` says: a refusal, not a failed write
+    return { affectedRows: 0 };
+  }
   if (!link) return remove(db, k, { strict });
   return _run(db, strict, `setHumanLink ${k.kind} ${k.id}`, async () => {
     const [r] = await db.query(
@@ -192,22 +241,26 @@ async function remove(db, { kind, id, source }, { strict = true } = {}) {
  * costs one more read, of the cases PK (never the column). `link` null with
  * `found` true = unbound, or a row without a link (a never-resolved error row).
  * Links are trimmed by construction (setHumanLink / setResolved trim).
- * @returns {Promise<{found:boolean, link:string|null, via:'binding'|null, externalId:string|null, pathLower:string|null}>}
+ * `bound` is "this case has a folder": a link, or — on a provider without human
+ * links — a stored path; `path` is the stored path (display, else lower).
+ * @returns {Promise<{found:boolean, link:string|null, via:'binding'|null, externalId:string|null, pathLower:string|null, path:string|null, bound:boolean}>}
  */
 async function caseFolderLink(db, caseId, { source } = {}) {
   const k = _key({ kind: 'case', id: caseId, source });
   const [[b]] = await db.query(
-    'SELECT external_id, path_lower, human_link FROM entity_folders WHERE entity_kind = ? AND entity_id = ? AND source = ? LIMIT 1',
+    'SELECT external_id, path_lower, path_display, human_link FROM entity_folders WHERE entity_kind = ? AND entity_id = ? AND source = ? LIMIT 1',
     [k.kind, k.id, k.source],
   );
   if (!b) {
     const [[row]] = await db.query('SELECT case_id FROM cases WHERE case_id = ? LIMIT 1', [k.id]);
-    return { found: !!row, link: null, via: null, externalId: null, pathLower: null };
+    return { found: !!row, link: null, via: null, externalId: null, pathLower: null, path: null, bound: false };
   }
   const externalId = b.external_id ? String(b.external_id) : null;
   const pathLower = b.path_lower ? String(b.path_lower) : null;
-  const bound = b.human_link != null ? String(b.human_link).trim() : '';
-  return { found: true, link: bound || null, via: bound ? 'binding' : null, externalId, pathLower };
+  const link = b.human_link != null ? String(b.human_link).trim() : '';
+  const path = (b.path_display ? String(b.path_display) : null) || pathLower;
+  const bound = !!link || (!!path && noHumanLink(k.source));
+  return { found: true, link: link || null, via: link ? 'binding' : null, externalId, pathLower, path, bound };
 }
 
 /**
@@ -228,19 +281,42 @@ async function casePathLower(db, caseId, { source, resolvedOnly = false } = {}) 
 
 /**
  * A contact's folder binding (D3c-2). Contacts have no legacy column: the
- * binding IS the record. `bound` false = no row or no link.
+ * binding IS the record. `bound` false = no row or no link — on a provider
+ * without human links, no row or no stored path (D5c-2b).
  * @returns {Promise<{bound:boolean, link:string|null, externalId:string|null, pathLower:string|null, pathDisplay:string|null}>}
  */
 async function contactFolder(db, contactId, { source } = {}) {
   const b = await get(db, { kind: 'contact', id: contactId, source });
   const link = b && b.human_link != null ? String(b.human_link).trim() : '';
+  const pathLower = b && b.path_lower ? String(b.path_lower) : null;
+  const pathDisplay = b && b.path_display ? String(b.path_display) : null;
   return {
-    bound: !!link,
+    bound: !!link || (!!(pathDisplay || pathLower) && noHumanLink(source)),
     link: link || null,
     externalId: b && b.external_id ? String(b.external_id) : null,
-    pathLower: b && b.path_lower ? String(b.path_lower) : null,
-    pathDisplay: b && b.path_display ? String(b.path_display) : null,
+    pathLower,
+    pathDisplay,
   };
+}
+
+/**
+ * The provider path of a bound folder (D5c-2b) — what every filing ladder joins
+ * its subfolder onto. `binding` is what caseFolderLink / contactFolder return,
+ * or { link, path }. With a link: exactly the configured provider's
+ * resolveHumanLink (one provider read, as each ladder made it before). Without
+ * one, on a provider that has no human links: the stored path, no provider
+ * call. Anything else throws — a caller asks only for a binding that is bound.
+ * The CONFIGURED provider judges, whatever source the binding was read under:
+ * no caller names another source today, and one that did would fail closed here.
+ * @returns {Promise<string>}
+ */
+async function folderPath(db, binding, ctx) {
+  const b = binding || {};
+  const sources = require('./documentSourceService');   // deferred require (convention)
+  if (b.link) return sources.get(DEFAULT_SOURCE()).resolveHumanLink(db, b.link, { expectFolder: true }, ctx);
+  const path = b.path || b.pathDisplay || b.pathLower || null;
+  if (path && noHumanLink()) return String(path);
+  throw new Error('entityFolderService.folderPath: this binding has no folder (no link' + (noHumanLink() ? ' and no stored path)' : ')'));
 }
 
 /** The binding row, or null. */
@@ -253,4 +329,4 @@ async function get(db, { kind, id, source }) {
   return row || null;
 }
 
-module.exports = { setResolved, setError, setPaths, setHumanLink, setRelinkDismissed, remove, get, caseFolderLink, casePathLower, contactFolder, KINDS, DEFAULT_SOURCE, RESOLVE_ERROR_MAX, EXTERNAL_ID_MAX, HUMAN_LINK_MAX };
+module.exports = { setResolved, setError, setPaths, setHumanLink, setRelinkDismissed, remove, get, caseFolderLink, casePathLower, contactFolder, folderPath, noHumanLink, assertLinkWritable, KINDS, DEFAULT_SOURCE, RESOLVE_ERROR_MAX, EXTERNAL_ID_MAX, HUMAN_LINK_MAX };

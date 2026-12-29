@@ -20,8 +20,9 @@
  *   - name, logical path, owner, links live in the DATABASE. move / rename
  *     here change nothing in the bucket and say so in what they return
  *     (`stored: 'unchanged'`); the caller's row UPDATE is the move;
- *   - a "folder" is a projection of those paths. ensureFolder creates nothing.
- *     A folder's handle IS its logical path.
+ *   - a "folder" is a projection of those paths. ensureFolder creates nothing
+ *     and answers no handle (externalId null): a folder is not a stored thing,
+ *     and its binding (entity_folders) is its logical path.
  * The path and name an object was FIRST stored under ride on it as custom
  * metadata (yc-path, yc-name, percent-encoded). They are a label for a person
  * reading the bucket without the database (the export job, a restore) and are
@@ -414,7 +415,7 @@ const gcsProvider = {
     return _entry(key, meta, { path });
   },
 
-  /** Folders are a projection: nothing is created, and the folder's handle is its logical path. */
+  /** Folders are a projection: nothing is created and there is no handle — the caller keeps the logical path. */
   async ensureFolder(db, dest = {}, opts = {}) {
     bucketName(db);                                       // a firm with no bucket has no folders either
     let path;
@@ -422,7 +423,7 @@ const gcsProvider = {
     else if (dest && typeof dest.path === 'string') path = normalizePath(dest.path);
     if (!path) throw _err('STORAGE_GCS_BAD_DEST', 'ensureFolder needs path, or parent and name');
     const subfolders = (Array.isArray(opts.subfolders) ? opts.subfolders : []).map((s) => joinPath(path, s));
-    return { externalId: path, path, existed: true, subfolders, humanLink: null };
+    return { externalId: null, path, existed: true, subfolders, humanLink: null };
   },
 
   /**

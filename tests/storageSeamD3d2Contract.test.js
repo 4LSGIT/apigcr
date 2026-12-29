@@ -57,7 +57,7 @@ function caseDb(priorRow, { bindingLink = null, bindingFails = false, columnValu
         return [priorRow ? [{ ...priorRow, ...(columnValue !== undefined ? { case_dropbox: columnValue } : {}) }] : []];
       }
       if (/FROM information_schema\.COLUMNS/.test(s)) return [COLUMNS.map(c => ({ COLUMN_NAME: c }))];
-      if (/^SELECT external_id, path_lower, human_link FROM entity_folders/.test(s)) {
+      if (/^SELECT external_id, path_lower, path_display, human_link FROM entity_folders/.test(s)) {
         reads.push(s);
         return [bindingLink ? [{ external_id: null, path_lower: null, human_link: bindingLink }] : []];
       }
@@ -167,7 +167,7 @@ describe('mergeCases — the folder link ledger on the binding', () => {
       const s = String(sql).replace(/\s+/g, ' ').trim();
       seen.push({ s, params });
       if (/^SELECT \* FROM cases WHERE case_id IN/.test(s)) return [[{ case_id: SURVIVOR, ...base }, { case_id: LOSER, ...base }]];
-      if (/^SELECT external_id, path_lower, human_link FROM entity_folders/.test(s)) {
+      if (/^SELECT external_id, path_lower, path_display, human_link FROM entity_folders/.test(s)) {
         const link = params[1] === SURVIVOR ? survivorLink : loserLink;
         return [link ? [{ external_id: null, path_lower: null, human_link: link }] : []];
       }

@@ -43,6 +43,11 @@
  *      point straight at the file.
  *   4. unsorted also fails                     → { filed:false } as before.
  *
+ * On storage without human links (capabilities.humanLink === false, D5c-2b) a
+ * case is bound by its stored PATH (entityFolderService `bound` / folderPath):
+ * rung 1 reads that path with no provider call, and rung 2's auto-create emits
+ * NO warning — nobody can have made an unlinked folder by hand there.
+ *
  * `placement` ('case' | 'unsorted') rides on the verdict so the announcer can
  * word the task truthfully — "move this file" is a different job from
  * "download it from Zoho by hand".
@@ -176,7 +181,7 @@ function buildFilename({ completedAt, documentName, suffix, ext, nameBudget = MA
  * 69 of 1066 live cases had no folder link at all (measured 2026-10), so the empty
  * branch is a real, regularly-exercised path rather than a theoretical one.
  *
- * @returns {Promise<{ok:boolean, sharedLink?:string, reason?:string, note?:string}>}
+ * @returns {Promise<{ok:boolean, sharedLink?:string|null, path?:string, reason?:string, note?:string}>}
  */
 async function resolveTarget(db, request) {
   if (request.linkable_type !== 'case') {
@@ -202,14 +207,16 @@ async function resolveTarget(db, request) {
       note: `Case "${request.linkable_id}" was not found, so the signed document could not be filed.`,
     };
   }
-  if (!bound.link) {
+  if (!bound.bound) {
     return {
       ok: false,
       reason: 'no_case_dropbox',
       note: `Case "${request.linkable_id}" has no Dropbox folder link (case_dropbox is empty).`,
     };
   }
-  return { ok: true, sharedLink: bound.link };
+  // D5c-2b: on storage without human links the case is bound by its stored
+  // path — no link; `path` is carried only then.
+  return bound.link ? { ok: true, sharedLink: bound.link } : { ok: true, sharedLink: null, path: bound.path };
 }
 
 /**
@@ -336,7 +343,8 @@ async function prepareUnsortedFolder(db, request) {
 async function prepareCaseFolder(db, request) {
   const warnings = [];
   const target = await resolveTarget(db, request);
-  let sharedLink = target.ok ? target.sharedLink : null;
+  const pathBound = entityFolders().noHumanLink();   // D5c-2b: storage without human links binds by path
+  let folder = target.ok ? { link: target.sharedLink || null, path: target.path || null } : null;   // the case's folder as a binding
   let primaryReason = target.ok ? null : target.reason;
   let fallbackNote  = target.ok ? null : target.note;
 
@@ -345,8 +353,10 @@ async function prepareCaseFolder(db, request) {
     try {
       const caseService = require('./caseService');   // deferred require (convention)
       const ensured = await caseService.ensureCaseDropboxFolder(db, String(request.linkable_id));
-      sharedLink = ensured.shared_link;
-      warnings.push(
+      folder = { link: ensured.shared_link || null, path: ensured.path || null };
+      // No warning on storage without human links: nobody can have made an
+      // unlinked folder by hand there, so there is nothing for a person to do.
+      if (!pathBound) warnings.push(
         `Case "${request.linkable_id}" had no Dropbox folder linked, so one was created automatically` +
         (ensured.shared_link ? `: ${ensured.shared_link}` : '.') +
         ` If this case already had a folder that was never linked, move its contents into the new ` +
@@ -359,11 +369,11 @@ async function prepareCaseFolder(db, request) {
   }
 
   // ── rung 1 (possibly via rung 2): the case folder ─────────────────────────
-  if (sharedLink) {
+  if (folder && (folder.link || (pathBound && folder.path))) {
     try {
       const ctx = await storage().context(db);
       const { credentialId } = ctx;
-      const caseFolder = await storage().resolveHumanLink(db, sharedLink, { expectFolder: true }, ctx);
+      const caseFolder = await entityFolders().folderPath(db, folder, ctx);
       // files/upload creates missing parents, but creating it explicitly keeps
       // the failure legible: "could not make the folder" beats a 409 buried in
       // an upload error. Idempotent — an existing folder returns existed:true.

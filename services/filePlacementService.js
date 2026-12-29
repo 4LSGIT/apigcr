@@ -29,6 +29,13 @@
  *      in a per-case subfolder named "{case_id} - {lfm name}" so one case's
  *      strays stay together — plus a move-task raised only AFTER the upload
  *      actually lands.
+ * STORAGE WITHOUT HUMAN LINKS (capabilities.humanLink === false, D5c-2b): a
+ * case or contact is bound by its stored PATH (entityFolderService `bound` /
+ * folderPath), rung 1 reads that path with no provider call, and rung 2's
+ * auto-create raises NO task and NO warning — nobody can have made an unlinked
+ * folder by hand there, so there is nothing for a person to merge. (True for a
+ * firm born on that storage; a firm moved onto it from Dropbox needs its
+ * bindings carried across first — ref/DOCUMENTS_V3_DESIGN.md, D5 row.)
  * For contact / appt / unlinked: straight to the bin root as a loose file
  * carrying `unsortedFilenamePrefix`, and NO task (the caller owns whatever
  * surfaces these; a task per anonymous file would duplicate that signal).
@@ -302,8 +309,9 @@ async function _preparePlacement(db, {
 
   if (linkType === 'case') {
     const caseId = String(linkId);
-    let sharedLink = null;
+    let folder = null;        // the case's folder as a binding: { link, path }
     let fallbackNote = null;
+    const pathBound = entityFolders().noHumanLink();   // D5c-2b: storage without human links binds by path
 
     let bound = null;
     try {
@@ -312,28 +320,30 @@ async function _preparePlacement(db, {
       fallbackNote = `Could not read the case row: ${err.message}`;
     }
 
-    if (bound && bound.link) {
-      sharedLink = bound.link;
+    if (bound && bound.bound) {
+      folder = bound;
     } else if (bound && bound.found) {
       // ── rung 2: auto-create the case folder ─────────────────────────────
       try {
         const caseService = require('./caseService');   // deferred require (convention)
         const ensured = await caseService.ensureCaseDropboxFolder(db, caseId);
-        sharedLink = ensured.shared_link;
-        const warn =
-          `Case "${caseId}" had no Dropbox folder linked, so one was created automatically` +
-          (ensured.shared_link ? `: ${ensured.shared_link}` : '.') +
-          ' If this case already had a folder that was never linked, merge the two and re-link ' +
-          'the original on the case page.';
-        warnings.push(warn);
-        // Raised NOW, not after upload: the folder exists and is linked to
-        // the case whether or not the upload then succeeds.
-        await _raiseTask(db, {
-          caseId,
-          title: `Dropbox folder auto-created for case ${caseId}`,
-          desc: warn,
-          taskSource, logTag,
-        });
+        folder = { link: ensured.shared_link || null, path: ensured.path || null };
+        if (!pathBound) {
+          const warn =
+            `Case "${caseId}" had no Dropbox folder linked, so one was created automatically` +
+            (ensured.shared_link ? `: ${ensured.shared_link}` : '.') +
+            ' If this case already had a folder that was never linked, merge the two and re-link ' +
+            'the original on the case page.';
+          warnings.push(warn);
+          // Raised NOW, not after upload: the folder exists and is linked to
+          // the case whether or not the upload then succeeds.
+          await _raiseTask(db, {
+            caseId,
+            title: `Dropbox folder auto-created for case ${caseId}`,
+            desc: warn,
+            taskSource, logTag,
+          });
+        }
         console.log(`${logTag} auto-created case folder for ${caseId}: ${ensured.path || '(pre-existing)'}`);
       } catch (err) {
         fallbackNote = `Case "${caseId}" has no Dropbox folder and auto-creating one failed (${err.message}).`;
@@ -343,9 +353,9 @@ async function _preparePlacement(db, {
     }
 
     // ── rung 1 (possibly via rung 2): <case folder>/<subfolder> ────────────
-    if (sharedLink) {
+    if (folder && (folder.link || (pathBound && folder.path))) {
       try {
-        const caseFolder = await storage().resolveHumanLink(db, sharedLink, { expectFolder: true }, ctx);
+        const caseFolder = await entityFolders().folderPath(db, folder, ctx);
         // files/upload creates missing parents, but creating explicitly keeps
         // the failure legible (e-sign convention). Idempotent.
         const created = await storage().ensureFolder(db, {
@@ -383,12 +393,14 @@ async function _preparePlacement(db, {
     try {
       const caseService = require('./caseService');   // deferred require (convention)
       const cf = await caseService.ensureContactFolder(db, String(linkId));
-      if (cf.enabled && cf.shared_link) {
+      const pathBound = entityFolders().noHumanLink();   // D5c-2b: storage without human links binds by path
+      if (cf.enabled && (cf.shared_link || (pathBound && cf.path))) {
         if (!cf.existed) {
-          warnings.push(`Contact "${linkId}" had no folder, so one was created automatically: ${cf.shared_link}`);
+          // no warning on storage without human links: there is no link to hand anyone, and nothing to do
+          if (!pathBound) warnings.push(`Contact "${linkId}" had no folder, so one was created automatically: ${cf.shared_link}`);
           console.log(`${logTag} auto-created contact folder for ${linkId}: ${cf.path || '(pre-existing)'}`);
         }
-        const contactFolder = await storage().resolveHumanLink(db, cf.shared_link, { expectFolder: true }, ctx);
+        const contactFolder = await entityFolders().folderPath(db, { link: cf.shared_link || null, path: cf.path || null }, ctx);
         const created = await storage().ensureFolder(db, {
           path: storage().joinPath(contactFolder, subfolder),
         }, ctx);
@@ -439,7 +451,9 @@ async function _preparePlacement(db, {
  * the moment it runs), rung 1 does not create the subfolder, rung 3 names the
  * move task instead of raising it. The one provider call is resolveLocation
  * (sharing/get_shared_link_metadata — a read): a dead link is reported the
- * way the ladder would degrade on it. A change to _preparePlacement's
+ * way the ladder would degrade on it. On storage without human links (D5c-2b)
+ * the bound path is read from the binding with no provider call, and the
+ * auto_create rung promises no task (the ladder raises none there). A change to _preparePlacement's
  * branching belongs here too; tests/filePlacementService.test.js pins the
  * two against each other rung by rung.
  *
@@ -463,10 +477,10 @@ async function describePlacement(db, {
       reason = `Could not read the case row: ${err.message}`;
     }
     const link = bound && bound.link ? bound.link : null;
-    if (link) {
+    if (bound && bound.bound) {
       try {
         const ctx = await storage().context(db);
-        const caseFolder = await storage().resolveHumanLink(db, link, { expectFolder: true }, ctx);
+        const caseFolder = await entityFolders().folderPath(db, bound, ctx);
         return {
           rung: 'case', placement: 'case', folder_path: storage().joinPath(caseFolder, subfolder), subfolder,
           filename_prefix: '', task: null, note: null, case_dropbox: link, reason: null,
@@ -478,6 +492,15 @@ async function describePlacement(db, {
       // Rung 2: the ladder creates the case folder through
       // caseService.ensureCaseDropboxFolder (stage-aware template) and raises
       // the staff task at create time. Reported, not done.
+      if (entityFolders().noHumanLink()) {
+        // D5c-2b: no task is raised there, so none is promised.
+        return {
+          rung: 'auto_create', placement: 'case', folder_path: null, subfolder,
+          filename_prefix: '', case_dropbox: null, reason: null,
+          task: null,
+          note: `Case "${caseId}" has no folder yet, so one is created automatically and bound to the case.`,
+        };
+      }
       return {
         rung: 'auto_create', placement: 'case', folder_path: null, subfolder,
         filename_prefix: '', case_dropbox: null, reason: null,
@@ -510,7 +533,7 @@ async function describePlacement(db, {
         const bound = await entityFolders().contactFolder(db, String(linkId));
         if (bound.bound) {
           const ctx = await storage().context(db);
-          const contactFolder = await storage().resolveHumanLink(db, bound.link, { expectFolder: true }, ctx);
+          const contactFolder = await entityFolders().folderPath(db, bound, ctx);
           return {
             rung: 'contact', placement: 'contact', folder_path: storage().joinPath(contactFolder, subfolder), subfolder,
             filename_prefix: '', task: null, note: null, case_dropbox: null, reason: null,

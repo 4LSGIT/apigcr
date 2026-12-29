@@ -359,11 +359,11 @@ describe('bytes get an opaque key; the path is the caller\'s', () => {
 });
 
 describe('folders are a projection', () => {
-  test('ensureFolder creates nothing and hands back the logical path as the handle', async () => {
+  test('ensureFolder creates nothing and hands back the logical path, with NO handle (D5c-2b: a folder is not a stored thing; its binding is the path)', async () => {
     expect(await inTenant(A, () => P.ensureFolder(DB, { path: '/  Cases// Doe/' }, { subfolders: [' Docket', 'Drafts'], humanLink: true })))
-      .toEqual({ externalId: '/  Cases/ Doe', path: '/  Cases/ Doe', existed: true, subfolders: ['/  Cases/ Doe/ Docket', '/  Cases/ Doe/Drafts'], humanLink: null });
+      .toEqual({ externalId: null, path: '/  Cases/ Doe', existed: true, subfolders: ['/  Cases/ Doe/ Docket', '/  Cases/ Doe/Drafts'], humanLink: null });
     expect(await inTenant(A, () => P.ensureFolder(DB, { parent: '/Clients', name: 'Doe, Jane' })))
-      .toMatchObject({ externalId: '/Clients/Doe, Jane', path: '/Clients/Doe, Jane', subfolders: [] });
+      .toMatchObject({ externalId: null, path: '/Clients/Doe, Jane', subfolders: [] });
     expect((await inTenant(A, () => P.ensureFolder(DB, { parent: '/Clients', name: 'a/b' })).catch((x) => x)).code).toBe('STORAGE_GCS_BAD_DEST');
     expect((await inTenant(A, () => P.ensureFolder(DB, {})).catch((x) => x)).code).toBe('STORAGE_GCS_BAD_DEST');
     expect(world.calls).toEqual([]);

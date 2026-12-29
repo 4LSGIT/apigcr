@@ -2863,6 +2863,8 @@ tests/storageSeamD3d1CaseFolderLink.test.js
 tests/storageSeamD3d2Contract.test.js
 tests/storageSeamD3d3Drop.test.js
 tests/storageSeamD3eConfiguredProvider.test.js
+tests/storageSeamD5c2bPathBinding.mysql.test.js
+tests/storageSeamD5c2bPathBinding.test.js
 tests/storageService.putStream.tenant.test.js
 tests/su.stepup.test.js
 tests/systemAlertStatusFn.test.js
