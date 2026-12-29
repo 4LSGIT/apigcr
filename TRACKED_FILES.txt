@@ -1395,6 +1395,7 @@ scripts/supportReplyColumns.js
 scripts/sweep_validate_live.js
 scripts/taskEmailModeMigrate.js
 scripts/tasksMcpGrantColumn.js
+scripts/tenantStarterSeed.js
 scripts/tenantTemplateFidelityFix.js
 scripts/tenants.js
 scripts/test_availability.js
@@ -1642,6 +1643,7 @@ services/platform/schemaDrift.js
 services/platform/schemaDriftWatch.js
 services/platform/schemaTemplate.js
 services/platform/tenantOverview.js
+services/platform/tenantStarter.js
 services/portalAuthService.js
 services/portalCallbackService.js
 services/portalCaseService.js
@@ -2919,6 +2921,8 @@ tests/templateAdmin.listSource.test.js
 tests/templateRenderService.test.js
 tests/tenant.test.js
 tests/tenantAmbient.listeners.test.js
+tests/tenantBlankDefaults.appt.test.js
+tests/tenantBlankDefaults.test.js
 tests/tenantCaches.auth.test.js
 tests/tenantCaches.data.test.js
 tests/tenantCaches.data2.test.js
@@ -2958,6 +2962,8 @@ tests/tenantRegistry.test.js
 tests/tenantRenumber.mysql.test.js
 tests/tenantSettingsLoad.oneTenant.capture.test.js
 tests/tenantSpine.sweep.test.js
+tests/tenantStarter.mysql.test.js
+tests/tenantStarter.test.js
 tests/tenantState.sweep.test.js
 tests/tenantTemplateFidelity.mysql.test.js
 tests/tenantTemplateFidelityFix.rules.test.js

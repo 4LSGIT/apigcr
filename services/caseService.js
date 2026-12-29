@@ -1720,13 +1720,15 @@ async function ensureCaseDropboxFolder(db, caseId, { force = false } = {}) {
 
   const settingsMap = await _loadCaseFolderTemplates(db);
   const stageMap    = settingsMap[stage] || {};
+  // the code default, per tenant, at the point of use (DEFAULT_CASE_FOLDER_TEMPLATES is the implicit tenant's)
+  const codeTemplates = require('../lib/storageDefaults').storageDefault('dropbox_case_folder_templates');
   const template    = stageMap[`${values.case_type}:${values.case_subtype}`]
                    ?? stageMap[values.case_type]
                    ?? stageMap.default
-                   ?? DEFAULT_CASE_FOLDER_TEMPLATES[stage].default;
+                   ?? codeTemplates[stage].default;
   const subTemplates = Array.isArray(stageMap.subfolders)
     ? stageMap.subfolders
-    : DEFAULT_CASE_FOLDER_TEMPLATES[stage].subfolders;
+    : codeTemplates[stage].subfolders;
 
   // D3c-2: {{contact_folder}} = the primary contact's bound folder PATH (the
   // nested contact → case tree; created on demand), resolved only when a

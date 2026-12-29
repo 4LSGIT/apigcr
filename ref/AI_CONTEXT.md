@@ -6408,12 +6408,38 @@ Operator's steps: `ref/TENANCY_RUNBOOK.md`, "A migration on every tenant".
   operator superuser, `user_type` 1: `disabled`, no password until `scripts/tenants.js
   operator-login <slug> --stdin --apply` sets one and enables it — bcrypt at
   the staff cost through `setPasswordHash`, on an active or suspended tenant,
-  never tenant 1; ledger step `operator_login`).
+  never tenant 1; ledger step `operator_login`. It stops on a live AI-app
+  connection the operator holds, on a live one the operator APPROVED for an AI
+  user — `mcp_grants` rows not revoked, read whole and asked of
+  `mcpOauthTokens.approverOf`, so no statement names `approved_by` — and on a
+  schema whose `mcp_grants` has no such column: not known, never "none").
   Each seeded user gets its `user_secrets` row — no hash, no reset link —
   from `lib/userSecrets.js` `createCredentials`, in the seed's transaction
   and only where the user has no row (the writer would put a password
   given since back to none); verify fails on a seeded user without one. The
   writer names no schema, so the seed step sends ``USE `<tenant db>` ``.
+- **The starter rows** (`services/platform/tenantStarter.js`, T8d-4): what a
+  tenant cannot work without, in words no firm chose — `firm_closed_days` =
+  `[]` (without the row `calendarService.loadRules` throws
+  `CLOSED_DAYS_UNKNOWN`), `storage_folders` (the platform tree of
+  `lib/storageDefaults.js`), one intake pipeline (`new`, `in_progress`,
+  `closed`) and one appointment type (`meeting`, 30 minutes, on both picker
+  surfaces). The seed step writes them ONCE, in the transaction that inserts
+  EVERY seed user (the first seed of the database; a run that puts one seed
+  user back writes none), and never again; they are the tenant's to change or delete, so
+  `verify` and `activate` ask for none of them. The rule of a write: a setting
+  only where the tenant has no row under the key, a group only where every
+  table of it is empty; INSERTs only. A tenant built before this gets them
+  from `scripts/tenantStarterSeed.js` through `tenants.js migrate` — it asks
+  the registry whose schema it is on and gives the environment-wired tenant
+  nothing (GO, nothing read further); a schema the registry does not know is
+  a NO-GO. Never by hand: a shell that lacks `IMPLICIT_TENANT_ID` after a
+  renumber takes the firm for another tenant. The runner's shell check is the
+  first lock; the script's own is the second — before the ids are compared
+  it is a NO-GO when the schema's registry row carries the wired tenant's
+  slug (`tenant.implicit().slug`) under another id, when the registry has no
+  row under the shell's implicit id, or when that row's slug is another. Not seeded, on purpose: case types, matter pipelines, contact
+  roles and relations, reminder sequences (`ref/plans.md`).
 - **The tenant's OWN `hosts` table is seeded too**, each host of the request
   `active` (the first public one the primary): `lib/publicHosts.js` reads
   that table, and a tenant with no active row there is answered 503 on every
@@ -6695,6 +6721,22 @@ host list's time limit are per tenant and unchanged.
   `A-open` rows — lines still unguarded, a count that only goes down — are two
   user ids in `services/courtExecutor.js` (the court-event provider, the Show
   Cause task's fallback assignee).
+- **Four more defaults that were the first firm's** (T8d-4), each unchanged for
+  the implicit tenant. The provider of an appointment nobody named one for:
+  `apptService.createAppt` gives the implicit tenant user 1 and refuses any
+  other tenant with a 400 (`Missing appt_with`) before any database read — there user 1
+  is the platform operator; `create_appointment` and
+  `calendarWriteService.schedule` hand `undefined` on and let it decide. The
+  marketing footer (`lib/complianceFooter.js`): the statutory debt-relief
+  wording when `marketing_debt_relief_statement` is blank, and the refusal
+  over a missing `firm_attorney_name`, are the implicit tenant's; another
+  tenant gets its own text or no such line, and is still refused without a
+  sender name, a postal address or an unsubscribe link. Storage
+  (`lib/storageDefaults.js`): writers ask `storageDefault(key)` at the point of
+  use — the implicit tenant's `STORAGE_DEFAULTS`, any other tenant's
+  `PLATFORM_STORAGE_DEFAULTS` (`/Unsorted/…`, `/Cases/{{number}} -
+  {{lfm_name}}`); never read `STORAGE_DEFAULTS` for a path, never keep the
+  answer at module scope. Closed days: seeded `[]` (the starter rows, above).
 - **A notice carrying a tenant's data goes to that tenant or nowhere** (T8d-3).
   The password reset (`routes/auth.password.js`) resolves its sender, link
   base and IT address BEFORE it looks anyone up or stores a token: a tenant

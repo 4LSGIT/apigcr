@@ -979,7 +979,7 @@ Create a new appointment with full side effects (log, 341 update, sequence cance
 | `appt_type` | string | yes | `"341 Meeting"`, `"Strategy Session"`, etc. |
 | `appt_length` | integer | yes | Length in minutes. |
 | `appt_platform` | enum | yes | `Telephone`, `Zoom`, `In-person` |
-| `appt_with` | integer | optional, default 1 | User ID. |
+| `appt_with` | integer | optional (placeholderAllowed) | User ID of the provider. Left out, the platform's first firm keeps its historical default (user 1); for every other firm there is no default and the step fails with `Missing appt_with` — name the provider. |
 | `note` | string | optional, multiline | |
 | `confirm_sms` | boolean | optional, default false | |
 | `confirm_email` | boolean | optional, default false | |

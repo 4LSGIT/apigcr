@@ -79,7 +79,7 @@ const { resolveAlertAssignee } = require('./esignAlertService');
  * trailing CR/LF from a sloppy settings edit is stripped.
  */
 const UNSORTED_PATH_KEY     = 'dropbox_unsorted_uploads_path';
-const DEFAULT_UNSORTED_PATH = require('../lib/storageDefaults').STORAGE_DEFAULTS.dropbox_unsorted_uploads_path;   // D2: the literal lives in ONE place
+const DEFAULT_UNSORTED_PATH = require('../lib/storageDefaults').STORAGE_DEFAULTS.dropbox_unsorted_uploads_path;   // D2: the literal lives in ONE place — the IMPLICIT tenant's; writers ask storageDefault()
 
 /** Subfolder under the case folder — the legacy destination, unchanged. */
 const SUBFOLDER = 'Client Uploads';
@@ -143,7 +143,7 @@ async function _unsortedBasePath(db) {
   } catch (err) {
     console.warn(`[UPLOAD TARGET] ${UNSORTED_PATH_KEY} lookup failed, using default: ${err.message}`);
   }
-  return path || DEFAULT_UNSORTED_PATH;
+  return path || require('../lib/storageDefaults').storageDefault(UNSORTED_PATH_KEY);   // per tenant, at the point of use
 }
 
 /**

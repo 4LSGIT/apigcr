@@ -209,7 +209,7 @@ async function generateFromTemplate(db, {
     fileName,
     subfolder,
     unsortedPathKey:        UNSORTED_PATH_KEY,
-    unsortedDefault:        DEFAULT_UNSORTED_PATH,
+    unsortedDefault:        require('../lib/storageDefaults').storageDefault(UNSORTED_PATH_KEY),   // per tenant, at the point of use
     unsortedFilenamePrefix: await filePlacementService.identityPrefixFor(
       db, { linkType: linkableType, linkId }, LOG_TAG
     ),

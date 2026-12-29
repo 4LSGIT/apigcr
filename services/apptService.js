@@ -1317,7 +1317,9 @@ async function createAppt(db, {
   type_key        = null,
   appt_platform,
   appt_date,
-  appt_with       = 1,
+  // The provider (users.user). NOT defaulted here: who an appointment is with
+  // when nobody said is a firm's own answer — see the validation below.
+  appt_with,
   note            = '',
   appt_source     = null,
   // Optional external-system reference (varchar(100) NOT NULL, no DB default).
@@ -1388,6 +1390,18 @@ async function createAppt(db, {
   if (!appt_length || isNaN(appt_length) || appt_length <= 0) throw new Error('Invalid appt_length');
   if (!appt_type)     throw new Error('Missing appt_type');
   if (!appt_platform) throw new Error('Missing appt_platform');
+  // No provider given (undefined, as the parameter default this replaces read
+  // it). The implicit tenant keeps the user id every caller there relied on;
+  // any other tenant has no such person — its user 1 is the platform operator
+  // — so the appointment is refused before any write (tenancy T8d-4).
+  if (appt_with === undefined) {
+    appt_with = require('../lib/tenantDefaults').implicitOnly(1, 'appt_with');   // lazy require (convention)
+    if (appt_with === null) {
+      const e = new Error('Missing appt_with — name the user this appointment is with');
+      e.status = 400;
+      throw e;
+    }
+  }
   if ((confirm_sms || confirm_email) && (!confirm_message || !confirm_message.trim())) {
     throw new Error('Confirmation message required when sending SMS or email');
   }

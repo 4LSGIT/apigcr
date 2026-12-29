@@ -25,7 +25,6 @@ const storage     = () => sources.get(sources.configured());   // D3e: the confi
 // dropbox_unsorted_court_docs_path, else lib/storageDefaults. Leading spaces are
 // sort-significant in the firm tree; the folder auto-creates on first write. Fallback filename carries case_number + timestamp.
 const FALLBACK_DIR_KEY    = 'dropbox_unsorted_court_docs_path';   // app_settings (registry: firm → Dropbox filing)
-const FALLBACK_DIR_DEFAULT = require('../lib/storageDefaults').STORAGE_DEFAULTS[FALLBACK_DIR_KEY];
 /** The row wins; blank or missing → the default (the same reading every other bin uses). */
 async function fallbackDir(db) {
   try {
@@ -34,7 +33,7 @@ async function fallbackDir(db) {
   } catch (e) {
     console.warn(`[free-look] ${FALLBACK_DIR_KEY} lookup failed, using default: ${e.message}`);
   }
-  return FALLBACK_DIR_DEFAULT;
+  return require('../lib/storageDefaults').storageDefault(FALLBACK_DIR_KEY);   // per tenant, at the point of use
 }
 const COURT_SUBFOLDER     = 'court_docs';
 const ALLOWED_HOST_SUFFIX = '.uscourts.gov'; // SSRF guard on the inbound url

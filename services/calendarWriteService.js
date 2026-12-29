@@ -147,7 +147,8 @@ async function schedule(db, {
       appt_length:   len,
       appt_platform: platform || 'telephone',
       appt_date:     `${date} ${time}`,
-      appt_with:     with_user_id == null ? 1 : Number(with_user_id),
+      // nobody named → createAppt decides (its default answers the implicit tenant only)
+      appt_with:     with_user_id == null ? undefined : Number(with_user_id),
       note:          note || '',
       actingUserId,
       source:        source_tag,

@@ -204,6 +204,27 @@ is who does it now.
   answered 503). Every
   value is typed in the code, taken from the request or generated; none is
   read from another tenant's database.
+- **The starter rows**, written once, by the run that inserts both seed
+  users (the first seed of the database), and never again
+  (`services/platform/tenantStarter.js`): the settings `firm_closed_days` =
+  `[]` (open every day — without the row nothing can be scheduled) and
+  `storage_folders` (the platform's folder tree); one intake pipeline with
+  the stages New, In progress, Closed; one appointment type, Meeting, 30
+  minutes. They are the tenant's to change or delete: `verify` asks for none
+  of them, and a later run of the stage puts none back. A tenant built
+  before this existed is given them by a migration run (the wired tenant is
+  walked first and is given nothing; a setting the tenant has and a table it
+  has filled are left as they are):
+  ```
+  node scripts/tenants.js migrate scripts/tenantStarterSeed.js            # CHECK
+  node scripts/tenants.js migrate scripts/tenantStarterSeed.js --apply
+  ```
+  Only through `tenants.js migrate`, never the script by hand. It stops
+  with a NO-GO, before reading anything of the schema, when this shell's
+  `IMPLICIT_TENANT_ID` does not agree with the registry about which tenant
+  is the wired one (it checks by the wired tenant's slug).
+  Not seeded: case types, pipelines for matters, contact roles and
+  relations, reminder sequences — T2 onwards, by the firm's admin.
 - **The operator's password:** none is seeded. The operator row cannot log
   in until `operator-login` (P11) gives it one and enables it. What replaces
   that is the console's "enter as operator".
@@ -507,8 +528,14 @@ is who does it now.
   one transaction; then reads back as the sign-in route does and compares
   the hash. Ledger step `operator_login`. Refuses tenant 1, a tenant still
   `provisioning`, a users row 1 that is not the seeded operator or has an
-  address in `email` or `recovery_email`, and an operator holding a live
-  AI-app connection (end it in the app first). The operator then signs in
+  address in `email` or `recovery_email`, an operator holding a live
+  AI-app connection or having approved a live one that acts as an AI user
+  (end it in the app first — a password change there ends both kinds; so
+  does a superuser of the tenant who disables the operator on the Users
+  page, which needs no operator sign-in), and a
+  tenant whose `mcp_grants` table has no `approved_by` column yet (run
+  `scripts/aiUserB1Migrate.js` on it first: without the column it is not
+  known what the operator approved). The operator then signs in
   on the tenant's app host. The verb cannot tell an operator never enabled
   from one a tenant's admin disabled — the two states are the same row; the
   CHECK line shows the enable. It writes the registry's ledger only, not

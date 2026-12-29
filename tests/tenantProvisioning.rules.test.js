@@ -659,3 +659,89 @@ describe('provision --doc-bucket says what set-doc-bucket says when this shell h
     expect((src.match(/\bwarnNoEnvBucket\(env, log\)/g) || []).length).toBe(3);   // the function, provision, set-doc-bucket
   });
 });
+
+// ── operator-login: a connection the operator APPROVED for an AI user (tenancy T8d-4) ──
+// The CHECK of operatorLogin over a stub that answers by SQL text. The real engine is tests/tenantOperatorLogin.mysql.test.js.
+describe('operator-login stops on a live AI-user connection the operator approved, and on a schema that cannot say', () => {
+  const prov = require('../services/platform/provisionTenant');
+  const PASSWORD = 'a-Long-Enough-Passphrase-0001';
+  const check = async ({ column = 1, grants = [], own = 0 } = {}) => {
+    const sent = [];
+    const lines = [];
+    const conn = {
+      query: async ({ sql, values }) => {
+        sent.push(sql);
+        if (/FROM `m`\.`tenants` WHERE slug = \?/.test(sql)) return [[{ id: 7, slug: 'acme', db_name: 'firm_db', status: 'active' }]];
+        if (/^SELECT username, roles, user_auth, password_version, email, recovery_email FROM `firm_db`\.`users` WHERE `user` = \?$/.test(sql)) return [[{ username: 'operator', roles: 'su', user_auth: 'disabled', password_version: 0, email: null, recovery_email: null }]];
+        if (/FROM `firm_db`\.`user_secrets` WHERE `user` = \?/.test(sql)) return [[{ has_hash: 0 }]];
+        if (/^SELECT COUNT\(\*\) AS n FROM `firm_db`\.`mcp_grants` WHERE user_id = \? AND revoked_at IS NULL$/.test(sql)) return [[{ n: own }]];
+        if (sql === 'SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND column_name = ?') {
+          expect(values).toEqual(['firm_db', 'mcp_grants', 'approved_by']);
+          return [column === null ? [] : [{ n: column }]];
+        }
+        if (sql === 'SELECT * FROM `firm_db`.`mcp_grants` WHERE revoked_at IS NULL') return [grants];
+        throw new Error(`the stub does not know: ${sql}`);
+      },
+    };
+    const r = await prov.operatorLogin(conn, { slug: 'acme', password: PASSWORD, masterDb: 'm', log: (l) => lines.push(l) });
+    return { r, sent, lines };
+  };
+  const APPROVED = (n) => `  ✗ the operator approved ${n} live connection(s) that act as an AI user — end them in the app first: the operator signed in ends them (or changes the password there, which ends them); without the operator's sign-in, a superuser of the tenant who disables the operator on the Users page ends them too`;
+  const RACED = '  ✗ it cannot be told whether the operator approved a connection that acts as an AI user: a mcp_grants row read from firm_db carries no approved_by — the column was there a moment before; run this again';
+  const UNKNOWN = '  ✗ it cannot be told whether the operator approved a connection that acts as an AI user: mcp_grants in firm_db has no approved_by column — run scripts/aiUserB1Migrate.js on this tenant first';
+
+  test('nobody approved anything: GO, and no statement names the column', async () => {
+    for (const grants of [[], [{ id: 1, user_id: 5, approved_by: null }, { id: 2, user_id: 9, approved_by: 6 }, { id: 3, user_id: 9, approved_by: 0 }]]) {
+      const { r, sent } = await check({ grants });
+      expect(r).toMatchObject({ ok: true, changed: false, problem: null, pending: 2 });
+      expect(sent.filter((s) => /approved_by/.test(s))).toEqual([]);
+      expect(sent.filter((s) => !/^SELECT\b/.test(s))).toEqual([]);
+    }
+  });
+
+  test('a live connection the operator approved: stopped, counted, said — whoever it acts as, and as a number or as text', async () => {
+    const one = await check({ grants: [{ id: 1, user_id: 9, approved_by: prov.OPERATOR_USER }, { id: 2, user_id: 9, approved_by: 6 }] });
+    expect(one.r).toMatchObject({ ok: false, changed: false, problem: '1 thing(s) in the way' });
+    expect(one.lines).toEqual([APPROVED(1)]);
+    const two = await check({ grants: [{ id: 1, user_id: 9, approved_by: 1 }, { id: 2, user_id: 0, approved_by: '1' }] });
+    expect(two.lines).toEqual([APPROVED(2)]);
+    // beside the operator's own live connection, both are said
+    const both = await check({ own: 1, grants: [{ id: 1, user_id: 9, approved_by: 1 }] });
+    expect(both.r.problem).toBe('2 thing(s) in the way');
+    expect(both.lines[1]).toBe(APPROVED(1));
+  });
+
+  test('a schema without the column, or an answer that is not "one": not known — stopped with the reason, and the grants are not read', async () => {
+    for (const column of [0, 2, null]) {
+      const { r, sent, lines } = await check({ column, grants: [{ id: 1, user_id: 9, approved_by: 1 }] });
+      expect([column, r.ok, r.problem]).toEqual([column, false, '1 thing(s) in the way']);
+      expect(lines).toEqual([UNKNOWN]);
+      expect(sent.filter((s) => /SELECT \* FROM/.test(s))).toEqual([]);
+    }
+  });
+
+  test('a row that came back without the property (the column went between the probe and the read): not known — stopped, never "approved by nobody"', async () => {
+    for (const grants of [[{ id: 1, user_id: 9 }], [{ id: 1, user_id: 9, approved_by: 6 }, { id: 2, user_id: 9 }], [{ id: 1, user_id: 9, approved_by: 1 }, { id: 2, user_id: 9 }], [null]]) {
+      const { r, lines } = await check({ grants });
+      expect([r.ok, r.problem]).toEqual([false, '1 thing(s) in the way']);
+      expect(lines).toEqual([RACED]);
+    }
+    // an inherited property is not the row's own
+    const { lines } = await check({ grants: [Object.create({ approved_by: null })] });
+    expect(lines).toEqual([RACED]);
+  });
+
+  test('the rule is the app\'s own: approverOf of services/mcpOauthTokens.js, asked of rows read whole (source)', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'services/platform/provisionTenant.js'), 'utf8');
+    const fn = src.slice(src.indexOf('async function operatorState(ctx, db) {'), src.indexOf(' * Let the platform operator sign in to a tenant'));
+    expect(fn).toContain("const { approverOf } = require('../mcpOauthTokens');");
+    expect(fn).toContain('const open = await ctx.send(`SELECT * FROM ${q(db)}.\\`mcp_grants\\` WHERE revoked_at IS NULL`);');
+    expect(fn).toContain('const approved = open.filter((g) => approverOf(g) === OPERATOR_USER).length;');
+    expect(fn.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')).not.toMatch(/approved_by/);
+    // the third way out the message names is real: the Disable button's route ends what the user approved, before anything else
+    const users = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes/admin.users.js'), 'utf8');
+    const disable = users.slice(users.indexOf("router.post('/api/admin/users/:id/disable'"), users.indexOf("router.post('/api/admin/users/:id/enable'"));
+    expect(disable).toContain("await endConnections(req, id, 'user_disabled');");
+    expect(require('fs').readFileSync(require('path').join(__dirname, '..', 'services/mcpOauthTokens.js'), 'utf8')).toContain("const rows = reason === 'user_disabled' ? [...own, ...await approvedForAi(conn, userId, own)]");   // by name only through APPROVER_COLUMN, a bound value
+  });
+});

@@ -699,7 +699,7 @@ async function fileSubmissionPdf(db, { submissionId, filename: filenameOverride 
     fileName:               rendered.fileName,
     subfolder:              SUBFOLDER,
     unsortedPathKey:        UNSORTED_PATH_KEY,
-    unsortedDefault:        DEFAULT_UNSORTED_PATH,
+    unsortedDefault:        require('../lib/storageDefaults').storageDefault(UNSORTED_PATH_KEY),   // per tenant, at the point of use
     unsortedFilenamePrefix: await _identityPrefix(db, sub),
     eventSource:            EVENT_SOURCE,
     taskSource:             TASK_SOURCE,

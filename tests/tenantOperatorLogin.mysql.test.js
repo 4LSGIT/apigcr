@@ -177,6 +177,39 @@ gated('the operator of a provisioned tenant is let in, on a real engine', () => 
     await root.end();
   });
 
+  test('the tenant the real provision() built holds the starter rows (services/platform/tenantStarter.js), written with its users', async () => {
+    const n = async (t) => count(`SELECT COUNT(*) AS n FROM \`${A}\`.\`${t}\``);
+    expect([await n('pipeline_templates'), await n('pipeline_stages'), await n('calendar_item_types'), await n('calendar_type_options')]).toEqual([1, 3, 1, 1]);
+    expect(await rows(`SELECT \`key\`, \`value\` FROM \`${A}\`.app_settings WHERE \`key\` IN ('firm_closed_days', 'storage_folders') ORDER BY \`key\``)).toEqual([
+      { key: 'firm_closed_days', value: '[]' },
+      { key: 'storage_folders', value: JSON.stringify(require('../lib/storageDefaults').STORAGE_DEFAULTS.storage_folders) },
+    ]);
+    expect(await rows(`SELECT s.stage_key FROM \`${A}\`.pipeline_stages s JOIN \`${A}\`.pipeline_templates t ON t.id = s.template_id WHERE t.role = 'intake' ORDER BY s.stage_number`)).toEqual([{ stage_key: 'new' }, { stage_key: 'in_progress' }, { stage_key: 'closed' }]);
+    expect(await rows(`SELECT JSON_EXTRACT(detail, '$.starter_rows') AS n FROM \`${MASTER}\`.tenant_provisioning_steps WHERE tenant_id = 2 AND step = 'seed'`)).toEqual([{ n: 8 }]);
+    // the script for older tenants finds nothing left to do here, and verify asks for none of it: emptied, the tenant still verifies
+    const conn = await mysql.createConnection({ ...server, database: B });
+    try {
+      expect(await require('../scripts/tenantStarterSeed').run(conn, { masterDb: MASTER, implicitId: 1, implicitSlug: '4lsg', say: () => {} })).toMatchObject({ ok: true, changed: 0, line: 'GO — nothing to do: tenant 3 has every starter row or its own in their place (4 left as the tenant has them).' });
+    } finally { await conn.end(); }
+    await root.query(`DELETE FROM \`${B}\`.pipeline_stages`);
+    await root.query(`DELETE FROM \`${B}\`.app_settings WHERE \`key\` = 'firm_closed_days'`);
+    lines = [];
+    const again = await prov.provision(root, { slug: 'birch', dbName: B, hosts: [{ hostname: 'birch.platform.example.test', role: 'app' }], timezone: 'Europe/London' }, { apply: true, allowSecondRow: true, masterDb: MASTER, platformZone: ZONE, log });
+    expect(again).toMatchObject({ ok: true, ran: [], pending: 0 });
+    expect([await count(`SELECT COUNT(*) AS n FROM \`${B}\`.pipeline_stages`), await count(`SELECT COUNT(*) AS n FROM \`${B}\`.app_settings WHERE \`key\` = 'firm_closed_days'`)]).toEqual([0, 0]);
+    // ONE seed user gone: the seed step runs again and puts that user back — and still no starter row, which is
+    // written only by the run that inserts every seed user (the first seed of the database)
+    await root.query(`DELETE FROM \`${B}\`.user_secrets WHERE \`user\` = 0`);
+    await root.query(`DELETE FROM \`${B}\`.users WHERE \`user\` = 0`);
+    expect(await count(`SELECT COUNT(*) AS n FROM \`${B}\`.users WHERE \`user\` IN (0, 1)`)).toBe(1);
+    const back = await prov.provision(root, { slug: 'birch', dbName: B, hosts: [{ hostname: 'birch.platform.example.test', role: 'app' }], timezone: 'Europe/London' }, { apply: true, allowSecondRow: true, masterDb: MASTER, platformZone: ZONE, log });
+    expect(back.ok).toBe(true);
+    expect(back.ran).toContain('seed');
+    expect(await count(`SELECT COUNT(*) AS n FROM \`${B}\`.users WHERE \`user\` IN (0, 1)`)).toBe(2);
+    expect([await count(`SELECT COUNT(*) AS n FROM \`${B}\`.pipeline_stages`), await count(`SELECT COUNT(*) AS n FROM \`${B}\`.app_settings WHERE \`key\` = 'firm_closed_days'`)]).toEqual([0, 0]);
+    // (the closed-days setting is the proof: the pipeline group would be kept out by its own rule, the template being there)
+  });
+
   test('as seeded, the operator cannot sign in: the real route answers 403, whatever the password', async () => {
     expect(await operator(A)).toEqual(SEEDED);
     expect(await signIn('operator', PW)).toEqual({ status: 403, json: { error: 'Account not enabled for login' } });
@@ -304,6 +337,37 @@ gated('the operator of a provisioned tenant is let in, on a real engine', () => 
       try {
         expect((await run(['operator-login', 'acme', '--stdin'], `${PW}\n`)).last).toMatch(/^GO — 2 change\(s\) to make/);
       } finally { await root.query(`DELETE FROM \`${A}\`.mcp_grants WHERE id IN (902, 903)`); }
+      // a live connection that acts as an AI user and that the OPERATOR approved (mcp_grants.approved_by): the app's
+      // password change would end it, this verb ends nothing — so it stops, whoever the connection acts as
+      const APPROVED = "the operator approved 1 live connection(s) that act as an AI user — end them in the app first: the operator signed in ends them (or changes the password there, which ends them); without the operator's sign-in, a superuser of the tenant who disables the operator on the Users page ends them too";
+      await refused(
+        { sql: `INSERT INTO \`${A}\`.mcp_grants (id, user_id, mcp_client_id, redirect_uri, resource, host, jwt_version, approved_by) VALUES (905, 0, 1, 'https://ai.example.test/cb', 'https://acme.platform.example.test/mcp', 'acme.platform.example.test', 1, 1)` },
+        { sql: `DELETE FROM \`${A}\`.mcp_grants WHERE id = 905` }, APPROVED);
+      await refused(
+        { sql: `INSERT INTO \`${A}\`.mcp_grants (id, user_id, mcp_client_id, redirect_uri, resource, host, jwt_version, approved_by) VALUES (905, 0, 1, 'https://ai.example.test/cb', 'https://acme.platform.example.test/mcp', 'acme.platform.example.test', 1, 1), (908, 9, 1, 'https://ai.example.test/cb', 'https://acme.platform.example.test/mcp', 'acme.platform.example.test', 1, 1)` },
+        { sql: `DELETE FROM \`${A}\`.mcp_grants WHERE id IN (905, 908)` }, APPROVED.replace('approved 1 live', 'approved 2 live'));
+      // one that has ended, one somebody else approved, and one nobody approved are in nobody's way
+      await root.query(`INSERT INTO \`${A}\`.mcp_grants (id, user_id, mcp_client_id, redirect_uri, resource, host, jwt_version, approved_by, revoked_at) VALUES (906, 0, 1, 'https://ai.example.test/cb', 'https://acme.platform.example.test/mcp', 'acme.platform.example.test', 1, 1, UTC_TIMESTAMP()), (907, 0, 1, 'https://ai.example.test/cb', 'https://acme.platform.example.test/mcp', 'acme.platform.example.test', 1, 0, NULL), (909, 0, 1, 'https://ai.example.test/cb', 'https://acme.platform.example.test/mcp', 'acme.platform.example.test', 1, NULL, NULL)`);
+      try {
+        expect((await run(['operator-login', 'acme', '--stdin'], `${PW}\n`)).last).toMatch(/^GO — 2 change\(s\) to make/);
+      } finally { await root.query(`DELETE FROM \`${A}\`.mcp_grants WHERE id IN (906, 907, 909)`); }
+      // a schema whose mcp_grants cannot say who approved a connection (built before the column, its migration owed):
+      // not "nobody approved anything" — not known, and said. No statement of the run names the column.
+      await root.query(`ALTER TABLE \`${A}\`.mcp_grants RENAME COLUMN approved_by TO approved_by_gone`);
+      try {
+        const o = await run(['operator-login', 'acme', '--stdin', '--apply'], `${PW}\n`);
+        expect(o.last).toBe(`NO-GO — 1 thing(s) in the way; nothing was changed. Next: ${BASE} operator-login acme --stdin${TAIL}`);
+        expect(o.text).toContain(`  ✗ it cannot be told whether the operator approved a connection that acts as an AI user: mcp_grants in ${A} has no approved_by column — run scripts/aiUserB1Migrate.js on this tenant first`);
+        expect(o.sent.filter((x) => !READ.test(x))).toEqual([]);
+        expect(o.sent.filter((x) => /approved_by/.test(x))).toEqual([]);
+        expect(o.sent.filter((x) => /SELECT \* FROM/.test(x))).toEqual([]);                       // and the grants were not read at all
+      } finally { await root.query(`ALTER TABLE \`${A}\`.mcp_grants RENAME COLUMN approved_by_gone TO approved_by`); }
+      expect(await operator(A)).toEqual(SEEDED);
+      // with the column there too, no statement of a CHECK names it: it is asked for as a bound value, and the grants are read whole
+      const check = await run(['operator-login', 'acme', '--stdin'], `${PW}\n`);
+      expect(check.sent.filter((x) => /approved_by/.test(x))).toEqual([]);
+      expect(check.sent).toContain('SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND column_name = ?');
+      expect(check.sent).toContain(`SELECT * FROM \`${A}\`.\`mcp_grants\` WHERE revoked_at IS NULL`);
     } finally { await root.query('SET SESSION foreign_key_checks = 1'); }
     // the row is gone altogether
     await root.query(`DELETE FROM \`${A}\`.user_secrets WHERE \`user\` = 1`);
@@ -433,6 +497,10 @@ gated('the operator of a provisioned tenant is let in, on a real engine', () => 
     await meanwhile(
       `INSERT INTO \`${A}\`.mcp_grants (id, user_id, mcp_client_id, redirect_uri, resource, host, jwt_version) VALUES (904, 1, 1, 'https://ai.example.test/cb', 'https://acme.platform.example.test/mcp', 'acme.platform.example.test', 1)`,
       `DELETE FROM \`${A}\`.mcp_grants WHERE id = 904`);
+    // … and a connection the operator approved for an AI user meanwhile
+    await meanwhile(
+      `INSERT INTO \`${A}\`.mcp_grants (id, user_id, mcp_client_id, redirect_uri, resource, host, jwt_version, approved_by) VALUES (910, 0, 1, 'https://ai.example.test/cb', 'https://acme.platform.example.test/mcp', 'acme.platform.example.test', 1, 1)`,
+      `DELETE FROM \`${A}\`.mcp_grants WHERE id = 910`);
   });
 
   test('--apply proves its end state: an operator that could not sign in with the password given is a NO-GO that says the rows were written', async () => {

@@ -371,7 +371,7 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
       `  would: insert tenant 2 (acme, ${A}, provisioning) and 2 host row(s), pending`,
       `  would: create schema ${A}`,
       `  would: load the schema template (${TEMPLATE.statements.length} statements: ${TEMPLATE.counts.tables} tables, ${TEMPLATE.counts.triggers} triggers, ${TEMPLATE.counts.views} view(s))`,
-      '  would: seed 2 users (Automations 0, the operator 1 — disabled, no password — each with its credentials row), the settings a tenant starts with and its own hosts rows',
+      '  would: seed 2 users (Automations 0, the operator 1 — disabled, no password — each with its credentials row), the settings a tenant starts with, its own hosts rows and — in the first seed of the database only — the starter rows (two settings, one intake pipeline, one appointment type)',
       '  would: verify the schema, the seeded rows and the ledger',
     ]);
     expect(w.sent.length).toBeGreaterThan(5);
@@ -568,7 +568,8 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
     const tables = await rows("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'", [A]);
     const filled = [];
     for (const { t } of tables) if (await count(`SELECT COUNT(*) AS n FROM \`${A}\`.\`${t}\``)) filled.push(t);
-    expect(filled.sort()).toEqual(['app_settings', 'hosts', 'user_secrets', 'users']);
+    // the four of the seed, and the starter's four (services/platform/tenantStarter.js — tests/tenantStarter.mysql.test.js reads its rows)
+    expect(filled.sort()).toEqual(['app_settings', 'calendar_item_types', 'calendar_type_options', 'hosts', 'pipeline_stages', 'pipeline_templates', 'user_secrets', 'users']);
     const settings = await rows(`SELECT \`key\`, \`value\`, is_secret, is_editable FROM \`${A}\`.app_settings ORDER BY \`key\``);
     const key = settings.find((s) => s.key === 'internal_api_key').value;
     expect(key).toMatch(/^yci_[0-9A-Za-z]{22}$/);
@@ -579,10 +580,12 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
       { key: 'alert_from_email', value: '', is_secret: 0, is_editable: 0 },
       { key: 'alert_recipients', value: '', is_secret: 0, is_editable: 0 },
       { key: 'app_url', value: 'https://acme.platform.example.test', is_secret: 0, is_editable: 0 },
+      { key: 'firm_closed_days', value: '[]', is_secret: 0, is_editable: 0 },                       // the starter's: open every day
       { key: 'firm_timezone', value: 'America/Chicago', is_secret: 0, is_editable: 0 },
       { key: 'internal_api_key', value: key, is_secret: 1, is_editable: 0 },
       { key: 'internal_api_key_prev', value: '', is_secret: 1, is_editable: 0 },
       { key: 'operator_access', value: '1', is_secret: 0, is_editable: 0 },
+      { key: 'storage_folders', value: JSON.stringify(require('../lib/storageDefaults').STORAGE_DEFAULTS.storage_folders), is_secret: 0, is_editable: 0 },   // the starter's: the platform tree
       { key: 'storage_provider', value: require('../lib/settingsRegistry').defaultOf('storage_provider'), is_secret: 0, is_editable: 0 },
     ]);
     const users = await rows(`SELECT * FROM \`${A}\`.users ORDER BY \`user\``);

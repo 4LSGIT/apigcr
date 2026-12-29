@@ -88,11 +88,16 @@ describe('schedule — routing + mapping', () => {
       appt_length:   30,
       appt_platform: 'telephone',                // the default
       appt_date:     '2026-09-10 14:00:00',
-      appt_with:     1,
+      appt_with:     undefined,                  // nobody named: createAppt decides (T8d-4 — tests/tenantBlankDefaults.appt.test.js)
       source:        'court',
       actingUserId:  3,
     }));
+    expect(apptService.createAppt.mock.calls[0][1].appt_with).toBeUndefined();
     expect(eventService.createEvent).not.toHaveBeenCalled();
+    // a provider that IS named goes through as a number
+    apptService.createAppt.mockClear();
+    await facade.schedule(db, { type_key: 'meeting_341', anchor: { docket: '26-1000' }, starts_at: '2026-09-10 14:00', length_min: 30, with_user_id: '7' });
+    expect(apptService.createAppt.mock.calls[0][1].appt_with).toBe(7);
   });
 
   test('a meeting with a case anchor passes case_id and NO docket', async () => {

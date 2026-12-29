@@ -792,6 +792,29 @@ time-limited), never a bypass account.
   sandboxed) → **tenant-only restore drill** (Cloud SQL PITR restores an
   instance, not a schema — write and exercise the restore-aside → extract →
   import procedure, files included) → **LB front door** → first external firm.
+- **Left by tenancy T8d-4 (blank-tenant defaults, 2026-12-29).** (1) The
+  marketing footer's statutory wording and the attorney-name refusal are
+  still code, behind the implicit-tenant rule: the cleaner end is 4LSG's own
+  `marketing_debt_relief_statement` row holding its text and a per-tenant
+  "this sender is a law firm" setting deciding the two lines — a data change
+  on the firm's schema, Fred's to order. (2) `create_appointment`'s catalog
+  entry (`__meta`: `default: 1`, "Defaults to 1") is shown to every tenant
+  and is true only for the implicit one; a neutral text changes the firm's
+  editor too. (3) `services/courtExecutor.js` still passes `appt_with: 1`
+  for a 341 meeting, beside its two `A-open` user pins — closed with the
+  court module's per-tenant switch. (4) Not in the starter rows, because a
+  firm would argue each: `fe-case_types` (without it the pages offer a
+  built-in list and a booking page cannot create a case), a matter pipeline
+  per case type (a case leaves intake only onto a `role = 'case'` template
+  whose `case_type` matches), `contact_role_types` /
+  `contact_relation_types` (attaching a role or linking two contacts is
+  refused while they are empty), reminder sequences (`pre_appt`, `no_show` —
+  with none an appointment is made and nobody is reminded), and a first
+  user with `does_appts = 1`. A starter PACK a tenant picks at set-up is the
+  place for them. (5) The registry's `default` of the five
+  `dropbox_unsorted_*` keys is the implicit tenant's path; nothing serves it
+  to a page today — if a settings editor ever shows it as a hint, it must
+  ask `storageDefault`.
 - **Platform tenant: the duties (after tenancy R0).** R0 (2026-12-29) made
   the environment-wired tenant's id configurable (env `IMPLICIT_TENANT_ID`),
   made "the platform tenant" (id 1, slug `platform`) a notion of its own and

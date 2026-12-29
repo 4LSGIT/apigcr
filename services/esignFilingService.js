@@ -100,7 +100,7 @@ const SUBFOLDER = 'Signed Documents';
  * a sloppy settings edit is stripped.
  */
 const UNSORTED_PATH_KEY = 'dropbox_unsorted_esign_path';
-const DEFAULT_UNSORTED_PATH = require('../lib/storageDefaults').STORAGE_DEFAULTS.dropbox_unsorted_esign_path;   // D2: the literal lives in ONE place
+const DEFAULT_UNSORTED_PATH = require('../lib/storageDefaults').STORAGE_DEFAULTS.dropbox_unsorted_esign_path;   // D2: the literal lives in ONE place — the IMPLICIT tenant's; writers ask storageDefault()
 
 /**
  * signing_requests.signed_pdf_path / cert_pdf_path are varchar(512) and
@@ -283,7 +283,7 @@ async function prepareUnsortedFolder(db, request) {
     } catch (err) {
       console.warn(`[ESIGN FILING] ${UNSORTED_PATH_KEY} lookup failed, using default: ${err.message}`);
     }
-    if (!path) path = DEFAULT_UNSORTED_PATH;
+    if (!path) path = require('../lib/storageDefaults').storageDefault(UNSORTED_PATH_KEY);   // per tenant, at the point of use
 
     const created = await storage().ensureFolder(db, { path }, ctx);
     folderPath = created.path;

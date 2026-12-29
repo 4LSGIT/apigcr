@@ -8,8 +8,9 @@
  * domain, its site, its name, its attorney's name, its second domain, its
  * built-in logo host, its two phone numbers, a credential id written as
  * `…CREDENTIAL_ID = <n>`, and a user id written as a default — a name ending
- * `_to`, `_user`, `user_id`, `assignee`, `_by` or `_provider` set to a number above zero
- * (`dry_run_alert_to = 6,` — T8d-3).
+ * `_to`, `_user`, `user_id`, `assignee`, `_by`, `_provider` or `_with` set to a number above zero
+ * (`dry_run_alert_to = 6,` — T8d-3; `appt_with = 1,` — T8d-4), or given as an object's
+ * property (`appt_with: 1,`).
  *
  * A line that carries one is fine when the literal is handed to
  * lib/tenantDefaults.js on that same line — implicitOnly( / implicitOrThrow( /
@@ -60,7 +61,7 @@ function walk(dir) {
 }
 const FILES = [...['lib', 'routes', 'services', 'startup'].flatMap(walk), 'server.js'].sort();
 
-const LITERAL = /4lsg|legalsolutions\.group|Legal Solutions Group|Sandweiss|metrodetroit|iili\.io|559-?2400|417-?9800|CREDENTIAL_ID\s*=\s*\d|(?:_to|_user|user_id|assignee|_by|_provider)\s*=\s*[1-9]\d*\s*[,;)]/i;
+const LITERAL = /4lsg|legalsolutions\.group|Legal Solutions Group|Sandweiss|metrodetroit|iili\.io|559-?2400|417-?9800|CREDENTIAL_ID\s*=\s*\d|(?:_to|_user|user_id|assignee|_by|_provider|_with)\s*[=:]\s*[1-9]\d*\s*[,;)]/i;
 const GUARD = /\bimplicit(Only|OrThrow|Else)\(/;
 const isCommentLine = (l) => /^\s*(\/\/|\*|\/\*)/.test(l);
 const hashOf = (line) => crypto.createHash('sha256').update(line.trim()).digest('hex').slice(0, 10);
@@ -91,10 +92,12 @@ const ALLOWED = {
     ['5494b5c19f', 'D2', EXAMPLE], ['927eaff926', 'D2', EXAMPLE],
   ],
   'lib/internal_functions/emailAttachments.js': [['d272a9be4f', 'D2', EXAMPLE], ['8687fea6cc', 'D2', EXAMPLE]],
+  'lib/internal_functions/followupDigest.js': [['da6981fe14', 'D2', EXAMPLE]],
   'lib/internal_functions/forwarding.js': [
     ['68d842e76e', 'D2', EXAMPLE], ['9d3f2d8d54', 'D2', EXAMPLE], ['b637da770b', 'D2', EXAMPLE], ['20c5a8d5fb', 'D2', EXAMPLE],
   ],
   'lib/internal_functions/reports.js': [['ec62c4963c', 'D2', EXAMPLE], ['1441d403c9', 'D2', EXAMPLE]],
+  'lib/internal_functions/tasks.js': [['e3ba9f43cb', 'D2', EXAMPLE]],
   'lib/internal_functions/trackingCheck.js': [['37645688ae', 'D2', EXAMPLE], ['0d8600a8d4', 'D2', EXAMPLE]],
   'lib/internal_functions/trustee.js': [
     ['2b460d162f', 'D2', EXAMPLE], ['966ebc87f8', 'D2', EXAMPLE],
@@ -103,6 +106,7 @@ const ALLOWED = {
   'lib/reportSchema/manifest.js': [['75dcb95381', 'D2', 'an example in a column note Casey reads']],
   'lib/requestIdempotency.js': [['648fb938fa', 'C', 'the largest user id an idempotency key can carry — a bound, nobody\'s id']],
   'lib/tenant.js': [['3f385227e4', 'C', 'the implicit tenant\'s own slug — the registry\'s name for tenant 1']],
+  'lib/uiConfigShape.js': [['884d3d9284', 'C', 'the most entries a visible_to list may hold — a cap, nobody\'s id']],
   'routes/api.oauth.js': [['8f296cb3aa', 'D2', 'an example in the error an admin reads when app_url is unset']],
   'routes/api.temp.clio.js': [['0c15e7151e', 'Ag', 'the pinned credential row', 'PINNED_CREDENTIAL_ID']],
   'routes/pages.js': [['861d7e9a94', 'D2', 'the GET /api greeting']],
@@ -116,6 +120,7 @@ const ALLOWED = {
   'services/courtExecutor.js': [
     ['cbaa901068', 'A-open', 'court events: the provider whose calendar a court event blocks — a users.user of 4LSG\'s'],
     ['2489f407c5', 'A-open', 'Show Cause reminder task: the assignee when billing_tasks_to is unset — a users.user of 4LSG\'s'],
+    ['388cda907b', 'A-open', 'the 341 meeting the court pipeline books: appt_with 1, a users.user of 4LSG\'s — the court flow is that firm\'s and stays (ref/plans.md, "Left by tenancy T8d-4")'],
   ],
   'services/emailIngestService.js': [['179eb5dafd', 'Ag', 'the implicit tenant\'s default domain set', 'IMPLICIT_DEFAULT']],
   'services/esignService.js': [['439021d3e6', 'C', 'the longest e-sign provider name stored — a length, nobody\'s id']],
@@ -194,6 +199,10 @@ test('the sweep sees what it claims to: a planted literal is found, a guarded on
   expect(probe('const { assignee = 12 } = params;')).toBe(false);   // not followed by , ; or ) — the shape has limits
   expect(probe('function f(reviewed_by = 3) {')).toBe(true);
   expect(probe('let ALERT_USER = 41;')).toBe(true);
+  // T8d-4: the same as an object's property
+  expect(probe('          appt_with: 1,')).toBe(true);
+  expect(probe('  assigned_to: 22 }')).toBe(false);                 // not followed by , ; or )
+  expect(probe('          appt_with: 0,')).toBe(false);
   expect(probe('    sent_by = 0,')).toBe(false);                    // 0 is the automations pseudo-user, nobody's own
   expect(probe("    dry_run_alert_to = implicitOnly(6, 'dry_run_alert_to'),")).toBe(false);
   expect(probe("    debug_email_to = implicitElse('x@4lsg.com', 'email_it', () => cfg('email_it')),")).toBe(false);
@@ -204,5 +213,5 @@ test('the sweep sees what it claims to: a planted literal is found, a guarded on
 
 test('open rows are counted: closing one means deleting its row here', () => {
   const open = Object.entries(ALLOWED).flatMap(([rel, rows]) => rows.filter(([, c]) => c === 'A-open').map(([h]) => `${rel}:${h}`));
-  expect(open).toHaveLength(2);
+  expect(open).toHaveLength(3);
 });

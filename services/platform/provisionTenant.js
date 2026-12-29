@@ -366,6 +366,10 @@ const sameCounts = (a, b) => !!a && !!b && a.tables === b.tables && a.triggers =
 // ── SEED: what a tenant's database holds before anyone has logged in ──────
 // Each value is typed here, taken from the request, a code default
 // (lib/settingsRegistry.js `default`) or generated — never another tenant's.
+// These rows are what verify asks for, for as long as the tenant lives. The
+// STARTER rows (./tenantStarter.js — closed days, the folder tree, one
+// pipeline, one appointment type) are written beside them once and are the
+// tenant's to change or delete: verify never asks for them.
 function seedSettings(ctx) {
   const registry = require('../../lib/settingsRegistry');                 // lazy: the registry pulls half of lib/
   return [
@@ -394,6 +398,9 @@ function seedSettings(ctx) {
 // coming drop of the users copies refuses on.
 const ENABLED = 'authorized';            // users.user_auth of someone who may sign in — the Automations user's below
 const DISABLED = 'disabled';
+// mcp_grants.approved_by (AI user B1): who approved a connection that acts as an AI user. operatorState asks for it.
+const APPROVER_COLUMN = 'approved_by';
+const APPROVER_MIGRATION = 'scripts/aiUserB1Migrate.js';
 const SEED_USERS = Object.freeze([
   Object.freeze({ user: SYSTEM_USER, username: 'automations', user_type: 0, user_real_name: 'Automations', user_name: 'Automations', user_fname: 'Automations', user_lname: '', user_initials: 'AU', user_auth: 'authorized', ringcentral: 0, roles: 'automation' }),
   Object.freeze({ user: OPERATOR_USER, username: OPERATOR_USERNAME, user_type: 1, user_real_name: 'Platform Operator', user_name: 'Operator', user_fname: 'Platform', user_lname: 'Operator', user_initials: 'OP', user_auth: 'disabled', ringcentral: 0, roles: 'su' }),
@@ -665,7 +672,7 @@ const STEPS = Object.freeze([
   },
   {
     name: 'seed',
-    what: () => `seed ${SEED_USERS.length} users (Automations 0, the operator ${OPERATOR_USER} — disabled, no password — each with its credentials row), the settings a tenant starts with and its own hosts rows`,
+    what: () => `seed ${SEED_USERS.length} users (Automations 0, the operator ${OPERATOR_USER} — disabled, no password — each with its credentials row), the settings a tenant starts with, its own hosts rows and — in the first seed of the database only — the starter rows (two settings, one intake pipeline, one appointment type)`,
     async check(ctx) {
       const s = await seedState(ctx);
       if (s.problems.length) return { state: 'problem', text: s.problems.join('; ') };
@@ -676,6 +683,8 @@ const STEPS = Object.freeze([
     async run(ctx) {
       const db = ctx.request.dbName;
       const { settings, users, secrets, hosts } = ctx.seedMissing;
+      const starter = require('./tenantStarter');
+      let started = null;
       const [before] = await ctx.send('SELECT @@SESSION.sql_mode AS mode');
       // users.user is AUTO_INCREMENT: without this mode a row written as 0 is stored under the next number
       await ctx.send("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'");
@@ -703,11 +712,20 @@ const STEPS = Object.freeze([
             if (primary) primaries = 1;
             await ctx.send(`INSERT INTO ${q(db)}.\`hosts\` (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, ?, ?, 0, NULL, 'active')`, [h.hostname, h.role, primary]);
           }
+          // THE STARTER (./tenantStarter.js): written ONCE, by the run that inserts EVERY seed user — the first
+          // seed of this database — and in its transaction. A later run of this step (a host added, a setting or
+          // ONE seed user put back) never comes here: by then a table the tenant emptied is the tenant's answer.
+          // verify asks for none of it.
+          if (users.length === SEED_USERS.length) {
+            const plan = await starter.pending(ctx.send, db);
+            if (plan.problems.length) throw coded('STARTER_NOT_READY', plan.problems.join('; '));
+            started = { rows: await starter.write(ctx.send, db, plan) };
+          }
         });
       } finally {
         await ctx.send('SET SESSION sql_mode = ?', [before.mode]).catch(() => {});
       }
-      return { settings: settings.map((s) => s.key), users: users.map((u) => u.user), credentials_rows: secrets.length, own_hosts: hosts.length };
+      return { settings: settings.map((s) => s.key), users: users.map((u) => u.user), credentials_rows: secrets.length, own_hosts: hosts.length, ...(started ? { starter_rows: started.rows } : {}) };
     },
   },
   {
@@ -1136,6 +1154,26 @@ async function operatorState(ctx, db) {
   // That code is the app's, on the app's pool; here a live connection is a reason to stop, never one to leave standing.
   const [live] = await ctx.send(`SELECT COUNT(*) AS n FROM ${q(db)}.\`mcp_grants\` WHERE user_id = ? AND revoked_at IS NULL`, [OPERATOR_USER]);
   if (Number(live.n) > 0) problems.push(`the operator holds ${Number(live.n)} live AI-app connection(s) made under its present password — end them in the app (or change the password there, which ends them) first`);
+  // The same for a connection that acts as an AI user and that the operator APPROVED (mcp_grants.approved_by): a
+  // password changed in the app ends those too (replacePassword), and this verb ends nothing. Judged as the app
+  // judges it — a grant that is not revoked, its row read WHOLE and its approver asked of approverOf — so no
+  // statement here names the column. A schema that has no such column yet is not "nobody approved anything":
+  // it is not known, and the verb stops and says what is owed.
+  const [column] = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND column_name = ?', [db, 'mcp_grants', APPROVER_COLUMN]);
+  if (!column || Number(column.n) !== 1) {
+    problems.push(`it cannot be told whether the operator approved a connection that acts as an AI user: mcp_grants in ${db} has no ${APPROVER_COLUMN} column — run ${APPROVER_MIGRATION} on this tenant first`);
+    return out;
+  }
+  const { approverOf } = require('../mcpOauthTokens');                    // lazy: the app's own rule, needed by this verb alone
+  const open = await ctx.send(`SELECT * FROM ${q(db)}.\`mcp_grants\` WHERE revoked_at IS NULL`);
+  // The probe and this read are two statements: a row that came back WITHOUT the property was read from a table
+  // that lost the column in between, and approverOf would read it as approved by nobody.
+  if (open.some((g) => !g || !Object.prototype.hasOwnProperty.call(g, APPROVER_COLUMN))) {
+    problems.push(`it cannot be told whether the operator approved a connection that acts as an AI user: a mcp_grants row read from ${db} carries no ${APPROVER_COLUMN} — the column was there a moment before; run this again`);
+    return out;
+  }
+  const approved = open.filter((g) => approverOf(g) === OPERATOR_USER).length;
+  if (approved > 0) problems.push(`the operator approved ${approved} live connection(s) that act as an AI user — end them in the app first: the operator signed in ends them (or changes the password there, which ends them); without the operator's sign-in, a superuser of the tenant who disables the operator on the Users page ends them too`);
   return out;
 }
 
@@ -1147,7 +1185,9 @@ async function operatorState(ctx, db) {
  * suspended (before that no host answers for it). Refuses a users row
  * OPERATOR_USER that is not the seeded operator with the role su alone, one
  * that has been given an email or recovery address, one without its
- * credentials row, and an operator that holds a live AI-app connection.
+ * credentials row, an operator that holds a live AI-app connection or that
+ * approved a live one acting as an AI user, and a schema whose mcp_grants
+ * cannot say who approved a connection (no approved_by column).
  * An apply holds the registry's lock and writes in ONE transaction, the hash
  * through lib/userSecrets.js setPasswordHash (the hash, no reset link,
  * password_version + 1 — and only if password_version is still what the

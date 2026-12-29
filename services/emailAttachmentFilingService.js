@@ -518,7 +518,7 @@ async function fileMessageAttachments(db, o = {}) {
         fileName: safeFileName(f.filename, f.ext),
         subfolder: await caseFolderFor(),
         unsortedPathKey: uploadTarget().UNSORTED_PATH_KEY,
-        unsortedDefault: uploadTarget().DEFAULT_UNSORTED_PATH,
+        unsortedDefault: require('../lib/storageDefaults').storageDefault(uploadTarget().UNSORTED_PATH_KEY),   // per tenant, at the point of use
         unsortedFilenamePrefix: '',
         unsortedSubfolder: binFolder,
         eventSource: SOURCE,
@@ -805,7 +805,7 @@ async function refileMessageAttachments(db, o = {}) {
     linkId: cs.case_id,
     subfolder: exact || await alignCaseFolder(db, cs.case_id, renderFolder(o.subfolder || DEFAULT_CASE_SUBFOLDER, { date, sender: '' })),
     unsortedPathKey: uploadTarget().UNSORTED_PATH_KEY,
-    unsortedDefault: uploadTarget().DEFAULT_UNSORTED_PATH,
+    unsortedDefault: require('../lib/storageDefaults').storageDefault(uploadTarget().UNSORTED_PATH_KEY),   // per tenant, at the point of use
     artifactLabel: ARTIFACT_LABEL,
     binLabel: BIN_LABEL,
     taskSource: SOURCE,
