@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-29T09:32:15.440Z
+-- Generated: 2026-12-29T22:18:55.645Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:20a2180792498fee862162b903b32ee8
+-- Fingerprint: sha256:a7ad4d6bb39e92d468794315dbbcfb23
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -1342,7 +1342,7 @@ CREATE TABLE `client_upload_batches` (
   `case_id` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'cases.case_id, canonical (no FK on purpose: a merged/deleted case keeps its batch history)',
   `contact_id` int unsigned DEFAULT NULL COMMENT 'portal: the authenticated uploader (contacts.contact_id); docreq: NULL (the public page does not know who)',
   `comment` text COLLATE utf8mb4_general_ci COMMENT 'the last non-blank client note seen for the batch (landed calls and the final upload-complete)',
-  `files` mediumtext COLLATE utf8mb4_general_ci NOT NULL COMMENT 'JSON array [{name, item_id, item_name, landed_at}], one entry per landed call, capped at 200 (file_count keeps counting). The page''s close rewrites it as the merged list (landed first, then names only the page reported)',
+  `files` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'JSON array [{name, item_id, item_name, landed_at}], one entry per landed call, capped at 200 (file_count keeps counting). The page''s close rewrites it as the merged list (landed first, then names only the page reported). On storage that hands out keys an entry also holds key, source, placement (case|unsorted), orig (the name the client''s file had; name is then the registered one) and document_id - or, while the file is not registered, error (and gone / transient). services/clientUploadKeyService.js',
   `file_count` int unsigned NOT NULL DEFAULT '0' COMMENT 'files reported for the batch — keeps counting past the files cap',
   `opened_at` datetime NOT NULL COMMENT 'UTC. First landed call (or the close, when every landed call was lost)',
   `last_landed_at` datetime NOT NULL COMMENT 'UTC. The quiet clock: an unclosed row quiet for 10 min is swept as lost',

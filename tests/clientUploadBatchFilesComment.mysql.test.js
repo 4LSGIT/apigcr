@@ -63,7 +63,9 @@ describe('the record and the text (ungated)', () => {
   });
   test('ref/database.sql carries the old comment or the new one, over the column the script restates', () => {
     const m = /CREATE TABLE `client_upload_batches`[\s\S]*?\n {2}`files` ([^\n]*?) COMMENT '((?:[^']|'')*)'/.exec(fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8'));
-    expect(m[1]).toBe(DDL);
+    // Once the script has run, SHOW CREATE spells the column's character set out too (the MODIFY named its
+    // collation, and MySQL then prints both); the column is the same one either way.
+    expect(m[1].replace(/^mediumtext CHARACTER SET utf8mb4 COLLATE /, 'mediumtext COLLATE ')).toBe(DDL);
     expect([OLD, NEW]).toContain(m[2].replace(/''/g, "'"));
   });
   test('the test-database override refuses anything that could be production', () => {
