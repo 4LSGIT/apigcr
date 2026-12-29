@@ -957,7 +957,8 @@ body. Governing migrations in `ref/migrations/`.*
   - **Retire a mailbox / bring it back** (`services/mailboxRetireService.js`;
     `GET` / `POST /api/mailboxes/:id/retire`, `POST …/bring-back` `{alias_ids?}`; SU, the
     two POSTs step-up; audit actions `mailbox_retire`, `mailbox_bring_back`). Retired is
-    `mailboxes.active` = 0 and nothing else; the provider is never asked. A retire takes
+    `mailboxes.active` = 0 and nothing else; neither act asks the provider anything (what arrives
+    there is an act of its own, "What arrives at the provider" below; the read adds `provider`). A retire takes
     the ACTIVE aliases with it in one transaction, because an alias's own row is all the
     hub looks at when it sends. Which went together is not recorded: a bring back names the
     aliases, each an inactive one of this mailbox or nothing is written, and an alias
@@ -1133,6 +1134,21 @@ body. Governing migrations in `ref/migrations/`.*
     `public/js/mailboxPassword.js`. `provider_password` on `GET
     /api/mailboxes` (SU, and managers) only says whether to offer it; host and
     login name never reach a non-SU.
+  - **What arrives at the provider** (`setReceiving`, `POST
+    /api/mailboxes/:id/provider-stop-receiving` | `provider-receive`, empty body, SU + step-up, not
+    under View-as, 10 per 5 min together; `NEVER_PROPOSABLE`, never in a code run; audit actions
+    `mailbox_provider_stop_receiving`, `mailbox_provider_receive`, outcome success / failed / unknown). Off only for a
+    RETIRED mailbox, on for any; never an alias. One PUT of `may_receive` alone, then a read back: anything
+    but the asked value is a failure, or unknown (`unknown: true` in the 502). Safe to repeat. **The provider's flag is the only
+    record**, so no words say who switched it. `GET …/retire` of a retired mailbox carries `provider` = `{label,
+    receiving, forwards, catch_all, why}`, null = no driver holds it; a null inside = not known (6 s limit), never "receiving" or
+    "none", and `why` names a cause that trying again does not change. Under View-as it is null, with `provider_withheld`; past 30
+    reads per 5 min per person it reads as not known, never a 429 of the whole read. Bring back sends
+    its own request, then this one when its tick is on: two requests, so the provider call is in no
+    transaction and each half's outcome is known apart. The row shows "not receiving" only once a domain
+    was shown, a dialog read it or a press set it: the list never asks the provider. The provider's documentation does not
+    say what a sender is told, nor what a catch-all or an alias then does: the dialog promises none of it. An
+    active mailbox YisraCase reads that does not receive is the watch's to report (`not_receiving`).
   - **Adding a mailbox that exists there** (`addProviderMailbox`, `POST
     /api/mail-provider/domains/:domain/mailboxes/:local/add`, empty body, SU +
     step-up, not under View-as, 10 per 5 min; `NEVER_PROPOSABLE`; audit action
@@ -1198,13 +1214,15 @@ body. Governing migrations in `ref/migrations/`.*
     chosen, and the page then shows nothing. Reads only, nothing kept between
     calls. SU by the users row, no step-up, refused under View-as; the chain is
     `staff`, so `NEVER_AUTO_GET` is what keeps Casey and connected AI apps off
-    it. A field the provider left out reads as the cautious value, and either
+    it. A field the provider left out reads as the cautious value (null for `mayReceive`
+    and `catchAll`, where "no" would be a claim), and either
     list failing fails the view (half of it would call boxes missing).
   - **The provider, watched** (`services/mailProviderWatchService.js`, a state check of
     the error sweep, per tenant on the sweep's own handle): `system_alerts` rows of source
     `mail_provider`, one open per group key: `mailprov:dns:<domain>`,
     `mailprov:fwd:<mailbox>:<forward>` (blocked, or waiting > 3 days),
-    `mailprov:read:<mailboxes.id>` (read here, unreadable there), `mailprov:unread:<domain>`
+    `mailprov:read:<mailboxes.id>` (read here, unreadable there), `mailprov:recv:<mailboxes.id>`
+    (read here, takes no mail there; the provider not saying opens and closes nothing), `mailprov:unread:<domain>`
     (not read on 4 looks in a row; a warning, never raised), `mailprov:auth`
     (a key over 200 characters ends in a hash). **Unknown is not fixed, nor broken:** a domain
     not read whole (a failed read, a mailbox entry with a field left out, no DNS
@@ -1212,7 +1230,7 @@ body. Governing migrations in `ref/migrations/`.*
     list of domains is no answer. "Not a mailbox there" (in no list, or only an alias)
     is confirmed per box with `getMailbox`; one that is there after all makes its domain
     unread (one whose name the driver refuses is skipped alone). A waiting forward's row
-    never closes while the forward still waits, dated or not. A `read` row also closes when YisraCase itself no longer reads the box.
+    never closes while the forward still waits, dated or not. A `read` or `recv` row also closes when YisraCase itself no longer reads the box.
     `mailprov:auth` = the list of domains refused, or a 401 anywhere (a 403 on one
     domain = that domain unread); it touches no other row. DNS and waiting open as
     `warning` and are raised to `error` in place by the next look. `digested_at` is cleared

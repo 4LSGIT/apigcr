@@ -81,7 +81,7 @@ describe('which driver serves a box', () => {
 describe('requests', () => {
   test('getMailbox: GET with the Basic header, no redirect; its logins come back lowercased', async () => {
     script(answer(200, { address: 'x', identities: [{ local_part: 'YC', address: 'YC@firm.test' }, { nope: 1 }] }));
-    await expect(driver.getMailbox(db, BOX)).resolves.toEqual({ address: 'shoshana@firm.test', logins: [{ address: 'yc@firm.test', local: 'yc' }] });
+    await expect(driver.getMailbox(db, BOX)).resolves.toEqual({ address: 'shoshana@firm.test', logins: [{ address: 'yc@firm.test', local: 'yc' }], receiving: null, forwards: null });
     expect(sent()).toEqual([['GET', BOX_URL, null]]);
     const o = global.fetch.mock.calls[0][1];
     expect(o.headers.Authorization).toBe(`Basic ${Buffer.from('admin@firm.test:api-key').toString('base64')}`);
@@ -178,7 +178,7 @@ describe('refusals', () => {
   test('a credential marked system only still serves the driver, and stays held to its allowed addresses', async () => {
     cred = { ...cred, system_only: 1 };
     script(answer(200, { address: 'x', identities: [] }));
-    await expect(driver.getMailbox(db, BOX)).resolves.toEqual({ address: 'shoshana@firm.test', logins: [] });
+    await expect(driver.getMailbox(db, BOX)).resolves.toEqual({ address: 'shoshana@firm.test', logins: [], receiving: null, forwards: null });
     expect(global.fetch.mock.calls[0][1].headers.Authorization).toMatch(/^Basic /);
     // the loader refuses the same row to a caller that does not say it is the integration
     const ci = require('../lib/credentialInjection');
@@ -301,6 +301,67 @@ describe('creating a mailbox', () => {
   });
 });
 
+// The record is the one the API documentation shows for a mailbox (read 2026-12-29), its address changed.
+const RECORD = {
+  address: 'shoshana@firm.test', delegations: [], domain_name: 'firm.test', identities: [], forwardings: [], local_part: 'shoshana',
+  may_access_imap: true, may_access_managesieve: false, may_access_pop3: true, may_receive: true, may_send: true, is_internal: false, name: 'Mailbox Name', is_active: true,
+};
+describe('may mail arrive', () => {
+  const put = (receive) => ['PUT', BOX_URL, { may_receive: receive }];
+  const GET = ['GET', BOX_URL, null];
+  test.each([[false], [true]])('to %s: one PUT of that one field, whatever is passed in, then a read that says so', async (receive) => {
+    script(answer(200, RECORD), answer(200, { ...RECORD, may_receive: receive }));
+    await expect(driver.setMailboxReceiving(db, { ...BOX, receive, may_send: false, is_internal: true, is_active: false, password: PW, name: 'x' })).resolves.toBeUndefined();
+    expect(sent()).toEqual([put(receive), GET]);
+  });
+  test.each([[false], [true]])('to %s, and the read still says the other: a failure that says so, whatever the PUT answered', async (receive) => {
+    script(answer(200, { ...RECORD, may_receive: receive }), answer(200, { ...RECORD, may_receive: !receive }));
+    await expect(driver.setMailboxReceiving(db, { ...BOX, receive })).rejects.toMatchObject({
+      code: 'PROVIDER_NOT_APPLIED', provider: true, ambiguous: false, message: `Migadu took the change and still says the mailbox ${receive ? 'does not receive' : 'receives'} mail`,
+    });
+  });
+  test('it took the change, and the read fails or does not say: ambiguous', async () => {
+    for (const read of [timeout(), answer(500, {}), answer(200, '<html>'), answer(200, {}), answer(200, { ...RECORD, may_receive: 'false' }), answer(200, { ...RECORD, may_receive: null })]) {
+      script(answer(200, RECORD), read);
+      await expect(driver.setMailboxReceiving(db, { ...BOX, receive: false })).rejects.toMatchObject({ code: 'PROVIDER_FAILED', ambiguous: true });
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    }
+  });
+  test('no answer to the PUT: the read decides, and it is never sent again', async () => {
+    script(timeout(), answer(200, { ...RECORD, may_receive: false }));
+    await expect(driver.setMailboxReceiving(db, { ...BOX, receive: false })).resolves.toBeUndefined();
+    script(timeout(), answer(200, RECORD));
+    await expect(driver.setMailboxReceiving(db, { ...BOX, receive: false })).rejects.toMatchObject({ code: 'PROVIDER_UNREACHABLE', ambiguous: true });
+    expect(sent()).toEqual([put(false), GET]);
+  });
+  test.each([[400, 'PROVIDER_REFUSED'], [401, 'PROVIDER_UNAUTHORIZED'], [404, 'PROVIDER_NOT_FOUND']])('refused with %i: %s, and nothing more is asked', async (status, code) => {
+    script(answer(status, { error: 'no' }));
+    await expect(driver.setMailboxReceiving(db, { ...BOX, receive: false })).rejects.toMatchObject({ code, ambiguous: false });
+    expect(sent()).toEqual([put(false)]);
+  });
+  test('anything but true or false, and a hostile name: refused before anything is sent', async () => {
+    script();
+    for (const receive of [undefined, null, 0, 'false', [false]]) await expect(driver.setMailboxReceiving(db, { ...BOX, receive })).rejects.toThrow(TypeError);
+    for (const at of [{ local: '..' }, { local: 'a/b' }, { local: 'activate' }, { domain: 'nodot' }]) await expect(driver.setMailboxReceiving(db, { ...BOX, ...at, receive: false })).rejects.toMatchObject({ code: 'PROVIDER_BAD_ADDRESS' });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+  test('getMailbox says it as the provider does; anything but true or false is null, never a guess', async () => {
+    for (const [said, receiving] of [[true, true], [false, false], ['true', null], [0, null], [null, null], [undefined, null]]) {
+      script(answer(200, { ...RECORD, may_receive: said }));
+      expect((await driver.getMailbox(db, BOX)).receiving).toBe(receiving);
+    }
+  });
+  test('getMailbox gives its forwards as the list does; a record without the list is null, not "none"', async () => {
+    script(answer(200, { ...RECORD, forwardings: [{ address: 'Out@else.test', is_active: true, blocked_at: null, confirmed_at: '2026-01-01' }, { address: 'b@else.test', blocked_at: 'x' }, 5] }));
+    expect((await driver.getMailbox(db, BOX)).forwards).toEqual([
+      { address: 'out@else.test', state: 'confirmed', askedAt: null }, { address: 'b@else.test', state: 'blocked', askedAt: null }, { address: '', state: 'waiting', askedAt: null }]);
+    for (const [said, want] of [[[], []], [undefined, null], [{}, null]]) {
+      script(answer(200, { ...RECORD, forwardings: said }));
+      expect((await driver.getMailbox(db, BOX)).forwards).toEqual(want);
+    }
+  });
+});
+
 describe('the mailbox\'s own password', () => {
   test('setMailboxPassword: one PUT on the mailbox, the body the password and nothing else, whatever is passed in', async () => {
     script(answer(200, { address: 'shoshana@firm.test' }));
@@ -363,10 +424,10 @@ describe('the mailbox\'s own password', () => {
   });
   test('the driver can do these things and no others: nothing deletes a mailbox', () => {
     expect(Object.keys(driver).filter((k) => typeof driver[k] === 'function').sort())
-      .toEqual(['canHold', 'createMailbox', 'domainChecks', 'ensureLogin', 'getMailbox', 'listAliases', 'listDomains', 'listLogins', 'listMailboxes', 'loginLocalFor', 'removeLogin', 'setMailboxPassword']);
+      .toEqual(['canHold', 'createMailbox', 'domainChecks', 'ensureLogin', 'getMailbox', 'listAliases', 'listDomains', 'listLogins', 'listMailboxes', 'loginLocalFor', 'removeLogin', 'setMailboxPassword', 'setMailboxReceiving']);
     const src = require('fs').readFileSync(require.resolve('../services/mailProvider/migaduDriver'), 'utf8');
     expect([...src.matchAll(/call\(db, '(\w+)', ([^,)]+)/g)].map((m) => `${m[1]} ${m[2]}`).sort()).toEqual([
-      'DELETE loginPath({ domain', 'GET [...domainPath(domain', 'GET [...mailboxPath({ domain', 'GET mailboxPath({ domain', 'GET path', 'GET path', 'POST at.slice(0', 'POST path.slice(0', 'PUT mailboxPath({ domain', 'PUT path',
+      'DELETE loginPath({ domain', 'GET [...domainPath(domain', 'GET [...mailboxPath({ domain', 'GET mailboxPath({ domain', 'GET path', 'GET path', 'POST at.slice(0', 'POST path.slice(0', 'PUT mailboxPath({ domain', 'PUT mailboxPath({ domain', 'PUT path',
     ]);
   });
 });

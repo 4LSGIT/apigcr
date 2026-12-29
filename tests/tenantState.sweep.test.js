@@ -99,7 +99,7 @@ const STATE = {
   'routes/api.commsArchive.js': { purgeLimited: 'T', mintLimited: 'T', searchLimited: 'T', resummarizeLimited: 'T', redoLimited: 'T', failedPw: 'T' },
   'routes/api.mail.js': { sendLimited: 'T' },
   'routes/api.mailProvider.js': { readLimited: 'T', addLimited: 'T', createLimited: 'T' },
-  'routes/api.mailboxes.js': { passwordLimited: 'T' },
+  'routes/api.mailboxes.js': { passwordLimited: 'T', receivingLimited: 'T', receivingReadLimited: 'T' },
   'routes/api.phoneComms.js': { sendLimited: 'T' },
   'routes/badge-ask-route.js': { lastWav: 'O' },
   // T8d-1: a one-entry memo of PARSING, keyed by the raw setting string it was parsed from and compared with it on

@@ -18,6 +18,8 @@
  *   forward_waiting  mailprov:fwd:<mailbox>:<forward>       warning, then error
  *   forward_blocked  the same key as forward_waiting        error
  *   cannot_read      mailprov:read:<mailboxes.id>           error
+ *   not_receiving    mailprov:recv:<mailboxes.id>           error: read here, and the provider
+ *                    says it takes no mail for it
  *   not_authorized   mailprov:auth                          error
  *   domain_unread    mailprov:unread:<domain>               warning, and stays one:
  *                    UNREAD_LOOKS looks in a row could not read the domain, so nothing
@@ -40,7 +42,8 @@
  *   - a DNS row closes when every check it named passes; a waiting forward's when the
  *     forward no longer waits, never because its date is not known; a read row when its
  *     mailbox is there, active and readable — or when YisraCase no longer reads it,
- *     which YisraCase knows by itself
+ *     which YisraCase knows by itself. A not_receiving row closes the same way, but only when
+ *     the provider says that it receives: that it did not say is neither
  *   - a refused credential (the list of domains refused, or a 401 anywhere) touches
  *     no row but its own; a 403 on one domain makes that domain unread
  *
@@ -167,6 +170,14 @@ function conditionsOf({ domain, checks, mailboxes, absent }, { now, provider, wa
     if (!m.yc || !m.yc.reads || m.yc.own_login === null) continue;
     if (!m.active) cannotRead(m.yc.id, m.address, `${provider} lists it as not active`);
     else if (!m.mayReadImap) cannotRead(m.yc.id, m.address, `${provider} does not let it be read over IMAP`);
+  }
+  for (const m of mailboxes) {
+    // mayReceive null = the provider did not say.
+    if (m.mayReceive !== false || !m.yc || !m.yc.reads || m.yc.own_login === null) continue;
+    add(groupKey('recv', m.yc.id), 'not_receiving', 'error',
+      `${m.address}: ${provider} takes no mail for this mailbox`,
+      `YisraCase is set to read ${m.address} (mailbox #${m.yc.id}), but ${provider} is set to take no mail for it, so new mail to it does not arrive. In Admin → Channels → At the mail provider press Show on ${domain}, then "Receive mail again" on the mailbox's row. If it is not meant to receive, retire it or switch off reading for it there.`,
+      { mailbox_id: m.yc.id, address: m.address }, { table: 'mailboxes', id: m.yc.id });
   }
   return { conditions, undated, unconfirmed };
 }
@@ -304,14 +315,17 @@ async function look(db, driver, now, { waiting, unread: before }) {
 
 /** May this open row, which `conditions` does not hold, close? See UNKNOWN IS NOT FIXED. */
 async function goneTest(db, driver, { read, unconfirmed }, rows) {
-  const ids = rows.filter((r) => r.kind === 'cannot_read').map((r) => r.ref_id);
+  const ids = rows.filter((r) => r.kind === 'cannot_read' || r.kind === 'not_receiving').map((r) => r.ref_id);
   const [boxes] = ids.length ? await db.query('SELECT id, alias_of, imap_host, active, ingest_enabled FROM mailboxes WHERE id IN (?)', [ids]) : [[]];
   const readHere = new Set(boxes.filter((b) => b.active && b.ingest_enabled && b.alias_of == null && driverForMailbox(b) === driver).map((b) => b.id));
   // Listed is enough: one listed but not active or readable is still in `conditions`.
-  const listed = new Set([...read.values()].flatMap((d) => d.mailboxes).filter((m) => m.yc).map((m) => m.yc.id));
+  const there = [...read.values()].flatMap((d) => d.mailboxes).filter((m) => m.yc);
+  const listed = new Set(there.map((m) => m.yc.id));
+  const receiving = new Set(there.filter((m) => m.mayReceive === true).map((m) => m.yc.id));
   return (row) => {
     if (row.group_key === AUTH_KEY) return true;
     if (row.kind === 'cannot_read') return !readHere.has(row.ref_id) || listed.has(row.ref_id);
+    if (row.kind === 'not_receiving') return !readHere.has(row.ref_id) || receiving.has(row.ref_id);
     if (row.kind === 'forward_waiting' && unconfirmed.has(row.group_key)) return false;
     const context = contextOf(row);
     const seen = read.get(context.domain);

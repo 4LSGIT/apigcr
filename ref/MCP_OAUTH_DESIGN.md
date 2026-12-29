@@ -2497,7 +2497,7 @@ connector (`/oauth/*`, `/api/mcp-oauth/*`, `/.well-known/*`), code runs
 (`/api/code-box/*`, `/code-box/*`), keys (`/api/readonly-keys/*`,
 `/api/api-keys/*`), staff logins and roles (`/api/admin/users/*`), the
 reveal, authorize and refresh of a stored credential, a mailbox's provider
-login or password and the making of a mailbox login at the mail host,
+login or password and the making of a mailbox login at the mail host, what arrives there for a mailbox (rule `mail-host`),
 `/clio-code`, minting an action link
 (`POST /api/cta`), and the routes whose request names an address that the
 server, or a service it calls, then fetches (rule `outside-call`: the

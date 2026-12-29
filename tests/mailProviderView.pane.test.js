@@ -264,6 +264,8 @@ describe('the domains', () => {
   test('a domain with no name has no Show; none at all is said', async () => {
     const p = await boot({ '/api/mail-provider': { provider: 'P', domains: [{ name: '', active: false, canSend: false, canReceive: false, catchAll: [] }] } });
     expect(p.domains()[0].textContent).toBe('(no name sent)Not active · cannot send · cannot receive');
+    const q = await boot({ '/api/mail-provider': { provider: 'P', domains: [{ name: '', active: true, canSend: true, canReceive: true, catchAll: null }] } });
+    expect(q.domains()[0].textContent).toBe('(no name sent)ActiveP did not say where mail to any other address goes');
     expect(p.domains()[0].querySelector('button')).toBeNull();
     p.answers['/api/mail-provider'] = { provider: 'P', domains: [] };
     p.E('refresh-btn').click();

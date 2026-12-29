@@ -10,7 +10,8 @@
  *
  * RETIRED = `mailboxes.active` = 0, and nothing else: its grants, stored mail,
  * sender, YisraCase's login and `ingest_enabled` stay, and the mail provider is
- * never asked anything. A mailbox takes its ACTIVE aliases with it, in one
+ * never asked anything here (that it stops, or starts again, taking mail for one is an act of its
+ * own: services/mailboxLoginService.js setReceiving). A mailbox takes its ACTIVE aliases with it, in one
  * transaction (an alias's own row is all that Comms looks at when it sends). An
  * alias can be retired alone, and not brought back while its mailbox is retired.
  * Nothing records which aliases went together: the person bringing a mailbox back

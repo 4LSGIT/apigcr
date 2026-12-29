@@ -885,7 +885,7 @@ describe('a confirmed request the route answers with a question for the person',
       },
       'rejectNoElevation(': {
         'routes/api.mailProvider.js': 2,          // the add route: after the superuser check, before the body is read; the create route: after its body was judged and the superuser check, before the limiter and the act
-        'routes/api.mailboxes.js': 5,             // the definition; the access helper (a write asked for); labels/snapshot, provider-login and retire / bring-back's one gate, each before its body is read
+        'routes/api.mailboxes.js': 5,             // the definition; the access helper (a write asked for); labels/snapshot, provider-login and the one gate of retire / bring-back and provider-stop-receiving / provider-receive, each before its body is read
         'routes/api.phoneComms.js': 3,            // the definition; the access helper; the send, before the opt-out gate, the limiter and the dispatch
       },
     };

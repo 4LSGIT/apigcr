@@ -15,6 +15,8 @@
  *       provider and not here becomes a row, with its sender (ADDING A MAILBOX).
  *   createProviderMailbox(db, {domain, local, name?, password?}, actor)  a new
  *       mailbox, made at the provider, then here, with its sender (CREATING A MAILBOX).
+ *   setReceiving(db, mailboxId, receive, actor)  may mail arrive at the provider for
+ *       it; providerReceiving(db, mailboxId) reads that (RECEIVING AT THE PROVIDER).
  *
  * Callable from routes/api.mailboxes.js and routes/api.mailProvider.js only
  * (services/mailProvider REACH rule): the login and the adding by a superuser,
@@ -79,6 +81,13 @@
  * that signs in with the login made here. A marketing sender, or one Comms cannot
  * use, is not linked, and no second one can be made. The mailbox having the address,
  * a staff login needs Send on it to use that sender (mailboxService.staffEmailSendGate).
+ *
+ * RECEIVING AT THE PROVIDER. Off only for a mailbox retired here (services/mailboxRetireService.js,
+ * which never asks the provider anything); on for a retired or an active one. One provider call
+ * that reads back what it set, under the per-mailbox lock; nothing is written here but the audit
+ * row. The provider's own flag is the only record: who switched it is not kept, and no words may
+ * claim it was YisraCase. A bring back does not take the lock, so after a stop the row is looked
+ * at once more, and `note` says when the mailbox is in use again.
  *
  * SECRETS. A generated password lives in this call's memory and, encrypted, in the two
  * rows; one a person chose, or generated for a new mailbox itself, lives in its call's memory alone. No log line,
@@ -1273,6 +1282,117 @@ async function changeProviderPassword(db, mailboxId, password, actor, {
     (id) => changePassword(db, id, password, actor, { su, pauseMs, timeoutMs }));
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Receiving at the provider
+// ─────────────────────────────────────────────────────────────────────────────
+
+const RECEIVING_READ_MS = 6_000;   // a dialog waits for it: less than the driver's own limit
+// A read that failed for one of these fails again until somebody puts it right, so the dialog says which.
+const KNOWN_CAUSES = ['PROVIDER_CREDENTIAL_MISSING', 'PROVIDER_NOT_AUTHORIZED', 'PROVIDER_UNAUTHORIZED', 'PROVIDER_NOT_FOUND'];
+
+/** The mailbox's row and, when a driver holds its address, `at` = {driver, domain, local}; else at = null. */
+async function heldAtProvider(db, id) {
+  const [[box]] = await db.query('SELECT id, address, alias_of, imap_host, active FROM mailboxes WHERE id = ? LIMIT 1', [id]);
+  if (!box) throw httpError(404, 'Mailbox not found');
+  const driver = box.alias_of == null ? driverForMailbox(box) : null;
+  const [local, domain] = lower(box.address).split('@');
+  return { box, at: driver && driver.canHold({ domain, local }) ? { driver, domain, local } : null };
+}
+
+/**
+ * For the dialogs of a RETIRED mailbox: does mail arrive at the provider for it, and what
+ * hangs on that?
+ * → {label, receiving: true | false | null, forwards: [{address, state}] | null,
+ *    catch_all: [address…] | null, why: string | null}
+ * null = not known; `why` = the reason when trying again does not help. catch_all, where its
+ * domain's mail to unknown addresses goes, is asked only when mail arrives (what a stop would change).
+ * Or null: an active mailbox, a send-as address, or one no driver holds, and the provider
+ * is not asked. `mayAsk` (the route's limiter) is called only when it would be; false = not asked.
+ */
+async function providerReceiving(db, mailboxId, { timeoutMs = RECEIVING_READ_MS, mayAsk = () => true } = {}) {
+  const { box, at } = await heldAtProvider(db, mailboxId);
+  if (!at || Number(box.active)) return null;
+  const { driver, ...where } = at;
+  const said = { label: driver.label, receiving: null, forwards: null, catch_all: null, why: null };
+  if (!mayAsk()) return { ...said, why: `Too many looks at ${driver.label}. Wait five minutes, then open this again.` };
+  const until = Date.now() + timeoutMs;
+  try {
+    const { receiving, forwards } = await withTimeout(driver.getMailbox(db, where), timeoutMs);
+    Object.assign(said, { receiving, forwards: forwards && forwards.map(({ address, state }) => ({ address, state })) });
+  } catch (err) {
+    console.warn(`[mailboxLogin] mailbox ${box.id}: whether it receives at ${driver.label} could not be read: ${codeOf(err)}`);
+    return { ...said, why: KNOWN_CAUSES.includes(codeOf(err)) ? providerRefusal(err, driver, box.address, '').message : null };
+  }
+  if (said.receiving) {
+    const domains = await withTimeout(driver.listDomains(db), Math.max(1, until - Date.now())).catch((err) => {
+      console.warn(`[mailboxLogin] mailbox ${box.id}: the catch-all of its domain could not be read: ${codeOf(err)}`);
+      return [];
+    });
+    said.catch_all = (domains.find((d) => d.name === where.domain) || { catchAll: null }).catchAll;
+  }
+  return said;
+}
+
+/** A driver's error → what the superuser reads. */
+function receivingRefusal(err, driver, address, receive) {
+  if (!err || !err.provider) return err;
+  const { label } = driver;
+  if (err.ambiguous) {
+    return Object.assign(httpError(502, `${label} did not confirm the change, so mail for ${address} may or may not arrive there now. Pressing again is safe.`), { unknown: true });
+  }
+  if (err.code === 'PROVIDER_NOT_APPLIED') {
+    return httpError(502, `${label} took the change, but still says that mail for ${address} ${receive ? 'does not arrive' : 'arrives'} there. Try again, or change it at ${label}.`);
+  }
+  const kept = `Nothing was changed at ${label}.`;
+  if (['PROVIDER_REFUSED', 'PROVIDER_FAILED'].includes(err.code)) return httpError(502, `${label} could not do this now (${err.message}). ${kept}`);
+  return providerRefusal(err, driver, address, kept);
+}
+
+async function receiving(db, id, receive, actor) {
+  const { box, at } = await heldAtProvider(db, id);
+  const { address } = box;
+  if (box.alias_of != null) throw httpError(409, `${address} is a send-as address: it has no mailbox of its own at the mail host.`);
+  if (!at) throw httpError(409, `YisraCase cannot change what arrives at the mail host of ${address}. Change it there.`);
+  if (!receive && Number(box.active)) throw httpError(409, `${address} is not retired. Retire it first.`);
+
+  const { driver, ...where } = at;
+  let failed = null;
+  try {
+    await driver.setMailboxReceiving(db, { ...where, receive });
+  } catch (err) {
+    failed = { ambiguous: !!(err && err.ambiguous), code: codeOf(err), error: receivingRefusal(err, driver, address, receive) };
+  }
+  const outcome = !failed ? 'success' : (failed.ambiguous ? 'unknown' : 'failed');
+  await auditAdminAction(db, {
+    tool: 'mailboxes', ...actor, status: outcome,
+    details: {
+      action: receive ? 'mailbox_provider_receive' : 'mailbox_provider_stop_receiving', mailbox_id: box.id, address, outcome,
+      ...(failed ? { code: failed.code } : {}),
+    },
+  }).catch((err) => console.error('[mailboxLogin] audit log failed:', codeOf(err)));
+  if (failed) throw failed.error;
+
+  let note = null;
+  if (!receive) {
+    const now = await heldAtProvider(db, id).catch(() => null);
+    if (now && Number(now.box.active)) note = `${address} was brought back meanwhile, so it is in use and receives no mail. Press Show on its domain under "At the mail provider", then "Receive mail again" on its row.`;
+  }
+  return { mailbox: { id: Number(box.id), address }, provider: driver.label, receiving: receive, ...(note ? { note } : {}) };
+}
+
+/**
+ * Stop mail arriving at the provider for a retired mailbox (`receive` false), or let it
+ * arrive again. `actor` as in adoptProviderLogin.
+ * → {mailbox: {id, address}, provider: label, receiving, note?}. Throws httpError; every
+ * message is fit for the superuser; `unknown` on it = it may have changed. Pressing again is always safe.
+ */
+async function setReceiving(db, mailboxId, receive, actor) {
+  if (typeof receive !== 'boolean') throw new TypeError('setReceiving: receive must be true or false');
+  return oneAtATime(db, mailboxId, { busy: 'Another change to this mailbox is in progress. Try again in a minute.', kept: 'Nothing was changed at the mail provider.' },
+    (id) => receiving(db, id, receive, actor));
+}
+
 module.exports = {
+  setReceiving, providerReceiving,
   adoptProviderLogin, changeProviderPassword, addProviderMailbox, providerAddress, createProviderMailbox, newMailbox, writeLogin, isGeneratedLogin, PASSWORD_LEN,
 };

@@ -200,8 +200,11 @@ that page, open to Everyone and with a long-named person (`panel:mailboxesDiv:ac
 from `mailboxes/1/grants.json` — the Everyone entry, its hint or that person not
 showing is a failure); Retire and Bring back on that page (`panel:mailboxesDiv:retire`, from
 `mailboxes/3/retire.json` — a long address, two aliases, a sender with things that send from it; `:retire-refused`,
-a refusal over it; `:bring-back`, from `mailboxes/2/retire.json`, two ticks — a button, a line, a tick
-or the retired row's badge not showing is a failure, nothing sent); the mail provider's
+a refusal over it; `:bring-back`, from `mailboxes/2/retire.json`, two aliases' ticks and "Receive mail
+again"'s; `:bring-back-partial`, back while the provider's half failed — a button, a line, a tick
+or the retired row's badge not showing is a failure, nothing sent); what arrives at the provider, for that same
+retired mailbox (`:not-receiving`, its row once the read said so; `:receive-again` and `:stop-receiving`, the two questions, the second
+with forwards and a catch-all; `:stop-button`, the row's longest button — a line or a button not showing is a failure, nothing sent); the mail provider's
 section of that page with one domain shown (`panel:mailboxesDiv:provider`, from
 `mail-provider.json` and `mail-provider/domains/example-firm.test.json` — a section, DNS line,
 table or "not at the provider" row that is not showing is a failure) and the "Add to

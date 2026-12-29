@@ -231,6 +231,9 @@
   tr.retired .name-cell .addr { color: var(--text-muted); text-decoration: line-through; }
   .mbr-aliases .check { display: flex; align-items: flex-start; margin: 0 0 6px; }
   .mbr-aliases .check span { min-width: 0; overflow-wrap: anywhere; }
+  /* Its words are long and the cell does not wrap: a line of its own, and it wraps. */
+  .acts + .acts { margin-top: 6px; }
+  .acts [data-act="receiving"] { white-space: normal; max-width: 150px; }
 
   /* ── Phone (≤768px, the shell's one breakpoint) ────────────── */
   @media (max-width: 768px) {
@@ -864,7 +867,8 @@ const state = {
   adding: null,      // the open "Add to YisraCase" dialog: {address, domain, senderId, firstOnDomain, contactEmail, url, reload, focus, busy}
   providerDomains: [], // the names of its active domains, as last drawn: where a mailbox can be created
   providerPanels: new Map(), // domain → its panel in the section, as last drawn (providerDomain)
-  retiring: null,    // the open Retire / Bring back dialog: {id, address, back, provider, parent, busy, ticks}
+  receiving: new Map(), // address → does it receive mail at the provider, as last read or set there; none = not known
+  retiring: null,    // the open dialog about a row: Retire / Bring back {id, address, back, provider, parent, busy, ticks, receive}, or what arrives at the provider (openReceiving)
   creating: null,    // the open "Create a mailbox" dialog: {face, typed, focus}; a typed password is never in here
   phone: {
     rows: [], failed: false, // the lines, as the last read left them; failed: nothing is known
@@ -1151,7 +1155,8 @@ function renderList() {
       : (r.ingest_enabled ? 'on' : '<span class="muted">off</span>') +
         `<span class="sub">${esc(folders.join(', ') || 'no folders')}${emitting.length ? ` · rules: ${esc(emitting.join(', '))}` : ''}` +
         `${noHistory.length ? ` · no history: ${esc(noHistory.join(', '))}` : ''}${emitAs}</span>`;
-    const status = r.active ? '<span class="badge ok">active</span>' : '<span class="badge off">retired</span>';
+    const status = (r.active ? '<span class="badge ok">active</span>' : '<span class="badge off">retired</span>')
+      + (notReceiving(r) ? `<span class="sub">not receiving at ${esc(r.provider_login.provider)}</span>` : '');
     const look = [state.accessFor && state.accessFor.id === r.id ? 'selected' : '', r.active ? '' : 'retired'].filter(Boolean).join(' ');
     const manages = canManage(r);
     const phoneBits = [];
@@ -1173,7 +1178,7 @@ function renderList() {
       <td class="actions-cell">${manages ? `<div class="acts">
         <button class="btn small" type="button" data-act="grants">Access</button>
         ${state.su ? '<button class="btn small" type="button" data-act="edit">Edit</button>' : ''}
-        ${state.su ? `<button class="btn small" type="button" data-act="retire" aria-label="${r.active ? 'Retire' : 'Bring back'} ${esc(r.address)}">${r.active ? 'Retire' : 'Bring back'}</button>` : ''}</div>` : ''}
+        ${state.su ? `<button class="btn small" type="button" data-act="retire" aria-label="${r.active ? 'Retire' : 'Bring back'} ${esc(r.address)}">${r.active ? 'Retire' : 'Bring back'}</button>` : ''}</div>${receivingButton(r)}` : ''}
       </td>
     </tr>`;
   }).join('');
@@ -1263,7 +1268,8 @@ function providerState(active, ...cannot) {
 function providerDomain(d) {
   const what = mk('div', 'mp-what', mk('span', 'mp-name', d.name || '(no name sent)'),
     mk('span', 'sub', providerState(d.active, [d.canSend, 'cannot send'], [d.canReceive, 'cannot receive'])));
-  if (d.catchAll.length) what.append(mk('span', 'sub', `Mail to any other address goes to ${d.catchAll.join(', ')}`));
+  if (!d.catchAll) what.append(mk('span', 'sub', `${providerName()} did not say where mail to any other address goes`));
+  else if (d.catchAll.length) what.append(mk('span', 'sub', `Mail to any other address goes to ${d.catchAll.join(', ')}`));
   const head = mk('div', 'mp-head', what);
   const view = mk('div', 'mp-view');
   view.hidden = true;
@@ -1290,6 +1296,12 @@ function providerDomain(d) {
         const v = await api(`/api/mail-provider/domains/${encodeURIComponent(d.name)}`, 'GET');
         panel.firm = v.firm_domain === true;
         drawn = providerView(v, d.name, panel);
+        if (mine === asked) {
+          for (const m of v.mailboxes) {        // one the provider said nothing about is not known
+            if (typeof m.mayReceive === 'boolean') state.receiving.set(m.address, m.mayReceive); else state.receiving.delete(m.address);
+          }
+          if (state.rows.length) renderList();
+        }
       } catch (err) {
         drawn = [providerFailure(err, show)];
       }
@@ -1372,7 +1384,7 @@ function providerView(v, domain, panel) {
     providerTable(['Address', 'Name', 'State', 'Forwards', 'In YisraCase'], v.mailboxes.map((m) => [
       mk('td', 'mp-addr', m.address || NO_ADDRESS),
       mk('td', 'mp-addr', m.name || '—'),
-      mk('td', '', providerState(m.active, [m.maySend, 'cannot send'], [m.mayReceive, 'cannot receive'], [m.mayReadImap, 'cannot be read over IMAP']),
+      mk('td', '', providerState(m.active, [m.maySend, 'cannot send'], [m.mayReceive !== false, 'cannot receive'], [typeof m.mayReceive === 'boolean', 'whether it receives is not known'], [m.mayReadImap, 'cannot be read over IMAP']),
         mk('span', 'sub', `Extra logins: ${m.logins.length}`)),
       mk('td', 'mp-addr', ...lines(m.forwards.map((f) => `${f.address || NO_ADDRESS} (${FORWARD_WORDS[f.state] || f.state})`))),
       m.yc ? mk('td', 'mp-addr', `#${m.yc.id} ${m.yc.label}`, mk('span', 'sub',
@@ -1571,13 +1583,17 @@ async function sendAdd() {
 
 // ── Retire a mailbox, and bring it back (GET and POST /api/mailboxes/:id/retire, POST …/bring-back) ──
 // One dialog: the question, filled from the read; its press; what was switched.
-// Here only: the mail provider is never asked anything. Every string goes in as text.
+// Here only: a retire never asks the mail provider anything. A bring back can also let the
+// mailbox receive there again: a second request, sent once the first has succeeded, so that
+// what each of them did is known apart. Every string goes in as text.
 const USES = {                       // how "and N more" names a kind of senderUsageService
   workflow: ['workflow step', 'workflow steps'], sequence: ['sequence step', 'sequence steps'], job: ['scheduled job', 'scheduled jobs'],
   trigger: ['trigger action', 'trigger actions'], email_rule: ['email rule action', 'email rule actions'], phone_rule: ['phone rule action', 'phone rule actions'],
   hook: ['hook target', 'hook targets'], action_link: ['action link', 'action links'], campaign: ['campaign', 'campaigns'], brand: ['brand', 'brands'],
   user: ["person's default sender", "people's default sender"], mailbox: ['mailbox', 'mailboxes'],
 };
+// Where an active mailbox's button is, a Refresh later: the row knows what was read, and only that.
+const RECEIVE_AGAIN = '"Receive mail again", on its row after you press Show on its domain under "At the mail provider",';
 const USES_LIMIT = 'YisraCase finds only what names the address. Something that works out its sender only when it runs (a placeholder, code, text made for another system), or sends from an address built into YisraCase, is not found.';
 
 /** The sender's part of "What does not change": one entry per sender. */
@@ -1614,7 +1630,7 @@ function retireQuestion(view, r) {
     mk('h4', '', 'What does not change'),
     lineList([
       alias ? `Mail to it still arrives in ${r.parent}, and is read there as before.`
-        : `The mailbox and its mail at ${r.provider} are untouched, and mail keeps arriving there.`,
+        : `The mailbox and its mail at ${r.provider} are untouched, and ${state.receiving.get(String(r.address).toLowerCase()) === false ? 'mail still does not arrive' : 'mail keeps arriving'} there.`,
       'People with access can still read what YisraCase stored.',
       ...(alias ? [] : [`Attachments of that mail are fetched from ${r.provider} each time one is opened. If the mailbox is removed there, they no longer open.`]),
       ...senderStays(view.senders),
@@ -1627,6 +1643,9 @@ function retireQuestion(view, r) {
 
 function bringBackQuestion(view, r) {
   const { alias, reading } = view.mailbox;
+  const there = view.provider;       // null = not at a provider YisraCase can ask
+  r.ticks = [];
+  r.receive = null;
   const out = [
     mk('h4', '', 'What changes'),
     bullets([
@@ -1637,6 +1656,19 @@ function bringBackQuestion(view, r) {
       'A message scheduled to go out from it is sent if its time has not passed yet.',
     ]),
   ];
+  if (there && there.receiving === false) {
+    r.receive = mk('input');
+    r.receive.type = 'checkbox';
+    r.receive.checked = true;
+    out.push(mk('h4', '', `At ${there.label}`), mk('p', '', `Mail is not arriving at ${there.label} for this address.`),
+      mk('div', 'mbr-aliases', mk('label', 'check', r.receive, mk('span', '', `Receive mail at ${there.label} again`))),
+      mk('span', 'yc-hint', `Untick it and the mailbox comes back without new mail. ${RECEIVE_AGAIN} does it later.`));
+  } else if (there && there.receiving === null) {
+    out.push(mk('p', 'muted', there.why ? `Whether mail arrives at ${there.label} for this address is not known. ${there.why} You can bring it back all the same.`
+      : `Whether mail arrives at ${there.label} for this address could not be read just now. You can bring it back all the same, then press Show on its domain under "At the mail provider" to see it.`));
+  } else if (view.provider_withheld) {
+    out.push(mk('p', 'muted', view.provider_withheld));
+  }
   if (view.aliases.length) {
     r.ticks = view.aliases.map((a) => {
       const tick = mk('input');
@@ -1670,7 +1702,7 @@ function retireSays(error) {
 function openRetire(row) {
   if (state.retiring || document.querySelector('.modal-backdrop.open')) return;
   state.retiring = {
-    id: row.id, address: row.address, back: !row.active, busy: false, ticks: [],
+    id: row.id, address: row.address, back: !row.active, busy: false, ticks: [], receive: null, act: 'retire', send: sendRetire,
     provider: row.provider_login ? row.provider_login.provider : 'the mail provider',
     parent: row.alias_of_address || 'its mailbox',
   };
@@ -1694,6 +1726,7 @@ async function askRetire() {
     } else if (view.parent) {
       face = { title, error: `Bring back ${view.parent.address} first.`, body: [mk('p', '', `${r.address} is a send-as address of that mailbox, which is retired.`)] };
     } else {
+      if (view.provider) noteReceiving(r, view.provider.receiving);
       face = { title, close: 'Cancel', go: r.back ? 'Bring back' : 'Retire', body: r.back ? bringBackQuestion(view, r) : retireQuestion(view, r) };
     }
   } catch (err) {
@@ -1709,24 +1742,27 @@ function closeRetire() {
   if (!r || r.busy) return;          // the answer would have nowhere to go
   state.retiring = null;
   E('mbr-backdrop').classList.remove('open');
-  focusRetire(r.id);
+  focusRetire(r.id, r.act);
 }
 
 /** Its row may have been drawn again since, or be filtered out. */
-function focusRetire(id) {
-  const btn = [...E('mb-tbody').querySelectorAll('[data-act="retire"]')].find((b) => b.closest('tr').dataset.id === String(id));
+function focusRetire(id, act) {
+  const btn = [...E('mb-tbody').querySelectorAll(`[data-act="${act}"]`)].find((b) => b.closest('tr').dataset.id === String(id));
   (btn || E('refresh-btn')).focus();
+}
+
+/** While a press runs nothing in the dialog can be pressed, and it cannot be closed. */
+function holdRetire(r, on) {
+  r.busy = E('mbr-go').disabled = E('mbr-close').disabled = on;
+  r.ticks.forEach((t) => { t.tick.disabled = on; });
+  if (r.receive) r.receive.disabled = on;
 }
 
 async function sendRetire() {
   const r = state.retiring;
   if (!r || r.busy) return;
   const go = E('mbr-go');
-  const hold = (on) => {
-    r.busy = go.disabled = E('mbr-close').disabled = on;
-    r.ticks.forEach((t) => { t.tick.disabled = on; });
-  };
-  hold(true);
+  holdRetire(r, true);
   retireSays('');
   go.textContent = r.back ? 'Bringing back…' : 'Retiring…';
   E('mbr-body').focus();             // both buttons are disabled now: keep focus in here
@@ -1740,12 +1776,14 @@ async function sendRetire() {
     face = {
       title: r.back ? `${r.address} is back` : `${r.address} is retired`,
       body: [mk('h4', '', r.back ? 'Switched on' : 'Switched off'), bullets(out.switched.map((b) => b.address)),
-        ...(r.back ? [] : [mk('p', '', 'Bring back, on its row, undoes this.')])],
+        ...(r.back ? [] : [mk('p', '', 'Bring back, on its row, undoes this.')]),
+        ...(r.receive && !r.receive.checked ? [mk('p', '', `Mail is still not arriving at ${r.provider} for it. ${RECEIVE_AGAIN} changes that.`)] : [])],
     };
   } catch (err) {
     failed = err;
   }
-  hold(false);
+  if (face && r.receive && r.receive.checked) return receiveToo(r, face);
+  holdRetire(r, false);
   if (face) {
     drawRetire(face);
     E('mbr-close').focus();
@@ -1759,6 +1797,178 @@ async function sendRetire() {
   const refused = failed.status >= 400 && failed.status < 500;
   retireSays(refused ? failed.message
     : `YisraCase did not say whether ${r.address} was ${r.back ? 'brought back' : 'retired'}. Its row in the list shows it; pressing the button again is safe.`);
+  loadList({ silent: true });
+}
+
+/** The second half of a bring back: the mailbox is back whatever comes of this. `face` = what the first half did. */
+async function receiveToo(r, face) {
+  E('mbr-go').textContent = 'Receiving mail again…';
+  const o = await pressReceiving(r, true);
+  holdRetire(r, false);
+  const again = providerButton('Try again', () => {
+    if (r.busy) return;
+    again.disabled = true;
+    holdRetire(r, true);
+    E('mbr-body').focus();
+    receiveToo(r, face);
+  });
+  const { label } = o;
+  drawRetire({
+    title: face.title,
+    error: !o.failed ? '' : (o.unknown ? `${r.address} is back, but YisraCase does not know whether mail arrives at ${label} for it. ${o.failed}`
+      : `${r.address} is back, but mail is still not arriving at ${label} for it. ${o.failed}`),
+    body: [...face.body, ...(o.failed ? [again, mk('p', 'muted', `${RECEIVE_AGAIN} does the same later.`)]
+      : [mk('p', '', `${label} says that it receives mail again.`)])],
+  });
+  E('mbr-close').focus();
+  loadList({ silent: true });
+}
+
+// ── What arrives at the provider (POST /api/mailboxes/:id/provider-stop-receiving, …/provider-receive) ──
+// Off for a retired mailbox only, on for any. In the dialog of Retire: one is open at a time.
+// The provider's own flag is all there is to go by, so nothing here says who switched it. What
+// a sender is told is not documented there, so the words expect it and ask for a test.
+const notReceiving = (r) => !!r.provider_login && r.alias_of == null && state.receiving.get(String(r.address).toLowerCase()) === false;
+
+function noteReceiving(r, on) {
+  if (typeof on !== 'boolean') return;
+  state.receiving.set(String(r.address).toLowerCase(), on);
+  renderList();
+}
+
+/** The row's button, a superuser's only: to stop it, for a retired one; to undo that, wherever it is known to be off. */
+function receivingButton(r) {
+  if (!state.su || r.alias_of != null || !r.provider_login) return '';
+  const off = notReceiving(r);
+  if (r.active && !off) return '';
+  const words = off ? 'Receive mail again' : `Stop mail arriving at ${r.provider_login.provider}`;
+  return `<div class="acts"><button class="btn small" type="button" data-act="receiving" aria-label="${esc(`${words}: ${r.address}`)}">${esc(words)}</button></div>`;
+}
+
+/** `there` = what the read said of it at the provider: null in it is not known, and never read as "none". */
+function stopQuestion(r, there) {
+  const domain = String(r.address).toLowerCase().split('@')[1];
+  const others = there.catch_all;
+  const forwards = (there.forwards || []).map((f) => `${f.address || NO_ADDRESS}${f.state === 'confirmed' ? '' : ` (${FORWARD_WORDS[f.state] || f.state})`}`);
+  const more = forwards.length - 10;
+  return [
+    mk('h4', '', 'What changes'),
+    lineList([
+      `${r.provider} is told to take no more mail for ${r.address}. New mail to it should be refused and go back to its sender, and not arrive in this mailbox.`,
+      forwards.length ? `This mailbox forwards its mail at ${r.provider} to ${forwards.slice(0, 10).join(', ')}${more > 0 ? ` and ${more} more` : ''}. That should stop too.`
+        : `If this mailbox forwards its mail at ${r.provider}, that should stop too.`,
+      ...(!others ? [`Whether mail to unknown addresses at ${domain} goes to some mailbox (a catch-all) could not be read. If it does, mail to this address may end up there instead of being refused.`] : []),
+      ...(others && others.length ? [`Mail to unknown addresses at ${domain} goes to ${others.join(', ')}. Mail to this address may end up there instead of being refused.`] : []),
+    ]),
+    mk('p', '', 'YisraCase cannot see what a sender is told. Send a test message from an outside address afterwards, and one to each other address that delivers into this mailbox.'),
+    mk('h4', '', 'What does not change'),
+    lineList([
+      `The mailbox and the mail already in it stay at ${r.provider}. Nothing is deleted.`,
+      'Mail that YisraCase stored can still be read. Its attachments should still open: reading the mailbox is a separate setting, which is not touched.',
+      'Its send-as addresses and its sender stay as they are.',
+    ]),
+    mk('p', '', `${RECEIVE_AGAIN} undoes this, and Bring back offers it too. Mail refused in the meantime may not come later.`),
+  ];
+}
+
+const receiveQuestion = (r) => [
+  mk('p', '', `Mail is not arriving at ${r.provider} for this address.`),
+  mk('h4', '', 'What changes'),
+  lineList([
+    `${r.provider} is told to take mail for ${r.address} again. Mail refused until now may not come later.`,
+    ...(r.active ? [] : ['The mailbox stays retired: YisraCase does not read what arrives until you bring it back.']),
+  ]),
+];
+
+function openReceiving(row) {
+  if (state.retiring || document.querySelector('.modal-backdrop.open')) return;
+  state.retiring = {
+    id: row.id, address: row.address, active: !!row.active, provider: row.provider_login.provider,
+    busy: false, ticks: [], receive: null, act: 'receiving', on: true, send: sendReceiving,
+  };
+  E('mbr-backdrop').classList.add('open');
+  if (row.active) drawReceiving(true); else askReceiving();
+  E('mbr-close').focus();
+}
+
+function drawReceiving(on, there) {
+  const r = state.retiring;
+  r.on = on;
+  drawRetire({
+    title: on ? `Receive mail for ${r.address} again?` : `Stop mail arriving for ${r.address}?`, close: 'Cancel',
+    go: on ? 'Receive mail again' : 'Stop mail arriving', body: on ? receiveQuestion(r) : stopQuestion(r, there),
+  });
+}
+
+/** For a retired one the provider is asked first which of the two questions it is. */
+async function askReceiving() {
+  const r = state.retiring;
+  const title = `Mail for ${r.address}`;
+  drawRetire({ title, body: [mk('p', 'muted', 'Loading…')], close: 'Cancel' });
+  let failed = '';
+  let known = false;                 // a cause that trying again does not change
+  try {
+    const view = await api(`/api/mailboxes/${encodeURIComponent(r.id)}/retire`, 'GET');
+    if (state.retiring !== r) return;
+    if (view.mailbox.active) {
+      drawRetire({ title: `${r.address} is not retired`, body: [mk('p', '', 'It was changed since the list was read. The list is read again now.')] });
+      loadList({ silent: true });
+      return;
+    }
+    if (!view.provider) return drawRetire({ title, body: [mk('p', '', view.provider_withheld || 'YisraCase cannot change what arrives at the mail host of this address. Change it there.')] });
+    noteReceiving(r, view.provider.receiving);
+    if (view.provider.receiving !== null) return drawReceiving(!view.provider.receiving, view.provider);
+    known = !!view.provider.why;
+    failed = view.provider.why || `Whether mail arrives at ${r.provider} for this address could not be read just now.`;
+  } catch (err) {
+    if (state.retiring !== r) return;
+    failed = `Could not read whether mail arrives for this address: ${err.message}`;
+  }
+  drawRetire({ title, error: failed, body: known ? [] : [providerButton('Try again', askReceiving)], close: 'Cancel' });
+}
+
+/** One request. → {label, note, failed: '' or why, unknown, declined}. Never throws; the row and the domain's panel then show the provider's word. */
+async function pressReceiving(r, on) {
+  const o = { label: r.provider, note: '', failed: '', unknown: false, declined: false };
+  try {
+    const out = await api(`/api/mailboxes/${encodeURIComponent(r.id)}/${on ? 'provider-receive' : 'provider-stop-receiving'}`, 'POST', {});
+    o.note = out.note || '';
+    noteReceiving(r, on);
+  } catch (err) {
+    const said = err.body && err.body.message;
+    o.declined = declined(err);
+    o.unknown = !o.declined && (said ? err.body.unknown === true : !(err.status >= 400 && err.status < 500));
+    o.failed = o.declined ? 'Your password was not confirmed.' : (said || !o.unknown ? err.message : 'YisraCase did not answer. Pressing again is safe.');
+  }
+  const panel = state.providerPanels.get(String(r.address).toLowerCase().split('@')[1]);
+  if (panel && !o.declined) panel.reload();
+  return o;
+}
+
+async function sendReceiving() {
+  const r = state.retiring;
+  if (!r || r.busy) return;
+  const go = E('mbr-go');
+  const words = go.textContent;
+  holdRetire(r, true);
+  retireSays('');
+  go.textContent = r.on ? 'Asking…' : 'Stopping…';
+  E('mbr-body').focus();             // both buttons are disabled now: keep focus in here
+  const o = await pressReceiving(r, r.on);
+  holdRetire(r, false);
+  if (o.failed) {                    // the question stays: it may be pressed again
+    go.textContent = words;
+    go.focus();
+    if (!o.declined) retireSays(o.failed);
+    return;
+  }
+  drawRetire({
+    title: r.on ? `${r.address} receives mail again` : `${o.label} says that ${r.address} receives no mail now`,
+    body: [mk('p', '', r.on ? `${o.label} says that it receives mail again.` : `Send a test message from an outside address to see what a sender is told.`),
+      ...(o.note ? [mk('p', '', o.note)] : []),
+      ...(r.on ? [] : [mk('p', '', `${RECEIVE_AGAIN} undoes this.`)])],
+  });
+  E('mbr-close').focus();
   loadList({ silent: true });
 }
 
@@ -3416,6 +3626,7 @@ function init() {
   E('f-q').addEventListener('input', renderList);
   E('refresh-btn').addEventListener('click', () => {
     state.rowSaid.clear();
+    state.receiving.clear();
     state.sendersDue = true;
     loadList();
   });
@@ -3430,6 +3641,7 @@ function init() {
     if (b.dataset.act === 'edit') openForm(row);
     else if (b.dataset.act === 'grants') openAccess(row);
     else if (b.dataset.act === 'retire') openRetire(row);
+    else if (b.dataset.act === 'receiving') openReceiving(row);
     else if (b.dataset.act === 'link') linkSender(row);
     else if (b.dataset.act === 'sender') openSender(row.sender.id, row);
   });
@@ -3486,7 +3698,7 @@ function init() {
   E('mpa-go').addEventListener('click', sendAdd);
   E('mpa-close').addEventListener('click', closeAdd);
   E('mpa-backdrop').addEventListener('click', (e) => { if (e.target === E('mpa-backdrop')) closeAdd(); });
-  E('mbr-go').addEventListener('click', sendRetire);
+  E('mbr-go').addEventListener('click', () => { if (state.retiring) state.retiring.send(); });
   E('mbr-close').addEventListener('click', closeRetire);
   E('mbr-backdrop').addEventListener('click', (e) => { if (e.target === E('mbr-backdrop')) closeRetire(); });
   E('mp-create').addEventListener('click', () => openCreate('', () => E('mp-create').focus()));

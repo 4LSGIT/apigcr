@@ -2604,6 +2604,7 @@ tests/mailboxPassword.mysql.test.js
 tests/mailboxPassword.pane.test.js
 tests/mailboxPassword.test.js
 tests/mailboxPoison.test.js
+tests/mailboxReceiving.test.js
 tests/mailboxRepairShellRows.mysql.test.js
 tests/mailboxRetire.mysql.test.js
 tests/mailboxRetire.pane.test.js

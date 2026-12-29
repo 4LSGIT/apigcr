@@ -43,7 +43,8 @@ from one host to another is just editing the row.
 
 **Retire**, on a mailbox's row, switches it off in YisraCase. The dialog says what
 that would change for this mailbox before you press; nothing happens until you do,
-and it asks for your password. The mail provider is not told anything.
+and it asks for your password. The mail provider is not told anything; to stop mail
+arriving there too, see [below](#stopping-mail-at-the-provider).
 
 **What changes:**
 
@@ -81,6 +82,34 @@ scheduled to go out from it is sent if its time has not passed yet.
 A send-as address can be retired and brought back alone, but not brought back while its
 mailbox is retired. A retired mailbox takes no new send-as address. If another mailbox reads the same account by now, **Bring back**
 is refused and says which: switch **Ingest enabled** off on one of the two first.
+
+### Stopping mail at the provider
+
+A retired mailbox still receives mail at the provider, where nobody reads it. For a mailbox
+at **Migadu**, its row offers a second step: **Stop mail arriving at Migadu**. It is optional, and only
+a superuser sees it. It asks for your password, like Retire.
+
+- **What changes:** Migadu is told to take no more mail for the address. New mail to it should be refused and go
+  back to its sender. Migadu's documentation does not say what a sender is told, so **send a test message**
+  from an outside address afterwards. If the mailbox forwards its mail at Migadu, that should stop
+  too: Migadu forwards what has arrived in the mailbox. The dialog names the forwards it finds. If the domain sends mail for unknown addresses somewhere (a
+  catch-all), the mail may end up there instead; the dialog says so, or says that it could not be read. If other addresses deliver into this mailbox, test one of those too.
+- **What does not change:** the mailbox and the mail already in it stay at Migadu, and nothing is deleted. Mail that
+  YisraCase stored can still be read, and its attachments should still open. Its send-as
+  addresses and its sender stay as they are.
+
+YisraCase then asks Migadu what it says now, and tells you if that is not what you asked for. If
+Migadu did not answer clearly, the message says that the outcome is not known. Pressing again is safe.
+
+**To undo it**, press **Receive mail again** on the row (after a Refresh, press **Show** on its domain first), or leave **Receive mail at Migadu again** ticked
+when you press **Bring back**. Mail refused in the meantime may not come later. If the mailbox
+is brought back but Migadu could not be told, the dialog says so, and **Try again** does that half alone.
+
+The row says **not receiving at Migadu** once YisraCase has read it: after a press, or
+after **Show** on its domain [at the mail provider](#at-the-mail-provider), where the mailbox's state reads
+**cannot receive**. An active mailbox that does not receive is offered **Receive mail again** then too.
+YisraCase shows what Migadu says; it does not know who switched it. A mailbox YisraCase reads
+that does not receive also opens [an alert](#when-something-goes-wrong-there).
 
 ## The sender on each mailbox
 
@@ -246,7 +275,8 @@ yourself.
 Under the list, a superuser sees what exists at **Migadu** without opening its
 own site. The section is there only when a **Mail provider credential** is
 chosen (the one-time setup above), and not while viewing as someone else.
-Looking changes nothing, here or at Migadu. Two buttons in it do something:
+Looking changes nothing, here or at Migadu. Two buttons in it do something
+(what a retired mailbox [receives](#stopping-mail-at-the-provider) is changed on its row above):
 [Add to YisraCase](#add-to-yisracase) and [Create a mailbox](#create-a-mailbox).
 
 Each domain has a line: active or not, whether it cannot send or receive, and
@@ -421,6 +451,7 @@ Migadu by itself and opens a [system alert](04-system-alerts.md) (source
 | **Forward was never confirmed** | The person a mailbox forwards to has not accepted within 3 days, so nothing is passed on to them | Ask them to use the link in Migadu's message, have it sent again at Migadu, or remove the forward |
 | **Forward is blocked** | Migadu has stopped a forward | Remove or replace it at Migadu |
 | **YisraCase cannot read this mailbox** | A mailbox YisraCase is set to read is no mailbox at Migadu (an alias with its address does not count), is not active there, or may not be read over IMAP there | Put it right at Migadu, or untick **Ingest enabled** here |
+| **Takes no mail for this mailbox** | Migadu is set to take no mail for a mailbox YisraCase is set to read, so new mail to it does not arrive. It may have been brought back without receiving mail again | Press **Show** on its domain, then **Receive mail again** on its row; or retire it, or untick **Ingest enabled** |
 | **Not checked since…** | YisraCase could not check that domain at Migadu four times in a row (about a day), so trouble there would not be reported. The alert says which part could not be read | Open the domain in this section to see whether it can be read now. If it goes on, tell whoever looks after YisraCase |
 | **No longer accepts YisraCase's credential** | The key was withdrawn, or the chosen credential is gone or not allowed for Migadu's address. Nothing at Migadu is watched until it works | Check the credential in Connections |
 
@@ -428,8 +459,8 @@ The first two start as a warning, which sends no email of its own, and become an
 error if the next look finds them again. "Not checked since" is a warning and stays
 one. The others are errors at once. **An
 alert closes by itself** when a later look finds the trouble gone, so it can
-stay up to 6 hours after the repair. The "cannot read" alert also closes when
-YisraCase no longer reads the mailbox.
+stay up to 6 hours after the repair. The "cannot read" and "takes no mail"
+alerts also close when YisraCase no longer reads the mailbox.
 
 What Migadu did not say changes nothing: when it cannot be reached, or its
 answer for a domain cannot be read or has something left out, that domain's

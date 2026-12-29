@@ -55,6 +55,8 @@ describe('never-allowed routes', () => {
     ['POST', '/api/credentials/5/refresh', 'secrets'],
     ['POST', '/api/mailboxes/2/provider-login', 'secrets'],
     ['POST', '/api/mailboxes/2/provider-password', 'secrets'],
+    ['POST', '/api/mailboxes/2/provider-stop-receiving', 'mail-host'],
+    ['POST', '/api/mailboxes/2/provider-receive', 'mail-host'],
     ['POST', '/api/mail-provider/domains/example.test/mailboxes/info/add', 'secrets'],
     ['POST', '/api/mail-provider/mailboxes', 'secrets'],
     ['GET', '/clio-code', 'secrets'],
@@ -186,7 +188,7 @@ describe('what stays open', () => {
   test('the list is exactly these rule names (a change is a deliberate review)', () => {
     expect(rules.RULES.map((r) => r.name)).toEqual([
       'sign-in', 'sign-in', 'own-account', 'step-up', 'view-as', 'ai-connector', 'ai-connector', 'ai-connector',
-      'code-runs', 'code-runs', 'keys', 'keys', 'logins', 'secrets', 'secrets', 'secrets', 'secrets', 'secrets', 'links',
+      'code-runs', 'code-runs', 'keys', 'keys', 'logins', 'secrets', 'secrets', 'mail-host', 'secrets', 'secrets', 'secrets', 'links',
       'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call',
       'outside-call', 'outside-call',
     ]);

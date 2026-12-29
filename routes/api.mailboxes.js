@@ -34,11 +34,18 @@
  *                                              stored rows {folder?, after_uid?, limit?};
  *                                              bounded, under the ingest lock (S2-L)
  *   GET    /api/mailboxes/:id/retire           SU only — what a retire, or for a retired one
- *                                              a bring back, would touch
+ *                                              a bring back, would touch; `provider` = whether
+ *                                              mail arrives at the mail host for a retired one (M5c-2);
+ *                                              never asked under View-as (`provider_withheld` says so)
  *   POST   /api/mailboxes/:id/retire           SU only (+ elevation), empty body — switch it
  *                                              and its active aliases off (M5c-1)
  *   POST   /api/mailboxes/:id/bring-back       SU only (+ elevation) {alias_ids?} — switch it
  *                                              and the aliases named on again
+ *   POST   /api/mailboxes/:id/provider-stop-receiving
+ *                                              SU only (+ elevation), empty body — the mail host
+ *                                              stops taking mail for a RETIRED mailbox
+ *   POST   /api/mailboxes/:id/provider-receive SU only (+ elevation), empty body — it takes
+ *                                              mail again; retired or not
  *   POST   /api/mailboxes/:id/provider-login   SU only (+ elevation), empty body — make
  *                                              YisraCase a (new) login of its own at the
  *                                              mail host, test it, store it, remove
@@ -99,7 +106,7 @@ const {
   loadConnectionRow, previewEmission, folderConfig, snapshotLabels,
 } = require('../services/mailbox/mailboxIngestService');
 
-const { adoptProviderLogin, changeProviderPassword } = require('../services/mailboxLoginService');
+const { adoptProviderLogin, changeProviderPassword, setReceiving, providerReceiving } = require('../services/mailboxLoginService');
 const { retireView, retireMailbox, bringBackMailbox } = require('../services/mailboxRetireService');
 const { makeLimiter, tenantKey } = require('../lib/rateLimiter');
 
@@ -109,7 +116,13 @@ const TOOL = 'mailboxes';
 const PASSWORD_WINDOW_MS = 15 * 60 * 1000;
 const PASSWORD_MAX = 5;
 let passwordLimited = makeLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX);
-
+// Stopping and starting what arrives at the mail host, together, per person.
+const RECEIVING_WINDOW_MS = 5 * 60 * 1000;
+const RECEIVING_MAX = 10;
+let receivingLimited = makeLimiter(RECEIVING_WINDOW_MS, RECEIVING_MAX);
+// Reading it for a retired mailbox's dialogs, per person: as many as the panel's reads (routes/api.mailProvider.js).
+const RECEIVING_READ_MAX = 30;
+let receivingReadLimited = makeLimiter(RECEIVING_WINDOW_MS, RECEIVING_READ_MAX);
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -163,6 +176,8 @@ function rejectNoElevation(req, res) {
   });
 }
 
+const asSomeoneElse = (req) => !!(req.auth.viewAs || req.auth.impersonator);
+
 /**
  * A login or password at the mail host is changed only by the person themselves:
  * under live View-as the audit row would name the one being viewed, and a
@@ -171,7 +186,7 @@ function rejectNoElevation(req, res) {
  * is not a login or password (routes/api.mailProvider.js).
  */
 function refusedViewAs(req, res, message = "A mailbox's login or password cannot be changed while you are viewing as someone else. Sign in as yourself.") {
-  if (!req.auth.viewAs && !req.auth.impersonator) return false;
+  if (!asSomeoneElse(req)) return false;
   res.status(403).json({
     status: 'error', code: 'not_as_someone_else',
     message,
@@ -336,17 +351,25 @@ router.patch('/api/mailboxes/:id', jwtOrApiKey, requireJwt, async (req, res) => 
 
 
 // ─── GET /api/mailboxes/:id/retire ───  SU only; a read, so no elevation
+//
+// The provider's part never fails the rest: under View-as it is left out, as the panel
+// is, and past the limiter it reads as not known, with the reason.
 router.get('/api/mailboxes/:id/retire', jwtOrApiKey, requireJwt, async (req, res) => {
   try {
     const id = await resolveSuOnly(req, res);
     if (!id) return;
-    res.json({ status: 'success', ...(await retireView(req.db, id)) });
+    const view = await retireView(req.db, id);
+    if (!view.mailbox.active && !view.mailbox.alias && asSomeoneElse(req)) {
+      return res.json({ status: 'success', ...view, provider: null, provider_withheld: 'What arrives at the mail provider is not shown while you are viewing as someone else. Sign in as yourself.' });
+    }
+    const mayAsk = () => !receivingReadLimited(tenantKey(req, `u${req.auth.userId}`));
+    res.json({ status: 'success', ...view, provider: view.mailbox.active ? null : await providerReceiving(req.db, id, { mayAsk }) });
   } catch (err) {
     sendError(res, 'GET /api/mailboxes/:id/retire', err);
   }
 });
 
-/** The two actions: SU, elevated, a body of `fields` only. → the mailbox id, or null when answered. */
+/** The actions: SU, elevated, a body of `fields` only. → the mailbox id, or null when answered. */
 async function retireGate(req, res, fields) {
   const id = await resolveSuOnly(req, res);
   if (!id) return null;
@@ -821,6 +844,28 @@ router.post('/api/mailboxes/:id/provider-login', jwtOrApiKey, requireJwt, async 
   }
 });
 
+// ─── POST /api/mailboxes/:id/provider-stop-receiving, …/provider-receive ───  SU only, elevated, never under View-as
+//
+// One setting at the mail host. The refusals, the audit row and the read back
+// live in services/mailboxLoginService.js setReceiving.
+async function changeReceiving(req, res, receive) {
+  const tail = receive ? 'provider-receive' : 'provider-stop-receiving';
+  try {
+    if (refusedViewAs(req, res, 'What arrives at the mail provider cannot be changed while you are viewing as someone else. Sign in as yourself.')) return;
+    const id = await retireGate(req, res, []);
+    if (!id) return;
+    if (receivingLimited(tenantKey(req, `u${req.auth.userId}`))) {
+      return res.status(429).json({ status: 'error', message: 'Too many changes at the mail provider in a short time. Wait five minutes and try again.' });
+    }
+    res.json({ status: 'success', ...(await setReceiving(req.db, id, receive, reqMeta(req))) });
+  } catch (err) {
+    if (err && err.unknown) return res.status(err.status).json({ status: 'error', message: err.message, unknown: true });
+    sendError(res, `POST /api/mailboxes/:id/${tail}`, err);
+  }
+}
+router.post('/api/mailboxes/:id/provider-stop-receiving', jwtOrApiKey, requireJwt, (req, res) => changeReceiving(req, res, false));
+router.post('/api/mailboxes/:id/provider-receive', jwtOrApiKey, requireJwt, (req, res) => changeReceiving(req, res, true));
+
 // ─── POST /api/mailboxes/:id/provider-password ───  SU (elevated) or can_manage, never under View-as
 //
 // Body exactly {password}. The rule for it, the refusals, the audit row and the
@@ -845,6 +890,10 @@ router.post('/api/mailboxes/:id/provider-password', jwtOrApiKey, requireJwt, asy
 
 // Test hook: a fresh window, so tests do not share one.
 router._resetPasswordRateLimit = () => { passwordLimited = makeLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX); };
+router._resetReceivingRateLimit = () => {
+  receivingLimited = makeLimiter(RECEIVING_WINDOW_MS, RECEIVING_MAX);
+  receivingReadLimited = makeLimiter(RECEIVING_WINDOW_MS, RECEIVING_READ_MAX);
+};
 
 // The gates routes/api.mailProvider.js shares: one rule and one answer shape; it words its own View-as refusal.
 router.gates = Object.freeze({ requireJwt, refusedViewAs, sendError, isElevated, rejectNoElevation, reqMeta });

@@ -120,15 +120,29 @@ describe('hand-made answers', () => {
       { name: 'odd.test', state: true, can_send: 1, can_receive: 'true', catchall_destinations: 'a@odd.test' },
       {}, null, 'x',
     ] });
-    const nothing = { name: '', active: false, canSend: false, canReceive: false, catchAll: [] };
+    const nothing = { name: '', active: false, canSend: false, canReceive: false, catchAll: null };
     expect(await driver.listDomains(db)).toEqual([
       { ...nothing, name: 'off.test', catchAll: ['a@off.test'] }, { ...nothing, name: 'odd.test' }, nothing, nothing, nothing,
     ]);
   });
 
+  test('a catch-all: none, some, or not said are three answers', async () => {
+    for (const [said, want] of [[[], []], [['A@x.test'], ['a@x.test']], [[5, null], null], [undefined, null], [null, null], ['a@x.test', null]]) {
+      say('domains', { domains: [{ name: 'x.test', catchall_destinations: said }] });
+      expect([said, (await driver.listDomains(db))[0].catchAll]).toEqual([said, want]);
+    }
+  });
+
+  test('whether a mailbox receives: only a real false is false', async () => {
+    for (const [said, want] of [[true, true], [false, false], [undefined, null], [null, null], ['false', null], [0, null]]) {
+      say('domains/firm1.test/mailboxes', { mailboxes: [{ address: 'a@firm1.test', may_receive: said }] });
+      expect([said, (await driver.listMailboxes(db, F))[0].mayReceive]).toEqual([said, want]);
+    }
+  });
+
   test('a broken mailbox or alias is one cautious item, the rest of the list stands', async () => {
     const good = CAPTURE['domains/firm1.test/mailboxes'].body.mailboxes[0];
-    const nothing = { address: '', local: '', name: '', active: false, maySend: false, mayReceive: false, mayReadImap: false, forwards: [], logins: [], whole: false };
+    const nothing = { address: '', local: '', name: '', active: false, maySend: false, mayReceive: null, mayReadImap: false, forwards: [], logins: [], whole: false };
     say('domains/firm1.test/mailboxes', { mailboxes: [
       null, 7, { address: 5, name: {}, is_active: 'true', may_send: 1, may_receive: 'yes', may_access_imap: {}, forwardings: {}, identities: 'x' },
       { local_part: 'Only' }, { address: 'Whole@Firm1.test' }, good,

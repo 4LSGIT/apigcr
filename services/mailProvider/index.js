@@ -4,7 +4,8 @@
  * The mail-provider driver seam (ref/MAILBOX_SYSTEM_DESIGN.md D2 / D3 / S5).
  *
  * A driver talks to a mail host's ADMIN API to give YisraCase its own login on
- * a mailbox, to create a mailbox, to set a mailbox's password for a person, and
+ * a mailbox, to create a mailbox, to set a mailbox's password for a person, to stop
+ * a retired mailbox receiving mail there (and let it again), and
  * to show a superuser what exists there. Using that login stays plain IMAP / SMTP: the transports never
  * know a driver exists. A mailbox whose IMAP host no driver serves has none,
  * and everything else about it works as before.
@@ -20,11 +21,12 @@
  *   canHold({domain, local})    could a mailbox there have this address? Shape only:
  *                               no request, never throws
  *   listDomains(db)
- *        → [{name, active, canSend, canReceive, catchAll: [address…]}]
+ *        → [{name, active, canSend, canReceive, catchAll: [address…] | null}]
  *   listMailboxes(db, {domain})
  *        → [{address, local, name, active, maySend, mayReceive, mayReadImap,
  *            forwards: [{address, state, askedAt}], logins: [{address, local}], whole}]
  *          state = 'confirmed' | 'waiting' (for its confirmation) | 'blocked' | 'off'
+ *          mayReceive = true | false | null (it did not say)
  *          whole = the provider said all of: its address, active, mayReadImap, forwards,
  *          logins. false = a value above is only the cautious one, and nothing may be
  *          concluded from it
@@ -33,14 +35,16 @@
  *        → [{address, local, destinations: [address…]}]
  *          The three lists only read, and return these keys alone. What the
  *          provider did not say, or said oddly, reads as the cautious value
- *          (false, 'waiting'; an address it did not send is '')
+ *          (false, 'waiting'; an address it did not send is ''), but null for mayReceive and
+ *          catchAll, where "no" would be a claim
  *   domainChecks(db, domain)
  *        → {ok, failing: [{check, value}], passing: [check…]}   the provider's checks of
  *          the domain's DNS records. Reads only. ok = its answer says so and no check
  *          fails; a value is text, at most 200 characters. An answer that cannot be
  *          read, or holds no checks, is an error
  *   getMailbox(db, {domain, local})
- *        → {address, logins: [{address, local}]}  (logins = extra logins on it)
+ *        → {address, logins: [{address, local}], receiving: true | false | null, forwards: […] | null}
+ *          (logins = extra logins on it; forwards as in listMailboxes; null = the provider did not say)
  *   createMailbox(db, {domain, local, name, password})
  *        → {address}   create the mailbox itself, these fields and no other. Not
  *          idempotent, so sent once. err.ambiguous = it may be there: the caller looks
@@ -56,10 +60,15 @@
  *          (also when the provider does not say)
  *   setMailboxPassword(db, {domain, local, password})
  *        the mailbox's own password, no other field. err.ambiguous = it may have changed
+ *   setMailboxReceiving(db, {domain, local, receive: true | false})
+ *        may mail arrive there: that one setting, no other field, then read back. Resolves only
+ *          when the provider says what was asked. PROVIDER_NOT_APPLIED = it still says the
+ *          other; err.ambiguous = it may have changed. Safe to repeat. A driver cannot
+ *          promise what a sender is told: the caller's words must not either
  * Failures are providerCommon.providerError.
  *
  * REACH. The drivers are called by three services: services/mailboxLoginService.js
- * (what changes something), behind two signed-in routes of
+ * (what changes something, and what the Bring back dialog asks), behind signed-in routes of
  * routes/api.mailboxes.js and the superuser's two in routes/api.mailProvider.js
  * ("Add to YisraCase", and creating a mailbox); services/mailProviderViewService.js (the three
  * lists and the DNS checks, nothing else), behind the superuser's reads in

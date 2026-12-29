@@ -17,5 +17,12 @@
    "address": "help@another-long-domain-name.test"
   }
  ],
- "parent": null
+ "parent": null,
+ "provider": {
+  "label": "Migadu",
+  "receiving": false,
+  "forwards": [],
+  "catch_all": null,
+  "why": null
+ }
 }

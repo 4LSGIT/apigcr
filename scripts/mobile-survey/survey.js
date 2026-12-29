@@ -784,7 +784,7 @@ async function walk(page, W, record) {
         await record('panel:mailboxesDiv:access', await measure(page, fr), await shot('panel_mailboxes_access'));
         await fr.evaluate(() => document.querySelector('#access-host [data-acc-act="close"]').click());
         // Retire (fixtures/api/mailboxes/3/retire.json: a long address, two aliases, scheduled messages, a sender with
-        // users and one without), a refusal over it drawn by the page's own function, and Bring back (…/2/retire.json: two retired aliases). Pressed on
+        // users and one without), a refusal over it drawn by the page's own function, and Bring back (…/2/retire.json: two retired aliases, and no mail arriving at the provider). Pressed on
         // the rendered buttons, nothing sent. The retired row must say so where the list is narrow too.
         const opened = async (rowId) => {
           const there = await fr.evaluate((rowId) => {
@@ -811,9 +811,51 @@ async function walk(page, W, record) {
         await record('panel:mailboxesDiv:retire-refused', await measure(page, fr), await shot('panel_mailboxes_retire_refused'));
         await fr.evaluate(() => closeRetire());
         const back = await opened(2);
-        if (back.go !== 'Bring back' || back.ticks !== 2) throw new Error(`mailboxesDiv: the Bring back dialog did not draw its two ticks (${JSON.stringify(back)})`);
+        if (back.go !== 'Bring back' || back.ticks !== 3) throw new Error(`mailboxesDiv: the Bring back dialog did not draw its two aliases' ticks and the provider's (${JSON.stringify(back)})`);
         await record('panel:mailboxesDiv:bring-back', await measure(page, fr), await shot('panel_mailboxes_bring_back'));
+        // Its longest outcome: back, and the provider's half failed. Drawn by the page's own function, nothing sent.
+        await fr.evaluate(() => {
+          const r = state.retiring;
+          drawRetire({ title: `${r.address} is back`, error: `${r.address} is back, but mail is still not arriving at Migadu for it. Migadu took the change, but still says that mail for ${r.address} does not arrive there. Try again, or change it at Migadu.`,
+            body: [mk('h4', '', 'Switched on'), bullets([r.address]), providerButton('Try again', () => {}), mk('p', 'muted', `${RECEIVE_AGAIN} does the same later.`)] });
+        });
+        await sleep(300);
+        await record('panel:mailboxesDiv:bring-back-partial', await measure(page, fr), await shot('panel_mailboxes_bring_back_partial'));
         await fr.evaluate(() => closeRetire());
+        // The same read said that no mail arrives at the provider: the row says so, and offers it again. Then that
+        // question, pressed, and the other one (Stop mail arriving) in its longest form, a mailbox with
+        // forwards on a domain with a catch-all.
+        const stopped = await fr.evaluate(() => {
+          const tr = document.querySelector('#mb-tbody tr[data-id="2"]');
+          const b = tr.querySelector('[data-act="receiving"]');
+          const said = [...tr.querySelectorAll('.sub')].some((n) => n.textContent === 'not receiving at Migadu' && n.getBoundingClientRect().height > 0);
+          if (!said || !b || !(b.getBoundingClientRect().height > 0)) return false;
+          b.scrollIntoView({ block: 'center' });
+          return b.textContent;
+        });
+        if (stopped !== 'Receive mail again') throw new Error('mailboxesDiv: the retired mailbox that receives no mail does not say so on its row, or does not offer it again');
+        await sleep(300);
+        await record('panel:mailboxesDiv:not-receiving', await measure(page, fr), await shot('panel_mailboxes_not_receiving'));
+        await fr.evaluate(() => document.querySelector('#mb-tbody tr[data-id="2"] [data-act="receiving"]').click());
+        await sleep(1000);
+        const receive = await fr.evaluate(() => document.getElementById('mbr-go').textContent);
+        if (receive !== 'Receive mail again') throw new Error(`mailboxesDiv: the Receive mail again question did not open (${receive})`);
+        await record('panel:mailboxesDiv:receive-again', await measure(page, fr), await shot('panel_mailboxes_receive_again'));
+        const stopLines = await fr.evaluate(() => {
+          const long = (n) => `a-very-long-address-for-overflow-${n}@another-long-domain-name.test`;
+          drawReceiving(false, { catch_all: [long('catch-all')], forwards: Array.from({ length: 12 }, (_, i) => ({ address: long(i), state: i ? 'confirmed' : 'waiting' })) });
+          return [...document.querySelectorAll('#mbr-body li')].filter((n) => n.getBoundingClientRect().height > 0).length;
+        });
+        if (stopLines !== 6) throw new Error(`mailboxesDiv: the Stop mail arriving question did not draw its lines (${stopLines})`);
+        await sleep(300);
+        await record('panel:mailboxesDiv:stop-receiving', await measure(page, fr), await shot('panel_mailboxes_stop_receiving'));
+        // … and the row's longest button, as it reads before a stop.
+        await fr.evaluate(() => {
+          closeRetire(); state.receiving.clear(); renderList();
+          document.querySelector('#mb-tbody tr[data-id="2"] [data-act="receiving"]').scrollIntoView({ block: 'center' });
+        });
+        await sleep(300);
+        await record('panel:mailboxesDiv:stop-button', await measure(page, fr), await shot('panel_mailboxes_stop_button'));
         // "At the mail provider" (fixtures/api/mail-provider.json) with one domain shown
         // (fixtures/api/mail-provider/domains/example-firm.test.json): the failing DNS checks, both tables and the
         // "not at the provider" list. Pressed on the rendered button; not showing is a failure.

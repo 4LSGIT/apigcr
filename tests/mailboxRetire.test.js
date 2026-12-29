@@ -12,10 +12,13 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'mailbox-retire-test-secret';
 process.env.INTERNAL_API_KEY = 'yci_mailbox_retire_internal';
 
 jest.mock('../services/mailboxRetireService', () => ({ retireView: jest.fn(), retireMailbox: jest.fn(), bringBackMailbox: jest.fn() }));
+jest.mock('../services/mailboxLoginService', () => ({ ...jest.requireActual('../services/mailboxLoginService'), providerReceiving: jest.fn() }));
 
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const router = require('../routes/api.mailboxes');
 const service = require('../services/mailboxRetireService');
+const { providerReceiving } = require('../services/mailboxLoginService');
 const { mintElevationToken } = require('../lib/auth.superuser');
 const { makeWorld } = require('./helpers/mailboxS1World');
 const { httpError } = require('../services/mailboxService');
@@ -26,7 +29,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json({ strict: false }));
   app.use((req, res, next) => { req.db = W.db; next(); });
-  app.use(require('../routes/api.mailboxes'));
+  app.use(router);
   await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -36,17 +39,18 @@ beforeEach(() => {
   W = makeWorld();
   MB = W.addMailbox({});
   W.T.channel_grants.push({ user: 5, channel_type: 'mailbox', channel_id: MB, can_read: 1, can_send: 1, can_manage: 1 });
-  service.retireView.mockReset().mockImplementation(async (db, id) => ({ mailbox: { id }, aliases: [] }));
+  service.retireView.mockReset().mockImplementation(async (db, id) => ({ mailbox: { id, active: true }, aliases: [] }));
+  providerReceiving.mockReset().mockImplementation(async () => ({ label: 'Migadu', receiving: false }));
   service.retireMailbox.mockReset().mockImplementation(async (db, id) => ({ mailbox: { id, address: 'a@firm.test' }, switched: [{ id, address: 'a@firm.test' }, { id: 77, address: 'b@firm.test' }] }));
   service.bringBackMailbox.mockReset().mockImplementation(async (db, id) => ({ mailbox: { id, address: 'a@firm.test' }, switched: [{ id, address: 'a@firm.test' }], reading: true }));
 });
 afterEach(() => jest.restoreAllMocks());
 
-const tok = (user, roles = []) => jwt.sign({ sub: String(user), username: `u${user}`, user_auth: 'authorized', roles, aud: 'staff' }, process.env.JWT_SECRET);
+const tok = (user, roles = [], extra = {}) => jwt.sign({ sub: String(user), username: `u${user}`, user_auth: 'authorized', roles, aud: 'staff', ...extra }, process.env.JWT_SECRET);
 const SU = { user: 6, roles: ['su'] };
-async function call(method, tail, { user = 6, roles = user === 6 ? ['su'] : [], elev = false, key, body, id = MB } = {}) {
+async function call(method, tail, { user = 6, roles = user === 6 ? ['su'] : [], elev = false, key, body, id = MB, extra } = {}) {
   const headers = { 'Content-Type': 'application/json' };
-  if (key) headers['x-api-key'] = key; else headers.Authorization = `Bearer ${tok(user, roles)}`;
+  if (key) headers['x-api-key'] = key; else headers.Authorization = `Bearer ${tok(user, roles, extra)}`;
   if (elev) headers['X-SU-Elevation'] = mintElevationToken(user);
   const r = await fetch(`${base}/api/mailboxes/${id}/${tail}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: r.status, json: await r.json() };
@@ -70,9 +74,42 @@ describe.each(ROUTES)('%s …/%s', (method, tail) => {
 });
 
 test('the read needs no step-up, and is not audited', async () => {
-  expect(await call('GET', 'retire')).toEqual({ status: 200, json: { status: 'success', mailbox: { id: MB }, aliases: [] } });
+  expect(await call('GET', 'retire')).toEqual({ status: 200, json: { status: 'success', mailbox: { id: MB, active: true }, aliases: [], provider: null } });
   expect(service.retireView).toHaveBeenCalledWith(W.db, MB);
   expect(await audits()).toEqual([]);
+});
+
+test('only for a retired mailbox is the provider asked, and its word passed on', async () => {
+  await call('GET', 'retire');
+  expect(providerReceiving).not.toHaveBeenCalled();
+  service.retireView.mockImplementation(async (db, id) => ({ mailbox: { id, active: false }, aliases: [], parent: null }));
+  expect((await call('GET', 'retire')).json).toEqual({ status: 'success', mailbox: { id: MB, active: false }, aliases: [], parent: null, provider: { label: 'Migadu', receiving: false } });
+  expect(providerReceiving.mock.calls).toEqual([[W.db, MB, { mayAsk: expect.any(Function) }]]);
+});
+
+test('viewing as someone else: the rest of the read, the provider neither asked nor passed over in silence', async () => {
+  const gone = (alias) => service.retireView.mockImplementation(async (db, id) => ({ mailbox: { id, active: false, alias }, aliases: [], parent: null }));
+  const act = { view_as: true, view_as_mode: 'live', act: { sub: '6', username: 'root' } };
+  gone(false);
+  expect(await call('GET', 'retire', { extra: act })).toEqual({ status: 200, json: {
+    status: 'success', mailbox: { id: MB, active: false, alias: false }, aliases: [], parent: null, provider: null,
+    provider_withheld: 'What arrives at the mail provider is not shown while you are viewing as someone else. Sign in as yourself.',
+  } });
+  expect(providerReceiving).not.toHaveBeenCalled();
+  providerReceiving.mockImplementation(async () => null);
+  gone(true);
+  expect((await call('GET', 'retire', { extra: act })).json).not.toHaveProperty('provider_withheld');
+});
+
+test('30 reads of the provider in five minutes per person; then the read still answers, told not to ask', async () => {
+  router._resetReceivingRateLimit();
+  service.retireView.mockImplementation(async (db, id) => ({ mailbox: { id, active: false, alias: false }, aliases: [], parent: null }));
+  providerReceiving.mockImplementation(async (db, id, { mayAsk }) => ({ asked: mayAsk() }));
+  const got = [];
+  for (let i = 0; i < 31; i++) { const r = await call('GET', 'retire'); got.push([r.status, r.json.provider.asked]); }
+  expect(got).toEqual([...Array(30).fill([200, true]), [200, false]]);
+  router._resetReceivingRateLimit();
+  expect((await call('GET', 'retire')).json.provider.asked).toBe(true);
 });
 
 test.each([['retire'], ['bring-back']])('%s without a step-up: elevation_required, nothing done', async (tail) => {

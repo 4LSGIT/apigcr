@@ -218,6 +218,22 @@ maybe('the watch on real MySQL', () => {
     expect(await openRows()).toContainEqual(['oauth:3', 'refresh_failed', 'warning']);
   });
 
+  test('a mailbox read here that takes no mail there: one error; not said, it stays; retired here, it closes', async () => {
+    await addBox(1, 'box1@firm1.test');
+    const say = (mayReceive) => { there.get(one)['firm1.test'].mailboxes = [boxThere('box1@firm1.test', { mayReceive })]; };
+    say(false);
+    expect(await at(0)).toMatchObject({ found: 1, opened: 1 });
+    expect(await openRows()).toEqual([['mailprov:recv:1', 'not_receiving', 'error']]);
+    say(null);
+    expect(await at(1)).toMatchObject({ found: 0, closed: 0 });
+    say(true);
+    expect(await at(2)).toMatchObject({ closed: 1 });
+    say(false);
+    expect(await at(3)).toMatchObject({ opened: 1 });
+    await q('UPDATE mailboxes SET active = 0 WHERE id = 1');
+    expect(await at(4)).toMatchObject({ found: 0, closed: 1 });
+  });
+
   test('a waiting forward that is then blocked: the same row, an error', async () => {
     there.get(one)['firm1.test'].mailboxes = [boxThere('box1@firm1.test', { forwards: [waiting(iso(T0 - 4 * DAY))] })];
     await at(0);

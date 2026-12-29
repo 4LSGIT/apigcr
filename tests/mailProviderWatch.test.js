@@ -70,6 +70,18 @@ describe('conditionsOf: what is wrong in one domain', () => {
     for (const yc of [null, { id: 1, reads: false, own_login: true }, { id: 1, reads: true, own_login: null }]) expect(short({ mailboxes: [box({ active: false, yc })] })).toEqual([]);
   });
 
+  test('a mailbox read here that the provider says takes no mail; one it said nothing about is not judged', () => {
+    const [c, ...more] = at({ mailboxes: [box({ mayReceive: false })] }).conditions;
+    expect(more).toEqual([]);
+    expect(c).toEqual({
+      key: 'mailprov:recv:1', kind: 'not_receiving', severity: 'error', domain: 'firm1.test', title: 'box1@firm1.test: MailHost takes no mail for this mailbox',
+      message: 'YisraCase is set to read box1@firm1.test (mailbox #1), but MailHost is set to take no mail for it, so new mail to it does not arrive. In Admin → Channels → At the mail provider press Show on firm1.test, then "Receive mail again" on the mailbox\'s row. If it is not meant to receive, retire it or switch off reading for it there.',
+      context: { domain: 'firm1.test', mailbox_id: 1, address: 'box1@firm1.test' }, ref: { table: 'mailboxes', id: 1 },
+    });
+    for (const mayReceive of [true, null, undefined]) expect([mayReceive, short({ mailboxes: [box({ mayReceive })] })]).toEqual([mayReceive, []]);
+    for (const yc of [null, { id: 1, reads: false, own_login: true }, { id: 1, reads: true, own_login: null }]) expect(short({ mailboxes: [box({ mayReceive: false, yc })] })).toEqual([]);
+  });
+
   test('more than 10 failing checks: 10 and how many more; every name is kept', () => {
     const failing = Array.from({ length: 12 }, (_, i) => ({ check: `c${i}`, value: `v${i}` }));
     const [c] = at({ checks: { ok: false, failing } }).conditions;
@@ -203,6 +215,27 @@ describe('run()', () => {
     expect(openKeys()).toEqual(['mailprov:dns:firm1.test', 'mailprov:read:1']);
     rows = []; answers = { ...CAPTURE };   // both put right, if only it could be read
   }
+
+  test('a mailbox that does not receive: one error, not raised or mailed again; closed when it is seen to receive, or is not read here', async () => {
+    rows = [{ ...goneBox(1), address: 'box3@firm1.test' }];
+    let n = 0;
+    const look = (may_receive) => {
+      const { body } = CAPTURE['domains/firm1.test/mailboxes'];
+      answers['domains/firm1.test/mailboxes'] = { status: 200, body: { mailboxes: body.mailboxes.map((m) => (`${m.local_part || m.address}`.split('@')[0] === 'box3' ? { ...m, may_receive } : m)) } };
+      return run(db, { now: NOW + (n++) * DAY / 4 });
+    };
+    expect(await look(undefined)).toMatchObject({ opened: 0, unread: [] });
+    expect(await look(false)).toMatchObject({ opened: 1 });
+    expect(alerts[0]).toMatchObject({ kind: 'not_receiving', group_key: 'mailprov:recv:1', severity: 'error', ref_id: 1 });
+    expect(await look(false)).toMatchObject({ opened: 0, raised: 0, closed: 0 });
+    expect(alerts[0].digested).toBe(true);
+    expect(await look(undefined)).toMatchObject({ closed: 0, unread: [] });      // not said: neither wrong nor fixed
+    expect(openKeys()).toEqual(['mailprov:recv:1']);
+    expect(await look(true)).toMatchObject({ closed: 1 });
+    expect(await look(false)).toMatchObject({ opened: 1 });
+    rows = [{ ...rows[0], active: 0 }];                                          // retired: not receiving is what was wanted
+    expect(await look(false)).toMatchObject({ opened: 0, closed: 1 });
+  });
 
   test('an answer with something left out opens and closes nothing for its domain', async () => {
     await broken1();

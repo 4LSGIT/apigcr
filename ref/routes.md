@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-29T08:27:29.707Z_  
-_935 routes total — DELETE: 73, GET: 390, PATCH: 61, POST: 364, PUT: 45, _ALL: 2_
+_Generated 2026-12-29T21:39:50.337Z_  
+_937 routes total — DELETE: 73, GET: 390, PATCH: 61, POST: 366, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -569,6 +569,8 @@ _935 routes total — DELETE: 73, GET: 390, PATCH: 61, POST: 364, PUT: 45, _ALL:
 | GET | `/api/mailboxes/:id/messages/:mid/parts/:part` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mailboxes/:id/provider-login` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mailboxes/:id/provider-password` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/mailboxes/:id/provider-receive` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/mailboxes/:id/provider-stop-receiving` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mailboxes/:id/retire` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mailboxes/:id/retire` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/manage-config` | — | — |
@@ -1200,4 +1202,4 @@ _935 routes total — DELETE: 73, GET: 390, PATCH: 61, POST: 364, PUT: 45, _ALL:
 
 ---
 
-_935 routes total — DELETE: 73, GET: 390, PATCH: 61, POST: 364, PUT: 45, _ALL: 2_
+_937 routes total — DELETE: 73, GET: 390, PATCH: 61, POST: 366, PUT: 45, _ALL: 2_

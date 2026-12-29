@@ -4725,8 +4725,13 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   echoed an altered form of the password in its error text would not be redacted. M5c, retire one: it is
   switched off in YisraCase, and the provider's mailbox and its mail are left
   untouched; never a delete (ruled 2026-12-26). Built: that, and bringing it back (M5c-1, "Retire" and
-  "Bring back" on its row). Still owed, M5c-2: the optional second step that stops it receiving at
-  the provider. Then aliases, forwards and catch-all; domain
+  "Bring back" on its row), and the optional second step that stops it receiving at the provider
+  (M5c-2, "Stop mail arriving" on a retired row). Owed on that: a first press on a throwaway mailbox, to learn what the
+  provider's documentation does not say: what a sender is told (a refusal is expected), what a catch-all does with the mail, whether an
+  alias that delivers into the mailbox is refused too, that the mailbox's own forwards stop with it (its forwarding guide
+  implies it: a mail lands in the mailbox and is redirected from there), and that stored attachments still open; then
+  make the dialog say it outright. Next, to be revisited with Fred: forwarding (a retired address passed on
+  to someone instead of refused). Then aliases and catch-all; domain
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).

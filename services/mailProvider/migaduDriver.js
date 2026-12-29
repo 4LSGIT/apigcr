@@ -15,6 +15,14 @@
  *   GET                …/identities                   → {identities: [{address, local_part, password_use, …}]}
  *   GET | PUT | DELETE …/identities/{id}
  *   PUT    domains/{d}/mailboxes/{l}                  {password} — and nothing else, ever
+ *   PUT    domains/{d}/mailboxes/{l}                  {may_receive} — and nothing else, ever; read 2026-12-29:
+ *          the field table lists it as a Boolean, without the "Read Only" that is_active has, and the
+ *          documented update sends one field. What the documentation does NOT say: what a sender
+ *          is told, whether a catch-all takes the mail instead, and what becomes of mail an alias
+ *          passes on to the mailbox. IMAP is a flag of its own (may_access_imap). `is_internal`
+ *          is another thing: it still takes mail sent through the provider's own servers.
+ *          The forwarding guide: a mail lands in the mailbox and is redirected from there, so
+ *          a mailbox that takes no mail should forward none
  *   POST   domains/{d}/mailboxes                      {name, local_part, password} — and nothing else, ever;
  *          the documented shape, read 2026-12-28 (`password_method` defaults to "password")
  *   GET    domains                                    → {domains: [{name, state, can_send, …}]}
@@ -34,12 +42,13 @@
  *   - Path segments are checked for shape AND encoded. The shape check is what
  *     keeps DELETE …/identities/.. (which a URL parser folds into DELETE of
  *     the MAILBOX) impossible. Nothing here deletes a mailbox.
- *   - The mailbox itself is written by createMailbox and setMailboxPassword alone.
+ *   - The mailbox itself is written by createMailbox, setMailboxPassword and setMailboxReceiving alone.
  *     Each builds its body here from its named arguments: no caller can pass
  *     another field.
  *   - The lists return the contract's keys and nothing else of the answer (it
  *     also holds recovery addresses, allow / deny lists and limits). A field that
- *     is missing or of another type reads as the cautious value, never as fine.
+ *     is missing or of another type reads as the cautious value, never as fine
+ *     (null where "no" would be a claim: mayReceive, catchAll).
  *   - No request without an Authorization header; no redirect is followed.
  *   - A request body or a password is never logged, returned or put in an
  *     error: an error carries the status and the provider's `error` string.
@@ -155,7 +164,10 @@ const loginsOf = (box, domain) => (Array.isArray(box.identities) ? box.identitie
 async function getMailbox(db, { domain, local }) {
   const box = await call(db, 'GET', mailboxPath({ domain, local }));
   if (!box || typeof box !== 'object' || Array.isArray(box)) throw unreadable();
-  return { address: `${local}@${domain}`, logins: loginsOf(box, domain) };
+  return {
+    address: `${local}@${domain}`, logins: loginsOf(box, domain),
+    receiving: trueOrFalse(box.may_receive), forwards: Array.isArray(box.forwardings) ? forwardsOf(box) : null,
+  };
 }
 
 /** GET a list; `key` holds it. Each item is an object ({} for one that is not). */
@@ -167,6 +179,7 @@ async function list(db, path, key) {
 
 const text = (v) => (typeof v === 'string' ? v : '');
 const lower = (v) => text(v).trim().toLowerCase();
+const trueOrFalse = (v) => (typeof v === 'boolean' ? v : null);
 const addresses = (v) => (Array.isArray(v) ? v.map(lower).filter(Boolean) : []);
 /** {address, local} of a mailbox or an alias; '' when the provider sent neither. */
 function named(i, domain) {
@@ -179,6 +192,17 @@ function forwardState(f) {
   if (f.is_active === false) return 'off';
   // Confirmed only when every field says so; anything missing or odd is not.
   return f.is_active === true && f.blocked_at === null && text(f.confirmed_at) ? 'confirmed' : 'waiting';
+}
+
+/** A mailbox's forwards, from the `forwardings` of its record. */
+const forwardsOf = (box) => (Array.isArray(box.forwardings) ? box.forwardings : [])
+  .map((f) => (f && typeof f === 'object' ? f : {}))
+  .map((f) => ({ address: lower(f.address), state: forwardState(f), askedAt: text(f.confirmation_sent_at) || null }));
+
+/** Where mail to unknown addresses goes; [] = nowhere, null = the provider did not say. */
+function catchAllOf(v) {
+  const to = addresses(v);
+  return Array.isArray(v) && (to.length || !v.length) ? to : null;
 }
 
 const textOrNull = (v) => v === null || typeof v === 'string';
@@ -199,7 +223,7 @@ async function listDomains(db) {
     active: d.state === 'active',
     canSend: d.can_send === true,
     canReceive: d.can_receive === true,
-    catchAll: addresses(d.catchall_destinations),
+    catchAll: catchAllOf(d.catchall_destinations),
   }));
 }
 
@@ -209,11 +233,9 @@ async function listMailboxes(db, { domain }) {
     name: text(m.name),
     active: m.is_active === true,
     maySend: m.may_send === true,
-    mayReceive: m.may_receive === true,
+    mayReceive: trueOrFalse(m.may_receive),
     mayReadImap: m.may_access_imap === true,
-    forwards: (Array.isArray(m.forwardings) ? m.forwardings : [])
-      .map((f) => (f && typeof f === 'object' ? f : {}))
-      .map((f) => ({ address: lower(f.address), state: forwardState(f), askedAt: text(f.confirmation_sent_at) || null })),
+    forwards: forwardsOf(m),
     logins: loginsOf(m, domain),
     whole: saidWhole(m, domain),
   }));
@@ -343,6 +365,27 @@ async function setMailboxPassword(db, { domain, local, password }) {
   await call(db, 'PUT', mailboxPath({ domain, local }), { password });
 }
 
+/**
+ * Let the mailbox receive mail, or stop it, and read back what the provider says then.
+ * Resolves only when it says what was asked. PROVIDER_NOT_APPLIED = it took the change and
+ * still says the other; err.ambiguous = it may have changed. Setting it twice does no harm.
+ */
+async function setMailboxReceiving(db, { domain, local, receive }) {
+  if (typeof receive !== 'boolean') throw new TypeError('setMailboxReceiving: receive must be true or false');
+  let lost = null;
+  try {
+    await call(db, 'PUT', mailboxPath({ domain, local }), { may_receive: receive });
+  } catch (err) {
+    if (!err.ambiguous) throw err;
+    lost = err;                      // the read decides
+  }
+  const { receiving } = await getMailbox(db, { domain, local }).catch(() => ({ receiving: null }));
+  if (receiving === receive) return;
+  if (lost) throw lost;
+  if (receiving === null) throw providerError('PROVIDER_FAILED', `${LABEL} did not say whether the mailbox receives mail now`, { ambiguous: true });
+  throw providerError('PROVIDER_NOT_APPLIED', `${LABEL} took the change and still says the mailbox ${receiving ? 'receives' : 'does not receive'} mail`);
+}
+
 /** yc-<mailbox>, or yc-<mailbox>-<tail>, the mailbox part cut so that it fits. */
 function loginLocalFor(local, tail = null) {
   const end = tail ? `-${tail}` : '';
@@ -367,4 +410,5 @@ module.exports = Object.freeze({
   removeLogin,
   listLogins,
   setMailboxPassword,
+  setMailboxReceiving,
 });
