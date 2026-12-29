@@ -165,7 +165,10 @@ Here YC is the **authorization server** and the protected resource.
 ## 4. Identity
 
 A **grant** is `{ user, client, levels, host }` in the tenant's database. Tools
-run as that user through the routes' real middleware (CASEY_V2 §4.2).
+run as that user through the routes' real middleware (CASEY_V2 §4.2). The user
+is the person who approved the connection, or, when a superuser approved it as
+an AI user, that AI user (§14.11); which of the two is chosen once, at
+approval, and never changes.
 
 ### 4.1 What the code dictates
 
@@ -208,7 +211,9 @@ The grant path:
    revocation, and that the row's resource is this request's
    `https://<host>/mcp`.
 2. Read the user's row **fresh** (`user_auth`, `roles`). A user who is no
-   longer authorized is a 401 `invalid_token` and the grant is revoked.
+   longer authorized is a 401 `invalid_token` and the grant is revoked. A
+   grant that acts as an AI user also has its approver's row read, on every
+   request (§14.11).
 3. Work out the grant's live levels: a level whose own expiry has passed,
    `dev` when the user no longer holds `su`, or `write` while the firm's
    switch `mcp_write_enabled` is not exactly `1`, is not live (§5).
@@ -559,7 +564,7 @@ Tenant database; names and COMMENTs per `ref/SCHEMA_CONVENTIONS.md` at P1a.
 |---|---|
 | `mcp_clients` | A fetched client document: `client_id` (the URL), self-declared name, return addresses, fetched-at. |
 | `mcp_auth_requests` | A pending authorize request: random id, client, return address, challenge, resource, requested scope, state, expiry, used-at. |
-| `mcp_grants` | `user_id`, client, return address, host/resource, created, last used, revoked-at and why. |
+| `mcp_grants` | `user_id`, client, return address, host/resource, created, last used, revoked-at and why; `approved_by`, the superuser who approved a grant whose `user_id` is an AI user, NULL on a person's own (§14.11). |
 | `mcp_grant_levels` | One row per grant and level: granted-at, expires-at (NULL for `read` / `write` / `send`), who ticked it. |
 | `mcp_tokens` | Hash, kind (code / access / refresh), grant, expiry, spent-at, the 60-second encrypted successor. |
 | `mcp_call_log` | One row per tool call: grant, user, client, tool, route, tier, arguments (JSON, cut at 4 KB, never a header or token), outcome, duration, IP, user agent. The row is inserted **before** the call runs and updated after; if the insert fails the call does not run. Refused calls are rows too. |
@@ -3624,9 +3629,10 @@ Deferred to those slices, and needed before filed code may be run at all
 An AI user is a `users` row that stands for an AI job, so that what the job
 does is recorded under its own name and not under a person's. This section is
 what is built: the server side of the row, the pages' pickers, the task rule,
-and making and managing one on the Users page (§14.10). An AI user today is a
-name that can hold tasks when it is shown as staff. Nothing signs in as one
-and no connection acts as one (§14.7).
+making and managing one on the Users page (§14.10), and a connection that
+acts as one (§14.11). An AI user is a name that can hold tasks when it is
+shown as staff, and that a connected AI app can work under when a superuser
+approves it. Nothing signs in as one.
 
 ### 14.1 The row
 
@@ -3652,8 +3658,7 @@ and no connection acts as one (§14.7).
 `isAi`, `isPerson`, `shownAsStaff`, `isHiddenAi`, `flagsOf` (the `ai` /
 `as_staff` booleans of a list row); and an AI user's name: `aiNameOf` (the
 rule of §14.10, and the normalised name to store), `nameKey`,
-`nameKeyLoose`, `nameKeysOf` and `nameHolder` (who already goes by a name),
-which the slice that lets a connection act as an AI user reuses. The lock on
+`nameKeyLoose`, `nameKeysOf` and `nameHolder` (who already goes by a name). The lock on
 `users` and what is judged under it are `lib/usersLock.js` (§14.10). SQL, each taking the statement's alias:
 
 | Fragment | True for |
@@ -3662,7 +3667,7 @@ which the slice that lets a connection act as an AI user reuses. The lock on
 | `staffSql` | a person, or an AI user shown as staff; never user-type 0 |
 | `shownSql` | everyone but a hidden AI user (for a statement with its own rule about automations) |
 | `notAiSql` | everyone but an AI user |
-| `aiSql` | an AI user, whatever its switch (for a statement that counts or lists them; nothing uses it yet: the cap is counted on the locked rows, §14.10) |
+| `aiSql` | an AI user, whatever its switch (for a statement that counts or lists them: `services/mcpOauthTokens.js` lists the AI users a superuser may connect an app as, and reads the AI users' connections, §14.11; the cap is counted on the locked rows, §14.10) |
 
 A row read without `user_type` is not known to be an AI user, so every
 statement whose row is handed to `rowIsSuperuser` / `mayHoldDev` selects it.
@@ -3748,13 +3753,14 @@ grant or an entitlement deny.
 replied". A send recorded under an AI user has `sent_by >= 1` too. Whether
 that closes a follow-up as a person's reply does, or counts as an automated
 send, is not decided; the sweep is unchanged and a comment marks the place.
-No AI user sends anything yet.
+No AI user sends anything yet: a connection that acts as one has no email
+tool and no `send` level (§14.11).
 
 ### 14.7 Not built
 
-- A connection acting as an AI user, and what such a connection may hold.
-  Until then nothing acts as one: no token is issued for one and no route
-  takes one as the caller.
+- For a connection that acts as an AI user (§14.11): filing code, sending
+  email, the developer tools and the `send` level; its approver narrowing its
+  levels; moving it to another approver.
 - Removing an AI user. It is disabled, like a person.
 - The report columns: `lib/reportSchema/manifest.js` gains `user_type` and
   `ai_as_staff`, with the report grants re-provisioned per tenant before
@@ -4070,3 +4076,134 @@ caller that varies its source makes one row a day and not one per
 spelling. The message names a link only when it is a plain word and a
 number. It is awaited before the refusal is thrown; on a transaction's
 connection it is undone with the rest.
+
+### 14.11 A connection that acts as an AI user
+
+There are two kinds of connection. One acts for the person who approved it
+(§4; nothing about it changed). The other acts as an AI user: the app sees
+the AI user's own `users` row, and records say the AI user and the
+connection. The kind is chosen once, at approval, and never changes. One AI
+user may have several connections.
+
+**The column.** `mcp_grants.approved_by` (tinyint, NULL): the superuser who
+approved a grant whose `user_id` is an AI user; NULL on a person's own.
+`scripts/aiUserB1Migrate.js` adds it (CHECK by default, `--apply`,
+`--database`; `ALGORITHM=INSTANT`, `lock_wait_timeout` 5;
+`ref/migrations/2026-12-29_ai_user_b1_grant_approved_by.sql`), per tenant.
+
+**A schema without the column** is safe by one mechanism: no statement that
+a person's connection runs names it. A grant row is read whole (`SELECT *`,
+`g.*`) and a row with no `approved_by` reads as approved by nobody
+(`approverOf`). The one statement that names the column is the INSERT of an
+AI user's connection; where the column is missing it fails, nothing is
+written, and the approval is refused in words (`ai_not_set_up`, 409). A
+disable and a password change, which end the connections a person approved,
+read the AI users' live grants whole and match the approver in JavaScript. So no
+such connection can exist where the column does not, and a person's flow is
+the same on either schema. A test pins that the file names the column in one
+statement.
+
+**Approval.** `GET /api/mcp-oauth/request/:id` carries `actAs` (the active
+AI users and the levels in an AI user's wording) only for a superuser, read
+from the row, and only when at least one active AI user exists. The pane
+(`public/mcpConnect.html`) then offers "Act as me", ticked, with which it
+sends what it always sent, or "Act as an AI user" with a picker. `POST
+/api/mcp-oauth/consent` takes `actAs` as text: a string of one to three
+digits, at most 127, judged before anything is bound. A body with the key
+from someone who is not a superuser, or with any other shape, is refused.
+`approveRequest` then, in the approval's transaction:
+
+- locks both `users` rows in the order of their ids, the order
+  `lib/usersLock.js` takes them in: the approver `FOR SHARE`, the AI user
+  `FOR UPDATE`;
+- needs the approver to be an active superuser now, with the password
+  version the request proved;
+- needs the target to be an AI user and active now, and not the approver;
+- takes `read`, and `write` where the pane offers it (with the approver's
+  password, as for a person), and nothing else: `AI_LEVELS`.
+
+The refusals, as the route answers them:
+
+| What | Answer |
+|---|---|
+| `actAs` is not text of that shape; the person signed in is not a superuser (asked before the service, and again under the locks); the target is no row, not an AI user, not active, or the approver themselves | 403 `ai_user_refused`, one sentence for all of these, so the answer never says which ids exist or what they are |
+| the approver's account is no longer authorized | 403 `not_authorized`, as for any consent |
+| the approver's password changed since the sign-in that proved it | 403 `sign_in_again`, as for any consent |
+| a level outside `read` / `write` | 400 `bad_request` |
+| everything above passed, for an active AI user, on a schema without the column | 409 `ai_not_set_up` |
+
+A decline ignores the key. The rule about one's own reset address (§12) is not
+applied: it is about the mailbox of the connection's own user, and an AI
+user has none; the grant's `reset_risk_ack_at` is NULL and the pane puts
+both notices away. The approver is emailed, and the email says the app acts
+as the AI user. The audit row names the AI user (`acts_as_ai_user`).
+
+**Use.** Asked on every call and every token request (`actorProblem`, from
+`grantProblem`), on rows read then:
+
+| State | Answer |
+|---|---|
+| the AI user is disabled | refused and the grant ended (`user_disabled`), as a person's is |
+| the approver is no longer a superuser, but still active | refused (`approver_not_superuser`) for as long as that is so; nothing is ended, and it works again if they are one again |
+| the approver is disabled on the Users page | ended, with their own connections (`user_disabled`, below); enabling them again brings none back |
+| the approver's row says disabled and nothing ended the grant (a write that did not come through the Users page) | refused (`approver_not_superuser`) by the gate's own read |
+| an AI user's grant with no approver, or a person's grant that names one | refused (`grant_actor_mismatch`); never repaired, never ended by the gate |
+| mode `su` | it answers on its approver's standing; mode `on` likewise needs the approver |
+
+A new password written through `replacePassword` — the person's own change,
+a reset link, a superuser setting it on the Users page: the three routes that
+call `lib/mcpOauthUserRevoke.js` `setPassword` — ends the connections that
+person approved, with their own (`password_change`). Disabling a user on the
+Users page (the Disable button and an Edit that disables: both call
+`endConnections`, so `revokeUserGrants` with `user_disabled`) ends that
+user's own connections and, with the same reason, every live connection
+they approved for an AI user; for an AI user it ends the connections that
+act as it. A disabled approver has no password, so nothing would otherwise
+stand between Enable and a working connection. `revoked_reason`
+`user_disabled` on an AI user's connection therefore means the AI user or
+its approver was disabled; the page says so. `resolveAccess` checks once more that
+the row it answers from and the grant agree about the kind.
+
+**Identity.** `resolveAccess` answers with the AI user's row: its id, its
+username, `user_type` 2, its roles less every role an AI user may not hold
+(`userKind.AI_REFUSED_ROLES`), `su` false, and `ai: true`; the grant carries
+`approvedBy`, an id and nothing else of the approver. The internal token is
+minted from that, so a route sees the AI user. `lib/capabilities.js` `can()`
+is unchanged: for an AI token it skips the `su` / `it` short-cuts and
+answers from the table for its roles, so it already answers from the AI
+user's own row. `tests/aiUserB1.routes.test.js` drives every staff-class
+route of the app with an AI user's token and with a non-superuser,
+non-admin person's token at the same levels: no route answers the first
+that refuses the second. Call log rows, a task's `task_from` and
+`task_mcp_grant_id` name the AI user and the grant. `whoami` and the
+connection's instructions say it is an AI user, and `whoami` gives the
+approver's id.
+
+**Levels.** `read` and `write` only, at approval, in the token answer's
+`scope`, in `resolveAccess` and in the list, whatever rows
+`mcp_grant_levels` holds. `dev` is never held (`mayHoldDev` refuses an AI
+user as well) and cannot be ticked: `tickDev` is its own user's, and nobody
+is signed in as an AI user.
+
+**Tools closed to it.** A tool that carries `notForAi` is left out of its
+list and refused by name with that sentence, logged as refused: the three
+snippet tools ("filing code is not available for an AI user's connection
+yet") and `email_send`. Each also refuses on its own.
+
+**The pages.** `GET /api/mcp-oauth/connections` puts `actsAs` on such a row
+and on no other: `{ ai, name, asStaff, approvedBy: { id, username, name },
+ok }`. One's own list holds the connections one approved for an AI user
+beside one's own. `public/mcpConnections.html` marks the row "AI user",
+names the AI user and who approved it ("you" on one's own list, with a line
+that it does not act as you), and says why one does not work. It draws no
+developer or write controls for it. Its approver ends it as their own (no
+step-up, reason `user`), whether or not they are still a superuser; any
+other superuser ends it from everyone's list with the step-up. All of it is
+written as text.
+
+**Tests.** `tests/aiUserB1.tokens`, `.consent`, `.tools`, `.panes`,
+`.routes`, `.migrate` and the real-engine `tests/aiUserB1.mysql.test.js`
+(the same person flow on a schema with and without the column, the
+migration, the approval's locks beside `lib/usersLock.js`, the consent
+route with bodies that are not text, every state of the table above, a task
+made through it).

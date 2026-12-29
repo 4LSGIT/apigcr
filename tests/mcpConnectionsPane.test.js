@@ -293,7 +293,7 @@ describe('developer tools (P1c-3b)', () => {
     const survey = fs.readFileSync(path.join(__dirname, '../scripts/mobile-survey/survey.js'), 'utf8');
     for (const sel of ["document.querySelector('#list .dev:not(.wr) .row button').click()", "document.querySelector('#list .dev:not(.wr) .devAsk')", "b.textContent === 'Yes, renew'", "b.textContent === 'Not now'", "'panel:mcpConnectionsDiv:devask'"]) expect([sel, survey.split(sel).length - 1]).toEqual([sel, 1]);
     const p = await page({ get: fixture });
-    expect(p.boxes()).toHaveLength(4);
+    expect(p.boxes()).toHaveLength(6);   // four of people's, two that act as an AI user (AI user B1: tests/aiUserB1.panes.test.js)
     expect(p.d.querySelectorAll('#list .dev:not(.wr)')).toHaveLength(1);
     expect(p.d.querySelectorAll('#list .dev.wr button')).toHaveLength(1);   // the write box of the same connection (P3), measured in the list state
     const first = p.d.querySelector('#list .dev:not(.wr) .row button');

@@ -61,8 +61,8 @@ const NOT_LOGGED = 'This call could not be logged, so it was not run. Try again;
 const SQL = {
   settings: 'SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)',
   token: "SELECT grant_id, (expires_at <= UTC_TIMESTAMP()) AS expired FROM mcp_tokens WHERE token_hash = ? AND kind = 'access'",
-  grant: 'SELECT g.id, g.user_id, g.mcp_client_id, g.resource, g.host, g.jwt_version, g.revoked_at, c.client_id AS client_url, c.client_name FROM mcp_grants g JOIN mcp_clients c ON c.id = g.mcp_client_id WHERE g.id = ?',
-  userAuth: 'SELECT user_auth FROM users WHERE user = ?',
+  grant: 'SELECT g.*, c.client_id AS client_url, c.client_name FROM mcp_grants g JOIN mcp_clients c ON c.id = g.mcp_client_id WHERE g.id = ?',
+  userAuth: 'SELECT user_auth, user_type FROM users WHERE user = ?',
   user: 'SELECT user, username, user_type, user_auth, roles FROM users WHERE user = ?',
   levels: "SELECT level FROM mcp_grant_levels WHERE grant_id = ? AND removed_at IS NULL AND (expires_at > UTC_TIMESTAMP() OR (expires_at IS NULL AND level <> 'dev')) ORDER BY id",
   devUser: 'SELECT user_auth, roles, user_type FROM users WHERE user = ?',

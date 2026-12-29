@@ -85,6 +85,7 @@ describe('the developer level\'s routes', () => {
         if (f === 'SELECT user, username, user_auth, roles, user_type FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1') return [d.mailboxes.some((m) => m.endsWith('@' + params[0])) ? [{ 1: 1 }] : [], []];
+        if (f.startsWith("SELECT user, user_name, user_type, ai_as_staff FROM users WHERE user_auth LIKE 'authorized%' AND ")) return [[], []];   // no AI user to act as (AI user B1)
         if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];
         throw new Error('unexpected SQL: ' + f.slice(0, 100));
       },

@@ -294,7 +294,14 @@ a schema check with three-digit counts on one tenant and none on the others;
 and `admin/platform/tenants/<that slug>` for its detail, whose schema check lists
 twelve differences of 231, one of each kind, with unbroken 65-character table and
 column names and a 90-character default; in no layout, opened by
-its deep link — `panel:platformTenantsDiv:list`, `:detail`), the Shared values list (`shared` — a 64-character name, an unbroken
+its deep link — `panel:platformTenantsDiv:list`, `:detail`), the two AI
+connection pages, in no layout and opened by their deep links: the consent pane
+(`mcp-oauth/request/SurveyRequestId0000001` — a long return address and app
+name, both warnings, and a choice of two AI users to act as;
+`panel:mcpConnectDiv:request`, `:write`, and `:aiuser` with an AI user chosen)
+and the connections page (`mcp-oauth/connections` — six connections, two of
+which act as an AI user; `panel:mcpConnectionsDiv:list`, `:devask`,
+`:confirm`), the Shared values list (`shared` — a 64-character name, an unbroken
 180-character description, a long sentence;
 `panel:sharedValuesDiv`), the Firm tab of YisraCase Config (`ui-config`, `ui-config/pickers`,
 `ui-config/versions`, and for its Who sees what section `firm-data.json`'s

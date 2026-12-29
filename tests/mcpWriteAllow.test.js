@@ -325,8 +325,8 @@ describe('the /mcp gate: `write` is in a grant\'s levels only while the switch i
       async query(sql, params = []) {
         const f = String(sql).replace(/\s+/g, ' ').trim();
         if (f.startsWith('SELECT grant_id, (expires_at <= UTC_TIMESTAMP()) AS expired FROM mcp_tokens')) return [params[0] === sha(TOKEN) ? [{ grant_id: 41, expired: 0 }] : [], []];
-        if (f.startsWith('SELECT g.id, g.user_id, g.mcp_client_id')) return [[{ id: 41, user_id: 7, mcp_client_id: 3, resource: `https://${HOST}/mcp`, host: HOST, jwt_version: 1, revoked_at: null, client_url: 'https://ai.example.test/c.json', client_name: 'Example AI' }], []];
-        if (f === 'SELECT user_auth FROM users WHERE user = ?') return [[{ user_auth: 'authorized' }], []];
+        if (f.startsWith('SELECT g.*, c.client_id AS client_url, c.client_name FROM mcp_grants g')) return [[{ id: 41, user_id: 7, mcp_client_id: 3, resource: `https://${HOST}/mcp`, host: HOST, jwt_version: 1, revoked_at: null, client_url: 'https://ai.example.test/c.json', client_name: 'Example AI' }], []];
+        if (f === 'SELECT user_auth, user_type FROM users WHERE user = ?') return [[{ user_auth: 'authorized' }], []];
         if (f === 'SELECT user, username, user_type, user_auth, roles FROM users WHERE user = ?') return [[{ user: 7, username: 'staff.person', user_type: 1, user_auth: 'authorized', roles }], []];
         if (f.startsWith('SELECT level FROM mcp_grant_levels WHERE grant_id = ? AND removed_at IS NULL')) return [held.map((level) => ({ level })), []];
         if (f.startsWith("SELECT id FROM mcp_grant_levels WHERE grant_id = ? AND level = 'write' AND removed_at IS NULL AND (expires_at > UTC_TIMESTAMP() OR (expires_at IS NULL AND level <> 'dev'))")) return [held.includes('write') ? [{ id: 9 }] : [], []];

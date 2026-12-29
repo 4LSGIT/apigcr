@@ -30,6 +30,7 @@
  *           user has none (routes/admin.users.js refuses each)
  *   staff   a person, or an AI user shown as staff: the proof (second entry)
  *   person  a person only, never an AI user: the proof
+ *   ai      an AI user only, never a person: the proof (AI user B1)
  *   flags   the row is kept and handed on with `ai` / `as_staff` (flagsOf)
  *   never   neither: the second entry says why no rule is needed
  *
@@ -71,14 +72,14 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const DIRS = ['lib', 'routes', 'services', 'startup'];
-const CLASSES = ['who', 'byId', 'staff', 'person', 'flags', 'never'];
+const CLASSES = ['who', 'byId', 'staff', 'person', 'ai', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 69, byId: 49, staff: 17, person: 25, flags: 4, never: 12 };
+const CLASS_COUNTS = { who: 69, byId: 48, staff: 17, person: 25, ai: 3, flags: 7, never: 13 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
-const SQL_COUNT = 27;
-const JS_COUNT = 19;
+const SQL_COUNT = 29;
+const JS_COUNT = 23;
 
 const INVENTORY = {
   'lib/alerting.js': [
@@ -371,14 +372,21 @@ const INVENTORY = {
     ['person', "personSql("],
   ],
   'services/mcpOauthTokens.js': [
+    // AI user B1: a connection may act as an AI user, approved by a superuser (approved_by)
+    ['person', "rowIsSuperuser"],                 // actorProblem: the approver, read now
+    ['ai', "aiSql("],                             // replacePassword: the AI users' connections, to end those this person approved
+    ['flags', "user_type"],                       // listGrants: a connection of an AI user is listed with actsAs
+    ['flags', "flagsOf("],                        // listGrants: the AI users and approvers of those rows
+    ['never', "grantProblem: the grant's own user, a person or an AI user; actorProblem, called with the row on the line after, judges which with the grant's approver"],
+    ['person', "mayHoldDev("],
+    ['flags', "user_type"],                       // resolveAccess: answers user.ai and judges the pair with approved_by
+    ['person', "mayHoldDev("],
+    ['person', "mayHoldDev("],
     ['person', "user_type"],
     ['byId'],
-    ['person', "mayHoldDev("],
-    ['person', "user_type"],
-    ['person', "mayHoldDev("],
-    ['person', "mayHoldDev("],
-    ['person', "user_type"],
-    ['byId'],
+    ['person', "rowIsSuperuser"],                 // approveForAi: the approver, locked
+    ['ai', "isAi("],                              // approveForAi: the AI user, locked
+    ['ai', "aiSql("],                             // aiUsersToActAs: the consent pane's picker
     ['byId'],
   ],
   'services/mcpSnippets.js': [
@@ -661,7 +669,7 @@ describe('every statement that reads users is classified', () => {
       entries.forEach((e, i) => {
         const where = `${file} #${i + 1}`;
         expect([where, CLASSES.includes(e[0])]).toEqual([where, true]);
-        if (['staff', 'person', 'flags'].includes(e[0])) expect([where, typeof e[1] === 'string' && e[1].length >= 5]).toEqual([where, true]);
+        if (['staff', 'person', 'ai', 'flags'].includes(e[0])) expect([where, typeof e[1] === 'string' && e[1].length >= 5]).toEqual([where, true]);
         else if (e[0] === 'never') expect([where, typeof e[1] === 'string' && e[1].length >= 30]).toEqual([where, true]);
         else expect([where, e.length]).toEqual([where, 1]);
       });
@@ -669,7 +677,7 @@ describe('every statement that reads users is classified', () => {
   });
 
   // In the statement's own text.
-  const SQL_PROOFS = ['staffSql(', 'shownSql(', 'personSql(', 'notAiSql(', 'STAFF_WHERE', 'ACTIVE_STAFF', 'RETURNED_COLUMNS', 'user_type', 'ai_as_staff'];
+  const SQL_PROOFS = ['staffSql(', 'shownSql(', 'personSql(', 'notAiSql(', 'aiSql(', 'STAFF_WHERE', 'ACTIVE_STAFF', 'RETURNED_COLUMNS', 'user_type', 'ai_as_staff'];
   // The row is judged in JavaScript: the statement selects what the judge reads, and the judge follows it.
   const JS_PROOFS = { 'isAi(': 'user_type', 'isHiddenAi(': 'ai_as_staff', 'flagsOf(': 'ai_as_staff', 'eligibleTarget(': 'user_type', rowIsSuperuser: 'user_type', 'mayHoldDev(': 'user_type' };
 
@@ -679,7 +687,7 @@ describe('every statement that reads users is classified', () => {
     const missing = [];
     for (const [file, entries] of Object.entries(INVENTORY)) {
       entries.forEach((e, i) => {
-        if (!['staff', 'person', 'flags'].includes(e[0])) return;
+        if (!['staff', 'person', 'ai', 'flags'].includes(e[0])) return;
         const at = (found[file] || [])[i];
         const where = `${file} #${i + 1}${at ? ` (line ${at.line})` : ''}: ${e[1]}`;
         if (!at) { missing.push(where); return; }

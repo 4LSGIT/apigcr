@@ -1360,7 +1360,10 @@ in; left out of staff pickers unless `ai_as_staff` = 1; made on the Users
 page, `POST /api/admin/users { kind: 'ai', user_name, as_staff }`, at most
 10 not disabled). `lib/userKind.js` is
 the only place that knows the number — use its functions and SQL fragments,
-never a literal. Contract and what is not built: `ref/MCP_OAUTH_DESIGN.md` §14.
+never a literal. A connected AI app can act as one when a superuser approves it
+so (`mcp_grants.approved_by`; `read` / `write` only; it works only while its
+approver is an active superuser): `ref/MCP_OAUTH_DESIGN.md` §14.11. Contract
+and what is not built: `ref/MCP_OAUTH_DESIGN.md` §14.
 
 **Contacts:** `contact_kind` ('person'|'org') is the entity axis; orgs live
 in the same table (no org table); org name triggers copy `contact_org_name`

@@ -4,9 +4,12 @@
  * MCP OAuth P1a-4b — the connections page's routes
  * (ref/MCP_OAUTH_DESIGN.md §7.5, §12). Pane: public/mcpConnections.html.
  *
- *   GET  /api/mcp-oauth/connections            one's own AI-app connections;
+ *   GET  /api/mcp-oauth/connections            one's own AI-app connections, and
+ *                                              those one approved for an AI user
+ *                                              (ref/MCP_OAUTH_DESIGN.md §14.11);
  *                                              ?all=1 — everyone's (superuser)
- *   POST /api/mcp-oauth/connections/:id/revoke end one — one's own, or anyone's
+ *   POST /api/mcp-oauth/connections/:id/revoke end one — one's own, one that one
+ *                                              approved for an AI user, or anyone's
  *                                              for a stepped-up superuser
  *   PUT  /api/mcp-oauth/settings               the switch and the two approved
  *                                              lists (stepped-up superuser)
@@ -124,7 +127,7 @@ router.get('/api/mcp-oauth/connections', staff, async (req, res, next) => {
       me: { userId: gate.user.user, superuser: gate.superuser, mayHoldDev: mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(gate.user) },
       everyone,
       connections,
-      capped: connections.length >= tokens.LIST_MAX,
+      capped: connections.capped === true || connections.length >= tokens.LIST_MAX,   // the service says when its LIMIT cut rows before it filtered one's own list
       endedDays: tokens.LIST_ENDED_DAYS,
       idleDays: tokens.REFRESH_IDLE_DAYS,
       devDays: tokens.DEV_DAYS,
@@ -152,13 +155,15 @@ router.post('/api/mcp-oauth/connections/:id/revoke', staff, async (req, res, nex
     if (!ID_RE.test(req.params.id)) return fail(res, 404, 'not_found', 'No such connection.');
     const grantId = Number(req.params.id);
     // Whose it is decides whether the step-up is owed; asked without a lock, decided again under one (revokeOne).
-    const [[row]] = await req.db.query('SELECT user_id FROM mcp_grants WHERE id = ?', [grantId]);
-    const mine = !!row && row.user_id === gate.user.user;
+    // The row is read whole: a connection that acts as an AI user is its approver's to end, and no statement
+    // here names that column (services/mcpOauthTokens.js approverOf).
+    const [[row]] = await req.db.query('SELECT * FROM mcp_grants WHERE id = ?', [grantId]);
+    const mine = !!row && (row.user_id === gate.user.user || tokens.approverOf(row) === gate.user.user);
     if (!row || (!mine && !gate.superuser)) return fail(res, 404, 'not_found', 'No such connection.');
     if (!mine && !(await steppedUp(req, res, 'revoke'))) return;
     const r = await tokens.revokeOne(req.db, grantId, { userId: gate.user.user, any: !mine && gate.superuser });
     if (!r.ok) return fail(res, 404, 'not_found', 'No such connection.');
-    if (!r.already) await audit(req, 'grant_revoked', { grant: r.grantId, user: r.userId, reason: r.userId === gate.user.user ? 'user' : 'admin' });
+    if (!r.already) await audit(req, 'grant_revoked', { grant: r.grantId, user: r.userId, reason: mine ? 'user' : 'admin' });
     return res.json({ status: 'ok', id: r.grantId, already: r.already });
   } catch (err) { return next(err); }
 });

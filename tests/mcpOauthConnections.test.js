@@ -57,7 +57,7 @@ describe('the connections routes', () => {
         for (const p of params) if (!(p === null || typeof p === 'string' || typeof p === 'number')) throw new Error('a non-text parameter reached SQL: ' + JSON.stringify(p));
         if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ tool: params[0], userId: params[1], status: params[5], details: JSON.parse(params[10]) }); return [{}, []]; }
         if (f === 'SELECT user, username, user_auth, roles, user_type FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
-        if (f === 'SELECT user_id FROM mcp_grants WHERE id = ?') return [d.grants[params[0]] ? [{ user_id: d.grants[params[0]] }] : [], []];
+        if (f === 'SELECT * FROM mcp_grants WHERE id = ?') return [d.grants[params[0]] ? [typeof d.grants[params[0]] === 'object' ? { ...d.grants[params[0]] } : { user_id: d.grants[params[0]] }] : [], []];
         if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];
         throw new Error('unexpected SQL: ' + f.slice(0, 100));
       },
@@ -76,7 +76,7 @@ describe('the connections routes', () => {
     require('../lib/publicHosts')._test({ rows: [{ id: 1, hostname: 'www.example.test', is_primary: 1 }, { id: 3, hostname: APP, role: 'app' }] });
     tokens = require('../services/mcpOauthTokens');
     jest.spyOn(tokens, 'listGrants').mockResolvedValue([{ ...ROW }]);
-    jest.spyOn(tokens, 'revokeOne').mockImplementation(async (_db, id) => ({ ok: true, grantId: id, userId: db.grants[id], already: false }));
+    jest.spyOn(tokens, 'revokeOne').mockImplementation(async (_db, id) => ({ ok: true, grantId: id, userId: typeof db.grants[id] === 'object' ? db.grants[id].user_id : db.grants[id], already: false }));
     svc = require('../services/mcpOauthService');
     jest.spyOn(svc, 'readSettingsView').mockResolvedValue(JSON.parse(JSON.stringify(VIEW)));
     jest.spyOn(svc, 'writeSetting').mockResolvedValue({ ok: true, changed: true, was: 'su' });
@@ -181,6 +181,16 @@ describe('the connections routes', () => {
     expect(svc.writeSetting).not.toHaveBeenCalled();
   });
 
+  test('capped: said when the list is full, and when the service says its statement was cut before one\'s own list was filtered', async () => {
+    expect((await list()).json.capped).toBe(false);
+    tokens.listGrants.mockResolvedValue(Object.defineProperty([{ ...ROW }], 'capped', { value: true }));
+    expect((await list()).json.capped).toBe(true);
+    tokens.listGrants.mockResolvedValue(Object.defineProperty([{ ...ROW }], 'capped', { value: false }));
+    expect((await list()).json.capped).toBe(false);
+    tokens.listGrants.mockResolvedValue(Array.from({ length: tokens.LIST_MAX }, (_, i) => ({ ...ROW, id: i + 1 })));
+    expect((await list()).json.capped).toBe(true);
+  });
+
   // ── ending one ────────────────────────────────────────────────────────────
   test('one\'s own: no step-up, the id a whole number, audited', async () => {
     const r = await end(41);
@@ -222,6 +232,33 @@ describe('the connections routes', () => {
     expect((await end(42, root)).status).toBe(200);
     expect(tokens.revokeOne.mock.calls[1]).toEqual([db, 42, { userId: 6, any: false }]);
     expect((await end(999, rootUp())).status).toBe(404);
+  });
+
+  // AI user B1: a connection that acts as an AI user is its approver's to end.
+  test('a connection that acts as an AI user: its approver ends it as their own (no step-up); nobody else does without being a stepped-up superuser', async () => {
+    db.grants[44] = { user_id: 9, approved_by: 7 };
+    db.grants[45] = { user_id: 9, approved_by: 6 };
+    db.grants[46] = { user_id: 9 }; // a row read on a schema without the column
+    // the approver, who is not a superuser any more: still theirs to end
+    const mine = await end(44);
+    expect([mine.status, mine.json]).toEqual([200, { status: 'ok', id: 44, already: false }]);
+    expect(tokens.revokeOne.mock.calls).toEqual([[db, 44, { userId: 7, any: false }]]);
+    expect(db.audits).toEqual([{ tool: 'mcpOauth', userId: 7, status: 'grant_revoked', details: { grant: 44, user: 9, reason: 'user' } }]);
+    // one somebody else approved, and one with no approver: the same 404 as any stranger's
+    for (const id of [45, 46]) {
+      const r = await end(id);
+      expect([r.status, r.json.code, r.json.message]).toEqual([404, 'not_found', 'No such connection.']);
+    }
+    expect(tokens.revokeOne.mock.calls.length).toBe(1);
+    // a superuser who approved it: no step-up; one who did not: the step-up
+    expect((await end(45, root)).status).toBe(200);
+    expect(tokens.revokeOne.mock.calls[1]).toEqual([db, 45, { userId: 6, any: false }]);
+    expect((await end(44, root)).status).toBe(401);
+    expect((await end(46, root)).status).toBe(401);
+    expect(tokens.revokeOne.mock.calls.length).toBe(2);
+    expect((await end(44, rootUp())).status).toBe(200);
+    expect(tokens.revokeOne.mock.calls[2]).toEqual([db, 44, { userId: 6, any: true }]);
+    expect(db.audits[db.audits.length - 1].details).toEqual({ grant: 44, user: 9, reason: 'admin' });
   });
 
   test('the service has the last word: it says not_found (the grant changed hands under the lock) → 404', async () => {

@@ -1,6 +1,6 @@
 # 14 — AI connections and developer tools (AI connections)
 
-The **AI connections** page lists the AI apps (Claude, for example) that can use YisraCase **as you**, and lets you end any of them. For a superuser it also holds the connector's switch, its two approved lists, and the **developer tools** described below.
+The **AI connections** page lists the AI apps (Claude, for example) that can use YisraCase **as you**, and lets you end any of them. For a superuser it also holds the connector's switch, its two approved lists, the **developer tools** described below, and the connections they approved for an **AI user**.
 
 The page is listed under "More actions" in All and in Ctrl-K ("AI connections"). While the connector is open to superusers only, only superusers see it.
 
@@ -164,6 +164,41 @@ Ending the whole connection removes them too.
 | You are viewing as someone else | Leave View-as and sign in as yourself. |
 | The AI connector is turned off | A superuser turns it on, lower on the same page. |
 | Too many tries | Wait the time the page says (a minute, or fifteen after too many password tries). |
+
+---
+
+## Connecting an app as an AI user (superusers)
+
+A superuser can connect an AI app so that it works under an [AI user](16-users.md)'s name and not under their own. When the firm has at least one active AI user, the page that asks you to approve an app has a choice, **Who it acts as**:
+
+- **Act as me** — ticked to begin with. Everything is as described above.
+- **Act as an AI user** — pick the AI user. The app then sees only what that AI user is allowed to see, never what you can see, and what it does is recorded under the AI user's name. You are recorded as the person who approved it.
+
+The choice is made once. A connection never changes from one kind to the other: to change it, end it and connect the app again.
+
+What such a connection can do:
+
+- **Look things up**, make tasks for staff and alert IT. A task it makes is from the AI user.
+- **Change records**, when you tick it (it asks for your password) and the firm's switch is on.
+- It cannot be given developer tools, it cannot send email, and it cannot file code. Not yet: ask the AI app and it will say so.
+
+One AI user can have several connections.
+
+**Where you see it.** On your own list a connection you approved for an AI user is marked **AI user**. It names the AI user, says **Approved by: you**, and says that it does not act as you. With **Show everyone's connections** ticked, a superuser sees every such connection and who approved it.
+
+**Ending one.** The person who approved it ends it like one of their own. Any other superuser ends it from everyone's list, with the password step-up.
+
+**When it stops by itself:**
+
+| What happened | The connection |
+|---|---|
+| The AI user is disabled | Ends. Connect the app again after enabling the AI user. |
+| The person who approved it changes their password in YisraCase (under My Settings, by a reset link, or a superuser sets it on the Users page) | Ends, with their own connections. |
+| The person who approved it is disabled on the Users page | Ends, with their own connections. Enabling them again does not bring it back: connect the app again. |
+| The person who approved it is no longer a superuser | Does not work while that is so, and the page says why. It works again if they are a superuser again. End it if they will not be. |
+| Nobody uses it for 30 days | Stops working, as any connection does. |
+
+**If it says no.** "This app cannot be connected as that AI user": reload the page and choose again — the AI user may have been disabled or renamed, or you are no longer a superuser. "Connecting an app as an AI user is not set up on this system yet": a database update is owed; nothing was connected, and IT can finish the setup.
 
 ---
 

@@ -89,8 +89,8 @@ function rwDb(name, { tokens = {}, grants = {}, users = {}, levels = {}, logFail
       d.statements.push(f);
       if (f === 'SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)') return [[{ key: 'mcp_oauth_enabled', value: '1' }].filter((r) => params[0].includes(r.key)), []];
       if (/^SELECT grant_id, \(expires_at <= UTC_TIMESTAMP\(\)\) AS expired FROM mcp_tokens WHERE token_hash = \? AND kind = 'access'$/.test(f)) return [tokens[params[0]] ? [{ ...tokens[params[0]] }] : [], []];
-      if (/^SELECT g\.id, g\.user_id, g\.mcp_client_id, g\.resource, g\.host, g\.jwt_version, g\.revoked_at, c\.client_id AS client_url, c\.client_name FROM mcp_grants g JOIN mcp_clients c/.test(f)) return [grants[params[0]] ? [{ ...grants[params[0]] }] : [], []];
-      if (f === 'SELECT user_auth FROM users WHERE user = ?') return [users[params[0]] ? [{ user_auth: users[params[0]].user_auth }] : [], []];
+      if (/^SELECT g\.\*, c\.client_id AS client_url, c\.client_name FROM mcp_grants g JOIN mcp_clients c/.test(f)) return [grants[params[0]] ? [{ ...grants[params[0]] }] : [], []];
+      if (f === 'SELECT user_auth, user_type FROM users WHERE user = ?') return [users[params[0]] ? [{ user_auth: users[params[0]].user_auth }] : [], []];
       if (f === 'SELECT user, username, user_type, user_auth, roles FROM users WHERE user = ?') return [users[params[0]] ? [{ ...users[params[0]] }] : [], []];
       if (/^SELECT level FROM mcp_grant_levels WHERE grant_id = \?/.test(f)) return [(levels[params[0]] || []).map((level) => ({ level })), []];
       if (f === 'SELECT client_id FROM mcp_clients WHERE id = ?') return [[{ client_id: 'https://ai.example.test/oauth/client.json' }], []];

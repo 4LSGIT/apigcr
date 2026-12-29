@@ -44,6 +44,8 @@ function bodyOf(g) {
     g.widened
       ? `${oneLine(g.username, 64) || `User ${g.userId}`} gave an AI app's connection to YisraCase more access.`
       : `${oneLine(g.username, 64) || `User ${g.userId}`} connected an AI app to YisraCase.`,
+    // A connection that acts as an AI user (ref/MCP_OAUTH_DESIGN.md §14.11): said in a line of its own.
+    ...(g.actsAs ? [`It acts as the AI user "${oneLine(g.actsAs.name, 64) || '(no name)'}" (user ${Number(g.actsAs.id)}), not as the person who connected it: what it does is recorded under that AI user's name.`] : []),
     '',
     `Sends the person back to: ${oneLine(g.redirectUri, 500)}`,
     `App's address:            ${oneLine(g.clientId, 500)}`,
@@ -58,7 +60,8 @@ function bodyOf(g) {
 
 /**
  * Email the person and IT. Fire-and-forget: returns at once, never throws.
- * g: { grantId, userId, username, email, clientId, clientName, redirectUri, levels, host, widened? }
+ * g: { grantId, userId, username, email, clientId, clientName, redirectUri, levels, host, widened?, actsAs? }
+ * actsAs: { id, name } — the AI user the connection acts as; userId / username / email are then its APPROVER's.
  * widened: true — the same mail for a level ADDED to a connection that exists
  * (§5: a widening is told like a new connection); `levels` is what was added.
  */
@@ -86,7 +89,8 @@ function notifyNewGrant(db, g) {
     emailService.sendEmail(db, {
       from,
       to: g.email,
-      subject: g.widened ? 'An AI app\'s connection to your YisraCase account was given more access' : 'An AI app was connected to your YisraCase account',
+      subject: g.widened ? 'An AI app\'s connection to your YisraCase account was given more access'
+        : g.actsAs ? 'You connected an AI app to YisraCase as an AI user' : 'An AI app was connected to your YisraCase account',
       text,
       sent_by: 0,
       purpose: 'reply',

@@ -181,7 +181,7 @@ describe('the developer level\'s rules (scripted pool)', () => {
         reads,
         db: { async query(sql, params = []) {
           const f = flat(sql); reads.push({ sql: f, params });
-          if (f.startsWith('SELECT g.id, g.user_id, u.username, u.user_auth, u.roles,')) return [[row], []];
+          if (f.startsWith('SELECT g.*, u.username, u.user_auth, u.roles, u.user_type,')) return [[row], []];
           if (f.startsWith('SELECT grant_id, level, expires_at FROM mcp_grant_levels')) return [[{ grant_id: 5, level: 'read', expires_at: null }, { grant_id: 5, level: 'dev', expires_at: 'END' }], []];
           if (f.startsWith('SELECT grant_id, expires_at, (removed_at IS NOT NULL) AS removed,')) return [[{ grant_id: 5, expires_at: 'END', removed: 0, live: 1 }], []];
           throw new Error('unscripted SQL: ' + f.slice(0, 110));
@@ -199,8 +199,9 @@ describe('the developer level\'s rules (scripted pool)', () => {
     test('the person\'s own list is asked for by owner, bound', async () => {
       const p = listPool('su');
       await T.listGrants(p.db, 6);
-      expect(p.reads[0].sql).toContain('AND g.user_id = ?');
-      expect(p.reads[0].params).toEqual([6]);
+      // AI user B1: with the connections of AI users, of which the ones this person approved are kept (approved_by, read with the row)
+      expect(p.reads[0].sql).toContain('AND (g.user_id = ? OR ' + require('../lib/userKind').aiSql('u') + ')');
+      expect(p.reads[0].params).toEqual([6, 6]);
     });
   });
 

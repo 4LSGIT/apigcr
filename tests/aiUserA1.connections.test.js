@@ -36,12 +36,14 @@ function makeDb(user) {
       const f = String(sql).replace(/\s+/g, ' ').trim();
       d.sent.push(f);
       if (f.startsWith('SELECT grant_id, (expires_at <= UTC_TIMESTAMP()) AS expired FROM mcp_tokens')) return [params[0] === sha(TOKEN) ? [{ grant_id: 41, expired: 0 }] : [], []];
-      if (f.startsWith('SELECT g.id, g.user_id, g.mcp_client_id')) return [[{ id: 41, user_id: 9, mcp_client_id: 3, resource: `https://${HOST}/mcp`, host: HOST, jwt_version: 1, revoked_at: null, client_url: 'https://ai.example.test/c.json', client_name: 'Example AI' }], []];
+      if (f.startsWith('SELECT g.*, c.client_id AS client_url, c.client_name FROM mcp_grants g')) return [[{ id: 41, user_id: 9, mcp_client_id: 3, resource: `https://${HOST}/mcp`, host: HOST, jwt_version: 1, revoked_at: null, client_url: 'https://ai.example.test/c.json', client_name: 'Example AI' }], []];
       if (/^SELECT [\w, ]+ FROM users WHERE user = \?$/.test(f)) return [[selected(f, row)], []];
+      // AI user B1 — listGrants: who the AI users and approvers of the listed connections are
+      if (/^SELECT [\w, ]+ FROM users WHERE user IN \(\?\)$/.test(f)) return [[selected(f, row)], []];
       if (f.startsWith('SELECT level FROM mcp_grant_levels WHERE grant_id = ? AND removed_at IS NULL')) return [[{ level: 'read' }, { level: 'dev' }], []];
       if (f.startsWith('SELECT removed_at, (expires_at IS NOT NULL AND expires_at > UTC_TIMESTAMP()) AS live FROM mcp_grant_levels')) return [[{ removed_at: null, live: 1 }], []];
       // listGrants: the grants joined to their person, then the live levels, then the developer level's row
-      if (f.startsWith('SELECT g.id, g.user_id, u.username,')) {
+      if (f.startsWith('SELECT g.*, u.username, u.user_auth, u.roles, u.user_type,')) {
         const g = { id: 41, user_id: 9, host: HOST, redirect_uri: 'https://ai.example.test/cb', jwt_version: 1, created_at: null, last_used_at: null, revoked_at: null, revoked_reason: null, client_id: 'https://ai.example.test/c.json', client_name: 'Example AI', has_key: 1 };
         return [[{ ...g, ...selected(f, { username: row.username, user_auth: row.user_auth, roles: row.roles, user_type: row.user_type }) }], []];
       }
@@ -73,16 +75,19 @@ describe('an AI user that somehow holds su, under a connection', () => {
     expect(selected('SELECT g.id, u.user_auth, u.roles, u.user_type, g.host FROM mcp_grants g', { user_auth: 'a', roles: 'su', user_type: 2, username: 'x' })).toEqual({ user_auth: 'a', roles: 'su', user_type: 2 });
   });
 
-  test('resolveAccess: a person is a superuser with the developer level; the AI user is neither, and mode su is closed to it', async () => {
+  // AI user B1: the connection here was approved by nobody (the grant has no approved_by), so for an AI user
+  // it is a row this code never writes and it opens nothing, in either mode (tests/aiUserB1.*.test.js hold
+  // the connection a superuser approved).
+  test('resolveAccess: a person is a superuser with the developer level; the AI user\'s connection, approved by nobody, is refused in both modes', async () => {
     const ask = (user, mode = 'on') => T.resolveAccess(makeDb(user), { token: TOKEN, host: HOST, mode });
     const person = await ask(PERSON);
     expect([person.ok, person.user.su, person.grant.levels]).toEqual([true, true, ['read', 'dev']]);
     expect((await ask(PERSON, 'su')).ok).toBe(true);
     for (const ai of [AI, AI_SHOWN]) {
-      const r = await ask(ai);
-      expect([r.ok, r.user.su, r.user.user_type, r.grant.levels]).toEqual([true, false, 2, ['read']]);
-      const closed = await ask(ai, 'su');
-      expect([closed.ok, closed.reason]).toEqual([false, 'mode_closed']);
+      for (const mode of ['on', 'su']) {
+        const r = await ask(ai, mode);
+        expect([mode, r.ok, r.reason, r.revoked]).toEqual([mode, false, 'grant_actor_mismatch', false]);
+      }
     }
   });
 

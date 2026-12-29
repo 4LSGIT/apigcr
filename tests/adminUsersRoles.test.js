@@ -561,6 +561,28 @@ describe('AI-app connections end when an admin sets a password or disables the a
     expect([d.status, updates(d.db).length, d.db.credentialWrites]).toEqual([200, 1, []]);
   });
 
+  // AI user B1: the connections this person APPROVED for an AI user end with the account too (both sites),
+  // so that enabling the person again brings none of them back.
+  test('disable (the button and the Edit form) also ends the AI users\' connections this person approved, and nobody else\'s', async () => {
+    const withAi = (u, d) => { two(u, d); d.grants.push(
+      { id: 21, user_id: 9, approved_by: 2, revoked_at: null }, { id: 22, user_id: 9, approved_by: 3, revoked_at: null },
+      { id: 23, user_id: 9, approved_by: 2, revoked_at: 'before', revoked_reason: 'user' }); };
+    for (const [how, send] of [
+      ['the button', () => call('POST', '/api/admin/users/2/disable', { seed: withAi })],
+      ['the Edit form', () => call('PATCH', '/api/admin/users/2', { body: { user_auth: 'disabled' }, seed: withAi })],
+    ]) {
+      const r = await send();
+      expect([how, r.status]).toEqual([how, 200]);
+      expect([how, state(r.db)]).toEqual([how, [[11, 'user_disabled', 6], [12, 'user_disabled', 6], [13, null, null], [14, 'user', null],
+        [21, 'user_disabled', 6], [22, null, null], [23, 'user', null]]]);
+      expect(r.db.order).toEqual(['grants:2', 'users', 'credentials']);   // ended before the row changes, as their own are
+      expect(JSON.parse(audit(r.db)[0].params.find((p) => typeof p === 'string' && p.startsWith('{')))).toEqual({ reason: 'user_disabled', user: 2, grants: [11, 12, 21] });
+    }
+    // a save that disables nobody ends none of them
+    const stays = await call('PATCH', '/api/admin/users/2', { body: { user_fname: 'Renamed' }, seed: withAi });
+    expect([stays.status, state(stays.db)[4]]).toEqual([200, [21, null, null]]);
+  });
+
   test('set-password for a user that is not there: 404, nothing ended, nothing audited', async () => {
     const r = await call('POST', '/api/admin/users/99/set-password', { body: { password: 'a new password' }, seed: (u, d) => { d.noRow = true; } });
     expect([r.status, audit(r.db).length]).toEqual([404, 0]);

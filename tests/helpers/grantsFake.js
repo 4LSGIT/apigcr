@@ -38,6 +38,11 @@ function grantsFake(d) {
         if (api.failNext) { const e = api.failNext; api.failNext = null; throw e; }
         return [d.grants.filter((g) => g.user_id === params[0] && !g.revoked_at).map((g) => ({ id: g.id })), []];
       }
+      // replacePassword also reads the live connections of AI users, whole, to end the ones this person approved
+      // (AI user B1). Here an AI user's connection is a grant row that names an approver.
+      if (f.startsWith('SELECT g.* FROM mcp_grants g JOIN users u ON u.user = g.user_id WHERE g.revoked_at IS NULL AND ') && f.endsWith(' ORDER BY g.id')) {
+        return [d.grants.filter((g) => !g.revoked_at && g.approved_by != null).map((g) => ({ ...g })), []];
+      }
       if (f === 'UPDATE mcp_grants SET revoked_at = UTC_TIMESTAMP(), revoked_reason = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL') {
         const g = d.grants.find((x) => x.id === params[2] && !x.revoked_at);
         if (g) Object.assign(g, { revoked_at: 'now', revoked_reason: params[0], revoked_by: params[1] });

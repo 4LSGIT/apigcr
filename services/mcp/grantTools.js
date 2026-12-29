@@ -428,15 +428,25 @@ function caseyTool(name) {
 async function readyFor(ctx) {
   const ready = new Set();
   for (const t of TOOLS) {
-    if (!t.available || !allowed(t, ctx && ctx.auth)) continue;
+    if (!t.available || !allowed(t, ctx && ctx.auth) || closedToAi(t, ctx && ctx.auth)) continue;
     try { if (await t.available(ctx) === true) ready.add(t.name); } catch (e) { console.error(`[mcp] ${t.name}: whether it is set up could not be read — not offered:`, e && e.message); }
   }
   return ready;
 }
 
+/**
+ * Is the tool closed to this connection because it acts as an AI user (ref/MCP_OAUTH_DESIGN.md §14.11)?
+ * A tool says so with `notForAi`, the sentence a call is answered with: it is left out of that connection's
+ * list, and a call by name is a `refused` row. The kind is the one the /mcp gate read from the users row on
+ * this request (auth.user_type).
+ */
+function closedToAi(t, auth) {
+  return typeof t.notForAi === 'string' && !!t.notForAi && require('../../lib/userKind').isAi(auth);   // lazy require (convention)
+}
+
 /** Is the tool in THIS connection's list? `ready` = readyFor's answer; without it a tool that is not always offered is left out. */
 function listed(t, auth, ready) {
-  return allowed(t, auth) && (!t.available || !!(ready && ready.has(t.name)));
+  return allowed(t, auth) && !closedToAi(t, auth) && (!t.available || !!(ready && ready.has(t.name)));
 }
 
 /** [{ name, description, inputSchema }] for THIS connection. `ready`: readyFor(ctx). */
@@ -549,8 +559,10 @@ function instructionsFor(auth, opts) {
   const write = levelsOf(auth).includes(LEVEL_WRITE) && mcpLevels.isShipped(LEVEL_WRITE);
   const note = filing ? FILED_NOTE : HANDOFF_NOTE;
   const who = auth && auth.username ? `${auth.username} (user ${auth.userId})` : 'one staff member';
+  const ai = require('../../lib/userKind').isAi(auth);   // lazy require (convention)
   return [
-    `YisraCase — a law firm's case management system. This connection acts as ${who}: every call runs with that person's access and is logged under that name.`,
+    ai ? `YisraCase — a law firm's case management system. This connection acts as the AI user ${who}, a name of its own in YisraCase and not a person: every call runs with that AI user's own access and is logged under its name.`
+      : `YisraCase — a law firm's case management system. This connection acts as ${who}: every call runs with that person's access and is logged under that name.`,
     SHARED_NOTE,
     (write ? 'It reads; it changes what its task, alert and email tools name and, with api_write, records inside YisraCase.' : 'It reads; it changes only what its task, alert and email tools name.')
       + ' Client records are confidential: fetch what the question needs and no more.',
@@ -597,14 +609,17 @@ async function whoami(ctx) {
   const ready = await readyFor(ctx);
   const names = TOOLS.filter((t) => listed(t, ctx.auth, ready)).map((t) => t.name);
   const dev = levelsOf(ctx.auth).includes(LEVEL_DEV) && mcpLevels.isShipped(LEVEL_DEV);
+  const ai = c.aiUser === true;
   return {
     identity: 'connection',
     user_id: me.user_id, username: me.username, roles: me.roles, capabilities: me.capabilities,
+    ...(ai ? { ai_user: true, approved_by_user_id: c.approvedBy == null ? null : c.approvedBy } : {}),
     connection: { grant_id: ctx.auth.mcpGrant.id, app: c.clientName || c.clientUrl || null, app_id: c.clientUrl || null, levels: levelsOf(ctx.auth).slice() },
     tools: names,
-    note: 'A connected AI app acting as this person'
+    note: (ai ? 'A connected AI app acting as this AI user: a name of its own in YisraCase, not a person, connected by a superuser. What it does is recorded under the AI user\'s name'
+      : 'A connected AI app acting as this person')
       + (c.withoutSuperuser ? ', without their superuser role' : '')
-      + '. The capabilities are the person\'s; this connection uses only the tools listed. It reads, and changes nothing but tasks (the task_ tools), an alert to IT (alert_it)'
+      + (ai ? '. The capabilities are the AI user\'s own, never those of whoever approved it' : '. The capabilities are the person\'s') + '; this connection uses only the tools listed. It reads, and changes nothing but tasks (the task_ tools), an alert to IT (alert_it)'
       + (names.includes('email_send') ? ', an email to staff, the firm\'s own addresses and mailboxes (email_send)' : '')
       + (names.includes('api_write') ? ', records inside YisraCase on the routes open to it (api_write — no deleting, no sending, no settings)' : '')
       + (names.includes('snippet_save') ? ', code filed for the person to read and run themselves (snippet_save — filing runs nothing)' : '')
@@ -633,6 +648,8 @@ async function callFor(auth, ctx, name, args) {
     const r = await writeRefusal(ctx, t);
     refusal = r.say; refusalLog = r.log;
   }
+  // A tool that a connection acting as an AI user never has: its own sentence, before anything is read.
+  if (!refusal && closedToAi(t, auth)) { refusal = t.notForAi; refusalLog = `${t.name} refused: the connection acts as an AI user`; }
   // A tool that is not always offered (email_send): asked now; not set up, or not readable, is a refusal in words.
   if (!refusal && t.available) {
     let ready = false;
@@ -693,4 +710,4 @@ async function callFor(auth, ctx, name, args) {
   return result;
 }
 
-module.exports = { TOOLS, ARGS_CAP, SHARED_NOTE, HANDOFF_NOTE, FILED_NOTE, DEV_NOTE, DEV_SAY, WRITE_NOTE, WRITE_SAY, SNIPPET_INSTEAD, CHANGE_ELSE, CHANGE_ELSE_WRITE, WRITE_METHODS, WRITE_HOUR_LIMIT, WRITE_DAY_LIMIT, WRITE_BODY_MAX, DEV_MAX_ROWS, DEV_MAX_TIMEOUT_MS, offered, answerOf, allowed, listed, readyFor, definitionsFor, callFor, instructionsFor, argsForLog, logStart, logFinish };
+module.exports = { TOOLS, ARGS_CAP, SHARED_NOTE, HANDOFF_NOTE, FILED_NOTE, DEV_NOTE, DEV_SAY, WRITE_NOTE, WRITE_SAY, SNIPPET_INSTEAD, CHANGE_ELSE, CHANGE_ELSE_WRITE, WRITE_METHODS, WRITE_HOUR_LIMIT, WRITE_DAY_LIMIT, WRITE_BODY_MAX, DEV_MAX_ROWS, DEV_MAX_TIMEOUT_MS, offered, answerOf, allowed, closedToAi, listed, readyFor, definitionsFor, callFor, instructionsFor, argsForLog, logStart, logFinish };

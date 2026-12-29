@@ -43,6 +43,47 @@ const { generateToken } = require('../lib/token');
 const { setPasswordHash } = require('../lib/userSecrets');
 const { sha256, CHALLENGE_RE, writeEnabled } = require('./mcpOauthService');
 const mcpLevels = require('../lib/mcpLevels');   // asked through the module object, never copied (its header says why)
+const userKind = require('../lib/userKind');
+
+// ── a connection that acts as an AI user (ref/MCP_OAUTH_DESIGN.md §14.11) ───
+// mcp_grants.approved_by: the superuser who approved a connection whose user_id is an AI user; NULL for a
+// connection that acts for the person who approved it.
+//
+// SAFE ON A SCHEMA WITHOUT THE COLUMN (scripts/aiUserB1Migrate.js runs per tenant, before or after a deploy).
+// ONE mechanism: no statement that a person's connection runs NAMES the column. A grant row is read WHOLE
+// (`SELECT *` / `g.*`), and a row that has no `approved_by` reads as approved by nobody (approverOf) — which
+// is what every grant on such a schema is. The ONE statement that names it is the INSERT of an AI user's
+// connection (approveRequest); on a schema without the column that INSERT fails, nothing is written, and
+// the approval is refused in words (`ai_not_set_up`). So no connection that acts as an AI user can exist
+// where the column does not.
+//
+// What such a connection may ever hold: the levels below, and no other — never `dev`, never `send`,
+// whatever rows mcp_grant_levels holds for it. Asked at approval, at every token answer and at every call.
+const AI_LEVELS = Object.freeze(['read', 'write']);
+/** users.user of the superuser who approved the grant, or null. A row read without the column has none. */
+function approverOf(g) {
+  return !g || g.approved_by === undefined || g.approved_by === null ? null : Number(g.approved_by);
+}
+/**
+ * May this grant act, by WHO it acts as? → null | { reason }. Asked wherever a grant is judged (grantProblem).
+ * `g`: the grant row read whole; `u`: its user's row, with user_auth and user_type, read now.
+ *   a person, approved by nobody      → as it always was: nothing more is asked
+ *   an AI user, approved by someone   → only while that someone is STILL an active superuser (the test of
+ *                                       the approval, lib/auth.superuser.rowIsSuperuser, on a row read now)
+ *   an AI user approved by nobody, or a person's grant that names an approver → dead: such a row was not
+ *                                       written by this code. Refused, never repaired.
+ * A refusal here ends nothing: an approver who is disabled or no longer a superuser stops the connection
+ * for as long as that is so, as mode 'su' stops a person who is no longer one (resolveAccess, mode_closed).
+ */
+async function actorProblem(conn, g, u) {
+  const approver = approverOf(g);
+  const ai = userKind.isAi(u);
+  if (!ai && approver === null) return null;
+  if (!ai || approver === null) return { reason: 'grant_actor_mismatch' };
+  const [[a]] = await conn.query(`SELECT user_auth, roles, user_type FROM users WHERE user = ?`, [approver]);
+  if (!require('../lib/auth.superuser').rowIsSuperuser(a)) return { reason: 'approver_not_superuser' };   // lazy require (convention)
+  return null;
+}
 
 const PREFIX = Object.freeze({ code: 'ycoc_', access: 'ycoa_', refresh: 'ycor_' });
 const CODE_SECONDS = 60;
@@ -123,6 +164,10 @@ async function revokeGrant(conn, grantId, reason, by = null) {
  * all the same is re-run once. → the ids ended (often none).
  * A grant approved after the read is not seen: see ref/MCP_OAUTH_DESIGN.md §12.
  * reason: 'user_disabled' | 'user' | 'admin'. by: users.user, or null for the system.
+ * 'user_disabled' also ends, with the same reason, every live connection this user APPROVED for an AI
+ * user (§14.11): otherwise such a connection would only be refused while its approver is disabled and
+ * would work again the moment they are enabled, with no password on them. Read as replacePassword reads
+ * them — the AI users' live grants whole, matched here — so no statement of a disable names approved_by.
  * (A password change does not come through here: replacePassword, below, ends
  * the grants in the transaction that writes the hash.)
  * Callers run this BEFORE the change it guards and let a failure stop that
@@ -132,7 +177,8 @@ async function revokeUserGrants(db, userId, reason, by = null) {
   if (!Number.isInteger(userId) || userId < 0) throw new Error('revokeUserGrants: a user id is required');
   if (typeof reason !== 'string' || !reason) throw new Error('revokeUserGrants: a reason is required');
   return retryOnDeadlock(() => withTransaction(db, async (conn) => {
-    const [rows] = await conn.query(`SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id`, [userId]);
+    const [own] = await conn.query(`SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id`, [userId]);
+    const rows = reason === 'user_disabled' ? [...own, ...await approvedForAi(conn, userId, own)].sort((a, b) => a.id - b.id) : own;
     const ended = [];
     for (const r of rows) {
       const [[g]] = await conn.query(`SELECT id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [r.id]);
@@ -142,6 +188,17 @@ async function revokeUserGrants(db, userId, reason, by = null) {
     }
     return ended;
   }, { retries: 1 }));
+}
+
+/**
+ * The live connections `userId` approved for an AI user, less the ones in `own`. → [{ id }]
+ * The live grants of AI users are read whole and matched here, so no statement of a password change or of
+ * a disable names approved_by (the header of the AI-user section above).
+ */
+async function approvedForAi(conn, userId, own) {
+  const [ofAi] = await conn.query(
+    `SELECT g.* FROM mcp_grants g JOIN users u ON u.user = g.user_id WHERE g.revoked_at IS NULL AND ${userKind.aiSql('u')} ORDER BY g.id`);
+  return ofAi.filter((g) => approverOf(g) === userId && !own.some((o) => o.id === g.id)).map((g) => ({ id: g.id }));
 }
 
 /**
@@ -182,7 +239,10 @@ async function replacePassword(db, userId, hash, by = null, only = {}) {
   }
   return retryOnDeadlock(() => withTransaction(db, async (conn) => {
     if (!await setPasswordHash(conn, userId, hash, only)) return { found: false, ended: [] };
-    const [rows] = await conn.query(`SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id`, [userId]);
+    const [own] = await conn.query(`SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id`, [userId]);
+    // …and every connection this person APPROVED for an AI user (§14.11): it was approved by someone who knew
+    // the old password (approvedForAi).
+    const rows = [...own, ...await approvedForAi(conn, userId, own)].sort((a, b) => a.id - b.id);
     const ended = [];
     for (const r of rows) {
       const [[g]] = await conn.query(`SELECT id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [r.id]);
@@ -201,15 +261,18 @@ async function replacePassword(db, userId, hash, by = null, only = {}) {
  * Someone else's grant answers not_found, the same as no grant: the page never
  * confirms that an id exists. A grant already ended is ok (already: true) and
  * keeps its first reason. The reason is 'user' for one's own, 'admin' otherwise.
+ * A connection that acts as an AI user is its APPROVER's own here (§14.11): the
+ * person who approved it ends it as they end one of theirs, superuser or not.
  */
 async function revokeOne(db, grantId, who) {
   if (!Number.isInteger(grantId) || grantId < 1) throw new Error('revokeOne: a grant id is required');
   if (!who || !Number.isInteger(who.userId)) throw new Error('revokeOne: who is required');
   return retryOnDeadlock(() => withTransaction(db, async (conn) => {
-    const [[g]] = await conn.query(`SELECT id, user_id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [grantId]);
-    if (!g || (g.user_id !== who.userId && who.any !== true)) return { ok: false, reason: 'not_found' };
+    const [[g]] = await conn.query(`SELECT * FROM mcp_grants WHERE id = ? FOR UPDATE`, [grantId]);
+    const own = !!g && (g.user_id === who.userId || approverOf(g) === who.userId);
+    if (!g || (!own && who.any !== true)) return { ok: false, reason: 'not_found' };
     if (g.revoked_at) return { ok: true, grantId: g.id, userId: g.user_id, already: true };
-    await revokeGrant(conn, g.id, g.user_id === who.userId ? 'user' : 'admin', who.userId);
+    await revokeGrant(conn, g.id, own ? 'user' : 'admin', who.userId);
     return { ok: true, grantId: g.id, userId: g.user_id, already: false };
   }, { retries: 1 }));
 }
@@ -248,23 +311,61 @@ const LIST_MAX = 200;
  * 'removed', expiresAt }. It is read beside `levels` and decides nothing: the
  * gate is resolveAccess, which this function does not feed. No other level's
  * dead row is reported.
+ *
+ * A CONNECTION THAT ACTS AS AN AI USER (§14.11) carries `actsAs`, and only such
+ * a row does: { ai, name, asStaff, approvedBy: { id, username, name } | null,
+ * ok }. `ok` is the gate's own test of who it acts as (actorProblem): its user
+ * is an AI user and its approver is still an active superuser; `live` is false
+ * without it. One's own list (userId) holds the connections one APPROVED for an
+ * AI user beside one's own: the AI users' grants are read with it and matched
+ * here, so the statement names no approved_by. Its levels are never more than
+ * AI_LEVELS.
  */
 async function listGrants(db, userId = null) {
   if (userId !== null && !Number.isInteger(userId)) throw new Error('listGrants: userId is a whole number or null');
-  const [rows] = await db.query(
-    `SELECT g.id, g.user_id, u.username, u.user_auth, u.roles, u.user_type, g.host, g.redirect_uri, g.jwt_version,
-            g.created_at, g.last_used_at, g.revoked_at, g.revoked_reason,
+  const [read] = await db.query(
+    `SELECT g.*, u.username, u.user_auth, u.roles, u.user_type,
             c.client_id, c.client_name,
             ${HAS_KEY_SQL} AS has_key
        FROM mcp_grants g
        JOIN mcp_clients c ON c.id = g.mcp_client_id
        LEFT JOIN users u ON u.user = g.user_id
       WHERE (g.revoked_at IS NULL OR g.revoked_at > UTC_TIMESTAMP() - INTERVAL ${LIST_ENDED_DAYS} DAY)
-        ${userId === null ? '' : 'AND g.user_id = ?'}
-      ORDER BY (g.revoked_at IS NULL) DESC, g.id DESC
+        ${userId === null ? '' : `AND (g.user_id = ? OR ${userKind.aiSql('u')})`}
+      ORDER BY ${userId === null ? '' : '(g.user_id = ?) DESC, '}(g.revoked_at IS NULL) DESC, g.id DESC
       LIMIT ${LIST_MAX}`,
-    userId === null ? [] : [userId]);
-  if (!rows.length) return [];
+    userId === null ? [] : [userId, userId]);
+  // One's own list: one's own, and the AI users' connections one approved — in the order of the page.
+  const rows = userId === null ? read
+    : read.filter((r) => r.user_id === userId || approverOf(r) === userId)
+      .sort((a, b) => (!a.revoked_at === !b.revoked_at ? b.id - a.id : a.revoked_at ? 1 : -1));
+  // The statement's LIMIT may have cut rows that the filter above would have kept: said on the answer
+  // (`capped`, a property of the array), from what was READ, not from what is left.
+  const said = (list) => Object.defineProperty(list, 'capped', { value: read.length >= LIST_MAX, enumerable: false });
+  if (!rows.length) return said([]);
+  // Who approved, and the AI users' names and switch: read only when a listed connection acts as an AI user
+  // or names an approver, so a list of people's own connections sends no such statement.
+  const special = rows.filter((r) => userKind.isAi(r) || approverOf(r) !== null);
+  const whoIds = [...new Set(special.flatMap((r) => [Number(r.user_id), approverOf(r)]).filter((id) => id !== null))];
+  const [who] = whoIds.length
+    ? await db.query(`SELECT user, username, user_name, user_auth, roles, user_type, ai_as_staff FROM users WHERE user IN (?)`, [whoIds])
+    : [[]];
+  const whoIs = (id) => who.find((x) => Number(x.user) === Number(id)) || null;
+  const rowIsSuperuser = require('../lib/auth.superuser').rowIsSuperuser;   // lazy require (convention)
+  const actsAsOf = (r) => {
+    const by = approverOf(r);
+    const ai = userKind.isAi(r);
+    if (!ai && by === null) return null;                       // a person's own connection: no such key
+    const a = by === null ? null : whoIs(by);
+    const me = whoIs(r.user_id);
+    return {
+      ai,
+      name: ai && me && me.user_name != null ? String(me.user_name) : null,
+      asStaff: ai && !!me && userKind.flagsOf(me).as_staff,
+      approvedBy: by === null ? null : { id: by, username: a && a.username != null ? String(a.username) : null, name: a && a.user_name != null ? String(a.user_name) : null },
+      ok: ai && by !== null && rowIsSuperuser(a) === true,
+    };
+  };
   const [levels] = await db.query(
     `SELECT grant_id, level, expires_at FROM mcp_grant_levels
       WHERE grant_id IN (?) AND removed_at IS NULL AND ${LEVEL_LIVE_SQL}
@@ -281,7 +382,7 @@ async function listGrants(db, userId = null) {
   };
   const mayDev = (r) => mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev({ user_auth: r.user_auth, roles: r.roles, user_type: r.user_type });
   const version = currentJwtVersion();
-  return rows.map((r) => ({
+  return said(rows.map((r) => ({ ...r, acts: actsAsOf(r) })).map((r) => ({
     id: r.id,
     userId: r.user_id,
     username: r.username == null ? null : String(r.username),
@@ -293,11 +394,12 @@ async function listGrants(db, userId = null) {
     lastUsedAt: r.last_used_at,
     endedAt: r.revoked_at,
     endedReason: r.revoked_reason,
-    live: grantIsLive(r, version),
+    live: grantIsLive(r, version) && (r.acts === null || r.acts.ok),
     lapsed: !r.revoked_at && !r.has_key,
-    levels: levels.filter((l) => l.grant_id === r.id && (l.level !== mcpLevels.DEV || mayDev(r))).map((l) => ({ level: String(l.level), expiresAt: l.expires_at })),
+    levels: levels.filter((l) => l.grant_id === r.id && (l.level !== mcpLevels.DEV || mayDev(r)) && (r.acts === null || AI_LEVELS.includes(l.level))).map((l) => ({ level: String(l.level), expiresAt: l.expires_at })),
     dev: devOf(r.id),
-  }));
+    ...(r.acts === null ? {} : { actsAs: r.acts }),
+  })));
 }
 
 /** Lock the grant, with its client's id. → row | null */
@@ -312,7 +414,9 @@ async function lockGrant(conn, grantId) {
 /**
  * Is this grant still good for this caller? → null | { reason, revoke? }
  * Re-checked on EVERY token request: the client, the host, the resource, the
- * log-everyone-out version, and that the user is still an authorized user.
+ * log-everyone-out version, that the user is still an authorized user, and —
+ * for a connection that acts as an AI user — who it acts as (actorProblem).
+ * `g` is the grant row read whole (lockGrant; resolveAccess's `g.*`).
  */
 async function grantProblem(conn, g, { clientId, resource, host }) {
   if (g.revoked_at) return { reason: 'grant_revoked' };
@@ -322,9 +426,9 @@ async function grantProblem(conn, g, { clientId, resource, host }) {
   if (resource !== undefined && resource !== g.resource) return { reason: 'resource_mismatch' };
   const ver = currentJwtVersion();
   if (ver !== null && Number(g.jwt_version) !== ver) return { reason: 'jwt_version', revoke: 'jwt_version' };
-  const [[u]] = await conn.query(`SELECT user_auth FROM users WHERE user = ?`, [g.user_id]);
+  const [[u]] = await conn.query(`SELECT user_auth, user_type FROM users WHERE user = ?`, [g.user_id]);
   if (!u || !String(u.user_auth || '').startsWith('authorized')) return { reason: 'user_not_authorized', revoke: 'user_disabled' };
-  return null;
+  return actorProblem(conn, g, u);
 }
 
 async function scopeOf(conn, grantId) {
@@ -345,6 +449,8 @@ async function scopeOf(conn, grantId) {
  */
 async function scopeToSay(conn, g) {
   let live = (await scopeOf(conn, g.id)).split(' ').filter(Boolean);
+  // A connection that acts as an AI user says no level it can never use (AI_LEVELS).
+  if (approverOf(g) !== null) live = live.filter((l) => AI_LEVELS.includes(l));
   // `write` is said only while the firm's switch is on (the gate's own test, resolveAccess).
   if (live.includes(mcpLevels.WRITE) && !(mcpLevels.isShipped(mcpLevels.WRITE) && await writeEnabled(conn))) live = live.filter((l) => l !== mcpLevels.WRITE);
   if (!live.includes(mcpLevels.DEV)) return live.join(' ');
@@ -510,8 +616,8 @@ async function revokeByToken(db, { token, clientId }) {
  * Whose connection is this access token, and what may it do NOW (§4.2)?
  * p: { token, host, mode } — host: the verified app host of the request;
  *    mode: 'su' (only a superuser's connection answers) | 'on'.
- * → { ok:true, grant: { id, clientId, clientUrl, clientName, levels },
- *     user: { id, username, user_type, user_auth, roles, su } }
+ * → { ok:true, grant: { id, clientId, clientUrl, clientName, levels, approvedBy },
+ *     user: { id, username, user_type, user_auth, roles, su, ai } }
  *   | { ok:false, reason, grantId?, revoked? }
  *
  * Nothing here is cached: the token row, the grant, the users row and the
@@ -530,6 +636,15 @@ async function revokeByToken(db, { token, clientId }) {
  * which of them failed, for the refusal a tool gives.
  * `write` is among them only while the level has shipped and the firm's
  * switch mcp_write_enabled is on, read here on every request.
+ *
+ * A CONNECTION THAT ACTS AS AN AI USER (§14.11; `user.ai`, `grant.approvedBy`):
+ * `user` is the AI user's OWN row — its id, its name, its roles less every
+ * role an AI user may never hold (lib/userKind.AI_REFUSED_ROLES), never a
+ * superuser. Nothing of its approver is in the answer but the id. It answers
+ * only while grantProblem's actorProblem passes — on this request. In mode
+ * 'su' it answers on its APPROVER's standing, which that test has just read:
+ * the one case where the user of a connection is not itself a superuser.
+ * Its levels are never more than AI_LEVELS.
  */
 async function resolveAccess(db, p) {
   if (kindOfToken(p.token) !== 'access') return refuse('token_unknown');
@@ -543,8 +658,7 @@ async function resolveAccess(db, p) {
   const out = { grantId: t.grant_id };
   if (Number(t.expired) !== 0) return refuse('token_expired', out);
   const [[g]] = await db.query(
-    `SELECT g.id, g.user_id, g.mcp_client_id, g.resource, g.host, g.jwt_version, g.revoked_at,
-            c.client_id AS client_url, c.client_name
+    `SELECT g.*, c.client_id AS client_url, c.client_name
        FROM mcp_grants g JOIN mcp_clients c ON c.id = g.mcp_client_id
       WHERE g.id = ?`,
     [t.grant_id]
@@ -569,19 +683,26 @@ async function resolveAccess(db, p) {
   }
 
   const su = require('../lib/auth.superuser').rowIsSuperuser(u);   // lazy require (convention)
-  if (p.mode === 'su' && !su) return refuse('mode_closed', out);
+  // The row just read and the grant must still say the same thing about who this is (grantProblem judged a
+  // read of its own a moment ago): an AI user exactly when the grant names an approver. Fail closed.
+  const ai = userKind.isAi(u);
+  const approvedBy = approverOf(g);
+  if (ai !== (approvedBy !== null)) return refuse('grant_actor_mismatch', out);
+  if (p.mode === 'su' && !su && !ai) return refuse('mode_closed', out);
   const live = (await scopeOf(db, g.id)).split(' ');
   // `write` (P3) opens something only while the level has shipped AND the firm's switch (mcp_write_enabled) is
   // exactly '1' — asked here on every request, never cached; a switch that cannot be read is off (writeEnabled
   // never throws). A grant whose `write` is switched off keeps its other levels.
   const writeOn = live.includes(mcpLevels.WRITE) && mcpLevels.isShipped(mcpLevels.WRITE) && await writeEnabled(db) === true;
   const levels = LEVELS.filter((l) => live.includes(l)
+    && (!ai || AI_LEVELS.includes(l))
     && (l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u)))
     && (l !== mcpLevels.WRITE || writeOn));
+  const roles = String(u.roles || '').split(',').filter(Boolean).filter((r) => !ai || !userKind.AI_REFUSED_ROLES.includes(r));
   return {
     ok: true,
-    grant: { id: g.id, clientId: g.mcp_client_id, clientUrl: g.client_url, clientName: g.client_name || null, levels },
-    user: { id: u.user, username: u.username, user_type: u.user_type, user_auth: u.user_auth, roles: String(u.roles || '').split(',').filter(Boolean), su },
+    grant: { id: g.id, clientId: g.mcp_client_id, clientUrl: g.client_url, clientName: g.client_name || null, levels, approvedBy },
+    user: { id: u.user, username: u.username, user_type: u.user_type, user_auth: u.user_auth, roles, su, ai },
   };
 }
 
@@ -876,8 +997,25 @@ async function readRequest(db, requestId) {
  * says which users.password_version the sign-in (or step-up) behind this was
  * checked against, and it must be the row's, read under a share lock.
  *
- * p: { requestId, userId, host, levels: string[], resetRiskAck?: boolean, passwordVersion?: integer (absent = 0) }
+ * p: { requestId, userId, host, levels: string[], resetRiskAck?: boolean, passwordVersion?: integer (absent = 0),
+ *      actAs?: integer }
  * → { ok, grantId, redirectUrl } | { ok:false, reason }
+ *
+ * `actAs` (§14.11): the connection is to act as that AI user, and `userId` is
+ * the superuser approving it. Absent, nothing below this line is reached and
+ * every statement is the one it always was. Given, and under the same
+ * transaction:
+ *   - it is a whole number 1–127 that is not the approver (the caller proved it text and digits first);
+ *   - the levels are AI_LEVELS only;
+ *   - both users rows are locked in the order of their ids, the order lib/usersLock.js takes them in: the
+ *     approver FOR SHARE (a password change waits for it, as above), the AI user FOR UPDATE;
+ *   - the approver is an active superuser NOW (rowIsSuperuser, the row just locked) with the password proven;
+ *   - the target is an AI user and active NOW.
+ * Whatever fails about the TARGET is one reason, `ai_user`: the caller says one sentence for it, so the
+ * answer never tells which ids exist or what they are. The grant's user_id is the AI user, approved_by the
+ * approver, no reset acknowledgement (it is about the mailbox of the connection's own user; an AI user has
+ * none). The INSERT names approved_by — the one statement that does. On a schema without the column it
+ * fails; nothing was written before it, and the answer is `ai_not_set_up`.
  */
 async function approveRequest(db, p) {
   const levels = Array.isArray(p.levels) ? p.levels : [];
@@ -886,12 +1024,21 @@ async function approveRequest(db, p) {
   // written by tickDev alone, which asks who may hold it and for the current password (P1c-3a).
   if (levels.includes(mcpLevels.DEV)) return refuse('levels');
   if (!Number.isInteger(p.userId)) return refuse('user');
+  // The key is there: the connection is to act as an AI user, and the value is judged whatever it holds (a
+  // null is not "as myself").
+  const forAi = p.actAs !== undefined;
+  const actAs = forAi ? p.actAs : null;
+  if (forAi) {
+    if (!Number.isInteger(actAs) || actAs < 1 || actAs > 127 || actAs === p.userId) return refuse('ai_user');
+    if (!levels.every((l) => AI_LEVELS.includes(l))) return refuse('levels');
+  }
   return withTransaction(db, async (conn) => {
     const r = await lockRequest(conn, p.requestId);
     if (!r) return refuse('request_unknown');
     if (r.used_at) return refuse('request_used');
     if (Number(r.expired)) return refuse('request_expired');
     if (p.host !== r.host) return refuse('host_mismatch');
+    if (forAi) return approveForAi(conn, p, r, levels, actAs);
     // FOR SHARE: a password change (replacePassword) takes this row's exclusive lock first and so waits for
     // us — whatever is approved here is committed before that change lists the grants to end.
     const [[u]] = await conn.query(`SELECT user_auth, password_version FROM users WHERE user = ? FOR SHARE`, [p.userId]);
@@ -923,6 +1070,58 @@ async function approveRequest(db, p) {
   }, { retries: 1 });
 }
 
+/**
+ * The rest of approveRequest for a connection that acts as an AI user (its comment has the rules).
+ * `r`: the pending request, locked and judged. → what approveRequest returns.
+ */
+async function approveForAi(conn, p, r, levels, actAs) {
+  const lockApprover = () => conn.query(`SELECT user_auth, roles, user_type, password_version FROM users WHERE user = ? FOR SHARE`, [p.userId]);
+  const lockTarget = () => conn.query(`SELECT user, user_name, user_auth, user_type FROM users WHERE user = ? FOR UPDATE`, [actAs]);
+  let u; let t;
+  if (actAs < p.userId) { [[t]] = await lockTarget(); [[u]] = await lockApprover(); } else { [[u]] = await lockApprover(); [[t]] = await lockTarget(); }
+  if (!u || !String(u.user_auth || '').startsWith('authorized')) return refuse('user');
+  if (!require('../lib/auth.superuser').rowIsSuperuser(u)) return refuse('approver_not_superuser');   // lazy require (convention)
+  const proven = p.passwordVersion === undefined ? 0 : p.passwordVersion;
+  if (!Number.isInteger(proven) || proven !== Number(u.password_version)) return refuse('password_changed');
+  if (!t || !userKind.isAi(t) || !userKind.isActive(t)) return refuse('ai_user');
+
+  let g;
+  try {
+    [g] = await conn.query(
+      `INSERT INTO mcp_grants (user_id, mcp_client_id, auth_request_id, redirect_uri, resource, host, jwt_version, reset_risk_ack_at, approved_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+      [actAs, r.mcp_client_id, r.id, r.redirect_uri, r.resource, r.host, currentJwtVersion() ?? 1, p.userId]
+    );
+  } catch (err) {
+    // The schema has no approved_by yet (the migration is owed): nothing has been written in this transaction.
+    if (err && err.code === 'ER_BAD_FIELD_ERROR' && /approved_by/.test(String(err.sqlMessage || err.message || ''))) return refuse('ai_not_set_up');
+    throw err;
+  }
+  for (const level of levels) {
+    await conn.query(
+      `INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, ?, ?, NULL)`,
+      [g.insertId, level, p.userId]
+    );
+  }
+  const code = mint('code');
+  await conn.query(
+    `INSERT INTO mcp_tokens (token_hash, kind, grant_id, auth_request_id, expires_at) VALUES (?, 'code', ?, ?, UTC_TIMESTAMP() + INTERVAL ? SECOND)`,
+    [sha256(code), g.insertId, r.id, CODE_SECONDS]
+  );
+  await conn.query(`UPDATE mcp_auth_requests SET used_at = UTC_TIMESTAMP(), outcome = 'approved', user_id = ? WHERE id = ?`, [p.userId, r.id]);
+  return { ok: true, grantId: g.insertId, actsAs: { id: actAs, name: t.user_name == null ? '' : String(t.user_name) }, redirectUrl: redirectWith(r.redirect_uri, r.host, { code, state: r.state }) };
+}
+
+/**
+ * The AI users a superuser may connect an app as, for the consent pane: active ones, by name.
+ * → [{ id, name, asStaff }]
+ */
+async function aiUsersToActAs(db) {
+  const [rows] = await db.query(
+    `SELECT user, user_name, user_type, ai_as_staff FROM users WHERE user_auth LIKE 'authorized%' AND ${userKind.aiSql()} ORDER BY user_name, user`);
+  return rows.filter((u) => userKind.isAi(u)).map((u) => ({ id: Number(u.user), name: u.user_name == null ? '' : String(u.user_name), asStaff: userKind.flagsOf(u).as_staff }));
+}
+
 /** The person said no. Spends the request; nothing else is made. */
 async function declineRequest(db, p) {
   if (!Number.isInteger(p.userId)) return refuse('user');
@@ -943,6 +1142,7 @@ module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion, grantIsLive, HAS_KEY_SQL,
+  AI_LEVELS, approverOf, actorProblem, aiUsersToActAs,
   devState, writeState, ownGrant, tickDev, removeLevel,
   DEV_WARN_DAYS, DEV_WARN_BATCH, devExpiring, claimDevWarning, releaseDevWarning,
   exchangeCode, refresh, revokeByToken, resolveAccess, revokeGrant, revokeUserGrants, replacePassword, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,

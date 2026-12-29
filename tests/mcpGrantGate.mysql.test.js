@@ -111,8 +111,8 @@ d('/mcp for a connected AI app on real MySQL', () => {
     const r = await ask(c.access_token);
     expect(r).toEqual({
       ok: true,
-      grant: { id: c.grantId, clientId: clientRow, clientUrl: CLIENT, clientName: 'Example AI', levels: ['read'] },
-      user: { id: 7, username: 'staff.person', user_type: 1, user_auth: 'authorized', roles: ['staff', 'attorney'], su: false },
+      grant: { id: c.grantId, clientId: clientRow, clientUrl: CLIENT, clientName: 'Example AI', levels: ['read'], approvedBy: null },
+      user: { id: 7, username: 'staff.person', user_type: 1, user_auth: 'authorized', roles: ['staff', 'attorney'], su: false, ai: false },
     });
     // it only read: the grant is as it was
     const g = await grantRow(c.grantId);

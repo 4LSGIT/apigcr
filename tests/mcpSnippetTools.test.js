@@ -112,7 +112,7 @@ describe('the tools', () => {
     // the level is written once: no tool names it but through the constant
     const src = read('services/mcp/snippetTools.js');
     expect(src.match(/level:/g)).toHaveLength(1);
-    expect(src).toMatch(/const common = \{ level: SNIPPET_LEVEL, available, unavailable: NOT_ENABLED \};/);
+    expect(src).toMatch(/const common = \{ level: SNIPPET_LEVEL, available, unavailable: NOT_ENABLED, notForAi: NOT_FOR_AI \};/);
     expect([S.TITLE_MAX, S.PURPOSE_MAX, S.CODE_MAX_BYTES, S.HELD_MAX, S.DAY_LIMIT, T.SAVE_LIMIT, S.ENABLED_SETTING]).toEqual([120, 2000, 100000, 500, 100, 30, 'mcp_snippets_enabled']);
   });
 
@@ -464,7 +464,7 @@ describe('isRunnable — a snippet of a connection that is not LIVE reads as wit
 
   test('ONE liveness test: the connections page and isRunnable both call mcpOauthTokens.grantIsLive, and nothing else spells it', () => {
     const src = read('services/mcpOauthTokens.js');
-    expect(src).toMatch(/\n {4}live: grantIsLive\(r, version\),\n/);
+    expect(src).toMatch(/\n {4}live: grantIsLive\(r, version\) && \(r\.acts === null \|\| r\.acts\.ok\),\n/);   // AI user B1: and, for an AI user's connection, its approver
     expect(src.match(/startsWith\('authorized'\)\s*;\n\}/g)).toHaveLength(1);   // the predicate's own line
     expect(read('services/mcpSnippets.js')).toMatch(/return require\('\.\/mcpOauthTokens'\)\.grantIsLive\(grant, version\);/);
     expect(read('services/mcpSnippets.js')).not.toMatch(/startsWith\('authorized'\)|jwt_version\) ===/);

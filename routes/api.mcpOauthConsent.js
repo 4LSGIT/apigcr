@@ -42,6 +42,32 @@
 //     one read with the hash it was checked against. A body without `write`
 //     is judged exactly as before, and a `password` it sends is not read.
 //
+// A CONNECTION THAT ACTS AS AN AI USER (ref/MCP_OAUTH_DESIGN.md §14.11) is
+// approved here too, by a superuser, each rule tested by name
+// (tests/aiUserB1.consent.test.js):
+//   - the body's `actAs`: the AI user's number AS TEXT (digits, 1–127). It is
+//     judged for what it is before anything is compared or bound; a body
+//     without the key is a person's own approval, judged exactly as before;
+//   - only a superuser, by the users row read in this request, may send it.
+//     Anyone else who sends it is REFUSED — never answered with a connection
+//     of their own instead;
+//   - every refusal about `actAs` — its shape, who sent it, and whatever the
+//     service finds about the target under its locks (no such user, a person,
+//     a disabled AI user) — is ONE answer, AI_REFUSED: nothing says which
+//     numbers exist;
+//   - the levels are those offered to a person here (CONSENT_LEVELS: `read`,
+//     and `write` while the firm's switch is on, with `read` and the
+//     approver's password). Never `dev`: consent-dev finds no connection of
+//     the caller's own to tick it on;
+//   - the approver's password is proven as for their own connection (the
+//     step-up, or the password in the request with `write`);
+//   - the reset-address rule is NOT asked: it is about the mailbox of the
+//     connection's own user, and an AI user has no address, no password and
+//     no reset. reset_risk_ack_at stays NULL.
+//   The pane is told whom it may offer (`actAs` on the GET) only for a
+//   superuser, and only while an active AI user exists; otherwise the answer
+//   is the one it always was.
+//
 // THE DEVELOPER LEVEL never comes through /consent: its tick is consent-dev's
 // alone, whatever lib/mcpLevels.js lists (CONSENT_LEVELS leaves it out), so
 // the level being shipped does not open it to a plain consent. An app that
@@ -147,6 +173,15 @@ const WRITE_NEEDS_READ = 'An app that may change records must also be allowed to
 const WRITE_PASSWORD_ASK = 'Enter your current password to let this app change records.';
 const DEV_PASSWORD_ASK = 'Enter your current password to turn on the developer level.';
 const DEV_LAPSED = 'This connection no longer works. Connect the AI app again, then turn the developer level on.';
+// One sentence for every refusal about the AI user a connection is to act as (the header says why).
+const AI_REFUSED = 'This app cannot be connected as that AI user. Reload the page and choose again, or connect it as yourself.';
+const AI_NOT_SET_UP = 'Connecting an app as an AI user is not set up on this system yet (a database update is owed). Nothing was connected. IT can finish the setup.';
+const ACT_AS_RE = /^[1-9]\d{0,2}$/;   // an AI user's number as text; users.user ends at 127
+// What each level means when the connection acts as an AI user (§14.11).
+const AI_LEVEL_TEXT = Object.freeze({
+  read: { label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what the AI user is allowed to see, not what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts) and alert IT, each under the AI user\'s name.' },
+  write: { label: 'Change records', text: 'Change records inside YisraCase (cases, contacts, tasks, notes…). No sending, no deleting, no settings. It does this as the AI user, without asking anyone each time; every change is recorded under the AI user\'s name. Needs your password.' },
+});
 
 function fail(res, status, code, message) {
   return res.status(status).json({ status: 'error', code, message });
@@ -215,6 +250,8 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
     const loopback = (u) => /^http:\/\/(localhost|127\.0\.0\.1)(?=[:/])/.test(String(u));
     const filing = await filingOn(req.db);
     const writing = mcpLevels.isShipped(mcpLevels.WRITE) && await writeOn(req.db) === true;
+    // A superuser may connect the app as an AI user instead (§14.11): offered only while an active one exists.
+    const aiUsers = rowIsSuperuser(gate.user) ? await tokens.aiUsersToActAs(req.db) : [];
     return res.json({
       status: 'ok',
       request: {
@@ -235,6 +272,15 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
       // The app asked for the developer level. It is never ticked here; the pane says where it is added — to its holder only.
       devLater: String(r.scope || '').split(' ').includes(mcpLevels.DEV) && mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(gate.user),
       reset: { inside, to: resetAddressOf(gate.user) || null, refused: inside && rowIsSuperuser(gate.user), fix: inside && rowIsSuperuser(gate.user) ? RESET_FIX : null },
+      ...(aiUsers.length ? {
+        actAs: {
+          aiUsers,
+          levels: CONSENT_LEVELS.filter((id) => id !== mcpLevels.WRITE || writing).map((id) => {
+            const t = AI_LEVEL_TEXT[id] || { label: id, text: '' };
+            return { id, label: t.label, text: t.text, ...(PASSWORD_LEVELS.includes(id) ? { password: true } : {}) };
+          }),
+        },
+      } : {}),
     });
   } catch (err) { next(err); }
 });
@@ -252,6 +298,16 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
     if (b.approve && (!Array.isArray(levels) || !levels.length || levels.length > CONSENT_LEVELS.length
       || new Set(levels).size !== levels.length || !levels.every((l) => typeof l === 'string' && CONSENT_LEVELS.includes(l)))) {
       return fail(res, 400, 'bad_request', NOT_SHIPPED);
+    }
+    // Is the connection to act as an AI user (§14.11)? Only an approval reads the key. TEXT first, then who sent it.
+    let actAs = null;
+    if (b.approve === true && Object.prototype.hasOwnProperty.call(b, 'actAs')) {
+      const shaped = typeof b.actAs === 'string' && ACT_AS_RE.test(b.actAs) && Number(b.actAs) <= 127;
+      if (!shaped || !rowIsSuperuser(user)) {
+        await audit(req, 'consent_refused', { reason: shaped ? 'ai_user_not_superuser' : 'ai_user_shape', host });
+        return fail(res, 403, 'ai_user_refused', AI_REFUSED);
+      }
+      actAs = Number(b.actAs);
     }
     // The write level: its own rules, each judged for what the value is before anything is compared.
     const wantsWrite = b.approve === true && levels.includes(mcpLevels.WRITE);
@@ -276,6 +332,8 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
       if (out.reason === 'user') return fail(res, 403, 'not_authorized', 'Your account may not connect an AI app.');
       if (out.reason === 'password_changed') return fail(res, 403, 'sign_in_again', SIGN_IN_AGAIN);
       if (out.reason === 'levels') return fail(res, 400, 'bad_request', 'levels must list what the app may do');
+      if (out.reason === 'ai_user' || out.reason === 'approver_not_superuser') return fail(res, 403, 'ai_user_refused', AI_REFUSED);
+      if (out.reason === 'ai_not_set_up') return fail(res, 409, 'ai_not_set_up', AI_NOT_SET_UP);
       return fail(res, 410, 'request_gone', GONE);
     };
 
@@ -286,7 +344,8 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
       return res.json({ status: 'ok', redirectUrl: out.redirectUrl });
     }
 
-    const inside = await resetLandsInside(req.db, user);
+    // The reset-address rule is about the mailbox of the connection's own user: not asked when that is an AI user.
+    const inside = actAs === null ? await resetLandsInside(req.db, user) : false;
     if (inside && rowIsSuperuser(user)) {
       await audit(req, 'consent_refused', { reason: 'reset_address', host });
       return fail(res, 403, 'reset_address', RESET_FIX);
@@ -332,14 +391,16 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
       passwordVersion = needsStepup ? elevated : (Number.isInteger(req.auth.passwordVersion) ? req.auth.passwordVersion : 0);
     }
 
-    const out = await tokens.approveRequest(req.db, { requestId: b.request, userId, host, levels, resetRiskAck: inside, passwordVersion });
+    const out = await tokens.approveRequest(req.db, { requestId: b.request, userId, host, levels, resetRiskAck: inside, passwordVersion, ...(actAs === null ? {} : { actAs }) });
     if (!out.ok) return refused(out);
     const g = {
       grantId: out.grantId, userId, username: user.username, email: user.email || null,
       clientId: shown.clientId, clientName: shown.clientName, redirectUri: shown.redirectUri, levels, host,
+      ...(actAs === null ? {} : { actsAs: out.actsAs }),
     };
     await audit(req, 'consent_approved', {
       grant_id: g.grantId, client_id: g.clientId, redirect_uri: g.redirectUri, levels, reset_risk_ack: inside, host,
+      ...(actAs === null ? {} : { acts_as_ai_user: actAs }),
     });
     // Post-commit, not awaited: a mail failure must not undo a connection.
     try { require('../services/mcpOauthNotice').notifyNewGrant(req.db, g); } catch (err) { console.error('[mcpOauth] new-connection email failed:', err && err.message); }
@@ -418,4 +479,4 @@ router.post('/api/mcp-oauth/consent-dev', staff, async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports._test = { READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED, WRITE_OFF, WRITE_NEEDS_READ, WRITE_PASSWORD_ASK, PASSWORD_LEVELS };
+module.exports._test = { READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED, WRITE_OFF, WRITE_NEEDS_READ, WRITE_PASSWORD_ASK, PASSWORD_LEVELS, AI_REFUSED, AI_NOT_SET_UP, AI_LEVEL_TEXT };

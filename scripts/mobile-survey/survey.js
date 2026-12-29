@@ -1269,12 +1269,17 @@ async function walk(page, W, record) {
     // above opens it: it is opened the way /oauth/authorize does, by the deep link's rest
     // (?open=tabPanel~mcpConnect~req-<id>), fixtures/api/mcp-oauth/request/<id>.json — a long
     // loopback return address, a long unbroken client id and name, and both warnings showing.
-    // A pane that did not open, or did not draw the request, fails the run.
+    // A pane that did not open, or did not draw the request, fails the run. The fixture also offers
+    // "Who it acts as" (AI user B1: two AI users, one with a name of the full 20 characters): the
+    // choice is in the first state, unticked; the last state is the pane with an AI user chosen
+    // (the picker open, the levels in the AI user's wording, the two reset notices put away) and
+    // the write level ticked again for its password form.
     {
       if (!await page.evaluate(() => wsRestoreDrill('tabPanel', 'mcpConnect~req-SurveyRequestId0000001'))) throw new Error('mcpConnectDiv: the deep link did not open the consent pane');
       await sleep(2500);
       const fr = await frameOf(page, `document.querySelector('#mcpConnectDiv iframe')`);
       const drawn = fr && await fr.evaluate(() => !document.getElementById('ask').hidden && !document.getElementById('resetWarn').hidden && !document.getElementById('loopWarn').hidden
+        && !document.getElementById('actAsBox').hidden && document.getElementById('actMe').checked && document.getElementById('aiPick').hidden
         && document.getElementById('redirect').textContent.startsWith('http://localhost:53124/callback/'));
       if (!drawn) throw new Error('mcpConnectDiv: the consent pane did not draw the fixture request');
       await record('panel:mcpConnectDiv:request', await measure(page, fr), await shot('panel_mcp_connect_request'));
@@ -1283,19 +1288,29 @@ async function walk(page, W, record) {
       if (!asked) throw new Error('mcpConnectDiv: ticking the write level did not show the password form');
       await sleep(300);
       await record('panel:mcpConnectDiv:write', await measure(page, fr), await shot('panel_mcp_connect_write'));
+      // Act as an AI user (AI user B1): the radio's own click; the picker, the other lead line, no reset notice.
+      const asAi = await fr.evaluate(() => { document.getElementById('actAi').click(); const cb = document.querySelector('#levels input[value="write"]'); if (cb) cb.click();
+        return !document.getElementById('aiPick').hidden && document.querySelectorAll('#aiUser option').length === 2 && !document.getElementById('leadAi').hidden && document.getElementById('leadMe').hidden
+          && document.getElementById('resetWarn').hidden && !!document.querySelector('#pwSlot .pwAsk .pwField'); });
+      if (!asAi) throw new Error('mcpConnectDiv: choosing "Act as an AI user" did not draw the picker and the AI user\'s levels');
+      await sleep(300);
+      await record('panel:mcpConnectDiv:aiuser', await measure(page, fr), await shot('panel_mcp_connect_aiuser'));
     }
     // AI connections (the connector's connections page, P1a-4b). In no layout either: opened by
     // its deep link. fixtures/api/mcp-oauth/connections.json — a superuser looking at everyone's:
     // long unbroken names and addresses, a connection that no longer works, an ended one, and
     // the settings card with a long approved address — and the viewer's own working connection
-    // with its developer tools on (the state line and its two buttons). Measured as drawn, with
+    // with its developer tools on (the state line and its two buttons) — and two connections that
+    // act as an AI user (AI user B1): one the viewer approved (a 20-character name, "Approved by:
+    // you" and the line that it does not act as them), one approved by someone with a long name
+    // who is no longer an active superuser (its state line). Measured as drawn, with
     // the developer tools' question open (what the level opens, before the password), and again
     // with an ending half-confirmed (its two buttons side by side).
     {
       if (!await page.evaluate(() => wsRestoreDrill('tabPanel', 'mcpConnections'))) throw new Error('mcpConnectionsDiv: the deep link did not open the connections page');
       await sleep(2500);
       const fr = await frameOf(page, `document.querySelector('#mcpConnectionsDiv iframe')`);
-      const drawn = fr && await fr.evaluate(() => document.querySelectorAll('#list .conn').length === 4 && !document.getElementById('settings').hidden
+      const drawn = fr && await fr.evaluate(() => document.querySelectorAll('#list .conn').length === 6 && document.querySelectorAll('#list .conn .aiMark').length === 2 && !document.getElementById('settings').hidden
         && document.getElementById('redirects').value.split('\n').length === 3);
       if (!drawn) throw new Error('mcpConnectionsDiv: the connections page did not draw the fixture');
       await record('panel:mcpConnectionsDiv:list', await measure(page, fr), await shot('panel_mcp_connections_list'));

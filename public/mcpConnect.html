@@ -29,7 +29,15 @@
       tests/passwordAutofill.test.js), cloned into the page from the template
       below only while such a level is ticked and removed when it is not. The
       password goes in that one request and the field is emptied as it is
-      made.
+      made;
+    - a superuser may be offered a second answer to "who does it act as": an
+      AI user (ref/MCP_OAUTH_DESIGN.md §14.11). The choice is drawn only when
+      the server sends `actAs` with at least one AI user; "Act as me" is the
+      one ticked, and with it the page sends exactly what it always sent.
+      With an AI user chosen the answer also carries `actAs`, that user's
+      number as text, the levels are the server's wording for an AI user, and
+      the two notices about one's own password-reset address are put away:
+      they are about the mailbox of the connection's own user.
 -->
 <style>
   body { margin: 0; padding: 16px; background: var(--page-bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; }
@@ -50,6 +58,8 @@
   .pwAsk { border: 1px solid var(--warn); border-radius: 6px; padding: 10px 12px; margin: 10px 0 0; }
   .pwLabel { display: block; font-size: 13px; font-weight: 600; }
   .pwLabel input { display: block; width: 100%; max-width: 320px; box-sizing: border-box; min-height: var(--ctl-h-lg, 40px); margin: 4px 0 0; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--page-bg); color: var(--text); font-size: 15px; font-weight: 400; }
+  .aiPick { margin: 4px 0 0 26px; }
+  .aiPick select { display: block; width: 100%; max-width: 320px; box-sizing: border-box; min-height: var(--ctl-h-lg, 40px); margin: 4px 0 0; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--page-bg); color: var(--text); font-size: 15px; }
   .status { min-height: 20px; margin-top: 12px; font-size: 14px; }
   .status.err { color: var(--danger); }
   [hidden] { display: none !important; }
@@ -65,11 +75,22 @@
   </div>
 
   <div id="ask" hidden>
-    <p>An AI app is asking to use YisraCase <b>as you</b> (<span id="who"></span>).</p>
+    <p id="leadMe">An AI app is asking to use YisraCase <b>as you</b> (<span id="who"></span>).</p>
+    <p id="leadAi" hidden>An AI app is asking to use YisraCase. You (<span id="whoAi"></span>) would connect it <b>as the AI user</b> “<span id="aiName"></span>”, not as yourself.</p>
+
+    <div id="actAsBox" hidden>
+      <h2>Who it acts as</h2>
+      <label class="lvl"><input type="radio" name="actAs" id="actMe" value="me" checked> <span><b>Act as me</b>It sees what you can see, and what it does is recorded under your name.</span></label>
+      <label class="lvl"><input type="radio" name="actAs" id="actAi" value="ai"> <span><b>Act as an AI user</b>It works under an AI user's own name and sees only what that AI user is allowed to see. You approve it and can end it; it does not act as you.</span></label>
+      <div class="aiPick" id="aiPick" hidden>
+        <label class="pwLabel" for="aiUser">The AI user</label>
+        <select id="aiUser"></select>
+      </div>
+    </div>
 
     <h2>If you approve, you will be sent to</h2>
     <div class="addr" id="redirect"></div>
-    <p class="muted">This address has been checked against the firm's approved list. Whoever runs it will be able to use YisraCase as you.</p>
+    <p class="muted">This address has been checked against the firm's approved list. Whoever runs it will be able to use YisraCase <span id="asWhom">as you</span>.</p>
 
     <h2>The app</h2>
     <div class="addr" id="clientHost"></div>
@@ -111,7 +132,7 @@
       <!-- new-password on purpose, though it asks for the current one: the browser must not fill it in. The person types it, which is the point of asking; the form and its own username input keep the password manager off the rest of the page (CLAUDE.md, password fields). -->
       <input type="password" class="pwField" autocomplete="new-password" maxlength="1024">
     </label>
-    <p class="muted">Asked because this app would be able to change records as you. It is checked once, now, and not kept.</p>
+    <p class="muted">Asked because this app would be able to change records <span class="pwAs">as you</span>. It is checked once, now, and not kept.</p>
   </form>
 </template>
 
@@ -123,6 +144,9 @@
   let needsAck = false;      // the password-reset acknowledgement is required
   let busy = false;
   let username = '';         // the signed-in person's, for the password form's own username input
+  let shownData = null;      // the server's answer about the request, kept to draw the other choice of "who it acts as"
+  const SHARED_ME = 'Anyone who uses this AI account will act as you: whatever it does in YisraCase is recorded under your name.';
+  const SHARED_AI = 'Anyone who uses this AI account will act as that AI user: whatever it does in YisraCase is recorded under the AI user\'s name, and you are recorded as the person who approved it.';
   // Approve wakes up a moment after the page is drawn or comes back into view: a click that was
   // already on its way when this page appeared (a pop-up opened between two clicks) lands on nothing.
   const ARM_MS = 1500;
@@ -155,6 +179,8 @@
   }
 
   const pwField = () => document.querySelector('#pwSlot .pwField');
+  // Is "Act as an AI user" the answer on the page? Only while the choice was drawn (the server offered it).
+  const asAi = () => !E('actAsBox').hidden && E('actAi').checked === true;
 
   // The password form is in the page exactly while a ticked level needs it.
   function syncPassword() {
@@ -164,6 +190,7 @@
     if (wanted && !there) {
       const ask = E('pwAskTpl').content.firstElementChild.cloneNode(true);
       ask.querySelector('.pwUser').value = username;
+      ask.querySelector('.pwAs').textContent = asAi() ? 'as that AI user' : 'as you';
       ask.addEventListener('submit', function (ev) { ev.preventDefault(); if (!E('btnApprove').disabled) answer(true); });   // Enter is the Approve button, and no more
       ask.querySelector('.pwField').addEventListener('input', refreshButtons);
       slot.appendChild(ask);
@@ -181,18 +208,13 @@
     E('btnDecline').disabled = busy;
   }
 
-  function render(d) {
-    const r = d.request;
-    E('who').textContent = d.user.username || 'your account';
-    username = d.user.username == null ? '' : String(d.user.username);
-    E('redirect').textContent = r.redirectUri;
-    E('clientHost').textContent = r.clientHost ? r.clientHost + '  (' + r.clientId + ')' : r.clientId;
-    E('clientName').textContent = r.clientName || 'no name given';
-    E('loopWarn').hidden = !r.loopbackOnly;
-
+  // The levels, as the server words them for the answer on the page: a person's, or an AI user's.
+  function drawLevels(list) {
+    const there = E('pwSlot').querySelector('.pwAsk');   // a password typed for the other answer is not kept
+    if (there) { there.querySelector('.pwField').value = ''; there.remove(); }
     const box = E('levels');
     box.textContent = '';
-    d.levels.forEach(function (l, i) {
+    list.forEach(function (l, i) {
       const label = document.createElement('label');
       label.className = 'lvl';
       const cb = document.createElement('input');
@@ -210,16 +232,61 @@
       label.appendChild(span);
       box.appendChild(label);
     });
-
     syncPassword();
-    E('devLater').hidden = d.devLater !== true;     // the server's word: the app asked, and this person may hold them
+  }
 
-    needsAck = !!d.reset.inside && !d.reset.refused;
+  // Everything on the page that depends on who the connection acts as. Called when the answer is drawn and
+  // whenever the choice changes; with "Act as me" it is the page as it always was.
+  function drawActor() {
+    const d = shownData;
+    const ai = asAi();
+    const pick = E('aiUser');
+    E('aiPick').hidden = !ai;
+    E('leadMe').hidden = ai;
+    E('leadAi').hidden = !ai;
+    E('aiName').textContent = ai && pick.selectedIndex >= 0 ? pick.options[pick.selectedIndex].dataset.name : '';
+    E('asWhom').textContent = ai ? 'as that AI user' : 'as you';
+    E('sharedNote').textContent = ai ? SHARED_AI : SHARED_ME;
+    E('devLater').hidden = ai || d.devLater !== true;     // the server's word: the app asked, and this person may hold them
+
+    // The two notices about one's own password-reset address: not for a connection that acts as an AI user.
+    needsAck = !ai && !!d.reset.inside && !d.reset.refused;
     E('resetWarn').hidden = !needsAck;
     E('resetEmail').textContent = d.reset.to || d.user.email || 'your staff address';
     E('resetAck').checked = false;
-    E('resetStop').hidden = !d.reset.refused;
-    E('resetStop').textContent = d.reset.refused ? (d.reset.fix || 'Your account cannot connect an AI app yet.') : '';
+    const stop = !ai && !!d.reset.refused;
+    E('resetStop').hidden = !stop;
+    E('resetStop').textContent = stop ? (d.reset.fix || 'Your account cannot connect an AI app yet.') : '';
+  }
+
+  function render(d) {
+    const r = d.request;
+    shownData = d;
+    E('who').textContent = d.user.username || 'your account';
+    E('whoAi').textContent = d.user.username || 'your account';
+    username = d.user.username == null ? '' : String(d.user.username);
+    E('redirect').textContent = r.redirectUri;
+    E('clientHost').textContent = r.clientHost ? r.clientHost + '  (' + r.clientId + ')' : r.clientId;
+    E('clientName').textContent = r.clientName || 'no name given';
+    E('loopWarn').hidden = !r.loopbackOnly;
+
+    // "Who it acts as": drawn only when the server offers an AI user (a superuser, and one exists).
+    const offer = d.actAs && Array.isArray(d.actAs.aiUsers) && Array.isArray(d.actAs.levels) ? d.actAs.aiUsers.filter(function (u) { return u && Number.isInteger(u.id); }) : [];
+    const pick = E('aiUser');
+    pick.textContent = '';
+    offer.forEach(function (u) {
+      const o = document.createElement('option');
+      o.value = String(u.id);
+      o.dataset.name = u.name == null ? '' : String(u.name);
+      o.textContent = (o.dataset.name || 'user ' + u.id) + (u.asStaff === true ? ' — shown as staff' : ' — not shown as staff');
+      pick.appendChild(o);
+    });
+    E('actMe').checked = true;
+    E('actAi').checked = false;
+    E('actAsBox').hidden = offer.length === 0;
+
+    drawLevels(d.levels);
+    drawActor();
 
     E('idle').hidden = true;
     E('ask').hidden = false;
@@ -239,6 +306,7 @@
         body.resetRiskAck = needsAck && E('resetAck').checked === true;
         const pw = pwField();
         if (pw) { body.password = pw.value; pw.value = ''; }   // in this one request, and nowhere after it
+        if (asAi()) body.actAs = String(E('aiUser').value);    // the AI user's number, as text; absent = as oneself
       }
       const out = await P.apiSend('/api/mcp-oauth/consent', 'POST', body);
       if (!out || !mayGoTo(out.redirectUrl)) { showIdle('Answered, but the app gave no address to return to. You can close this page.', 'err'); return; }
@@ -267,6 +335,10 @@
     E('btnApprove').addEventListener('click', function () { answer(true); });
     E('btnDecline').addEventListener('click', function () { answer(false); });
     E('resetAck').addEventListener('change', refreshButtons);
+    const actorChanged = function () { drawLevels(asAi() ? shownData.actAs.levels : shownData.levels); drawActor(); refreshButtons(); };
+    E('actMe').addEventListener('change', actorChanged);
+    E('actAi').addEventListener('change', actorChanged);
+    E('aiUser').addEventListener('change', function () { drawActor(); refreshButtons(); });
     // not on `focus`: the first click into this frame focuses it, and would put Approve back to sleep
     document.addEventListener('visibilitychange', function () { if (!document.hidden && !E('ask').hidden) arm(); });
 

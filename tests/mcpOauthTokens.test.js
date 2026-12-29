@@ -156,7 +156,7 @@ describe('exchangeCode / refresh — checks and writes (scripted connection)', (
         if (f === 'SELECT * FROM mcp_grants WHERE id = ? FOR UPDATE') return one(st.grant && { ...st.grant });
         if (f.startsWith('SELECT client_id FROM mcp_clients')) return one({ client_id: st.clientUrl });
         if (f.startsWith('SELECT id, auth_request_id, spent_at,') || f.startsWith('SELECT id, rotated_from, spent_at, successor_enc,')) { expect(f).toMatch(/FOR UPDATE$/); return one(st.token); }
-        if (f.startsWith('SELECT user_auth FROM users')) return one(st.user);
+        if (f === 'SELECT user_auth, user_type FROM users WHERE user = ?') return one(st.user);
         if (f.startsWith('SELECT redirect_uri, code_challenge FROM mcp_auth_requests')) return one(st.request);
         if (f.startsWith('SELECT spent_at FROM mcp_tokens WHERE rotated_from = ? FOR UPDATE')) return one(st.successor);
         if (f.startsWith('SELECT level FROM mcp_grant_levels')) return [st.levels.map((level) => ({ level })), []];

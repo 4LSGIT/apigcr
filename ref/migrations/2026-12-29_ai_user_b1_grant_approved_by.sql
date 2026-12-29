@@ -1,0 +1,30 @@
+-- AI user B1 — one nullable column: mcp_grants.approved_by, the superuser who
+-- approved a connection that acts as an AI user (users.user_type = 2,
+-- lib/userKind.js; ref/MCP_OAUTH_DESIGN.md §14.11). NULL for a connection that
+-- acts for the person who approved it.
+--
+-- DEPLOY ORDER — THE HOUSE ORDER: THIS FIRST, ON EVERY TENANT SCHEMA, THEN THE CODE.
+--   1. node scripts/tenants.js migrate scripts/aiUserB1Migrate.js           (CHECK, every tenant)
+--   2. node scripts/tenants.js migrate scripts/aiUserB1Migrate.js --apply
+--      (one schema alone: node scripts/aiUserB1Migrate.js [--database <schema>] [--apply])
+--   3. land + deploy AI user B1
+-- Deployed first, the code is safe: no statement a person's connection runs
+-- names the column (a grant row is read whole; a row without the column reads
+-- as approved by nobody), so every existing connection works as before. Only
+-- the approval of a connection that acts as an AI user names it, in its
+-- INSERT; without the column that approval is refused and nothing is written.
+--
+-- Run it through the script, not the SU console: the script sets
+-- lock_wait_timeout, reads the live state first, adds the column only when it
+-- is absent, refuses a column of another shape, verifies the result and may be
+-- run again. The statement below is the script's own, byte for byte
+-- (tests/aiUserB1.migrate.test.js compares the two).
+--
+-- ALGORITHM=INSTANT is written out: on MySQL 8.0.12+ (production is 8.4) a
+-- nullable column added at the end of an InnoDB table is a metadata-only
+-- change — no copy, no rebuild, no row touched. A server that cannot do it
+-- that way refuses the statement and adds nothing. mcp_grants has no trigger.
+--
+-- The column is NULL on every existing row, and NULL is "as before". No index,
+-- no foreign key, no data written. Its type is users.user's (tinyint).
+ALTER TABLE mcp_grants ADD COLUMN approved_by tinyint DEFAULT NULL COMMENT 'AI user B1: users.user of the superuser who approved a connection that acts as an AI user (user_id is then that AI user, users.user_type = 2, lib/userKind.js). NULL for a connection that acts for the person who approved it (user_id). Written once, when the connection is approved; never changed. Such a connection works only while this user is still an active superuser and user_id is still an active AI user, asked at every call and every token request; a row where this is set and user_id is not an AI user, or where user_id is an AI user and this is NULL, opens nothing. No foreign key', ALGORITHM=INSTANT;

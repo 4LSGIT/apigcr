@@ -131,7 +131,7 @@ describe('who writes mcp_grant_levels', () => {
   const WRITE = /\b(INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+`?mcp_grant_levels`?[^\n]*/gi;
   const flatLine = (t) => t.replace(/\s+/g, ' ').trim();
 
-  test('six statements, all in services/mcpOauthTokens.js — and the only one that can make a developer row is tickDev\'s', () => {
+  test('seven statements, all in services/mcpOauthTokens.js — and the only one that can make a developer row is tickDev\'s', () => {
     const found = FILES.flatMap((f) => (read(f).match(WRITE) || []).map((m) => [f, flatLine(m)]));
     expect(found).toEqual([
       // removeLevel and tickDev's re-tick change a row that exists, found by its id under the grant's lock
@@ -144,6 +144,8 @@ describe('who writes mcp_grant_levels', () => {
       ['services/mcpOauthTokens.js', 'UPDATE mcp_grant_levels SET expiry_warned_at = NULL'],
       // approveRequest: the levels of an approval, never with an end date — and it refuses `dev` before it gets here
       ['services/mcpOauthTokens.js', 'INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, ?, ?, NULL)`,'],
+      // approveForAi (AI user B1): the same statement for a connection that acts as an AI user — its levels were judged by approveRequest
+      ['services/mcpOauthTokens.js', 'INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, ?, ?, NULL)`,'],
     ]);
     expect(FILES.length).toBeGreaterThan(300);                                   // the walk found the tree
     // no file builds the table's name another way
@@ -154,7 +156,7 @@ describe('who writes mcp_grant_levels', () => {
     const src = read('services/mcpOauthTokens.js');
     const body = (name) => { const i = src.indexOf(`async function ${name}(`); expect(i).toBeGreaterThan(-1); return src.slice(i, src.indexOf('\n}\n', i)); };
     const writes = (name) => (body(name).match(WRITE) || []).length;
-    expect([writes('tickDev'), writes('removeLevel'), writes('approveRequest'), writes('claimDevWarning'), writes('releaseDevWarning')]).toEqual([2, 1, 1, 1, 1]);
+    expect([writes('tickDev'), writes('removeLevel'), writes('approveRequest'), writes('approveForAi'), writes('claimDevWarning'), writes('releaseDevWarning')]).toEqual([2, 1, 1, 1, 1, 1]);
     // the warning's two statements set its own mark and no other column: not the clock, not the removal, not who ticked it
     for (const name of ['claimDevWarning', 'releaseDevWarning']) {
       const set = /SET ([\s\S]*?)\n\s*WHERE/.exec(body(name))[1].trim();
@@ -165,6 +167,12 @@ describe('who writes mcp_grant_levels', () => {
     expect(refusal).toBeGreaterThan(-1);
     expect(refusal).toBeLessThan(approve.indexOf('withTransaction('));
     expect(approve).not.toMatch(/DEV_DAYS|'dev'/);
+    // AI user B1: approveForAi is called from approveRequest alone, after that refusal and after the AI levels' own
+    expect(body('approveForAi')).not.toMatch(/DEV_DAYS|'dev'/);
+    expect(src.match(/approveForAi\(/g)).toHaveLength(2);
+    const aiRefusal = approve.indexOf("if (!levels.every((l) => AI_LEVELS.includes(l))) return refuse('levels');");
+    expect(aiRefusal).toBeGreaterThan(refusal);
+    expect(aiRefusal).toBeLessThan(approve.indexOf('withTransaction('));
   });
 });
 

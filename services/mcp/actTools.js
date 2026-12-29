@@ -100,6 +100,10 @@ const EMAIL_FROM_SETTING = 'mcp_email_from';
 const EMAIL_EXTRA_SETTING = 'mcp_email_extra_recipients';
 
 const NOT_SET_UP_TASKS = 'NOT_SET_UP: tasks through an AI connection are not set up on this system yet (a database update is owed). Nothing was created or changed. Tell the person; IT can finish the setup.';
+// A connection that acts as an AI user sends no email (ref/MCP_OAUTH_DESIGN.md §14.6, §14.11): what a send
+// recorded under an AI user means to the follow-up sweep is not decided. grantTools.js closedToAi keeps the tool
+// out of such a connection's list and answers a call with this; the tool says it too.
+const NOT_FOR_AI_EMAIL = 'NOT_AVAILABLE: sending email is not available for an AI user\'s connection yet. Nothing was sent. Say so; a task for a staff member (task_create) or an alert to IT (alert_it) still works.';
 const NOT_SET_UP_EMAIL = 'NOT_SET_UP: sending email is not set up for AI connections on this system. Nothing was sent. A superuser sets the sending address up; until then use the hand-off (the Code window) or ask the person to send it.';
 
 // What code written for the person to run must never be for — said once, to the AI, wherever it is told how
@@ -743,6 +747,7 @@ const EMAIL_TOOL = {
   // offered only while email is set up: absent from the list otherwise, and a call is answered "not set up"
   available: async (ctx) => !!(await emailFrom(ctx)),
   unavailable: NOT_SET_UP_EMAIL,
+  notForAi: NOT_FOR_AI_EMAIL,
   logArgs: (i) => ({ to: Array.isArray(i.to) ? i.to.slice(0, EMAIL_TO_MAX).map((a) => brief(a, ADDRESS_MAX)) : brief(i.to, ADDRESS_MAX), subject: brief(i.subject, SUBJECT_MAX), text_length: lengthOf(i.text) }),
   description: 'Send one plain-text email from the address the firm set up for AI connections. Recipients (1–5, each the bare address) may ONLY be: an active staff member\'s address, an address on the firm\'s own domains, the address of a YisraCase mailbox, or an address a superuser listed for this — '
     + 'anyone else is refused and nothing is sent; it cannot write to a client or anyone outside unless a superuser has listed that address for it. No attachments, HTML, cc or bcc. The email begins and ends with a line saying which person sent it through an AI connection. An email to an address YisraCase itself reads is logged and handled there like any other email that arrives. '
@@ -758,6 +763,7 @@ const EMAIL_TOOL = {
   },
   validate: checked(emailInput),
   run: (ctx, i) => guarded('email_send', EMAIL_FAILED, async () => {
+    if (require('../../lib/userKind').isAi(ctx.auth)) return { status: 403, result: err(NOT_FOR_AI_EMAIL) };   // lazy require (convention); grantTools.js refuses first
     const c = callerOf(ctx);
     const input = emailInput(i);
     const from = await emailFrom(ctx);
@@ -790,6 +796,6 @@ module.exports = {
   ACT_TOOLS, withBudget, NEVER_WRITE,
   guarded, checked, closed, bad, callerOf, brief, lengthOf,   // the same checks for a sibling tool file (snippetTools.js)
   TASK_CREATE_LIMIT, TASK_WRITE_LIMIT, LOCK_WAIT_MS, UNCERTAIN, COUNT_PAGE, plainText, noBlankRun, recipientsLogged, ALERT_LIMIT, EMAIL_LIMIT, EMAIL_RECIPIENT_LIMIT, EMAIL_TO_MAX,
-  EMAIL_FROM_SETTING, EMAIL_EXTRA_SETTING, NOT_SET_UP_TASKS, NOT_SET_UP_EMAIL,
+  EMAIL_FROM_SETTING, EMAIL_EXTRA_SETTING, NOT_SET_UP_TASKS, NOT_SET_UP_EMAIL, NOT_FOR_AI_EMAIL,
   plainAddress, extraRecipients, checkExtraRecipientsSetting, emailFrom, recipientsFor, recipientClass, judgeRecipients, lastLine,
 };

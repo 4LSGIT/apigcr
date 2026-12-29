@@ -1,4 +1,4 @@
-# 15 — Users (Admin → Users)
+# 16 — Users (Admin → Users)
 
 The **Users** page lists everyone the firm has in YisraCase and is where a superuser adds, edits, disables and re-enables them. A row is never deleted: tasks, logs, appointments and campaigns point at it. Someone who leaves is **disabled**.
 
@@ -8,7 +8,7 @@ Every action on this page asks for your password (again after 15 minutes) and is
 
 ## People
 
-**+ Add user** opens the form for a person: username, names, initials, access, roles, email, phone, the default sender and line, and an optional first password. **Edit** changes the same fields; **Set PW** sets a new password; **Disable** clears the password and blocks new sign-ins at once (a session already open can last up to 24 hours); **Enable** lets them sign in again once a password is set.
+**+ Add user** opens the form for a person: username, names, initials, access, roles, email, phone, the default sender and line, and an optional first password. **Edit** changes the same fields; **Set PW** sets a new password; **Disable** clears the password and blocks new sign-ins at once (a session already open can last up to 24 hours), and ends the person's [AI connections](14-ai-connections.md), including any they approved for an AI user; **Enable** lets them sign in again once a password is set.
 
 **User type** on a person's form has two choices: **Person**, and **Automations (not a person)** for an account that should not be offered where staff are picked. A row that holds an older number keeps it, shown as "Person (type n)".
 
@@ -16,7 +16,7 @@ Every action on this page asks for your password (again after 15 minutes) and is
 
 ## AI users
 
-An AI user is a **name**, kept apart from the people, so that work done by an AI job can be recorded under its own name and not under a person's. Today it is only that: a name that can hold tasks when it is shown as staff. **Nothing signs in as an AI user**, and nothing acts as one yet. It has no password, no email, no phone, no calendar and no appointments, and it can never be a superuser or hold the IT, admin, attorney or form-developer role.
+An AI user is a **name**, kept apart from the people, so that work done by an AI job can be recorded under its own name and not under a person's. It can hold tasks when it is shown as staff, and a superuser can connect an AI app that works under its name (see [AI connections](14-ai-connections.md), "Connecting an app as an AI user"). **Nothing signs in as an AI user.** It has no password, no email, no phone, no calendar and no appointments, and it can never be a superuser or hold the IT, admin, attorney or form-developer role.
 
 In the list an AI user's row is marked **AI user**, and says **shown as staff** or **not shown as staff**.
 
@@ -35,7 +35,7 @@ YisraCase fills in everything else itself (its username is `ai-1`, `ai-2`, …).
 
 When you turn **Show as staff** off, tasks it already holds stay with it, and the page tells you how many are still open so that someone can move them. From then on a task that names it is not created. If that happens where nobody would see it — an event's reminder, or a task whose holder comes from a setting — YisraCase raises an error under [System Alerts](04-system-alerts.md), once a day for each place, AI user and role it was named in (holder or sender). A person who names it on a task of their own is told on the spot instead. Turn **Show as staff** back on, or change the setting or reminder that names it.
 
-**Disable** and **Enable** work as for a person, without the password: a disabled AI user is treated like a disabled person, and does not count toward the 10.
+**Disable** and **Enable** work as for a person, without the password: a disabled AI user is treated like a disabled person, and does not count toward the 10. Disabling an AI user ends every AI app connection that acts as it; enabling it does not bring them back.
 
 An active AI user never shares a name with another active user. While an AI user is disabled its name is free, so someone else may take it; **Enable** then refuses until one of the two is renamed. The same holds the other way round: a person cannot be added, enabled or renamed to a name an active AI user goes by — rename or disable the AI user first. That includes the name a person gives themselves under **My Settings**: they are told that an AI user is using the name and to ask an admin, because only an admin can rename or disable it.
 
