@@ -9,6 +9,15 @@ person. The code is `services/platform/provisionTenant.js` (the steps),
 (`*.example.test`); the platform's app zone and every account name are
 deliberately in no committed file.
 
+**"Tenant 1" in this runbook is the environment-wired tenant** — the firm
+whose database, accounts and bucket are the service's own environment
+(`lib/tenant.js` `implicit()`). Its id is the service's env
+`IMPLICIT_TENANT_ID`, and 1 while that is unset, which is production today.
+After the cutover in "Renumbering a tenant / the platform tenant" below, read
+every "tenant 1" here as that tenant under its new id: the commands print
+the id they judge by, and id 1 is then the platform's own tenant, an ordinary
+registry tenant.
+
 ## What must be true before the first tenant is created
 
 1. **The no-ambient list is empty** (AI_CONTEXT §40, "THE COUNT THAT ENDS THE
@@ -548,8 +557,8 @@ node scripts/tenants.js migrations                           # what is recorded;
 ```
 
 - **What it does.** Reads the registry on the admin connection and walks the
-  tenants whose status is `active` or `suspended` — tenant 1 first (the
-  canary), then by id. A `provisioning` tenant is skipped, and said. For each
+  tenants whose status is `active` or `suspended` — the environment-wired
+  tenant first (the canary: tenant 1 today), then the others by id. A `provisioning` tenant is skipped, and said. For each
   tenant it starts the script as a child process with that tenant's schema in
   env `database` and the runner's own login under the names an ordinary
   script reads (`host`, `port`, `user`, `password` from `admin_*` when those
@@ -782,6 +791,276 @@ every change is still a command above.
   by the Schema check, which reads the schemas.
 - **The registry switch unset:** the page says so and lists nothing.
 - **Automates it:** nothing to automate; it is a view.
+
+## Renumbering a tenant / the platform tenant
+
+Two notions that were one number, apart since tenancy R0:
+
+- **The environment-wired (implicit) tenant** — the one tenant a process
+  builds from its own environment: env `database`, the env accounts, env
+  `DOC_BUCKET`, env `TENANT_SLUG`. Its id is env `IMPLICIT_TENANT_ID`: unset or
+  blank is 1; any other value must be a positive whole number written plainly
+  (`3`), or the process does not start. Every rule that said "tenant 1" is
+  keyed on it: the row whose fault refuses a whole registry load, whose hosts
+  are never resolved from the registry, which is never suspended, given stored
+  credentials, an operator login or a registry bucket, and which `migrate`
+  walks first.
+- **The platform tenant** — id 1 (`lib/tenant.js` `rules.PLATFORM_ID`,
+  `platform()`), slug `platform`. While the wired tenant holds id 1 the two are
+  one object. Once it does not, row 1 is an ordinary registry tenant: stored
+  credentials, its own three accounts, its own hosts, a fault of its row sets
+  only it aside, and it may be absent (`platform()` is then null). Only id 1
+  may hold the slug `platform`, and `provision --id 1` takes no other slug.
+  **No duty has moved to it**: the console, the operator's alerts and notices,
+  the Scheduler fan-out and the front door's fallback are still the wired
+  tenant's (`tenant.implicit()` at every site). Moving them is owed work
+  (`ref/plans.md`, "Platform tenant: the duties").
+
+**Production today: `IMPLICIT_TENANT_ID` and `JWT_VERSION` are both unset; the
+firm is tenant 1; nothing below has been run.**
+
+### The tool
+
+```
+admin_user=root admin_password=<root pw> \
+  node scripts/ycMasterRenumber.js <from> <to>            # CHECK — read-only
+  node scripts/ycMasterRenumber.js <from> <to> --apply    # move, verify, commit
+  … --database <registry schema>                          # default yc_master
+```
+
+- **What it does.** Moves the `tenants` row `<from>` to the FREE id `<to>`
+  with every row of every table that has a foreign key on `tenants.id`
+  (found in `information_schema`, not listed: today `tenant_hosts`,
+  `tenant_credentials`, `tenant_migrations`, `tenant_provisioning_steps`), in
+  ONE transaction of DML, under the registry's provisioning lock, with
+  `foreign_key_checks` ON throughout. Measured on MySQL 8.4: the keys are NO
+  ACTION, so `UPDATE tenants SET id` is refused while a child names the id
+  and a child cannot be moved first; with the checks off the engine verifies
+  nothing at COMMIT. So the script inserts the row again under the new id
+  (temporary slug and database name, no bucket — those three are UNIQUE),
+  moves the children, deletes the old row (the engine refuses that while any
+  row still names it), restores the three values, and before COMMIT compares
+  the new row with the old one column by column, each child table's count and
+  content, and that no child row lacks a parent. `created_at` and
+  `updated_at` keep their values. A failure anywhere rolls back to exactly
+  the prior state. BEFORE the move, as a step of its own, it replaces the
+  COMMENT of `tenants.id` when that still says the id never changes
+  (`ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql`,
+  `ALGORITHM=INSTANT`); when that cannot be done — an open transaction on a
+  registry table holds it off — nothing is moved. Run again, it has nothing
+  to do. Whenever the registry holds the tenant under the new id, the last
+  line's first "Next" is the service's `IMPLICIT_TENANT_ID`. A COMMIT that
+  did not answer is reported as NOT KNOWN, never as rolled back: the line
+  names the read-only check as the first thing to run.
+- **Refused.** `<to>` taken; `<from>` absent; a tenant with STORED
+  CREDENTIALS (each ciphertext is bound to the tenant id —
+  `lib/masterCredentials.js` — and the tenant's MySQL accounts are named after
+  it); a tenant in `provisioning`; a run while `scripts/tenants.js` holds the
+  registry lock; a row of the tenant locked by another session for more than
+  3 s; a registry with a foreign key or a tenant-looking column it does not
+  know how to move. The wired tenant has no stored credentials and no
+  accounts named after an id, which is why it can be moved and another tenant
+  cannot.
+- **Not moved.** The id inside anything minted before: tokens, Cloud Task
+  names and headers, log lines, alert group keys, and a `detail` JSON of the
+  provisioning ledger if it names one. Not found at all: a registry column
+  that holds a tenant id under a name without the word `tenant` and with no
+  foreign key (none exists today).
+
+### The cutover: the firm to id 3, the platform tenant at id 1
+
+Not run. The order, each step proven on a real engine by
+`tests/tenantRenumber.mysql.test.js` (gated, its own registry and schemas
+named from the URL; it changes no server global):
+
+```
+YC_TEN_R0_MYSQL_URL=mysql://root@127.0.0.1:3379/ten_r0_master_test \
+  npx jest tests/tenantRenumber.mysql.test.js --runInBand
+```
+
+**The window.** From the renumbering (step 3) until the new revision serves
+(step 4) the registry says 3 and the service says 1. In that time:
+
+- A RUNNING instance keeps its last good registry and serves as before. Each
+  refresh, every 60 s, is refused (`TENANT_REGISTRY_REFUSED:slug_taken` — the
+  firm's slug now stands under id 3; measured) and raises
+  `tenant_registry_load_failed`.
+- A COLD START is an outage: an instance of the old revision is refused its
+  first load three times (`TENANT_REGISTRY_BOOT_FAILED`), `server.js` exits 1
+  and serves nothing. With no warm instance the service is down until step 4
+  serves.
+
+So the window is carried by a warm instance and kept to a minute or two:
+
+1. **Before, on any day.** The code that reads `IMPLICIT_TENANT_ID` is live
+   (unset, it changes nothing). Deploy a revision with **min-instances 1**
+   and the environment otherwise unchanged, and see it serve
+   (`gcloud run services update <service> --region <region> --min-instances 1`):
+   that instance is the one that carries the window.
+2. **Just before.** A quiet hour. No provisioning, no `migrate`, no landing
+   (a push to `main` builds a revision with the old environment). No other
+   session holds a transaction on the registry: the script's first step is
+   DDL on `tenants` and waits 3 s for it. The Cloud Tasks queues are empty
+   (below). Have the step-4 command typed and ready. Then
+   `node scripts/ycMasterRenumber.js 1 3` answers GO.
+3. **`node scripts/ycMasterRenumber.js 1 3 --apply`.** THE WINDOW OPENS on
+   its GO line, whose first "Next" is step 4.
+4. **At once: `gcloud run services update <service> --region <region>
+   --update-env-vars IMPLICIT_TENANT_ID=3`** — and nothing else in that
+   revision unless option B below is chosen. THE WINDOW CLOSES when it
+   serves. The order is not free: with the variable set BEFORE the
+   renumbering the new revision is the one refused (`slug_taken` on row 1)
+   and never takes traffic.
+   **If this deploy fails or does not serve: `node scripts/ycMasterRenumber.js
+   3 1 --apply` at once** — the old revision is then right again, and its
+   next refresh succeeds.
+5. **Every shell that runs `scripts/tenants.js` gets `IMPLICIT_TENANT_ID=3`**
+   (its `.env`). Without it every verb but `list` answers NO-GO and names the
+   value to set. `node scripts/tenants.js list`, then `status <the firm's
+   slug>`. Set min-instances back to what it was.
+6. **The platform tenant — not sooner than the wait of the option chosen
+   below**: `node scripts/tenants.js provision --slug platform --id 1 --db
+   <schema> --app-host <host> --timezone <zone> --apply`; then step 7; then
+   its three accounts, `store-credentials platform`, `activate platform` —
+   P2 to P11 above, as for any tenant. `migrate` then walks 3, 1, 2: the
+   wired tenant first, the rest by id, and says so.
+7. **Before `activate platform`: put its contact ids above the firm's**, as
+   root, so that no client portal token of the firm names a contact that can
+   exist there (below). Read the firm's highest id, then set the counter of
+   the platform tenant's still-empty table above it:
+
+   ```sql
+   SELECT MAX(contact_id) FROM `<the firm's schema>`.`contacts`;
+   SET SESSION lock_wait_timeout = 5;
+   ALTER TABLE `<the platform tenant's schema>`.`contacts` AUTO_INCREMENT = <that number + 1, or more>;
+   SELECT AUTO_INCREMENT FROM information_schema.tables
+    WHERE table_schema = '<the platform tenant's schema>' AND table_name = 'contacts';
+   ```
+
+   Or leave it and keep that tenant's portal off (its setting) for 90 days
+   from step 4.
+
+**What is lost at step 4.** A Cloud Task enqueued by the old revision names
+tenant 1 in its header; the new revision, entered as tenant 3, refuses it
+(`other_tenant`), and no retry changes that. Work whose authority is a row
+is picked up again (a hook execution: the 60 s drain); a spooled hook
+event's task is refused with its payload in a log line only. Hence the empty
+queues. An upload ticket or a booking form open across the switch fails
+once. In-memory caches and limiter buckets start empty with the revision
+anyway. The firm's staff sign in again: on the firm's own hosts every token
+minted for tenant 1 is refused from step 4 on (`lib/tokenTenant.js`),
+whatever its kind and whatever `JWT_VERSION` says.
+
+**Tokens, and the two ways to keep them off the platform tenant.** After
+step 6 a token that says `tn: 1` is, to the code, the platform tenant's —
+only on that tenant's host, and only until the token's own end:
+
+| Minted for the firm as tenant 1 | Lives | Ended by a raised `JWT_VERSION` |
+|---|---|---|
+| staff login token | 24 h | yes |
+| view-as token | 30 min | yes |
+| the connector's internal token | 120 s | yes |
+| superuser elevation token (useless without a staff token) | 15 min | no |
+| booking form signature | 2 h | no |
+| upload ticket | 3 h | no |
+| client portal token | 12 h; 90 days on a trusted device | no |
+
+API keys and a connected app's tokens are rows in a tenant's own database:
+on another tenant they are nobody's.
+
+- **Option A — the default: wait, change nothing.** `JWT_VERSION` stays
+  unset. Step 6 is run **not sooner than 24 hours after step 4**: by then
+  every staff token of the firm as tenant 1 has ended on its own, and with it
+  the upload tickets (3 h), booking signatures (2 h) and elevation tokens
+  (15 min). Nobody but the firm's own staff is signed out, and no connected
+  app is touched. Ruled the way to go (Fred, 2026-12-29).
+
+  **The shortcut: 3 hours instead of 24** (the upload ticket's life is the
+  floor), allowed when a check made once step 4 serves shows that in the 24
+  hours before it nobody used a staff token on the firm but the operator.
+  Where the evidence is: NOT at the login. `POST /login`
+  (`routes/auth.login.js`) writes no row anywhere — it checks the password
+  and signs the token. What is recorded is the USE of a token: every request
+  that passes or fails the staff gates writes a row of the firm's
+  `jwt_api_audit_log` (`logJwtApiAttempt` in `lib/auth.jwtOrApiKey.js`, called
+  from there and from `lib/auth.requireAuth.js`), with `auth_type`,
+  `username`, `auth_status`, `created_at`. The table is closed to session
+  keys without `sql.ro.sensitive`; read it as root or through the superuser
+  database console:
+
+  ```sql
+  SELECT auth_type, username, COUNT(*) AS requests,
+         MIN(created_at) AS first_seen, MAX(created_at) AS last_seen
+    FROM `<the firm's schema>`.`jwt_api_audit_log`
+   WHERE created_at >= NOW() - INTERVAL 24 HOUR
+     AND auth_type LIKE 'jwt%'
+   GROUP BY auth_type, username
+   ORDER BY last_seen DESC;
+  ```
+
+  The shortcut holds when every row is the operator's: `jwt` with the
+  operator's own username; `jwt_view_as` / `jwt_view_as_live` (username
+  `<target> [by <actor>#<id>]`) only with the operator as the actor;
+  `jwt_mcp` (`<user> [grant#N]`, a connected app's 120-second token) only
+  for the operator. Any other name: wait the 24 hours.
+
+  Its limits. A token is stateless, so a row proves use, never absence:
+  - A login whose token was never sent to an authenticated route leaves no
+    row — a script that signs in and stops, a browser closed before the
+    shell's first call. Such a token is live for its 24 hours and this
+    check cannot see it. Cloud Run's request log lists each `POST /login`
+    with its status and address, not the name: a 200 there with no matching
+    use is exactly that case.
+  - The row is written after the gate, not awaited, and a failed insert is
+    swallowed: a request made while the database refused writes is missing.
+  - The other mints of a staff token are a view-as start and mode switch
+    (`routes/api.impersonation.js`; each also writes `admin_audit_log`, tool
+    `view_as`) and the connector's internal token (`lib/mcpInternalToken.js`).
+    Both need a live staff token or grant first, end within 30 minutes and
+    120 seconds — under the 3-hour floor — and their use shows in the same
+    table under the types above.
+  - Not staff tokens and not in this table's `jwt%` rows: the elevation
+    token, upload ticket and booking signature (covered by the 3-hour
+    floor), the client portal token (step 7).
+  - Run it after step 4 serves, so that the window reaches the last request
+    the old revision took.
+- **Option B — raise `JWT_VERSION` in the step-4 revision**
+  (`--update-env-vars IMPLICIT_TENANT_ID=3,JWT_VERSION=2`) and run step 6
+  **not sooner than 3 hours after** (the upload ticket). The cost, on EVERY
+  tenant of the service, not only the firm: every staff user is signed out;
+  and every connected AI app stops — a grant records the version it was made
+  under (1 while the variable is unset), is refused the moment the variable
+  holds another number, and at its next token request is written revoked
+  (`mcp_grants.revoked_at`, reason `jwt_version`, its stored token material
+  cleared — `services/mcpOauthTokens.js`). That is not undone by setting the
+  variable back: each person connects the app again. (The refusal of a staff
+  token is proven against the real `lib/auth.jwtOrApiKey.js` in
+  `tests/tenantImplicitId.test.js`.)
+- **Both: the portal token** is closed by step 7 (or by that tenant's portal
+  staying off for 90 days): the token names a contact id, and it is accepted
+  only where a portal-enabled contact of that id and session version exists.
+
+### The way back
+
+- **Before a platform tenant exists:** `node scripts/ycMasterRenumber.js 3 1
+  --apply`, then at once a revision with `IMPLICIT_TENANT_ID` removed — the
+  same window, the same order (registry first), the same warm instance.
+  Tokens minted meanwhile say `tn: 3` and are nobody's while no tenant 3
+  exists.
+- **After:** `3 → 1` is refused while a row 1 exists. The platform tenant's
+  rows are removed first, by hand as root, in one transaction: its rows in
+  `tenant_hosts`, `tenant_credentials`, `tenant_migrations` and
+  `tenant_provisioning_steps`, then its `tenants` row; its schema and its
+  three accounts are dropped separately. No tool removes a tenant. Then as
+  above. Tokens the platform tenant minted say `tn: 1` and would be the
+  firm's again: wait 24 hours before the firm is back at 1, or raise
+  `JWT_VERSION` at its cost (option B).
+- **Either way, the NEXT tenant provisioned takes `--id 4` or more.** Id 3 is
+  free again, and `provision` gives a new tenant the highest id plus one —
+  which is 3 when only tenants 1 and 2 are left. A client portal token the
+  firm minted as tenant 3 lives up to 90 days and would be that tenant's.
+  The script prints this on the GO line's note when the id it left is above
+  every other.
 
 ## When a run stops
 

@@ -792,6 +792,30 @@ time-limited), never a bypass account.
   sandboxed) → **tenant-only restore drill** (Cloud SQL PITR restores an
   instance, not a schema — write and exercise the restore-aside → extract →
   import procedure, files included) → **LB front door** → first external firm.
+- **Platform tenant: the duties (after tenancy R0).** R0 (2026-12-29) made
+  the environment-wired tenant's id configurable (env `IMPLICIT_TENANT_ID`),
+  made "the platform tenant" (id 1, slug `platform`) a notion of its own and
+  built `scripts/ycMasterRenumber.js`; nothing was run and no duty moved —
+  every platform duty still asks `tenant.implicit()`. The cutover itself
+  (the firm to id 3, the platform tenant provisioned at id 1) is Fred's to
+  schedule: `ref/TENANCY_RUNBOOK.md` "Renumbering a tenant / the platform
+  tenant". Owed, each its own slice, none started:
+  - **R1 — the console.** `routes/admin.platform.js` `platformOnly` and the
+    shell's gate ask `tenant.platform()`; an `isPlatform` for pages.
+  - **R2 — the alert sink.** Where the operator's alerts are written and
+    mailed from, the last-resort slot and the operator's address
+    (`lib/alerting.js`, `lib/alertLastResort.js`, `lib/platformDb.js`).
+  - **R3 — operator notices** (`lib/operatorNotice.js`, `routes/api.alertIt.js`).
+  - **R4 — the Scheduler tick.** Which host's tick fans out, the fan-out key
+    and where it may be granted (`lib/tickFanOut.js`, `lib/apiKeys.js`
+    `machineKeyScopes`).
+  - **R5 — the front door.** The fallback tenant for a name nobody claims
+    and the `run.app` address (`lib/frontDoor.js`).
+  Also open from R0: the texts of `services/platform/schemaDrift.js` and
+  `schemaDriftWatch.js` say "tenant 1" for the reference tenant (true while
+  the wired tenant is 1); token kinds `JWT_VERSION` does not end (the runbook
+  lists them); no tool removes a tenant (the way back after a platform tenant
+  exists is by hand).
 - **A port for the main, tenant-app and registry pool roles.** They pass no
   port (`lib/dbTarget.js` — mysql2's default, 3306), so a non-default port
   cannot be named by env; the isolation suite replaces `dbTarget` in its child

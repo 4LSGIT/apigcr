@@ -122,6 +122,13 @@ const CREDENTIAL_ROLES = ['app', 'ro', 'report'];
 // literal spells it (the backslash doubled), which is how the DDL carries it.
 // A change of that shape is a migration of the CHECK, not an edit here alone.
 const DOC_BUCKET_CHECK = '^lsg-yc-docs-[a-z0-9-]{0,50}[a-z0-9]\\\\z';
+// `tenants.id`'s COMMENT, as SQL text (quotes doubled). A registry made before the renumbering script says "never
+// reused or changed. 1 is the first firm": scripts/ycMasterRenumber.js replaces that with this.
+const TENANT_ID_COMMENT = 'The tenant\'\'s number, 1 or more (CHECK: lib/tenant.js refuses a whole load that carries id 0). NOT auto-increment: the id is inside every token and task name the app mints, so it is chosen when the tenant is created and never reused. It is changed only by scripts/ycMasterRenumber.js, together with the service\'\'s environment. 1 is the platform tenant (lib/tenant.js PLATFORM_ID); the environment-wired (implicit) tenant is the id in the service\'\'s IMPLICIT_TENANT_ID, 1 when that is unset';
+const TENANT_ID_COMMENT_TEXT = TENANT_ID_COMMENT.replace(/''/g, '\'');     // as information_schema gives it back
+// What this script wrote there until tenancy R0 — a frozen copy: the record of what a registry made before holds,
+// which scripts/ycMasterRenumber.js replaces and the tests rebuild an older registry with.
+const TENANT_ID_COMMENT_BEFORE = 'The tenant\'\'s number, forever, 1 or more (CHECK: lib/tenant.js refuses a whole load that carries id 0). NOT auto-increment: the id is inside every token and task name the app mints, so it is chosen when the tenant is created and never reused or changed. 1 is the first firm (the implicit tenant of lib/tenant.js)';
 const DOC_BUCKET_COMMENT = 'The NAME of this tenant\'\'s document bucket (Google Cloud Storage), or NULL: it has none. The platform\'\'s bucket prefix, lower-case, 63 characters at most (CHECK); unique - no two tenants share a bucket. Written ONLY by scripts/tenants.js as root (provision --doc-bucket, set-doc-bucket), never by the app, and NOT a setting: a firm\'\'s superuser can write its own settings. Read by lib/tenantRegistry.js into the tenant\'\'s record (docBucket). For tenant 1 the column is NOT read: its bucket is the service\'\'s DOC_BUCKET';
 const oneOf = (list) => `^(${list.join('|')})$`;
 // The applied ledger of `scripts/tenants.js migrate` (services/platform/migrateTenants.js): its outcomes, and the
@@ -141,7 +148,7 @@ const ACCOUNT_HOST_RE = /^[A-Za-z0-9_.%~-]{1,255}$/;
 function ddl(m) {
   return [
     ['tenants', `CREATE TABLE ${m}.\`tenants\` (
-  \`id\` int unsigned NOT NULL COMMENT 'The tenant''s number, forever, 1 or more (CHECK: lib/tenant.js refuses a whole load that carries id 0). NOT auto-increment: the id is inside every token and task name the app mints, so it is chosen when the tenant is created and never reused or changed. 1 is the first firm (the implicit tenant of lib/tenant.js)',
+  \`id\` int unsigned NOT NULL COMMENT '${TENANT_ID_COMMENT}',
   \`slug\` varchar(63) NOT NULL COMMENT 'Short lower-case label, one DNS label: [a-z0-9-], starting with a letter or digit. Used in logs, keys and the tenant''s name on the platform app zone. Never changes for a running process: lib/tenant.js refuses a load in which a known id carries another slug',
   \`db_name\` varchar(64) NOT NULL COMMENT 'The MySQL schema holding this tenant''s data. Lower-case [a-z0-9_], at most 32 characters, unique whatever the case: every named lock is suffixed with the schema name (lib/dbLock.js), so two names differing only by case, or one carrying a colon, would share or break locks',
   \`status\` varchar(16) NOT NULL DEFAULT 'provisioning' COMMENT 'provisioning | active | suspended (CHECK, and lib/tenant.js at every load). active and suspended are LIVE: the app knows the tenant. suspended = live but its scheduled jobs do not run. provisioning = being created, not live. NOTE: the first load that sees a SECOND row here, in any status, ends the app''s one-tenant allowance for the life of each process (code that names no tenant then fails instead of answering tenant 1) - within about a minute on every instance',
@@ -415,22 +422,28 @@ function kindOf(hostname, zone) {
  * → { problems: [text], actions: [{ what, sql, params }], notes: [text], hosts: [rows to hold], skipped: [rows],
  *     owed: [a script to run next — the registry is whole as it was made and lacks what that script adds] }
  */
-async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv }) {
+// The id of the environment-wired tenant, by the one rule (env IMPLICIT_TENANT_ID; 1 when unset). Lazy require: the
+// command line loads `.env` first.
+const wiredId = () => require('../lib/tenant').rules.IMPLICIT_ID;
+
+async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv, implicitId = wiredId() }) {
   const problems = [];
   const actions = [];
   const notes = [];
   const owed = [];
   const m = q(masterDb);
 
+  // the id is written INTO the two INSERT statements below: nothing but a positive whole number gets that far
+  if (!Number.isSafeInteger(implicitId) || implicitId < 1) return { problems: ['the id of the environment-wired tenant is not a positive whole number'], actions, notes, hosts: [], skipped: [] };
   if (!SCHEMA_RE.test(masterDb)) problems.push(`the schema name "${masterDb}" is not lower-case [a-z0-9_] (1-64)`);
-  if (!DB_NAME_RE.test(String(sourceDb))) problems.push(`tenant 1's database name "${sourceDb}" is not lower-case [a-z0-9_] of at most 32 characters — the registry would refuse its row`);
+  if (!DB_NAME_RE.test(String(sourceDb))) problems.push(`tenant ${implicitId}'s database name "${sourceDb}" is not lower-case [a-z0-9_] of at most 32 characters — the registry would refuse its row`);
   if (!SLUG_RE.test(String(slug))) problems.push(`the slug "${slug}" is not a slug`);
-  if (masterDb === sourceDb) problems.push('the registry schema and tenant 1\'s database are the same name');
+  if (masterDb === sourceDb) problems.push(`the registry schema and tenant ${implicitId}'s database are the same name`);
   if (problems.length) return { problems, actions, notes, hosts: [], skipped: [] };
   const blind = await cannotSee(conn, masterDb);
   if (blind) return { problems: [blind], actions, notes, hosts: [], skipped: [] };
 
-  // ── the source: tenant 1's hosts, as the app itself selects and reads them ──
+  // ── the source: the implicit tenant's hosts, as the app itself selects and reads them ──
   const { SELECT_SQL, normalize } = require('../lib/publicHosts');   // lazy: opens no pool
   const FROM = ' FROM hosts ';
   if (SELECT_SQL.split(FROM).length !== 2) throw new Error('lib/publicHosts.js SELECT_SQL no longer reads "FROM hosts" once — this script must be read again');
@@ -452,7 +465,7 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
     if (same) { problems.push(`hosts row ${r.id} names a host an earlier row holds under another role (${same.role} / ${role}) — the registry keeps one row per name`); continue; }
     hosts.push({ hostname, role, kind: platformZone ? kindOf(hostname, platformZone) : null });
   }
-  // ── the source: tenant 1's app_url (the staff app's own address) ──
+  // ── the source: the implicit tenant's app_url (the staff app's own address) ──
   let appUrl = { source: null, value: null };
   try {
     const [rows] = await conn.query(`SELECT \`value\` FROM ${q(sourceDb)}.\`app_settings\` WHERE \`key\` = 'app_url'`);
@@ -521,16 +534,18 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
   if (problems.length) return { problems, actions, notes, hosts, skipped, owed };
 
   // ── the rows ──
-  const want1 = { id: 1, slug, db_name: sourceDb, status: 'active' };
+  // The day-one row is the IMPLICIT tenant's — the tenant this environment is wired to — at the implicit id (1 unless
+  // env IMPLICIT_TENANT_ID says otherwise, read as lib/tenant.js reads it). Any other row is left alone.
+  const want1 = { id: implicitId, slug, db_name: sourceDb, status: 'active' };
   let tenantRows = [];
   if (have.tenants) [tenantRows] = await conn.query(`SELECT id, slug, db_name, status FROM ${m}.\`tenants\` ORDER BY id`);
-  const row1 = tenantRows.find((r) => Number(r.id) === 1);
+  const row1 = tenantRows.find((r) => Number(r.id) === implicitId);
   if (!row1) {
     const clash = tenantRows.find((r) => r.slug === slug || r.db_name === sourceDb);
-    if (clash) problems.push(`tenant ${clash.id} already holds the slug or the database name meant for tenant 1`);
-    else actions.push({ what: `insert tenant 1 (${slug}, ${sourceDb}, active)`, sql: `INSERT INTO ${m}.\`tenants\` (id, slug, db_name, status) VALUES (1, ?, ?, 'active')`, params: [slug, sourceDb] });
+    if (clash) problems.push(`tenant ${clash.id} already holds the slug or the database name meant for tenant ${implicitId}`);
+    else actions.push({ what: `insert tenant ${implicitId} (${slug}, ${sourceDb}, active)`, sql: `INSERT INTO ${m}.\`tenants\` (id, slug, db_name, status) VALUES (${implicitId}, ?, ?, 'active')`, params: [slug, sourceDb] });
   } else if (row1.slug !== want1.slug || row1.db_name !== want1.db_name || row1.status !== want1.status) {
-    problems.push(`tenant 1 exists with other values (slug ${row1.slug}, db_name ${row1.db_name}, status ${row1.status}); expected (${slug}, ${sourceDb}, active)`);
+    problems.push(`tenant ${implicitId} exists with other values (slug ${row1.slug}, db_name ${row1.db_name}, status ${row1.status}); expected (${slug}, ${sourceDb}, active)`);
   }
   if (tenantRows.length > (row1 ? 1 : 0)) notes.push(`${tenantRows.length - (row1 ? 1 : 0)} other tenant row(s) exist (left alone)`);
 
@@ -541,21 +556,21 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
     if (h.kind === null) continue;                 // already a problem (no zone)
     const r = byName.get(h.hostname);
     if (!r) {
-      actions.push({ what: `insert host ${h.hostname} (${h.role}, ${h.kind})${h.fromAppUrl ? ' — the app_url host' : ''}`, sql: `INSERT INTO ${m}.\`tenant_hosts\` (hostname, tenant_id, role, kind, status) VALUES (?, 1, ?, ?, 'active')`, params: [h.hostname, h.role, h.kind] });
-    } else if (Number(r.tenant_id) !== 1 || r.role !== h.role || r.kind !== h.kind || r.status !== 'active') {
-      problems.push(`host ${h.hostname} exists with other values (tenant ${r.tenant_id}, ${r.role}, ${r.kind}, ${r.status}); expected (tenant 1, ${h.role}, ${h.kind}, active)`);
+      actions.push({ what: `insert host ${h.hostname} (${h.role}, ${h.kind})${h.fromAppUrl ? ' — the app_url host' : ''}`, sql: `INSERT INTO ${m}.\`tenant_hosts\` (hostname, tenant_id, role, kind, status) VALUES (?, ${implicitId}, ?, ?, 'active')`, params: [h.hostname, h.role, h.kind] });
+    } else if (Number(r.tenant_id) !== implicitId || r.role !== h.role || r.kind !== h.kind || r.status !== 'active') {
+      problems.push(`host ${h.hostname} exists with other values (tenant ${r.tenant_id}, ${r.role}, ${r.kind}, ${r.status}); expected (tenant ${implicitId}, ${h.role}, ${h.kind}, active)`);
     }
   }
   const wanted = new Set(hosts.map((h) => h.hostname));
   for (const r of hostRows) {
-    if (Number(r.tenant_id) === 1 && !wanted.has(r.hostname)) {
+    if (Number(r.tenant_id) === implicitId && !wanted.has(r.hostname)) {
       // A name the front-door stages switched off (`hostname remove`) keeps its
       // registry row, `off`: it serves nothing, and the app no longer serves
       // the name, so it is not among the source rows. That is the state those
       // stages leave, not drift; scripts/frontDoor.js `check` compares the two
       // tables row by row.
-      if (r.status === 'off') { notes.push(`tenant 1 holds ${r.hostname} (${r.role}) switched off — left alone; \`node scripts/frontDoor.js check\` compares it with the hosts table`); continue; }
-      problems.push(`tenant 1 has a host row the source does not: ${r.hostname} (${r.role}, ${r.status}) — not a day-one state; read it before going on`);
+      if (r.status === 'off') { notes.push(`tenant ${implicitId} holds ${r.hostname} (${r.role}) switched off — left alone; \`node scripts/frontDoor.js check\` compares it with the hosts table`); continue; }
+      problems.push(`tenant ${implicitId} has a host row the source does not: ${r.hostname} (${r.role}, ${r.status}) — not a day-one state; read it before going on`);
     }
   }
   return { problems, actions, notes, hosts, skipped, owed };
@@ -579,10 +594,10 @@ function accountStatements({ masterDb, userName, userHost, literal }) {
  * CHECK (default) or --apply. `conn` is ONE mysql2 promise connection.
  * → { ok, applied: number of statements run, pending: actions left }
  */
-async function run(conn, { apply = false, masterDb = DEFAULT_MASTER, sourceDb, slug = DEFAULT_SLUG, platformZone = null, appUrlEnv = null, userName = 'yc_registry', userHost = '%', log = console.log } = {}) {
-  const opts = { masterDb, sourceDb, slug, platformZone, appUrlEnv };
+async function run(conn, { apply = false, masterDb = DEFAULT_MASTER, sourceDb, slug = DEFAULT_SLUG, implicitId = wiredId(), platformZone = null, appUrlEnv = null, userName = 'yc_registry', userHost = '%', log = console.log } = {}) {
+  const opts = { masterDb, sourceDb, slug, platformZone, appUrlEnv, implicitId };
   const rerun = `node scripts/ycMasterCreate.js${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`;
-  log(`yc_master create — ${apply ? 'APPLY' : 'CHECK (read-only)'}; registry schema ${masterDb}; tenant 1 = (${slug}, ${sourceDb})`);
+  log(`yc_master create — ${apply ? 'APPLY' : 'CHECK (read-only)'}; registry schema ${masterDb}; tenant ${implicitId} = (${slug}, ${sourceDb})`);
 
   // The account name is checked BEFORE anything is read or written: a bad one
   // must not surface after --apply has already created the schema.
@@ -609,7 +624,7 @@ async function run(conn, { apply = false, masterDb = DEFAULT_MASTER, sourceDb, s
     log(`\nNO-GO — ${state.problems.length} problem(s) above; nothing was changed. Fix them, then: ${rerun}`);
     return { ok: false, applied: 0, pending: state.actions.length };
   }
-  log(`  host rows held for tenant 1: ${state.hosts.length}`);
+  log(`  host rows held for tenant ${implicitId}: ${state.hosts.length}`);
   for (const h of state.hosts) log(`    ${h.hostname}  ${h.role}  ${h.kind}${h.fromAppUrl ? '  (app_url)' : ''}`);
   for (const a of state.actions) log(`  ${apply ? 'will' : 'would'}: ${a.what}`);
 
@@ -686,6 +701,7 @@ if (require.main === module) {
         .promise();
       const r = await run(conn, {
         apply, masterDb, sourceDb, slug, platformZone, appUrlEnv: process.env.APP_URL || null,
+        implicitId: require('../lib/tenant').rules.IMPLICIT_ID,    // env IMPLICIT_TENANT_ID, judged by the one rule (it throws on a value that is no id)
         userName: process.env.MASTER_DB_USER || 'yc_registry', userHost: process.env.MASTER_DB_HOST || '%',
       });
       process.exitCode = r.ok ? 0 : 1;
@@ -698,4 +714,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER, DOC_BUCKET, DOC_BUCKET_CHECK, BEFORE_DOC_BUCKET, MIGRATIONS };
+module.exports = { TENANT_ID_COMMENT, TENANT_ID_COMMENT_TEXT, TENANT_ID_COMMENT_BEFORE, run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER, DOC_BUCKET, DOC_BUCKET_CHECK, BEFORE_DOC_BUCKET, MIGRATIONS };

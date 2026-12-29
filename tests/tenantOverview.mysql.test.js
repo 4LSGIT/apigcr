@@ -143,7 +143,7 @@ gated('the tenant overview on a real engine', () => {
     await root.end();
   });
 
-  beforeEach(() => { asked = []; schemaOf = { ...SCHEMA_OF }; });
+  beforeEach(() => { asked = []; schemaOf = { ...SCHEMA_OF }; svc._test({ resetDrift: true }); });
 
   test('credentials are stored by the real provisioning code with the real cipher (tenant 2: all three roles)', async () => {
     const prov = require('../services/platform/provisionTenant');
@@ -186,6 +186,7 @@ gated('the tenant overview on a real engine', () => {
         credentialRoles: [], provisioning: null,
         migrations: { recorded: 2, walked: true, behind: [] },
         health: { ok: true, heartbeatAt: '2026-12-29T11:59:30.000Z', heartbeatAgeSec: 30, alertSweepAt: '2026-12-29T11:00:00.000Z', error: null },
+        drift: null,                                                   // the reference itself: never compared
       },
       {
         id: 2, slug: 'acme', status: 'active', isImplicit: false, dbName: A, docBucket: 'lsg-yc-docs-acme', createdAt: 'string',
@@ -197,19 +198,20 @@ gated('the tenant overview on a real engine', () => {
         provisioning: { lastStep: 'activate', lastStatus: 'done', at: '2027-01-01T03:00:05.000Z' },
         migrations: { recorded: 3, walked: true, behind: ['scripts/b.js'] },
         health: { ok: true, heartbeatAt: '2026-12-29T11:40:00.000Z', heartbeatAgeSec: 1200, alertSweepAt: null, error: null },
+        drift: null,                                                   // the list never computes: nothing is kept yet (PC2.5)
       },
       {
         id: 3, slug: 'birch', status: 'suspended', isImplicit: false, dbName: B, docBucket: null, createdAt: 'string',
         hosts: [], credentialRoles: ['app'], provisioning: null,
         migrations: { recorded: 0, walked: true, behind: ['scripts/a.js', 'scripts/b.js'] },
-        health: null,
+        health: null, drift: null,
       },
       {
         id: 4, slug: 'elm', status: 'provisioning', isImplicit: false, dbName: db('c'), docBucket: null, createdAt: 'string',
         hosts: [], credentialRoles: [],
         provisioning: { lastStep: 'schema', lastStatus: 'running', at: '2026-12-03T02:00:00.000Z' },
         migrations: { recorded: 0, walked: false, behind: [] },
-        health: null,
+        health: null, drift: null,
       },
     ]);
     for (const t of o.tenants) expect(new Date(t.createdAt).toISOString()).toBe(t.createdAt);
@@ -247,7 +249,18 @@ gated('the tenant overview on a real engine', () => {
 
   test('one tenant: its ledgers, newest migration first, the step detail scrubbed', async () => {
     const dt = await make().detail('acme');
-    expect(asked).toEqual([2]);
+    // PC2.5: the detail computes the schema check — the reference tenant's pool and this tenant's, one read each —
+    // and then reads this tenant's health: three asks, two different reads of tenant 2, no read twice
+    expect(asked).toEqual([1, 2, 2]);
+    // these stand-in schemas hold two tables, not what the check reads: it answers a code and a side, never throws
+    // (both sides lack them and are read at once: whichever fails first names the side)
+    expect({ ...dt.tenant.drift, side: null }).toEqual({ behind: null, ahead: null, comments: null, orphans: null, checkedAt: '2026-12-29T12:00:00.000Z', error: 'ER_NO_SUCH_TABLE', side: null, total: null, findings: [] });
+    expect(['reference', 'tenant']).toContain(dt.tenant.drift.side);
+    // a failed check is not kept: the list still shows none, and asks each active tenant's health only
+    asked = [];
+    expect((await make().overview()).tenants.map((t) => t.drift)).toEqual([null, null, null, null]);
+    expect(asked).toEqual([1, 2]);
+    expect(svc._test().driftKept).toBe(0);
     expect(dt.tenant).toMatchObject({ id: 2, slug: 'acme', dbName: A, credentialRoles: ['app', 'ro', 'report'], migrations: { recorded: 3, walked: true, behind: ['scripts/b.js'] } });
     expect(dt.tenant.provisioningSteps.map((x) => [x.step, x.status, x.finishedAt === null ? null : typeof x.finishedAt, x.detail])).toEqual([
       ['schema', 'done', 'string', { statements: 412, nested: { count: 2 } }],

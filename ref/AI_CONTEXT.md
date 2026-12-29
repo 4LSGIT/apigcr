@@ -5848,26 +5848,68 @@ that switch.
 T8c (12-24): the request entry — which tenant a request is entered as (below).
 T8e (12-24): a tenant's database can be created — service code with a step
 ledger, run by hand, never by the app (below).
-4LSG is the only tenant, so each handle is the same object as before
-and every read returns what it returned.
+R0 (12-29): the implicit tenant's id comes from env `IMPLICIT_TENANT_ID`, and
+"the platform tenant" (id 1) is a notion of its own (below); unset in
+production, where nothing changed.
+For the implicit tenant (4LSG) each handle is the same object as before and
+every read returns what it returned; every other tenant comes from the
+registry (two tenants are live in production).
 
 **`lib/tenant.js`** (its header is the contract). A tenant is a frozen
 `{id, slug}` the registry made; `isTenant(x)` is identity (a WeakSet), never
 shape — a look-alike built from a request is not a tenant. The implicit
-tenant is made at load: id 1, slug env `TENANT_SLUG` (default `4lsg`; not a
-slug → the load throws). `all()` and `byId(id)` answer LIVE tenants,
+tenant is made at load: id env `IMPLICIT_TENANT_ID` (1 when unset), slug env
+`TENANT_SLUG` (default `4lsg`; not a slug → the load throws). `all()` and `byId(id)` answer LIVE tenants,
 `active()` the active ones, `implicit()`. `ownerOfHost(host)` says whose a
 NAME is by the last installed load — `{kind:'tenant', tenant}` (an active
 `tenant_hosts` row of a non-implicit tenant whose own row is `active`),
 `{kind:'held', tenantId}` (every other name the load read for a non-implicit
 tenant id: provisioning, suspended, set aside, a host row that is not active
-or has a fault of its own) or `{kind:'none'}` — every row of tenant 1
-included: tenant 1 is never resolved from the registry. `soleOrNull()` is the
+or has a fault of its own) or `{kind:'none'}` — every row of the implicit
+tenant included: it is never resolved from the registry. `soleOrNull()` is the
 implicit tenant while the process has made one tenant object. Both are for
 `lib/frontDoor.js` alone; there is no `resolveHost`. The ambient is an
 AsyncLocalStorage: `run(tenant, fn)` (refuses a non-registry object),
 `current()` (or null), `must()` (or throws `NO_TENANT`); a run inside a run is
 allowed, inner wins.
+
+**Implicit and platform (R0)** — two notions that were one number.
+- **The implicit (environment-wired) tenant** is `rules.IMPLICIT_ID`: env
+  `IMPLICIT_TENANT_ID`, read ONCE at module load; unset or blank is 1, any
+  other value is a positive whole number written plainly or the load throws
+  (a bad deploy fails its boot, it never serves as tenant 1 by default).
+  Every rule of this section that says "tenant 1" is keyed on it — the row
+  whose fault refuses a whole load (`implicit_missing`, `implicit_not_active`,
+  `implicit_db_name`, `implicit_slug`), whose hosts are never resolved, whose
+  token may lack the claim, whose task may lack the header, whose pools are
+  the environment's. Where this section and the code comments still write
+  "tenant 1" for it, that is its id today, not a rule.
+- **The platform tenant** is `rules.PLATFORM_ID` = 1, `tenant.platform()`:
+  the implicit tenant while that holds id 1; otherwise the registry tenant 1
+  (an ordinary row: stored credentials, own pools and hosts, a fault sets
+  only it aside) or null when no row 1 is loaded. Only id 1 may hold the slug
+  `platform` (`rules.PLATFORM_SLUG`; another row holding it is set aside,
+  `platform_slug`; provisioning takes `--id 1` with that slug only, and only
+  once the implicit tenant is not 1).
+- **No duty reads `platform()` yet.** The console gate, the operator's alerts
+  and notices, the tick fan-out, the machine-key rule, the platform-only
+  settings and the front door's fallback all ask `tenant.implicit()`, by
+  identity. Moving them is owed (`ref/plans.md`).
+- **Never compare a tenant id with a literal 1** — ask `implicit()` /
+  `platform()` or read the rule: `tests/tenantLiteralOne.sweep.test.js` fails
+  on one in `lib/ routes/ services/ startup/ scripts/tenants.js
+  scripts/ycMaster*.js`.
+- **A changed id is a changed identity for everything minted before**: a
+  token's `tn`, a task's name and header, a MAC's input. A process that holds
+  the old id is refused every registry load once the row has moved
+  (`slug_taken`), keeping its last good registry. The registry side is
+  `scripts/ycMasterRenumber.js`; the order with the service's environment,
+  what a raised `JWT_VERSION` costs every tenant and which token kinds it
+  does not end:
+  `ref/TENANCY_RUNBOOK.md` "Renumbering a tenant / the platform tenant".
+  `scripts/tenants.js` refuses every verb but `list` in a shell whose
+  `IMPLICIT_TENANT_ID` does not name the tenant the registry puts its
+  `database` under (`provisionTenant.wiredTenantProblem`).
 
 **The registry (T8a)** — `lib/tenantRegistry.js` (loader), `startup/dbMaster.js`
 (its pool), `scripts/ycMasterCreate.js` (creates the schema; DDL recorded in

@@ -183,7 +183,7 @@ describe('which script may be run', () => {
   test('every script of this repository that the list refuses is one, and no other file of scripts/ is named like them', () => {
     const all = fs.readdirSync(path.join(REPO, 'scripts')).filter((f) => f.endsWith('.js'));
     const refused = all.filter((f) => M.DENIED_SCRIPTS.some((re) => re.test(f))).sort();
-    expect(refused).toEqual(['dump-schema.js', 'frontDoor.js', 'frontDoorAccountProvision.js', 'reportGrantUserProvision.js', 'roGrantsProvision.js', 'tenants.js', 'updateRoutes.js', 'ycMasterCreate.js', 'ycMasterDocBucket.js', 'ycMasterMigrationsLedger.js', 'ycMasterProvisioningLedger.js']);
+    expect(refused).toEqual(['dump-schema.js', 'frontDoor.js', 'frontDoorAccountProvision.js', 'reportGrantUserProvision.js', 'roGrantsProvision.js', 'tenants.js', 'updateRoutes.js', 'ycMasterCreate.js', 'ycMasterDocBucket.js', 'ycMasterMigrationsLedger.js', 'ycMasterProvisioningLedger.js', 'ycMasterRenumber.js']);
   });
 
   test('letter case: a refused script is refused under every spelling, and an ordinary one runs only under the name its directory gives it', () => {
@@ -489,7 +489,7 @@ describe('what a child is started with', () => {
   test('the registry\'s tenant 1 is not the schema this shell names: nothing is run', async () => {
     const spawn = fakeSpawn(() => ({ code: 0 }));
     const o = await run(['migrate', 'echoEnv.js', '--apply'], { spawn, env: { ...ENV, database: 'another_firm' } });
-    expect(o.last).toBe(`NO-GO — tenant 1's schema on the registry ${REG} is not the one this shell's environment names in \`database\`: this is not the server, or not the checkout, the registry was made for. Nothing was run.`);
+    expect(o.last).toBe(`NO-GO — tenant 1's schema on the registry ${REG} is not the one this shell's environment names in \`database\`: this is not the server, or not the checkout, the registry was made for — or the environment-wired tenant no longer holds id 1 and this shell lacks IMPLICIT_TENANT_ID. Nothing was run.`);
     expect(o.text).not.toContain('firm_one');
     expect(spawn.calls).toHaveLength(0);
     expect(writes(o.conn)).toEqual([]);

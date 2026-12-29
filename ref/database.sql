@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-29T07:10:32.343Z
+-- Generated: 2026-12-29T07:36:57.677Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:aa0164c655ebc764fbc84116b3165327
+-- Fingerprint: sha256:07701395858cfd519f203ec1da03cac0
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3233,7 +3233,8 @@ CREATE TABLE `mcp_grants` (
   `idle_warned_at` datetime DEFAULT NULL COMMENT 'when the "ends in a week" email went out for the current idle stretch; cleared on use',
   `revoked_at` datetime DEFAULT NULL COMMENT 'terminal: a revoked grant is never revived — the user connects again',
   `revoked_reason` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'user | admin | client (its own /oauth/revoke) | password_change | user_disabled | idle | code_replay | refresh_reuse | jwt_version',
-  `revoked_by` tinyint DEFAULT NULL COMMENT 'users.user who revoked it; NULL when the system did'
+  `revoked_by` tinyint DEFAULT NULL COMMENT 'users.user who revoked it; NULL when the system did',
+  `approved_by` tinyint DEFAULT NULL COMMENT 'AI user B1: users.user of the superuser who approved a connection that acts as an AI user (user_id is then that AI user, users.user_type = 2, lib/userKind.js). NULL for a connection that acts for the person who approved it (user_id). Written once, when the connection is approved; never changed. Such a connection works only while this user is still an active superuser and user_id is still an active AI user, asked at every call and every token request; a row where this is set and user_id is not an AI user, or where user_id is an AI user and this is NULL, opens nothing. No foreign key'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='MCP OAuth: one row per connection a staff member approved (§8). Sensitive tier (lib/sqlGuard)';
 
 -- --------------------------------------------------------

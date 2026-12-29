@@ -667,8 +667,9 @@ describe('the migration record is the record of what was applied that day', () =
   // (2026-12-29_yc_master_tenant_migrations.sql, pinned in tests/tenantMigrate.rules.test.js) and this file does not change.
   const FILED_SHA = '4422e19081eb035dce0b908c5a74e4fce93bb92a209b6e90aeeb953396de5d81';
 
-  test('ref/migrations/2026-12-22_yc_master_create.sql is the file that was filed, to the byte; the script\'s DDL is that record plus the one column and the one table added since, and no host name', () => {
-    const { ddl, DOC_BUCKET } = require('../scripts/ycMasterCreate');
+  test('ref/migrations/2026-12-22_yc_master_create.sql is the file that was filed, to the byte; the script\'s DDL is that record plus the one column and the one table added since and the COMMENT of tenants.id replaced since, and no host name', () => {
+    const { ddl, DOC_BUCKET, TENANT_ID_COMMENT } = require('../scripts/ycMasterCreate');
+    const renumber = require('../scripts/ycMasterRenumber');
     const sql = fs.readFileSync(path.join(__dirname, '..', 'ref', 'migrations', '2026-12-22_yc_master_create.sql'), 'utf8');
     expect(crypto.createHash('sha256').update(sql).digest('hex')).toBe(FILED_SHA);
     expect(sql).not.toContain(DOC_BUCKET.column);
@@ -681,7 +682,17 @@ describe('the migration record is the record of what was applied that day', () =
     const lines = statements[0][1].split('\n');
     const added = lines.filter((l) => l.includes('`' + DOC_BUCKET.column + '`'));
     expect(added.map((l) => l.trim().split(' ').slice(0, 3).join(' '))).toEqual(['`doc_bucket` varchar(63) DEFAULT', 'UNIQUE KEY `uq_tenants_doc_bucket`', 'CONSTRAINT `chk_tenants_doc_bucket` CHECK']);
-    const then = lines.filter((l) => !added.includes(l)).join('\n').replace("'c')),\n) ENGINE", "'c'))\n) ENGINE");
+    // `tenants.id`: its COMMENT was replaced by scripts/ycMasterRenumber.js (R0) — a later record, which holds that
+    // script's one DDL statement; the record of the day holds the words it replaced
+    const FILED_ID_COMMENT = require('../scripts/ycMasterCreate').TENANT_ID_COMMENT_BEFORE;
+    const idLine = `  \`id\` int unsigned NOT NULL COMMENT '${TENANT_ID_COMMENT}',`;
+    expect(lines.filter((l) => l === idLine)).toHaveLength(1);
+    expect(FILED_ID_COMMENT).toContain(renumber.OLD_COMMENT_MARK);
+    expect(TENANT_ID_COMMENT).not.toContain(renumber.OLD_COMMENT_MARK);
+    const later = fs.readFileSync(path.join(__dirname, '..', 'ref', 'migrations', '2026-12-29_yc_master_tenant_id_comment.sql'), 'utf8');
+    expect(later).toContain(renumber.commentSql('`yc_master`') + ';');
+    expect(later.split('\n').filter((l) => l !== '' && !l.startsWith('--')).join('\n')).toBe(renumber.commentSql('`yc_master`') + ';');
+    const then = lines.filter((l) => !added.includes(l)).map((l) => (l === idLine ? l.replace(TENANT_ID_COMMENT, FILED_ID_COMMENT) : l)).join('\n').replace("'c')),\n) ENGINE", "'c'))\n) ENGINE");
     expect(sql).toContain(then + ';');
     // the script's limit on db_name is lib/tenant.js's
     expect(statements[0][1]).toContain("regexp_like(`db_name`, '^[a-z0-9_]{1,32}$', 'c')");

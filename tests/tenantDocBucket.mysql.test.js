@@ -94,7 +94,9 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
 
   /** `tenants` as scripts/ycMasterCreate.js made it before the column: today's statement less its three doc_bucket lines. */
   function tenantsBefore(m) {
-    const now = master.ddl(m)[0][1];
+    // the COMMENT of `id` as it was written then (tenancy R0 changed its words; the statement of that day is hashed below)
+    if (master.ddl(m)[0][1].split(master.TENANT_ID_COMMENT).length !== 2) throw new Error('tenantsBefore: the id COMMENT is not there once');
+    const now = master.ddl(m)[0][1].replace(master.TENANT_ID_COMMENT, master.TENANT_ID_COMMENT_BEFORE);
     const cut = (text, re) => { if ((text.match(re) || []).length !== 1) throw new Error(`tenantsBefore: ${re} is not there once`); return text.replace(re, ''); };
     let old = cut(now, /\n {2}`doc_bucket` varchar\(63\)[^\n]*/);
     old = cut(old, /\n {2}UNIQUE KEY `uq_tenants_doc_bucket` \(`doc_bucket`\),/);
@@ -407,6 +409,10 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       const made = await script(master, { apply: true, masterDb: FRESH, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
       expect(made.last).toMatch(new RegExp(`^GO — ${FRESH} is complete \\(`));
       expect(await columns(FRESH)).toEqual(master.COLUMNS.tenants);
+      // one more statement stands between a registry made then and one made today: the COMMENT of tenants.id
+      // (tenancy R0, ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql — scripts/ycMasterRenumber.js runs it)
+      expect(await createTable(MASTER)).not.toBe(await createTable(FRESH));
+      await root.query(require('../scripts/ycMasterRenumber').commentSql(`\`${MASTER}\``));
       expect(await createTable(MASTER)).toBe(await createTable(FRESH));
       const o = await script(master, { masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
       expect(o.last).toBe(`GO — ${MASTER} is as this script made it (nothing to do) and has NO tenant_migrations table yet. Next: node scripts/ycMasterMigrationsLedger.js --database ${MASTER}`);

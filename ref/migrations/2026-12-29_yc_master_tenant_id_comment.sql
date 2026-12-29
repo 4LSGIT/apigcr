@@ -1,0 +1,13 @@
+-- ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql
+--
+-- The COMMENT of yc_master.tenants.id, replaced (tenancy R0). The column was
+-- made saying that a tenant's id is never changed and that 1 is the first
+-- firm; scripts/ycMasterRenumber.js changes a tenant's id (one transaction,
+-- DML only) and then runs this one statement, only when the old words are
+-- still there and the column is exactly `int unsigned NOT NULL`. INSTANT: it
+-- is refused rather than ever rebuilding the table. Run by that script — not
+-- by hand, and not through the SU console (it sets lock_wait_timeout first).
+-- A NEW registry is made with this text (scripts/ycMasterCreate.js
+-- TENANT_ID_COMMENT). Pinned to the script in tests/ycMasterCreate.mysql.test.js.
+--
+ALTER TABLE `yc_master`.`tenants` MODIFY COLUMN `id` int unsigned NOT NULL COMMENT 'The tenant''s number, 1 or more (CHECK: lib/tenant.js refuses a whole load that carries id 0). NOT auto-increment: the id is inside every token and task name the app mints, so it is chosen when the tenant is created and never reused. It is changed only by scripts/ycMasterRenumber.js, together with the service''s environment. 1 is the platform tenant (lib/tenant.js PLATFORM_ID); the environment-wired (implicit) tenant is the id in the service''s IMPLICIT_TENANT_ID, 1 when that is unset', ALGORITHM=INSTANT;

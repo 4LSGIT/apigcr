@@ -675,7 +675,8 @@ describe('the source: what is never read', () => {
     expect(code).toContain('.then(() => pool.query({ sql: HEALTH_SQL, values: [HEARTBEAT_KEY, SWEEP_KEY], timeout: HEALTH_MS }))');
     expect(code.match(/\bread\(ctl, (?!TABLES_SQL|BUCKET_COLUMN_SQL|docBucketColumn \? TENANTS_SQL : TENANTS_SQL_NO_BUCKET|HOSTS_SQL|CREDENTIAL_ROLES_SQL|STEPS_SQL|MIGRATIONS_LATEST_SQL|MIGRATIONS_COUNT_SQL|STEPS_DETAIL_SQL, \[row\.id\]|MIGRATIONS_RECENT_SQL, \[row\.id\])/g)).toBeNull();
     expect(code).not.toMatch(/createPool|createConnection|masterCredentials|startup\/|INSERT|UPDATE|DELETE|ALTER|DROP /);
-    expect(code.match(/require\(/g)).toHaveLength(2);
+    expect(code.match(/require\(/g)).toHaveLength(3);
+    expect(code).toContain("implicitId = require('../../lib/tenant').rules.IMPLICIT_ID");     // R0: the default of who the implicit tenant is — a number, no pool
     expect(code).toContain("require('./migrateTenants')");
     expect(code).toContain("require('./schemaDrift')");
   });

@@ -9,14 +9,22 @@
 // ordinary convention — it loads `.env` with dotenv, connects with env `host`,
 // `user`, `password`, `database` (some read `port`), is a read-only CHECK by
 // default and writes with `--apply`, and ends on its own GO / NO-GO line with
-// exit code 0 for GO. Such a script only ever reached tenant 1, because `.env`
-// names tenant 1's schema. The runner starts it once per tenant as a CHILD
+// exit code 0 for GO. Such a script only ever reached the implicit tenant, because `.env`
+// names the implicit tenant's schema. The runner starts it once per tenant as a CHILD
 // process whose environment names THAT tenant's schema in `database`: dotenv
 // never replaces a variable that is already set, so the child's own `.env`
-// load cannot put tenant 1's schema back (tests/tenantMigrate.mysql.test.js
+// load cannot put the implicit tenant's schema back (tests/tenantMigrate.mysql.test.js
 // proves it with a real child). The child's EXIT CODE is the verdict.
 //
-// ORDER: by tenant id, so tenant 1 is the canary. A tenant that is `active`
+// ORDER: the IMPLICIT tenant first — the one this shell's environment is wired
+// to (lib/tenant.js: env IMPLICIT_TENANT_ID, unset = 1) — then the others by
+// id: it is the canary. While the implicit tenant is tenant 1 that is plain id
+// order; once the platform tenant holds id 1 the walk is 3, 1, 2. The shell
+// must say which tenant is the wired one exactly as the service does, and the
+// runner checks it against the registry before anything is run: the row of
+// the implicit id must be in the schema this shell's `database` names, or the
+// run is refused (a shell that lacks IMPLICIT_TENANT_ID after the renumbering
+// would otherwise take the platform tenant for the wired one). A tenant that is `active`
 // or `suspended` is walked (a suspended tenant's schema must not fall behind);
 // any other status is skipped and said. CHECK runs every selected tenant even
 // after one fails; `--apply` stops at the first tenant whose child did not
@@ -34,10 +42,10 @@
 // that is named like a test database's address (DB_URL_ENV) is REMOVED from
 // the child's: some thirty scripts connect to such an address in place of env
 // `database` whenever one is set. And a script that loads app modules
-// (usesAppModules) is run with a WARNING on every tenant but tenant 1: the
-// child inherits this shell's environment, which is tenant 1's — its
+// (usesAppModules) is run with a WARNING on every tenant but the implicit tenant: the
+// child inherits this shell's environment, which is the implicit tenant's — its
 // statements go to the tenant's schema, but whatever it derives from the
-// environment or from lib/ and services/ is tenant 1's value.
+// environment or from lib/ and services/ is the implicit tenant's value.
 //
 // A SIGNAL to the runner (SIGINT, SIGTERM, SIGHUP) while it walks: the live
 // child is sent SIGTERM, then SIGKILL after the grace period; its row is
@@ -65,6 +73,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const DEFAULT_MASTER = 'yc_master';
+const PLATFORM_TENANT_ID = 1;        // lib/tenant.js rules.PLATFORM_ID — the id the implicit tenant holds unless env IMPLICIT_TENANT_ID says otherwise
 const LEDGER = 'tenant_migrations';
 const LEDGER_SCRIPT = 'scripts/ycMasterMigrationsLedger.js';
 const REPO_ROOT = path.join(__dirname, '..', '..');
@@ -186,7 +195,7 @@ function hasApplyMode(source) {
 }
 
 // Does this source load app modules (../lib/ or ../services/, as a file of scripts/ names them)? Not a refusal:
-// what such a module derives from the environment is tenant 1's.
+// what such a module derives from the environment is the implicit tenant's.
 function usesAppModules(source) {
   return /require\(\s*['"`]\.\.\/(lib|services)\//.test(String(source));
 }
@@ -294,10 +303,16 @@ function runChild(spawn, file, argv, { cwd, env, timeoutMs, graceMs, onLine, hol
 
 // ── the plan ─────────────────────────────────────────────────────────────────
 
-// Registry rows → who is run, in canary order (by id: tenant 1 first).
+// The id of the tenant this process's environment is wired to — lib/tenant.js's, read the way the service reads it.
+function implicitTenantId() {
+  return require('../../lib/tenant').rules.IMPLICIT_ID;          // lazy require: only a run or a report asks
+}
+
+// Registry rows → who is run, in canary order (the implicit tenant first, then by id).
 // → { selected, before (walked tenants ahead of --from), skipped: [{ target, why }], problem }
-function plan(rows, { only = null, from = null } = {}) {
-  const tenants = rows.map((r) => ({ id: Number(r.id), slug: String(r.slug), db_name: String(r.db_name), status: String(r.status) })).sort((a, b) => a.id - b.id);
+function plan(rows, { only = null, from = null, implicitId = implicitTenantId() } = {}) {
+  const first = (t) => (t.id === implicitId ? 0 : 1);
+  const tenants = rows.map((r) => ({ id: Number(r.id), slug: String(r.slug), db_name: String(r.db_name), status: String(r.status) })).sort((a, b) => first(a) - first(b) || a.id - b.id);
   const walked = tenants.filter((t) => WALKED.includes(t.status));
   const skipped = tenants.filter((t) => !WALKED.includes(t.status)).map((t) => ({ target: t, why: `is ${t.status}` }));
   const out = { selected: walked, before: [], skipped, problem: null };
@@ -363,16 +378,28 @@ async function migrate(conn, request, io) {
   if ((request.only ?? null) !== null && (request.from ?? null) !== null) return refuse('--only and --from cannot be given together');
   const script = resolveScript(request.script, { root });
   if (script.problem) return refuse(script.problem);
-  if (!takesSchemaFromEnv(script.source)) return refuse(`${script.rel} does not take its schema from the environment (it names neither process.env.database nor a --database option), so it would run on tenant 1's schema whatever tenant it is started for`);
+  if (!takesSchemaFromEnv(script.source)) return refuse(`${script.rel} does not take its schema from the environment (it names neither process.env.database nor a --database option), so it would run on tenant ${implicitTenantId()}'s schema whatever tenant it is started for`);
   if (!hasApplyMode(script.source)) return refuse(`${script.rel} has no --apply mode (its source never names the option), so it is not read-only without it: a CHECK of it would do on every tenant whatever the script does`);
   const port = portOf(env);
   if (port.problem) return refuse(port.problem);
   if (port.port !== DEFAULT_PORT && !readsPortFromEnv(script.source)) return refuse(`this run talks to the server on port ${port.port}, and ${script.rel} does not read its port from the environment: it would dial port ${DEFAULT_PORT} — another server`);
 
   const rows = await ctx.send(`SELECT id, slug, db_name, status FROM ${ctx.m}.\`tenants\` ORDER BY id`);
-  const one = rows.find((r) => Number(r.id) === 1);
-  if (one && env.database && String(one.db_name) !== String(env.database)) return refuse(`tenant 1's schema on the registry ${masterDb} is not the one this shell's environment names in \`database\`: this is not the server, or not the checkout, the registry was made for`);
-  const p = plan(rows, { only: request.only ?? null, from: request.from ?? null });
+  const implicitId = implicitTenantId();
+  const wired = rows.find((r) => Number(r.id) === implicitId);
+  const shellDb = env.database === undefined || env.database === null ? '' : String(env.database);
+  // The registry puts this shell's schema under ANOTHER id: that tenant is the wired one, whatever this shell says.
+  const holder = shellDb ? rows.find((r) => String(r.db_name) === shellDb && Number(r.id) !== implicitId) : undefined;
+  if (holder) return refuse(`the registry ${masterDb} puts the schema this shell's environment names in \`database\` under tenant ${Number(holder.id)}, and this shell takes tenant ${implicitId} for the environment-wired one: set IMPLICIT_TENANT_ID=${Number(holder.id)} in this shell, as the service has it`);
+  if (implicitId === PLATFORM_TENANT_ID) {
+    if (wired && shellDb && String(wired.db_name) !== shellDb) return refuse(`tenant ${implicitId}'s schema on the registry ${masterDb} is not the one this shell's environment names in \`database\`: this is not the server, or not the checkout, the registry was made for — or the environment-wired tenant no longer holds id ${implicitId} and this shell lacks IMPLICIT_TENANT_ID`);
+  } else {
+    // The shell says the wired tenant is not tenant 1: that is proven against the registry, or nothing is run.
+    if (!wired) return refuse(`the registry ${masterDb} has no tenant ${implicitId}, and this shell's IMPLICIT_TENANT_ID says that is the environment-wired tenant`);
+    if (!shellDb) return refuse(`this shell's environment names no \`database\`, so IMPLICIT_TENANT_ID = ${implicitId} cannot be checked against the registry ${masterDb}`);
+    if (String(wired.db_name) !== shellDb) return refuse(`tenant ${implicitId}'s schema on the registry ${masterDb} is not the one this shell's environment names in \`database\`: IMPLICIT_TENANT_ID does not name the environment-wired tenant`);
+  }
+  const p = plan(rows, { only: request.only ?? null, from: request.from ?? null, implicitId });
   if (p.problem) return refuse(p.problem);
 
   const selection = request.only != null ? ` --only ${request.only}` : request.from != null ? ` --from ${request.from}` : '';
@@ -382,6 +409,7 @@ async function migrate(conn, request, io) {
   const names = (list) => (list.length ? list.map((t) => t.slug).join(', ') : 'none');
 
   log(`migrate — ${apply ? 'APPLY' : 'CHECK (each script in its read-only mode)'}; ${script.rel} (sha256 ${script.sha256.slice(0, 12)}…); registry schema ${masterDb}; time limit ${asked.timeoutS} s per tenant`);
+  if (implicitId !== PLATFORM_TENANT_ID) log(`  order: tenant ${implicitId}, the environment-wired tenant, first (the canary); then the others by id`);
   for (const s of p.skipped) log(`  skipped: ${who(s.target)} ${s.why} — not migrated`);
   if (p.before.length) log(`  not in this run (before --from): ${names(p.before)}`);
   const recording = apply ? await ledgerThere(ctx) : false;
@@ -400,7 +428,7 @@ async function migrate(conn, request, io) {
       if (interrupted !== null) { out.notRun = p.selected.slice(i); return; }
       const t = p.selected[i];
       log(`\ntenant ${t.id} (${t.slug}) → schema ${t.db_name}`);
-      if (appModules && t.id !== 1) log(`  ! WARNING: ${script.rel} loads app modules (../lib/ or ../services/). Its statements go to ${who(t)}'s schema, but any value it derives from the environment or from those modules (the app's address, the firm's time zone, an encryption key, a bucket) is TENANT 1's — read the script first`);
+      if (appModules && t.id !== implicitId) log(`  ! WARNING: ${script.rel} loads app modules (../lib/ or ../services/). Its statements go to ${who(t)}'s schema, but any value it derives from the environment or from those modules (the app's address, the firm's time zone, an encryption key, a bucket) is TENANT ${implicitId}'s — read the script first`);
       const startedAt = now();
       const hold = { stop: null };
       live = hold;

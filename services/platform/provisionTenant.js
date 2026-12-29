@@ -105,7 +105,7 @@ const EMAIL_RE = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
 // A statement of the template that ran before the run stopped, met again at the resume point.
 const ALREADY_THERE = Object.freeze(['ER_TABLE_EXISTS_ERROR', 'ER_TRG_ALREADY_EXISTS', 'ER_MULTIPLE_PRI_KEY', 'ER_DUP_KEYNAME', 'ER_FK_DUP_NAME', 'ER_CHECK_CONSTRAINT_DUP_NAME']);
 
-const SECOND_ROW_WARNING = 'this would be the registry\'s SECOND tenant row: within about a minute every running instance stops answering tenant 1 to code that names no tenant (NO_TENANT at every no-ambient site, for the life of each process). The no-ambient list must be empty first (AI_CONTEXT §40). To go on knowingly: --i-know-second-row';
+const SECOND_ROW_WARNING = `this would be the registry's SECOND tenant row: within about a minute every running instance stops answering tenant ${rules.IMPLICIT_ID} to code that names no tenant (NO_TENANT at every no-ambient site, for the life of each process). The no-ambient list must be empty first (AI_CONTEXT §40). To go on knowingly: --i-know-second-row`;
 
 const q = (name) => '`' + String(name).replace(/`/g, '``') + '`';
 // A database-level GRANT's schema name is written as THIS server reads it — asked of the server each time
@@ -148,18 +148,18 @@ const ZONE_UNKNOWN = (zone) => `the database server does not know the time zone 
 async function ownedByTenantOne(ctx, hostnames) {
   if (!hostnames.length) return null;
   const [one] = await ctx.send(`SELECT db_name FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [rules.IMPLICIT_ID]);
-  if (!one) return 'the registry has no tenant 1 — create it first: node scripts/ycMasterCreate.js';
+  if (!one) return `the registry has no tenant ${rules.IMPLICIT_ID} — create it first: node scripts/ycMasterCreate.js`;
   const [own] = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [one.db_name, 'hosts']);
-  if (Number(own.n) !== 1) return 'tenant 1\'s database has no `hosts` table to check the host names against';
+  if (Number(own.n) !== 1) return `tenant ${rules.IMPLICIT_ID}'s database has no \`hosts\` table to check the host names against`;
   // a name stored with a trailing dot or in another case is the same name to a browser
   const ownHosts = await ctx.send(`SELECT hostname FROM ${q(one.db_name)}.\`hosts\` WHERE TRIM(TRAILING '.' FROM LOWER(hostname)) IN (?)`, [hostnames]);
-  if (ownHosts.length) return `host ${String(ownHosts[0].hostname).toLowerCase().replace(/\.$/, '')} is one of tenant 1's own hosts (its \`hosts\` table)`;
+  if (ownHosts.length) return `host ${String(ownHosts[0].hostname).toLowerCase().replace(/\.$/, '')} is one of tenant ${rules.IMPLICIT_ID}'s own hosts (its \`hosts\` table)`;
   // … and the host of its app_url setting, which it answers on whether or not a hosts row names it
   const [settings] = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [one.db_name, 'app_settings']);
-  if (Number(settings.n) !== 1) return 'tenant 1\'s database has no `app_settings` table to check the host names against';
+  if (Number(settings.n) !== 1) return `tenant ${rules.IMPLICIT_ID}'s database has no \`app_settings\` table to check the host names against`;
   const [appUrl] = await ctx.send(`SELECT \`value\` FROM ${q(one.db_name)}.\`app_settings\` WHERE \`key\` = ?`, ['app_url']);
   const appHost = hostOfUrl(appUrl && appUrl.value);
-  if (appHost && hostnames.includes(appHost)) return `host ${appHost} is the host of tenant 1's app_url setting`;
+  if (appHost && hostnames.includes(appHost)) return `host ${appHost} is the host of tenant ${rules.IMPLICIT_ID}'s app_url setting`;
   return null;
 }
 
@@ -234,8 +234,21 @@ function validateRequest(input, { platformZone } = {}) {
   if (!isTimeZone(r.timezone)) problems.push('the time zone is not an IANA zone name (Area/City) — there is no default: a default would be another firm\'s zone');
   let id = null;
   if (r.id !== undefined && r.id !== null) {
-    if (!Number.isSafeInteger(r.id) || r.id <= rules.IMPLICIT_ID) problems.push(`the tenant id must be a whole number above ${rules.IMPLICIT_ID}`);
+    // While the implicit tenant is tenant 1 no id at or below it is given out, as before. Once it is another id,
+    // id 1 is the platform tenant's alone (slug `platform`), and the implicit id is never given to a second tenant.
+    const implicitIsPlatform = rules.IMPLICIT_ID === rules.PLATFORM_ID;
+    if (implicitIsPlatform) {
+      if (!Number.isSafeInteger(r.id) || r.id <= rules.IMPLICIT_ID) problems.push(`the tenant id must be a whole number above ${rules.IMPLICIT_ID}`);
+      else id = r.id;
+    } else if (!Number.isSafeInteger(r.id) || r.id < 1) problems.push('the tenant id must be a positive whole number');
+    else if (r.id === rules.IMPLICIT_ID) problems.push(`tenant id ${rules.IMPLICIT_ID} is the environment-wired tenant's — it is not created or changed here`);
+    else if (r.id === rules.PLATFORM_ID && slug !== rules.PLATFORM_SLUG) problems.push(`tenant id ${rules.PLATFORM_ID} is the platform tenant's: only the slug "${rules.PLATFORM_SLUG}" takes it`);
     else id = r.id;
+  }
+  if (slug === rules.PLATFORM_SLUG && id !== rules.PLATFORM_ID) {
+    problems.push(rules.IMPLICIT_ID === rules.PLATFORM_ID
+      ? `the slug "${rules.PLATFORM_SLUG}" is the platform tenant's, which holds id ${rules.PLATFORM_ID} — and id ${rules.PLATFORM_ID} is the environment-wired tenant here (env IMPLICIT_TENANT_ID is unset or ${rules.PLATFORM_ID}), so it cannot be created`
+      : `the slug "${rules.PLATFORM_SLUG}" is the platform tenant's: it is created with --id ${rules.PLATFORM_ID}`);
   }
   const alertRecipients = r.alertRecipients == null ? '' : String(r.alertRecipients).trim();
   if (alertRecipients !== '' && !alertRecipients.split(',').every((a) => EMAIL_RE.test(a.trim()))) problems.push('the alert recipients are not a comma-separated list of email addresses');
@@ -277,6 +290,46 @@ async function mark(ctx, step, status, detail = null) {
 async function registryUnseen(conn, { masterDb = DEFAULT_MASTER } = {}) {
   context(conn, { masterDb });                                            // the name's shape
   return cannotSee({ query: (sql, values) => conn.query({ sql, values, timeout: STATEMENT_MS }) }, masterDb);
+}
+
+/**
+ * Is the tenant THIS PROCESS takes for the environment-wired one (lib/tenant.js: env IMPLICIT_TENANT_ID, unset = 1)
+ * the one the registry puts in this shell's schema (env `database`)? → problem text, or null. Read-only.
+ * Every verb here judges by that id — which tenant has no stored credentials, is never suspended, owns the hosts no
+ * other tenant may take — so a shell that lacks IMPLICIT_TENANT_ID after the renumbering would treat the platform
+ * tenant as the wired one and the wired one as ordinary. A registry that puts this shell's schema under ANOTHER id is
+ * always a problem. Beyond that, while the implicit id is 1 a shell with no `database`, or a registry with no row 1
+ * (or no `tenants` table yet), is not judged here: each verb says its own. With another implicit id the claim is
+ * proven or the verb is refused. No schema's name is put in the text.
+ * WHAT IT DOES NOT CHECK: while the implicit id is 1, a shell with NO `database` in its environment is judged by
+ * nothing — the holder rule needs the schema's name — so such a shell, run after the renumbering without
+ * IMPLICIT_TENANT_ID, would take the platform tenant (row 1) for the wired one. scripts/tenants.js loads `.env`,
+ * which names `database` wherever the app runs; a shell built by hand with only the admin_* values is the gap.
+ */
+async function wiredTenantProblem(conn, { masterDb = DEFAULT_MASTER, database } = {}) {
+  const ctx = context(conn, { masterDb });
+  const implicitId = rules.IMPLICIT_ID;
+  const strict = implicitId !== rules.PLATFORM_ID;
+  const shellDb = database === undefined || database === null ? '' : String(database).trim();
+  let row;
+  let holder;
+  try {
+    [row] = await ctx.send(`SELECT db_name FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [implicitId]);
+    if (shellDb) [holder] = await ctx.send(`SELECT id FROM ${ctx.m}.\`tenants\` WHERE db_name = ? AND id <> ?`, [shellDb, implicitId]);
+  } catch (err) {
+    if (!strict) return null;                                             // no registry to read: the verb says so itself
+    return `the registry ${masterDb} could not be read to check IMPLICIT_TENANT_ID = ${implicitId} against it (${String((err && err.code) || 'ERROR')})`;
+  }
+  // The registry puts this shell's schema under ANOTHER id: that tenant is the wired one, whatever this shell says.
+  if (holder) return `the registry ${masterDb} puts the schema this shell's environment names in \`database\` under tenant ${Number(holder.id)}, and this shell takes tenant ${implicitId} for the environment-wired one: set IMPLICIT_TENANT_ID=${Number(holder.id)} in this shell, as the service has it`;
+  if (!strict) {
+    if (!row || !shellDb || String(row.db_name) === shellDb) return null;
+    return `tenant ${implicitId} on the registry ${masterDb} is not in the schema this shell's environment names in \`database\`: this is not the server the registry was made for — or the environment-wired tenant no longer holds id ${implicitId} and this shell lacks IMPLICIT_TENANT_ID`;
+  }
+  if (!row) return `the registry ${masterDb} has no tenant ${implicitId}, and this shell's IMPLICIT_TENANT_ID says that is the environment-wired tenant`;
+  if (!shellDb) return `this shell's environment names no \`database\`, so IMPLICIT_TENANT_ID = ${implicitId} cannot be checked against the registry ${masterDb}`;
+  if (String(row.db_name) !== shellDb) return `tenant ${implicitId} on the registry ${masterDb} is not in the schema this shell's environment names in \`database\`: IMPLICIT_TENANT_ID does not name the environment-wired tenant`;
+  return null;
 }
 
 /** The registry's tables this code needs, or the reason it cannot work. Read-only. */
@@ -464,7 +517,7 @@ const STEPS = Object.freeze([
       if (!await engineKnowsZone(ctx, ctx.request.timezone)) return { state: 'problem', text: ZONE_UNKNOWN(ctx.request.timezone) };
       if (ctx.request.docBucket !== null && !await bucketColumnThere(ctx)) return { state: 'problem', text: NO_BUCKET_COLUMN(ctx.masterDb) };
       const [one] = await ctx.send(`SELECT slug, db_name FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [rules.IMPLICIT_ID]);
-      if (one && (one.slug === ctx.request.slug || String(one.db_name).toLowerCase() === ctx.request.dbName)) return { state: 'problem', text: 'that slug or database is tenant 1\'s — tenant 1 is not created or changed here' };
+      if (one && (one.slug === ctx.request.slug || String(one.db_name).toLowerCase() === ctx.request.dbName)) return { state: 'problem', text: `that slug or database is tenant ${rules.IMPLICIT_ID}'s — tenant ${rules.IMPLICIT_ID} is not created or changed here` };
       if ((await ledgerRows(ctx)).has('abandoned')) return { state: 'problem', text: `tenant ${ctx.tenantId} was abandoned (its ledger says so): its slug and id stay used and it is not built again` };
       if (ctx.validated) return { state: 'done' };       // this run judged it; its ledger row waits for the tenants row
       const led = await ledgerRows(ctx);
@@ -482,8 +535,8 @@ const STEPS = Object.freeze([
       const byName = new Map(hostRows.map((r) => [r.hostname, r]));
       const mine = rows.find((r) => r.slug === request.slug);
       const one = rows.find((r) => Number(r.id) === rules.IMPLICIT_ID);
-      if (!one) return { state: 'problem', text: 'the registry has no tenant 1 — create it first: node scripts/ycMasterCreate.js' };
-      if (mine && Number(mine.id) === rules.IMPLICIT_ID) return { state: 'problem', text: 'that slug is tenant 1\'s — tenant 1 is not created or changed here' };
+      if (!one) return { state: 'problem', text: `the registry has no tenant ${rules.IMPLICIT_ID} — create it first: node scripts/ycMasterCreate.js` };
+      if (mine && Number(mine.id) === rules.IMPLICIT_ID) return { state: 'problem', text: `that slug is tenant ${rules.IMPLICIT_ID}'s — tenant ${rules.IMPLICIT_ID} is not created or changed here` };
       // tenant 1 serves the hosts of its own `hosts` table whatever the registry says: none of them, in any status
       const ownHost = await ownedByTenantOne(ctx, request.hosts.map((h) => h.hostname));
       if (ownHost) return { state: 'problem', text: ownHost };
@@ -686,7 +739,7 @@ function context(conn, { masterDb = DEFAULT_MASTER, log = console.log } = {}) {
  * step; the caller prints the GO / NO-GO line from the result (`problem` is
  * the reason of a NO-GO).
  */
-async function provision(conn, input, { apply = false, masterDb = DEFAULT_MASTER, platformZone = null, allowSecondRow = false, dumpPath = DUMP_PATH, log = console.log } = {}) {
+async function provision(conn, input, { apply = false, masterDb = DEFAULT_MASTER, platformZone = null, allowSecondRow = false, dumpPath = DUMP_PATH, log = console.log, wired = null } = {}) {
   const ctx = context(conn, { masterDb, log });
   const v = validateRequest(input, { platformZone });
   ctx.request = v.request;
@@ -697,6 +750,11 @@ async function provision(conn, input, { apply = false, masterDb = DEFAULT_MASTER
     for (const p of v.problems) log(`  ✗ ${p}`);
     out.problem = `${v.problems.length} problem(s) in the request`;
     return out;
+  }
+  // the command line's shell: is it wired to the tenant it says it is (wiredTenantProblem) — the first thing READ
+  if (wired) {
+    const wrong = await wiredTenantProblem(conn, { masterDb, database: wired.database });
+    if (wrong) { out.problem = wrong; out.wired = true; return out; }
   }
   const notReady = await registryFault(ctx);
   if (notReady) { log(`  ✗ ${notReady}`); out.problem = 'the registry is not ready'; return out; }
@@ -883,7 +941,7 @@ async function storeCredentials(conn, { slug, credentials, cipher, login, apply 
   const ctx = context(conn, { masterDb, log });
   const t = await tenantBySlug(ctx, String(slug || ''));
   if (!t) return { ok: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
-  if (t.id === rules.IMPLICIT_ID) return { ok: false, problem: 'tenant 1 keeps its credentials in the service\'s environment — it has no row', tenantId: t.id };
+  if (t.id === rules.IMPLICIT_ID) return { ok: false, problem: `tenant ${rules.IMPLICIT_ID} keeps its credentials in the service's environment — it has no row`, tenantId: t.id };
   if (!cipher || typeof cipher.encrypt !== 'function' || typeof cipher.decrypt !== 'function') return { ok: false, problem: 'no credential cipher (lib/masterCredentials.js)', tenantId: t.id };
   if (typeof login !== 'function') return { ok: false, problem: 'no way to prove that the accounts log in', tenantId: t.id };
   const given = credentials && typeof credentials === 'object' ? credentials : {};
@@ -971,7 +1029,7 @@ async function activate(conn, { slug, apply = false, masterDb = DEFAULT_MASTER, 
   const ctx = context(conn, { masterDb, log });
   const t = await tenantBySlug(ctx, String(slug || ''));
   if (!t) return { ok: false, changed: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
-  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: 'tenant 1 is not managed here', tenantId: t.id };
+  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: `tenant ${rules.IMPLICIT_ID} is not managed here`, tenantId: t.id };
   ctx.tenantId = t.id;
   const { faults, hosts } = await activationFaults(ctx, t);
   // the tenant's database as it is NOW (the request's own values are not known here: presence only)
@@ -1021,7 +1079,7 @@ async function suspend(conn, { slug, apply = false, masterDb = DEFAULT_MASTER, l
   const ctx = context(conn, { masterDb, log });
   const t = await tenantBySlug(ctx, String(slug || ''));
   if (!t) return { ok: false, changed: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
-  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: 'tenant 1 cannot be suspended: every registry load would be refused (implicit_not_active)', tenantId: t.id };
+  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: `tenant ${rules.IMPLICIT_ID} cannot be suspended: every registry load would be refused (implicit_not_active)`, tenantId: t.id };
   if (t.status === 'suspended') { log('  = suspended already'); return { ok: true, changed: false, problem: null, tenantId: t.id, pending: 0 }; }
   if (t.status !== 'active') return { ok: false, changed: false, problem: `tenant ${t.id} is ${t.status}, not active`, tenantId: t.id };
   log(`  ${apply ? 'will' : 'would'}: set tenant ${t.id} (${t.slug}) active → suspended`);
@@ -1103,7 +1161,7 @@ async function operatorLogin(conn, { slug, password, apply = false, masterDb = D
   const ctx = context(conn, { masterDb, log });
   const t = await tenantBySlug(ctx, String(slug || ''));
   if (!t) return { ok: false, changed: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
-  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: 'tenant 1 has no seeded operator: its people sign in, and change a password, in the app', tenantId: t.id };
+  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: `tenant ${rules.IMPLICIT_ID} has no seeded operator: its people sign in, and change a password, in the app`, tenantId: t.id };
   if (t.status !== 'active' && t.status !== 'suspended') return { ok: false, changed: false, problem: `tenant ${t.id} is ${t.status}, not active or suspended — no host answers for it yet: activate it first`, tenantId: t.id };
   const fault = operatorPasswordFault(password);
   if (fault) return { ok: false, changed: false, problem: fault, tenantId: t.id };
@@ -1200,7 +1258,7 @@ async function setDocBucket(conn, { slug, docBucket, clear = false, apply = fals
   const t = await tenantBySlug(ctx, String(slug || ''));
   if (!t) return { ok: false, changed: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
   const no = (problem) => ({ ok: false, changed: false, problem, tenantId: t.id });
-  if (t.id === rules.IMPLICIT_ID) return no('tenant 1\'s document bucket is the service\'s DOC_BUCKET (its environment) — its registry row is not read for it');
+  if (t.id === rules.IMPLICIT_ID) return no(`tenant ${rules.IMPLICIT_ID}'s document bucket is the service's DOC_BUCKET (its environment) — its registry row is not read for it`);
   const named = docBucket !== undefined && docBucket !== null;
   if (clear && named) return no('--clear takes no name: give --doc-bucket <name> to set one, or --clear alone to take the bucket away');
   if (!clear && !named) return no('no bucket name: give --doc-bucket <name>, or --clear to take the tenant\'s bucket away (never implied)');
@@ -1299,6 +1357,6 @@ async function status(conn, { slug, masterDb = DEFAULT_MASTER, seedNotes = false
 }
 
 module.exports = Object.freeze({
-  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, operatorLogin, setDocBucket, list, status, registryUnseen,
+  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, operatorLogin, setDocBucket, list, status, registryUnseen, wiredTenantProblem,
   STEPS, STEP_NAMES, CREDENTIAL_ROLES, LEDGER, DEFAULT_MASTER, SECOND_ROW_WARNING, SEED_USERS, OPERATOR_USER, OPERATOR_USERNAME, OPERATOR_STEP, DOC_BUCKET_STEP, kindOf,
 });

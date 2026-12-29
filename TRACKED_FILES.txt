@@ -896,6 +896,7 @@ ref/migrations/2026-12-28_migadu_fk1_mailbox_send_credential.sql
 ref/migrations/2026-12-28_yc_master_doc_bucket.sql
 ref/migrations/2026-12-29_ai_user_b1_grant_approved_by.sql
 ref/migrations/2026-12-29_leads_l3c_appt_attribution.sql
+ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql
 ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1417,6 +1418,7 @@ scripts/ycMasterCreate.js
 scripts/ycMasterDocBucket.js
 scripts/ycMasterMigrationsLedger.js
 scripts/ycMasterProvisioningLedger.js
+scripts/ycMasterRenumber.js
 scripts/yisramailC1Migrate.js
 scripts/yisramailC2Migrate.js
 scripts/yisramailC3Migrate.js
@@ -2229,6 +2231,7 @@ tests/fixtures/tenMigrate/scripts/echoEnv.js
 tests/fixtures/tenMigrate/scripts/hang.js
 tests/fixtures/tenMigrate/scripts/ignoresSchema.js
 tests/fixtures/tenMigrate/scripts/noApply.js
+tests/fixtures/tenR0/spineChild.js
 tests/fixtures/tenantEntry.base.json
 tests/fixtures/tenantSettingsLoad.base.json
 tests/fixtures/tokenTenantChainNoJest.fixture.js
@@ -2916,8 +2919,10 @@ tests/tenantEntry.stack.test.js
 tests/tenantEntry.test.js
 tests/tenantEntry.unset.capture.test.js
 tests/tenantFor.test.js
+tests/tenantImplicitId.test.js
 tests/tenantIsolation.mysql.test.js
 tests/tenantKeys.chain.test.js
+tests/tenantLiteralOne.sweep.test.js
 tests/tenantMigrate.mysql.test.js
 tests/tenantMigrate.rules.test.js
 tests/tenantNotices.test.js
@@ -2931,6 +2936,7 @@ tests/tenantProvisioning.rules.test.js
 tests/tenantRecords.test.js
 tests/tenantRegistry.chain.test.js
 tests/tenantRegistry.test.js
+tests/tenantRenumber.mysql.test.js
 tests/tenantSettingsLoad.oneTenant.capture.test.js
 tests/tenantSpine.sweep.test.js
 tests/tenantState.sweep.test.js

@@ -78,7 +78,7 @@ describe('validateRequest and lib/tenant.js apply() judge a row alike', () => {
   test('it reads the loader\'s own rule objects, not copies', () => {
     jest.resetModules();
     const tenant = require('../lib/tenant');
-    expect(Object.keys(tenant.rules).sort()).toEqual(['DB_NAME_MAX', 'DB_NAME_RE', 'HOST_KINDS', 'HOST_RE', 'HOST_ROLES', 'HOST_STATUSES', 'IMPLICIT_ID', 'LIVE_STATUSES', 'RESERVED_SLUGS', 'SLUG_RE', 'STATUSES']);
+    expect(Object.keys(tenant.rules).sort()).toEqual(['DB_NAME_MAX', 'DB_NAME_RE', 'HOST_KINDS', 'HOST_RE', 'HOST_ROLES', 'HOST_STATUSES', 'IMPLICIT_ID', 'LIVE_STATUSES', 'PLATFORM_ID', 'PLATFORM_SLUG', 'RESERVED_SLUGS', 'SLUG_RE', 'STATUSES']);
     expect(Object.isFrozen(tenant.rules)).toBe(true);
     const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'platform', 'provisionTenant.js'), 'utf8');
     // no rule is spelt again in the service: no slug / schema / host pattern of its own
@@ -655,7 +655,7 @@ describe('provision --doc-bucket says what set-doc-bucket says when this shell h
     const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tenants.js'), 'utf8');
     expect(src.split('this shell has no DOC_BUCKET, so').length - 1).toBe(1);
     expect((src.match(/env\.DOC_BUCKET/g) || []).length).toBe(2);                 // both in warnNoEnvBucket's one condition
-    expect((src.match(/log\(NO_ENV_BUCKET_WARNING\)/g) || []).length).toBe(1);
+    expect((src.match(/log\(noEnvBucketWarning\(\)\)/g) || []).length).toBe(1);        // R0: the text names the implicit tenant's id, so it is built when it is said
     expect((src.match(/\bwarnNoEnvBucket\(env, log\)/g) || []).length).toBe(3);   // the function, provision, set-doc-bucket
   });
 });

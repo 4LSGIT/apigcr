@@ -4,7 +4,7 @@
 // of the registry with its hosts, which database credentials are stored, where
 // its provisioning and its migrations stand, and whether its own database
 // answers. READ-ONLY, and the one caller is routes/admin.platform.js — a
-// stepped-up superuser on tenant 1. Operator's side: ref/TENANCY_RUNBOOK.md,
+// stepped-up superuser on the implicit tenant. Operator's side: ref/TENANCY_RUNBOOK.md,
 // "Seeing tenants in the app".
 //
 // THE REGISTRY is read through the control-plane handle the caller injects
@@ -50,7 +50,7 @@
 // the command line's own rule, fed the LATEST ledger row of each tenant and
 // script (all it reads). A registry without the ledger table gives null.
 //
-// SCHEMA DRIFT (PC2.5): is an ACTIVE tenant's schema in step with tenant 1's?
+// SCHEMA DRIFT (PC2.5): is an ACTIVE tenant's schema in step with the implicit tenant's?
 // services/platform/schemaDrift.js reads both through their own pools — every
 // statement with the server's own time limit, one read out on a pool at a
 // time (a second asker waits for that read) — and compares. It costs some ten
@@ -171,7 +171,7 @@ function askHealth(pool) {
 // and when a later check fails.
 const driftCache = new Map();
 
-function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = () => ({ enabled: true }), implicitId = 1 } = {}) {
+function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = () => ({ enabled: true }), implicitId = require('../../lib/tenant').rules.IMPLICIT_ID } = {}) {
   if (!masterPool || typeof masterPool.query !== 'function') throw new TypeError('tenantOverview: masterPool is required');
   if (typeof tenantPoolFor !== 'function') throw new TypeError('tenantOverview: tenantPoolFor is required');
 
@@ -250,7 +250,7 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
 
   const withHealth = async (row) => ({ ...row, health: row.status === 'active' ? await healthOf(row) : null });
 
-  // Drift is asked of an ACTIVE tenant other than tenant 1 (the reference): no pool is built for any other.
+  // Drift is asked of an ACTIVE tenant other than the implicit tenant (the reference): no pool is built for any other.
   const driftable = (row) => row.status === 'active' && row.isImplicit !== true;
 
   // What is kept for this tenant and still fresh, or null.
@@ -264,11 +264,11 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
   // The list's part of a result: the counts, never the findings.
   const driftCounts = (d) => (d === null ? null : { behind: d.behind, ahead: d.ahead, comments: d.comments, orphans: d.orphans, checkedAt: d.checkedAt, error: d.error });
 
-  // One tenant's schema against tenant 1's, now. Never throws: a failure is a code, and is not kept.
+  // One tenant's schema against the implicit tenant's, now. Never throws: a failure is a code, and is not kept.
   async function driftOf(row, reference) {
     const checkedAt = iso(Number(now()));
     try {
-      if (!reference) throw failure('DRIFT_NO_REFERENCE', 'tenant 1 is not on the registry');
+      if (!reference) throw failure('DRIFT_NO_REFERENCE', `tenant ${implicitId} is not on the registry`);
       const poolOf = (r) => tenantPoolFor({ id: r.id, slug: r.slug, status: r.status });
       const res = await schemaDrift.check(poolOf(reference), poolOf(row));
       const capped = schemaDrift.cap(res.findings, DRIFT_FINDINGS_MAX);

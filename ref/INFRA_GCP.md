@@ -217,6 +217,24 @@ export command). Non-secret values inline.
   since `services/dropboxServiceLegacy.js` was deleted (2026-12-19; Dropbox auth is
   a Connections credential) — all five can come off the service.
 - **AI / misc:** `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `BADGE_DEVICE_TOKEN`
+- **Which tenant the service is, and token versions (both UNSET in production):**
+  `IMPLICIT_TENANT_ID` is the registry id of the tenant this service is wired
+  to by its environment (`lib/tenant.js`): unset or blank is 1; any other
+  value must be a positive whole number written plainly, or the boot stops.
+  It is changed only together with the registry row, in the order
+  `ref/TENANCY_RUNBOOK.md` "Renumbering a tenant / the platform tenant" gives
+  — set alone, the new revision is refused its registry load and never takes
+  traffic. A shell that runs `scripts/tenants.js` needs the same value in its
+  `.env`. `JWT_VERSION`: every staff token carries `ver` (1 when unset) and is
+  refused when the variable is set to another number
+  (`lib/auth.jwtOrApiKey.js`, `lib/auth.requireAuth.js`). Raising it acts on
+  EVERY tenant of the service at once: every staff user is signed out, and
+  every connected AI app stops — a grant records the version it was made
+  under (1 while unset), is refused under another, and at its next token
+  request is written revoked (`mcp_grants`, reason `jwt_version`;
+  `services/mcpOauthTokens.js`), which setting the variable back does not
+  undo: each person connects the app again. It does not end portal tokens,
+  upload tickets, booking form signatures or elevation tokens.
 - **Tenant registry (set in production: `MASTER_DATABASE`, `MASTER_DB_USER`,
   `MASTER_DB_PASSWORD`, `MASTER_CREDENTIALS_KEY` and `DOC_BUCKET`):**
   `MASTER_DATABASE` is the switch: set, the service reads its tenants from

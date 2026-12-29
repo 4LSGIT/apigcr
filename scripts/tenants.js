@@ -53,18 +53,18 @@
  *                                        read from stdin and, when disabled, is
  *                                        enabled. CHECK by default: says what
  *                                        would change (a password it has now is
- *                                        REPLACED). Never tenant 1.
+ *                                        REPLACED). Never the implicit tenant.
  *   set-doc-bucket <slug> --doc-bucket <name> [--apply]
  *   set-doc-bucket <slug> --clear [--apply]
  *                                        records which document bucket is the
  *                                        tenant's (the bucket is made first, by
  *                                        the storage runbook), or takes the
  *                                        name away. CHECK by default. Refuses
- *                                        tenant 1 (its bucket is the service's
+ *                                        the implicit tenant (its bucket is the service's
  *                                        DOC_BUCKET), a name another tenant
  *                                        holds, and a swap of one name for
  *                                        another (clear first). A name is never
- *                                        compared with tenant 1's own bucket
+ *                                        compared with the implicit one's bucket
  *                                        here (it is not on the registry): one
  *                                        `!` line says so when this shell has
  *                                        no DOC_BUCKET. `--clear` also works
@@ -77,7 +77,7 @@
  *           [-- <arguments handed on to the script>]
  *                                        runs ONE migration script (a file
  *                                        directly in scripts/) on every active
- *                                        and suspended tenant's schema, tenant 1
+ *                                        and suspended tenant's schema, the implicit
  *                                        first, then by id — each as a child
  *                                        process whose env `database` names that
  *                                        tenant's schema. Without --apply every
@@ -103,7 +103,7 @@
  *                                        document alone and every other line goes
  *                                        to the error stream. Is each active or
  *                                        suspended tenant's schema in step with
- *                                        tenant 1's? Reads the server's own
+ *                                        the implicit tenant's? Reads the server's own
  *                                        description of both (tables, columns,
  *                                        indexes, foreign keys, checks, triggers,
  *                                        views) and prints, per tenant, "in step"
@@ -121,6 +121,15 @@
  *   every verb: [--master <schema>]      the registry schema (default yc_master)
  *
  * ── INPUT THAT IS NOT AN ARGUMENT ────────────────────────────────────────────
+ *   IMPLICIT_TENANT_ID     which tenant is the environment-wired ("implicit")
+ *                          one: the id lib/tenant.js reads, unset = 1. This
+ *                          shell must say what the service says (keep it in
+ *                          `.env` once the service has it): every verb judges
+ *                          by it — canary order, the five verbs the implicit
+ *                          tenant is refused, the drift reference — and every
+ *                          verb but `list` first proves it against the
+ *                          registry: that id's row must be in the schema this
+ *                          shell's `database` names, else NO-GO.
  *   PLATFORM_APP_ZONE      the platform's app zone (provision): a host on it is
  *                          kind 'platform', any other 'custom'. In no committed
  *                          file — this repository is public.
@@ -189,7 +198,7 @@ const show = (v) => (SHOWN.test(String(v)) ? String(v) : '<value>');
 /** The command that comes next for a tenant in this state. */
 function nextFor(st, provisioning, base, tail, accountsPrinted) {
   const slug = st.tenant.slug;
-  if (st.tenant.id === 1) return `${base} list${tail}`;
+  if (st.tenant.id === implicitTenantId()) return `${base} list${tail}`;
   const undone = st.steps.find((s) => s.status !== 'done' && s.name !== 'credentials' && s.name !== 'activate');
   if (undone) return `${base} provision … --apply (step ${undone.name} is ${undone.status})`;
   if (st.credentialRoles.length < provisioning.CREDENTIAL_ROLES.length) {
@@ -233,12 +242,14 @@ function connectLogin({ host, port } = {}) {
  * (child_process.spawn — the migrate verb's children) }.
  * → { ok } — the last line logged is the GO / NO-GO line.
  */
-const NO_ENV_BUCKET_WARNING = '  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant 1\'s here — confirm tenant 1\'s bucket by hand: it must not be this name';
-// The name tenant 1 holds is not on the registry, so no check here can see it. The service refuses a
+// The id of the tenant this process's environment is wired to (lib/tenant.js: env IMPLICIT_TENANT_ID, unset = 1).
+const implicitTenantId = () => require('../lib/tenant').rules.IMPLICIT_ID;       // lazy require: `.env` is loaded first
+const noEnvBucketWarning = () => `  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant ${implicitTenantId()}'s here — confirm tenant ${implicitTenantId()}'s bucket by hand: it must not be this name`;
+// The name the implicit tenant holds is not on the registry, so no check here can see it. The service refuses a
 // row that names it only where ITS environment has DOC_BUCKET; this shell's environment is not the service's.
 // Every verb that gives a tenant a bucket name says so through this one function.
 function warnNoEnvBucket(env, log) {
-  if (env.DOC_BUCKET === undefined || String(env.DOC_BUCKET).trim() === '') log(NO_ENV_BUCKET_WARNING);
+  if (env.DOC_BUCKET === undefined || String(env.DOC_BUCKET).trim() === '') log(noEnvBucketWarning());
 }
 
 async function main(argv, io) {
@@ -261,6 +272,15 @@ async function main(argv, io) {
   if (verb !== 'provision') {
     const blind = await provisioning.registryUnseen(conn, { masterDb });
     if (blind) return noGo(`${blind}. Nothing was changed.`);
+  }
+
+  // Which tenant is the environment-wired one is this shell's claim (IMPLICIT_TENANT_ID); every verb below judges by
+  // it. `list` only prints rows and `migrate` proves the claim itself (services/platform/migrateTenants.js).
+  const implicitId = implicitTenantId();
+  // (`provision` asks it itself, after the request has been judged: a bad request is refused before anything is read.)
+  if (verb !== 'list' && verb !== 'migrate' && verb !== 'provision') {
+    const wired = await provisioning.wiredTenantProblem(conn, { masterDb, database: env.database });
+    if (wired) return noGo(`${wired}. Nothing was changed. Next: ${base} list${tail}`);
   }
 
   if (verb === 'list') {
@@ -291,8 +311,10 @@ async function main(argv, io) {
       apply, masterDb, log,
       platformZone: String(env.PLATFORM_APP_ZONE || '').trim().toLowerCase() || null,
       allowSecondRow: !!flags['--i-know-second-row'],
+      wired: { database: env.database },
     });
     if (!r.ok) {
+      if (r.wired) return noGo(`${r.problem}. Nothing was changed. Next: ${base} list${tail}`);
       if (r.failed) return noGo(`${r.problem}. Steps marked ✓ above stay done. Run again to resume: ${rerun} --apply`);
       return noGo(`${r.problem} (above); ${r.ran.length ? `${r.ran.length} step(s) ran before it` : 'nothing was changed'}. Fix it, then: ${rerun}`);
     }
@@ -346,19 +368,18 @@ async function main(argv, io) {
     const PRINTED = 50;
     const only = one(flags, '--only');
     const rows = await provisioning.list(conn, { masterDb });
-    // The reference is the IMPLICIT tenant — today id 1, "tenant 1" in every text here. A platform tenant is to take
-    // id 1 (ruled); the id below follows lib/tenant.js, the words are changed then.
-    const referenceId = require('../lib/tenant').rules.IMPLICIT_ID;
+    // The reference is the IMPLICIT tenant, the one every migration reaches first: its id follows lib/tenant.js.
+    const referenceId = implicitId;
     const reference = rows.find((r) => Number(r.id) === referenceId);
-    if (!reference) return noGo(`tenant 1 is not on the registry ${masterDb}: there is nothing to compare with. Nothing was changed.`);
+    if (!reference) return noGo(`tenant ${referenceId} is not on the registry ${masterDb}: there is nothing to compare with. Nothing was changed.`);
     const walked = rows.filter((r) => Number(r.id) !== referenceId && (r.status === 'active' || r.status === 'suspended'));
-    if (only !== undefined && !walked.some((r) => r.slug === only)) return noGo(`--only ${show(only)} names no active or suspended tenant other than tenant 1. Nothing was changed. Next: ${base} list${tail}`);
+    if (only !== undefined && !walked.some((r) => r.slug === only)) return noGo(`--only ${show(only)} names no active or suspended tenant other than tenant ${referenceId}. Nothing was changed. Next: ${base} list${tail}`);
     const targets = only === undefined ? walked : walked.filter((r) => r.slug === only);
     // a failure is said as a code: a database error's text can hold a schema's name
     const codeOf = (e) => { const c = String((e && e.code) || 'ERROR') + (e && typeof e.reason === 'string' ? `:${e.reason}` : ''); return /^[A-Za-z0-9_:.-]{1,80}$/.test(c) ? c : 'ERROR'; };
     let ref;
-    try { ref = await drift.read(conn, reference.db_name); } catch (e) { return noGo(`tenant 1's schema could not be read (${codeOf(e)}). Nothing was changed.`); }
-    say('drift — read-only; every tenant\'s schema against tenant 1\'s, as the server describes them');
+    try { ref = await drift.read(conn, reference.db_name); } catch (e) { return noGo(`tenant ${referenceId}'s schema could not be read (${codeOf(e)}). Nothing was changed.`); }
+    say(`drift — read-only; every tenant's schema against tenant ${referenceId}'s, as the server describes them`);
     const report = [];
     for (const t of targets) {
       const entry = { id: Number(t.id), slug: t.slug, status: t.status, error: null, summary: null, findings: [] };
@@ -382,14 +403,14 @@ async function main(argv, io) {
       }
       if (more > 0) log(`    … and ${more} more (--json prints every one)`);
     }
-    if (flags['--json']) log(JSON.stringify({ reference: 'tenant 1', tenants: report }, null, 2));
+    if (flags['--json']) log(JSON.stringify({ reference: `tenant ${referenceId}`, tenants: report }, null, 2));
     const off = report.filter((r) => r.error || r.summary.behind || r.summary.ahead || r.summary.orphans);
     if (off.length) {
       const said = off.map((r) => (r.error ? `${r.slug}: could not be read (${r.error})` : `${r.slug}: ${r.summary.behind} behind, ${r.summary.ahead} ahead${r.summary.orphans ? `, ${r.summary.orphans} custom column(s) no field accounts for` : ''}`));
       return noGo(`${said.join('; ')}. Nothing was changed. Next: ${base} migrations${tail}`);
     }
     const notes = report.filter((r) => r.summary.comments).map((r) => `${r.slug}: ${r.summary.comments}`);
-    return go(`${report.length} tenant(s) in step with tenant 1${notes.length ? ` (note: comments differ and nothing else — ${notes.join(', ')})` : ''}. Next: ${base} migrations${tail}`);
+    return go(`${report.length} tenant(s) in step with tenant ${referenceId}${notes.length ? ` (note: comments differ and nothing else — ${notes.join(', ')})` : ''}. Next: ${base} migrations${tail}`);
   }
 
   const slug = positional[0];
@@ -404,7 +425,7 @@ async function main(argv, io) {
     for (const s of st.steps) log(`  step ${s.name}: ${s.status}`);
     for (const s of st.records || []) log(`  step ${s.name}: ${s.status}`);
     for (const n of st.notes || []) log(`  note: ${n}`);
-    if (st.tenant.id === 1) log('  document bucket: the service\'s DOC_BUCKET (tenant 1\'s row is not read for it)');
+    if (st.tenant.id === implicitId) log(`  document bucket: the service's DOC_BUCKET (tenant ${implicitId}'s row is not read for it)`);
     else log(`  document bucket: ${st.docBucketColumn ? (st.docBucket === null ? 'none' : st.docBucket) : 'none — this registry has no doc_bucket column yet (node scripts/ycMasterDocBucket.js)'}`);
     log(`  credentials stored for: ${st.credentialRoles.length ? st.credentialRoles.join(', ') : 'none'}`);
     // the tenant's last migration ledger rows: a courtesy like the notes above — a read that fails gives no section
