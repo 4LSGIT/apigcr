@@ -24,7 +24,7 @@ settle() { [ "$SKIP" = 1 ] && return 0; sleep "$SLOW"; faults '[]'; }
 
 scen "K0 the whole sequence on a terminal, real waits and time limits"
 [ "$SKIP" = 1 ] || ( unset D5_POLL D5_SIGN_WAIT D5_CORS_WAIT D5_TIMEOUT_DIV
-  for x in "precheck $BN" "bucket $BN" "iam $BN" "cors $BN $O1 $O2" "verify $BN" "status $BN" "rollback $BN" "status $BN"; do
+  for x in "precheck $BN" "bucket $BN" "iam $BN" "cors $BN" "verify $BN" "status $BN" "rollback $BN" "status $BN"; do
     pty none x $x; [ "$RC" = 0 ] || { echo "  FAIL [K0] $x rc=$RC: $LAST"; exit 1; }
     printf '%s' "$LAST" | grep -q " — GO" || { echo "  FAIL [K0] $x: $LAST"; exit 1; }
   done ); K0RC=$?; [ "$SKIP" = 1 ] && K0RC=0; check "every stage GO on a pty with the real settings" '[ $K0RC = 0 ]'
@@ -50,27 +50,27 @@ faults '[]'; run iam $BN; check "rerun GO" 'lastm "IAM OK"'; check "both grants"
 
 scen "K3 Ctrl-C while the CORS write is in flight (it lands): rerun GO with nothing left to write"
 prep bucket $BN; prep iam $BN; slow "^PATCH api.localhost/storage/v1/b/$BN\$" after_hang 5
-ptyf int "PATCH api.localhost/storage/v1/b/$BN\?" cors $BN $O1 $O2; intr
-check "the NO-GO line names the rerun with its origins" 'lastm "Rerun: bash ~/d5_bucket.sh cors $BN $O1 $O2 "'
-check "the write had landed" "cors_is $O1 $O2"
-settle; run cors $BN $O1 $O2; check "rerun GO, no change" 'lastm "CORS OK.*\(no change\) — GO"'; check "stub holds it" "cors_is $O1 $O2"; check "rerun wrote nothing" '[ -z "$(mutations)" ]'
+ptyf int "PATCH api.localhost/storage/v1/b/$BN\?" cors $BN; intr
+check "the NO-GO line names the rerun" 'lastm "Rerun: bash ~/d5_bucket.sh cors $BN \(it reads"'
+check "the write had landed" cors_any
+settle; run cors $BN; check "rerun GO, no change" 'lastm "CORS OK.*\(no change\) — GO"'; check "stub holds it" cors_any; check "rerun wrote nothing" '[ -z "$(mutations)" ]'
 
 scen "K4 Ctrl-C while signing in verify: rerun GO"
-prep bucket $BN; prep iam $BN; prep cors $BN $O1; slow ":signBlob" hang
+prep bucket $BN; prep iam $BN; prep cors $BN; slow ":signBlob" hang
 ptyf int ":signBlob" verify $BN; intr
 faults '[]'; run verify $BN; check "rerun GO" 'lastm "VERIFY OK"'
 
 scen "K5 Ctrl-C while the rollback's bucket delete is in flight (it lands): rerun GO"
-prep bucket $BN; prep iam $BN; prep cors $BN $O1; slow "^DELETE api.localhost/storage/v1/b/$BN\$" after_hang 5
+prep bucket $BN; prep iam $BN; prep cors $BN; slow "^DELETE api.localhost/storage/v1/b/$BN\$" after_hang 5
 ptyf int "DELETE api.localhost/storage/v1/b/$BN\?" rollback $BN; intr
 check "the delete had landed" '[ "$(buckets)" = "[]" ]'
 settle; run rollback $BN; check "rerun GO" 'lastm "ROLLED BACK"'; check "rerun wrote nothing" '[ -z "$(mutations)" ]'
 
 scen "K6 terminal lost while the CORS write is in flight (it lands): rerun GO"
 prep bucket $BN; prep iam $BN; slow "^PATCH api.localhost/storage/v1/b/$BN\$" after_hang 5
-ptyf hup "PATCH api.localhost/storage/v1/b/$BN\?" cors $BN $O1
+ptyf hup "PATCH api.localhost/storage/v1/b/$BN\?" cors $BN
 check "stopped (not finished)" '[ "$RC" != 0 ]'
-settle; run cors $BN $O1; check "rerun GO, no change" 'lastm "CORS OK.*\(no change\) — GO"'; check "stub holds it" "cors_is $O1"
+settle; run cors $BN; check "rerun GO, no change" 'lastm "CORS OK.*\(no change\) — GO"'; check "stub holds it" cors_any
 
 scen "K7 Ctrl-C in precheck, during a read whose output is redirected: nothing changed"
 slow 'serviceAccounts/[^:]*$' hang

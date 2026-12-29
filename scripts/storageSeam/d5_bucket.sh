@@ -14,9 +14,9 @@
 #   bash ~/d5_bucket.sh iam      <bucket>   object access for the app's service account on THAT
 #                                           bucket only; it may sign URLs as itself; IAM
 #                                           Credentials API on
-#   bash ~/d5_bucket.sh cors     <bucket> <origin> [<origin>…]
-#                                           browser uploads from exactly these https origins
-#                                           (run again with another list: the list is replaced)
+#   bash ~/d5_bucket.sh cors     <bucket>   browser uploads from a page on any origin (it takes
+#                                           no origin; a bucket that still lists exact origins
+#                                           gets the any-origin rule in their place)
 #   bash ~/d5_bucket.sh verify   <bucket>   checks all of the above by effect; keeps a probe object
 #   bash ~/d5_bucket.sh status   <bucket>   read-only: where everything stands, and the next command
 #
@@ -25,7 +25,7 @@
 #                                           the probe object.
 #
 # <bucket>: lsg-yc-docs-<tenant> — lowercase letters, digits and hyphens, 3 to 63 characters.
-# <origin>: https://host — no path, no port, no trailing slash, no wildcard.
+# No origin is named anywhere: what lets a browser send a file is the signed URL the app makes.
 # This script changes nothing on Cloud Run and does not tell the app about the bucket: the name
 # is recorded for the tenant separately.
 #
@@ -41,11 +41,17 @@ PROBE=_d5/probe.txt
 PROBE_TEXT='YisraCase document storage D5 probe object. Not client data. Kept on purpose: the verify stage of scripts/storageSeam/d5_bucket.sh reads it. See ref/INFRA_GCP.md.'
 # The CORS rule is what the app's browser upload needs (services/gcsDocumentProvider.js directUpload:
 # one PUT to a V4 signed URL carrying UPLOAD_HEADERS); tests/storageD5BucketCors.test.js fails when
-# the two drift. x-goog-content-length-range is for an upload size cap the provider does not send yet.
+# the two drift.
+# The rule allows ANY origin (Fred, 2026-12-29). The origin was never the permission: the browser
+# sends the bytes to a URL the app signed for ONE new object (create-once, expiring, size-capped),
+# with no cookie and no login, so a page on another origin holds nothing unless the app gave it
+# such a URL. A list of origins only meant a hand-run command per bucket for every new host name.
+CORS_ORIGIN="*"
 CORS_METHODS="PUT GET HEAD"; CORS_HEADERS="Content-Type x-goog-if-generation-match x-goog-meta-yc-path x-goog-meta-yc-name x-goog-content-length-range ETag"; CORS_AGE=3600
 # what a browser's preflight for that PUT asks for: the request's header names, lowercase, sorted
 UPLOAD_HEADERS="content-type x-goog-content-length-range x-goog-if-generation-match x-goog-meta-yc-name x-goog-meta-yc-path"
-APP_ORIGIN=https://app.4lsg.com; DENIED_ORIGIN=https://not-allowed.example
+# the origin verify's preflight is sent from: one nobody ever named, so only an any-origin rule allows it
+ANY_ORIGIN=https://any-origin.example
 CMD=${1:-}; B=${2:-}; if [ $# -ge 2 ]; then shift 2; else shift $#; fi
 # Harness seams (unset in Cloud Shell): where anonymous / signed-URL requests go, and wait lengths.
 GCS_PUBLIC=${D5_GCS_PUBLIC:-}; POLL=${D5_POLL:-15}; SIGN_WAIT=${D5_SIGN_WAIT:-180}; CORS_WAIT=${D5_CORS_WAIT:-60}; TDIV=${D5_TIMEOUT_DIV:-1}
@@ -60,15 +66,6 @@ name_problem() {
   case "$b" in "$PREFIX"?*) ;; *) echo "this script only touches buckets named $PREFIX<tenant>"; return;; esac
   case "$b" in *-) echo "a bucket name ends with a letter or a digit"; return;; esac
 }
-origin_problem() {
-  local LC_ALL=C o=$1 h
-  case "$o" in *\**) echo "a wildcard is not allowed: name each origin"; return;; esac
-  case "$o" in http://*) echo "http:// is not allowed (https only)"; return;; https://*) ;; *) echo "an origin starts with https://"; return;; esac
-  h=${o#https://}
-  case "$h" in */) echo "no trailing slash"; return;; */*) echo "no path: the origin is https://host and nothing more"; return;; *:*) echo "no port"; return;; esac
-  [[ "$h" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "that is not a host name (lowercase letters, digits, dots and hyphens)"; return; }
-  [ "$o" != "$DENIED_ORIGIN" ] || { echo "that is the origin the verify stage expects to be refused"; return; }
-}
 usage()  { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
 refuse() { echo "$1 — NO-GO. Nothing was changed and nothing was called."; exit 2; }
 
@@ -78,14 +75,10 @@ case "$CMD" in
 esac
 why=$(name_problem "$B")
 [ -z "$why" ] || refuse "BUCKET NAME $(printf '%q' "$B") REFUSED: $why"
-ORIGINS=(); PARTS=""
+PARTS=""
 case "$CMD" in
   cors)
-    [ $# -ge 1 ] || refuse "CORS NEEDS AT LEAST ONE ORIGIN (bash ~/d5_bucket.sh cors $B https://host …; to remove CORS: bash ~/d5_bucket.sh rollback $B cors)"
-    for o in "$@"; do
-      why=$(origin_problem "$o"); [ -z "$why" ] || refuse "ORIGIN $(printf '%q' "$o") REFUSED: $why"
-      case " ${ORIGINS[*]:-} " in *" $o "*) ;; *) ORIGINS+=("$o");; esac   # a repeated origin counts once
-    done ;;
+    [ $# = 0 ] || refuse "CORS TAKES NO ORIGIN: the rule now allows browser uploads from any origin, so none is named (got $# more word(s)). Run: bash ~/d5_bucket.sh cors $B (to remove CORS: bash ~/d5_bucket.sh rollback $B cors)" ;;
   rollback)
     [ $# -le 1 ] || refuse "ROLLBACK TAKES ONE PART AT MOST (bash ~/d5_bucket.sh rollback $B [cors|iam|bucket])"
     case "${1:-}" in "") PARTS="cors iam bucket";; cors|iam|bucket) PARTS=$1;;
@@ -120,10 +113,8 @@ pub()     {  # the public URL for a storage URL (identity in Cloud Shell)
   u=$(printf '%s' "$u" | sed -E "s#^https://([a-z0-9._-]+)\.storage\.googleapis\.com/#${GCS_PUBLIC%%://*}://\1.$h/#; s#^https://storage\.googleapis\.com/#$GCS_PUBLIC/#")
   printf '%s' "$u"
 }
-# the command a GO / NO-GO line names (cors needs its origins: the app's own is offered)
-cmdline() { case $1 in
-  cors) echo "bash ~/d5_bucket.sh cors $B $APP_ORIGIN   (add every other https origin this firm's pages are served on)" ;;
-  *)    echo "bash ~/d5_bucket.sh $1 $B" ;; esac; }
+# the command a GO / NO-GO line names
+cmdline() { echo "bash ~/d5_bucket.sh $1 $B"; }
 
 # ── reading the live state ────────────────────────────────────────────────────
 # bucket_state → BSTATE = present | absent | taken | unknown ; $TMP/bucket.json when present
@@ -160,7 +151,7 @@ cors_rules()   { jq -r '(.cors // []) | length' "$TMP/bucket.json"; }
 cors_origins() { jq -r '(.cors // [])[] | (.origin // [])[]' "$TMP/bucket.json" | sort -u; }
 # Prints one line per thing that is not as the cors stage writes it (empty = as written, or no CORS).
 cors_wrong() {
-  jq -r --arg m "$CORS_METHODS" --arg h "$CORS_HEADERS" --argjson age "$CORS_AGE" '
+  jq -r --arg o "$CORS_ORIGIN" --arg m "$CORS_METHODS" --arg h "$CORS_HEADERS" --argjson age "$CORS_AGE" '
     def same(f; got; want): if (got | sort) == (want | sort) then empty else "\(f): are \(got|tojson), must be \(want|tojson)" end;
     (.cors // []) as $c
     | if ($c | length) == 0 then empty
@@ -169,10 +160,13 @@ cors_wrong() {
         | same("CORS methods"; ($r.method // []); ($m | split(" "))),
           same("CORS response headers"; ($r.responseHeader // []); ($h | split(" "))),
           (if ($r.maxAgeSeconds // null) == $age then empty else "CORS max age (seconds): is \($r.maxAgeSeconds // null | tojson), must be \($age)" end),
-          (if (($r.origin // []) | length) == 0 then "CORS origins: there are none" else empty end),
-          (($r.origin // [])[] | select(test("^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$") | not)
-            | "CORS origin \(tojson): must be a plain https://host")
+          (if ($r.origin // []) == [$o] then empty else "CORS origins: are \($r.origin // [] | tojson), must be \([$o] | tojson)" end)
       end' "$TMP/bucket.json"
+}
+# true when the bucket holds the rule this script wrote before the any-origin decision: ONE rule,
+# right in everything but its origins, which are a list of plain https://host
+cors_old() {
+  [ "$(cors_rules)" = 1 ] && [ "$(cors_wrong | grep -c .)" = 1 ] && jq -e '(.cors[0].origin // []) | length > 0 and all(.[]; test("^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"))' "$TMP/bucket.json" >/dev/null 2>&1
 }
 
 # stops the stage unless the bucket is there with every field as specified
@@ -236,7 +230,8 @@ survey() {  # read-only; sets NEXT; counts FAILS
     else bad "could not read the bucket IAM policy"; showerr; fi
     local cwrong; cwrong=$(cors_wrong)
     if [ "$(cors_rules)" = 0 ]; then note "no CORS on the bucket yet — the cors stage sets it"; need_cors=1
-    elif [ -z "$cwrong" ]; then ok "CORS: browser uploads allowed from $(cors_origins | tr '\n' ' ')"
+    elif [ -z "$cwrong" ]; then ok "CORS: browser uploads allowed from any origin"
+    elif cors_old; then note "CORS is the old rule, which allows exactly: $(cors_origins | tr '\n' ' ')— the cors stage puts the any-origin rule in its place"; need_cors=1
     else printf '%s\n' "$cwrong" | while IFS= read -r l; do echo "  PROBLEM: $l"; done; FAILS=$((FAILS + $(printf '%s\n' "$cwrong" | grep -c .))); fi
     g 60 storage objects describe "gs://$B/$PROBE" --format='value(name)' >/dev/null && ok "probe object $PROBE present" || note "no probe object yet — verify uploads it"
   fi
@@ -336,43 +331,39 @@ iam() {
 }
 
 # ── cors ──────────────────────────────────────────────────────────────────────
-# The browser PUTs a file's bytes straight to a V4 signed URL, so the bucket must allow the
-# page's origin. A firm's pages may be served on its own domain as well as the app's.
+# The browser PUTs a file's bytes straight to a V4 signed URL, so the bucket must answer the
+# page's preflight. ONE rule, any origin (why: at CORS_ORIGIN above).
 cors() {
-  local want had w rc change=""
-  want=$(printf '%s\n' "${ORIGINS[@]}" | sort -u)
-  nogo "CORS NOT DONE — NO-GO. Rerun: bash ~/d5_bucket.sh cors $B ${ORIGINS[*]} (it reads what is set and carries on)."
+  local w rc was change=""
+  nogo "CORS NOT DONE — NO-GO. Rerun: $(cmdline cors) (it reads what is set and carries on)."
   say "1 the bucket must exist exactly as specified"
   need_bucket
   say "2 CORS as it is"
-  had=$(cors_origins); w=$(cors_wrong)
-  if [ "$(cors_rules)" = 0 ]; then echo "none"
+  w=$(cors_wrong)
+  if [ "$(cors_rules)" = 0 ]; then echo "none"; was=none
   else
     jq -c '.cors' "$TMP/bucket.json" | sed 's/^/  /'
-    [ -z "$w" ] || { printf '%s\n' "$w" | sed 's/^/  not as this script writes it — /'; echo "  it is replaced whole"; }
+    if [ -z "$w" ]; then was=ours
+    elif cors_old; then was=old; change="it replaced the old rule, which allowed exactly: $(cors_origins | tr '\n' ' ')"; echo "  the old rule (exact origins) — it is replaced by the any-origin rule"
+    else was=other; change="the rule that was there was replaced whole "; printf '%s\n' "$w" | sed 's/^/  not as this script writes it — /'; echo "  it is replaced whole"; fi
   fi
-  if [ "$(cors_rules)" = 1 ] && [ -z "$w" ] && [ "$had" = "$want" ]; then
-    say "3 nothing to set: the bucket already allows exactly these origins"
+  if [ "$was" = ours ]; then
+    say "3 nothing to set: the bucket already allows any origin"
     change="no change"
   else
-    say "3 set it: ${CORS_METHODS// /, } from ${ORIGINS[*]}"
-    jq -n --arg m "$CORS_METHODS" --arg h "$CORS_HEADERS" --argjson age "$CORS_AGE" \
-      '[{origin: $ARGS.positional, method: ($m | split(" ")), responseHeader: ($h | split(" ")), maxAgeSeconds: $age}]' \
-      --args "${ORIGINS[@]}" > "$TMP/cors.json"
+    say "3 set it: ${CORS_METHODS// /, } from any origin"
+    jq -n --arg o "$CORS_ORIGIN" --arg m "$CORS_METHODS" --arg h "$CORS_HEADERS" --argjson age "$CORS_AGE" \
+      '[{origin: [$o], method: ($m | split(" ")), responseHeader: ($h | split(" ")), maxAgeSeconds: $age}]' > "$TMP/cors.json"
     g 120 storage buckets update "gs://$B" --cors-file="$TMP/cors.json"; rc=$?
     showerr; timedout $rc
     bucket_state; [ "$BSTATE" = present ] || stop "could not read the bucket back ($BSTATE)"
-    [ "$(cors_rules)" = 1 ] && [ -z "$(cors_wrong)" ] && [ "$(cors_origins)" = "$want" ] || stop "the bucket's CORS is not what was sent: $(jq -c '.cors // []' "$TMP/bucket.json")"
-    local add rem
-    add=$(comm -13 <(printf '%s\n' "$had") <(printf '%s\n' "$want") | grep . | tr '\n' ' ')
-    rem=$(comm -23 <(printf '%s\n' "$had") <(printf '%s\n' "$want") | grep . | tr '\n' ' ')
-    change="added: ${add:-nothing }· removed: ${rem:-nothing }"
-    [ -z "$w" ] || change="${change}· the rule that was there was replaced whole "
-    echo "  $change"
+    [ "$(cors_rules)" = 1 ] && [ -z "$(cors_wrong)" ] || stop "the bucket's CORS is not what was sent: $(jq -c '.cors // []' "$TMP/bucket.json")"
+    [ "$was" != none ] || change="set; there was no CORS before "
+    echo "  ${change}"
   fi
   say "4 read back"
   jq -r '.cors[0] | "  origins \(.origin | join(" ")) · methods \(.method | join(" ")) · response headers \(.responseHeader | join(" ")) · max age \(.maxAgeSeconds)s"' "$TMP/bucket.json"
-  nogo ""; echo; echo "CORS OK — gs://$B allows browser uploads from exactly: $(printf '%s' "$want" | tr '\n' ' ') (${change% }) — GO. Next: $(cmdline verify) (if this stage hit a time limit earlier, run status in a minute first to confirm the origins)"
+  nogo ""; echo; echo "CORS OK — gs://$B allows browser uploads from any origin (${change% }) — GO. Next: $(cmdline verify) (if this stage or a rollback hit a time limit earlier, run status in a minute first to confirm the rule)"
 }
 
 # ── verify ────────────────────────────────────────────────────────────────────
@@ -385,8 +376,9 @@ preflight() {
   PF_METHODS=$(tr -d '\r' < "$TMP/pf.h" 2>/dev/null | awk 'tolower($1) == "access-control-allow-methods:" { $1 = ""; print }' | tail -1 | tr -d ' ')
   PF_HEADERS=$(tr -d '\r' < "$TMP/pf.h" 2>/dev/null | awk 'tolower($1) == "access-control-allow-headers:" { $1 = ""; print }' | tail -1 | tr -d ' ' | tr 'A-Z' 'a-z')
 }
-# allowed = this origin, the PUT, and EVERY header the upload sends (header names compare without case)
-pf_allows() { case $PF_CODE in 200|204) ;; *) return 1;; esac; [ "$PF_ORIGIN" = "$1" ] || return 1
+# allowed = this origin (storage names it, or answers * for an any-origin rule), the PUT, and EVERY
+# header the upload sends (header names compare without case)
+pf_allows() { case $PF_CODE in 200|204) ;; *) return 1;; esac; [ "$PF_ORIGIN" = "$1" ] || [ "$PF_ORIGIN" = "*" ] || return 1
               local h; for h in $UPLOAD_HEADERS; do case ",$PF_HEADERS," in *",$h,"*) ;; *) return 1;; esac; done
               case ",$PF_METHODS," in *,PUT,*) return 0;; esac; return 1; }
 
@@ -395,7 +387,7 @@ verify() {
   say "1 bucket fields"
   bucket_state; [ "$BSTATE" = present ] || stop "gs://$B is not there ($BSTATE). Run: $(cmdline bucket)"
   local w; w=$(bucket_wrong); [ -z "$w" ] && ok "every field as specified" || { printf '%s\n' "$w" | sed 's/^/  PROBLEM: /'; FAILS=$((FAILS + $(printf '%s\n' "$w" | grep -c .))); }
-  local origins norigins=0 cw; origins=$(cors_origins); cw=$(cors_wrong)
+  local cw; cw=$(cors_wrong)
   say "2 who may do what"
   if bucket_policy; then
     has_binding "$TMP/bpol.json" $ROLE_OBJ "serviceAccount:$SA" && ok "$ROLE_OBJ on gs://$B for the service account" || bad "the service account has no $ROLE_OBJ on gs://$B"
@@ -425,9 +417,9 @@ verify() {
   fi
   say "3 CORS as configured"
   if [ "$(cors_rules)" = 0 ]; then bad "no CORS on the bucket: a browser cannot upload to it. Run: $(cmdline cors)"
-  elif [ -n "$cw" ]; then printf '%s\n' "$cw" | sed 's/^/  PROBLEM: /'; FAILS=$((FAILS + $(printf '%s\n' "$cw" | grep -c .)))
-  else ok "one rule: ${CORS_METHODS} from $(printf '%s' "$origins" | tr '\n' ' ') · max age ${CORS_AGE}s"; fi
-  norigins=$(printf '%s\n' "$origins" | grep -c .)
+  elif [ -z "$cw" ]; then ok "one rule: ${CORS_METHODS} from any origin · max age ${CORS_AGE}s"
+  elif cors_old; then bad "the bucket holds the old CORS rule, which allows exactly: $(cors_origins | tr '\n' ' ')— a page on any other origin cannot upload. Run: $(cmdline cors)"
+  else printf '%s\n' "$cw" | sed 's/^/  PROBLEM: /'; FAILS=$((FAILS + $(printf '%s\n' "$cw" | grep -c .))); fi
   say "4 probe object gs://$B/$PROBE"
   printf '%s' "$PROBE_TEXT" > "$TMP/probe.txt"
   local md5; md5=$(openssl md5 -binary "$TMP/probe.txt" | base64)
@@ -464,30 +456,21 @@ verify() {
     showerr; SIGN="NOT proven here: you cannot impersonate the service account, so it is left to the app's own storage check"
   elif [ $apiok = 1 ]; then bad "could not sign a URL"; showerr
   fi
-  say "7 a browser's preflight for an upload: allowed from each origin, refused from any other"
-  if [ "$norigins" -gt 0 ]; then
-    local o t1
-    while IFS= read -r o; do
-      case "$o" in *\**) echo "  $o is a wildcard, not an origin a browser sends: no preflight for it"; continue;; esac
-      t1=$SECONDS
-      while :; do  # a new CORS setting can take a little while to reach storage
-        preflight "$o"; pf_allows "$o" && break
-        [ $((SECONDS - t1)) -ge "$CORS_WAIT" ] && break
-        echo "  preflight from $o: HTTP $PF_CODE, not allowed yet — waiting for the setting to reach storage"; sleep "$POLL"
-      done
-      pf_allows "$o" && ok "preflight (PUT + upload headers) from $o: HTTP $PF_CODE, allowed" \
-        || bad "preflight from $o is NOT allowed (HTTP $PF_CODE, allow-origin '${PF_ORIGIN}', allow-methods '${PF_METHODS}', allow-headers '${PF_HEADERS}'; asked for PUT with ${UPLOAD_HEADERS// /,})"
-    done <<< "$origins"
-    preflight "$DENIED_ORIGIN"
-    case $PF_CODE in
-      ""|000) bad "preflight from $DENIED_ORIGIN got no answer, so nothing is known about other origins" ;;
-      *) [ -z "$PF_ORIGIN" ] && ok "preflight from $DENIED_ORIGIN: HTTP $PF_CODE with no allow-origin (refused)" \
-           || bad "preflight from $DENIED_ORIGIN is ALLOWED (allow-origin '$PF_ORIGIN'): the bucket accepts origins nobody named" ;;
-    esac
-  else echo "  skipped: the bucket has no CORS origin (3 above)"; fi
+  say "7 a browser's preflight for an upload, from an origin nobody named: allowed"
+  if [ "$(cors_rules)" != 0 ]; then
+    local t1=$SECONDS
+    while :; do  # a new CORS setting can take a little while to reach storage
+      preflight "$ANY_ORIGIN"; pf_allows "$ANY_ORIGIN" && break
+      [ -z "$cw" ] || break   # the rule itself is not the any-origin rule (3 above): waiting changes nothing
+      [ $((SECONDS - t1)) -ge "$CORS_WAIT" ] && break
+      echo "  preflight from $ANY_ORIGIN: HTTP $PF_CODE, not allowed yet — waiting for the setting to reach storage"; sleep "$POLL"
+    done
+    pf_allows "$ANY_ORIGIN" && ok "preflight (PUT + upload headers) from $ANY_ORIGIN: HTTP $PF_CODE, allowed (allow-origin '${PF_ORIGIN}')" \
+      || bad "preflight from $ANY_ORIGIN is NOT allowed (HTTP $PF_CODE, allow-origin '${PF_ORIGIN}', allow-methods '${PF_METHODS}', allow-headers '${PF_HEADERS}'; asked for PUT with ${UPLOAD_HEADERS// /,})"
+  else echo "  skipped: the bucket has no CORS (3 above)"; fi
   echo
   if [ "$FAILS" = 0 ]; then
-    nogo ""; echo "VERIFY OK — gs://$B: bucket, access, signing ($SIGN) and browser uploads from $norigins origin(s) all as specified — GO. Next: none in this script; the bucket is ready and nothing uses it yet (send this log to the manager). To see it again: $(cmdline status)"
+    nogo ""; echo "VERIFY OK — gs://$B: bucket, access, signing ($SIGN) and browser uploads from any origin all as specified — GO. Next: none in this script; the bucket is ready and nothing uses it yet (send this log to the manager). To see it again: $(cmdline status)"
   else
     nogo ""; echo "VERIFY: $FAILS problem(s) above — NO-GO. Send this log to the manager."; exit 1
   fi

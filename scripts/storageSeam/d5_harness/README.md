@@ -48,8 +48,8 @@ log, so it arrives while that request is in flight.
   asserted on the call log, and its refusal on a bucket holding a file is asserted for all
   three parts. Outcomes are asserted on the stub's state, independently of the script's own
   read-back.
-- `suite_names.sh`: every refused shape of a bucket name, an origin and a rollback part, on
-  every stage: exit 2, one NO-GO line, **not one request reached the stub** and its state is
+- `suite_names.sh`: every refused shape of a bucket name and a rollback part, and any word
+  after the bucket on `cors` (it takes no origin), on every stage: exit 2, one NO-GO line, **not one request reached the stub** and its state is
   identical. The stub holds buckets named `lsg-yc-comms-archive`, `lsg-yc-migration` and
   `uploads.4lsg.com`, empty, so a check that stopped refusing would delete them.
 - `suite_interrupts.sh`: the whole sequence on a pseudo-terminal with the real waits and
@@ -65,9 +65,21 @@ log, so it arrives while that request is in flight.
 The CORS rule itself is tied to the app outside this harness: `tests/storageD5BucketCors.test.js`
 (jest) asks the real `services/gcsDocumentProvider.js` `directUpload` for an upload and fails
 when its method or any header it returns is missing from the script's `CORS_METHODS`,
-`CORS_HEADERS` or the preflight's `UPLOAD_HEADERS`. Here, V13e to V13g cover a rule that
-lacks one of those headers, a storage answer that lacks one, and a rule spelled in another
-case.
+`CORS_HEADERS` or the preflight's `UPLOAD_HEADERS`, or when `CORS_ORIGIN` is not `*`. Here,
+V13e to V13g cover a rule that lacks one of those headers, a storage answer that lacks one,
+and a rule spelled in another case.
+
+The rule allows any origin, and `cors` takes none. The rule the script wrote before that
+(right in everything, with a list of exact https origins) is "the old rule" (`old_rule` in
+`h.sh`): `precheck` and `status` note it and name `cors` as the next command (GO, since
+uploads from the listed pages still work), `cors` replaces it and its GO line says which
+origins it replaced (C2, with one, two and five origins), `verify` counts it as a problem
+(V11). Any other rule that is not the script's own is a problem everywhere and is replaced
+whole by `cors` (P9b, P9e to P9g, C7 to C7d). `verify` sends ONE preflight, from
+`https://any-origin.example`, an origin nobody ever named, and accepts an answer that names
+that origin (the stub's, V1) or `*` (V1b, the stub's `first` mode on a wildcard rule); an
+answer naming another origin, none, or a status that is not 200 / 204 is NO-GO (V11b, V12,
+V12b).
 
 Every run of the script inside a suite also asserts the house rule: the last line is one
 GO or NO-GO line that agrees with the exit code, and the stage's log file under `~` ends on
@@ -102,8 +114,14 @@ Everything the comms-archive README lists (IAM evaluation and propagation, real 
 signature verification, Google's error texts), and for this script:
 
 - **How Cloud Storage answers a preflight.** The stub answers 200 with
-  `Access-Control-Allow-Origin` / `-Methods` / `-Headers` when a rule matches the origin,
-  the method and every requested header, and 200 with none of them otherwise. That is
+  `Access-Control-Allow-Origin` / `-Methods` / `-Headers` when a rule matches the origin
+  (a rule whose origin is `*` matches every origin), the method and every requested header,
+  and 200 with none of them otherwise. For a `*` rule the stub names the asking origin in
+  `Access-Control-Allow-Origin`; whether Google names the origin or answers `*` there was
+  not observed, so `verify` accepts both. Google's
+  <https://docs.cloud.google.com/storage/docs/cors-configurations> says a `*` origin
+  "allows requests from any origin" and that such requests fail when the client sets
+  `credentials: include`: the upload must go on sending no credentials (no page here does). That is
   Google's documented behaviour, not an observed one: the first `verify` on a real bucket
   is the first observation. `verify` sends the preflight a browser sends for the app's
   upload (`Access-Control-Request-Method: PUT`, `Access-Control-Request-Headers` = the
@@ -120,12 +138,14 @@ signature verification, Google's error texts), and for this script:
   not cover a browser's `content-type`, and the first real `verify` would say so: NO-GO
   naming the allow-headers that came back.
 - **A late write after a time limit.** `gcloud storage` workers outlive the time limit
-  (above). `rollback` reads back, so a late delete is harmless. For `cors` the case is
-  left as it is: a `cors` run that hit its time limit, followed quickly by a `cors` run
-  with other origins, can have its GO overwritten by the first run's late write. The
+  (above). `rollback` reads back, so a late delete is harmless. A late `cors` write is the
+  same rule every time, so a second `cors` run loses nothing to it; what is left as it is:
+  a `rollback <bucket> cors` that hit its time limit, followed quickly by `cors`, can have
+  that GO undone by the rollback's late write (and the other way round). The `cors`
   stage's GO line says to run `status` a minute later in that case.
-- **How long a CORS change takes to reach the public host.** `verify` waits up to 60 s per
-  origin; the stub applies a rule at once.
+- **How long a CORS change takes to reach the public host.** `verify` waits up to 60 s
+  when the bucket's rule is the any-origin rule and the preflight is not allowed yet (no
+  wait when the rule itself is wrong); the stub applies a rule at once.
 - **`gcloud storage cat`.** SDK 573.0.0 crashes client-side on it here (`TypeError:
   endswith first arg must be bytes`), so the script does not use it: the probe is read
   back by its MD5 (`objects describe`) and, byte for byte, through the signed URL.

@@ -11,7 +11,9 @@ export S0_PORT=${S0_PORT:-18610}          # not the s0 harness's default, so a s
 export D5_GCS_PUBLIC=$S0_GCS_PUBLIC D5_POLL=$S0_POLL D5_SIGN_WAIT=$S0_SIGN_WAIT D5_CORS_WAIT=${D5_CORS_WAIT:-3} D5_TIMEOUT_DIV=$S0_TIMEOUT_DIV
 
 BN=lsg-yc-docs-acme; BN2=lsg-yc-docs-other
+# exact origins: what the OLD rule listed (old_rule below). ANY is the origin verify's preflight is sent from.
 O1=https://app.4lsg.com; O2=https://docs.acme-law.example; O3=https://portal.acme-law.example
+ANY=https://any-origin.example
 
 # run STAGE BUCKET [ARG…]: t.sh's run, with this script's log name. Asserts the house rule on
 # EVERY run: the last line is one GO or NO-GO line that agrees with the exit code.
@@ -68,12 +70,16 @@ sa_pol()    { st "s['sa']['policy']"; }
 # cors_is ORIGIN…: the bucket holds exactly ONE rule: these origins in this order, the three methods, the six headers, 3600
 cors_is()   { local want; want=$(python3 -c 'import sys,json; print(json.dumps([{"maxAgeSeconds":3600,"method":["PUT","GET","HEAD"],"origin":sys.argv[1:],"responseHeader":["Content-Type","x-goog-if-generation-match","x-goog-meta-yc-path","x-goog-meta-yc-name","x-goog-content-length-range","ETag"]}], sort_keys=True))' "$@")
               [ "$(st "__import__('json').dumps($(bk)['res'].get('cors'), sort_keys=True)")" = "$want" ]; }
+cors_any()  { cors_is '*'; }   # the rule the cors stage writes: its one origin is the wildcard
+# old_rule ORIGIN…: the bucket holds the rule this script wrote before the any-origin decision (right in
+# everything, with a list of exact origins). Two real buckets do: one origin on one, five on the other.
+old_rule()  { [ "$SKIP" = 1 ] && return 0; spy "$(bk)['res']['cors']=[{'origin':$(python3 -c 'import sys,json; print(json.dumps(sys.argv[1:]))' "$@"),'method':['PUT','GET','HEAD'],'responseHeader':['Content-Type','x-goog-if-generation-match','x-goog-meta-yc-path','x-goog-meta-yc-name','x-goog-content-length-range','ETag'],'maxAgeSeconds':3600}]"; }
 no_cors()   { [ "$(st "'cors' in $(bk ${1:-})['res']")" = false ]; }
 # production as it is today: the comms archive stage already gave the service account the right
 # to sign as itself and enabled the IAM Credentials API
 prod_like() { spy "s['sa']['policy']['bindings']=[{'role':'roles/iam.serviceAccountTokenCreator','members':['serviceAccount:'+SA]}]; s['services_enabled'].append('iamcredentials.googleapis.com')"; }
 # another tenant's finished bucket, to prove a stage on \$BN leaves it alone
-other_tenant() { [ "$SKIP" = 1 ] && return 0; prep bucket $BN2; prep iam $BN2; prep cors $BN2 $O3; prep verify $BN2; }
+other_tenant() { [ "$SKIP" = 1 ] && return 0; prep bucket $BN2; prep iam $BN2; prep cors $BN2; prep verify $BN2; }
 other_snap()   { st "__import__('json').dumps($(bk $BN2), sort_keys=True)"; }
 calls()     { grep -cE -- "$1" "$WORK/calls.log"; }
 line_of()   { grep -nE -- "$1" "$WORK/calls.log" | head -1 | cut -d: -f1; }

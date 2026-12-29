@@ -67,6 +67,16 @@ describe('d5_bucket.sh CORS rule ↔ gcsDocumentProvider.directUpload', () => {
     expect(missing).toEqual([]);
   });
 
+  test('the rule allows any origin: the one origin it lists is the wildcard, and the cors stage takes none', () => {
+    // Fred, 2026-12-29: the signed URL is the permission, so no origin is listed.
+    expect(shellList('CORS_ORIGIN')).toEqual(['*']);
+    // the rule that is written, and the rule a bucket is judged against, both take that constant
+    expect(SCRIPT.split('[{origin: [$o], method:').length - 1).toBe(1);
+    expect(SCRIPT.split('if ($r.origin // []) == [$o] then empty').length - 1).toBe(1);
+    expect(SCRIPT.split('--arg o "$CORS_ORIGIN"').length - 1).toBe(2);
+    expect(SCRIPT).not.toMatch(/\$ARGS\.positional|ORIGINS\b/);
+  });
+
   test('verify\'s preflight asks for every header the upload sends, and for nothing the rule lacks', () => {
     const asked = shellList('UPLOAD_HEADERS');
     expect(asked).toEqual(lower(asked));                               // as a browser writes them

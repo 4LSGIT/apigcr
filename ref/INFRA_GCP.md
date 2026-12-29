@@ -445,7 +445,7 @@ Assumes fresh project or region. `P=lsg-api-425223 R=us-east1` (adjust if new pr
     per tenant (firm), named `lsg-yc-docs-<tenant>`; the script takes the name on every
     command, touches no other bucket and refuses any name without that prefix. Upload it to
     Cloud Shell and run `precheck <bucket>`, `bucket <bucket>`, `iam <bucket>`,
-    `cors <bucket> <origin> [<origin>…]`, `verify <bucket>` in turn (each ends with one GO /
+    `cors <bucket>`, `verify <bucket>` in turn (each ends with one GO /
     NO-GO line naming the next command, bucket included; reruns are safe; `status <bucket>`
     is read-only; `rollback <bucket> [cors|iam|bucket]` refuses once the bucket holds anything
     but the probe object `_d5/probe.txt`). It changes nothing on Cloud Run and does not tell
@@ -458,14 +458,17 @@ Assumes fresh project or region. `P=lsg-api-425223 R=us-east1` (adjust if new pr
       --member=serviceAccount:<PROJECT_NUMBER>-compute@developer.gserviceaccount.com --role=roles/storage.objectUser
     gcloud storage buckets update gs://<bucket> --cors-file=cors.json
     ```
-    with `cors.json` one rule: `origin` = the https origins the firm's pages are served on
-    (the app's, and the firm's own domain if it has one), `method` PUT, GET, HEAD,
+    with `cors.json` one rule: `origin` `*` (any origin: the `cors` stage takes no origin, and
+    puts this rule in the place of one that lists exact origins), `method` PUT, GET, HEAD,
     `responseHeader` Content-Type, x-goog-if-generation-match, x-goog-meta-yc-path,
     x-goog-meta-yc-name, x-goog-content-length-range, ETag, `maxAgeSeconds` 3600 — the
     browser PUTs a file's bytes straight to a V4 signed URL
-    (`services/gcsDocumentProvider.js` `directUpload`), so the bucket must allow the page's
-    origin and every header that PUT carries; `tests/storageD5BucketCors.test.js` fails when
-    the provider sends a header the script's rule lacks. Versioning is off: the 30-day soft delete is
+    (`services/gcsDocumentProvider.js` `directUpload`), so the bucket must answer the page's
+    preflight for every header that PUT carries. No origin is listed (Fred, 2026-12-29): the
+    signed URL is the permission (made by the app for one new object, create-once, expiring,
+    size-capped, with no cookie or login), and a list meant a hand-run command per bucket
+    for every new host name. `tests/storageD5BucketCors.test.js` fails when
+    the provider sends a header the script's rule lacks, or the rule's origin is not `*`. Versioning is off: the 30-day soft delete is
     the grace period. The runtime SA's right to sign as itself and the IAM Credentials API
     are step 10a's and shared by every bucket; the `iam` stage adds them only where they
     are missing, and `rollback` never removes them. The dry-run harness (the real gcloud
