@@ -5060,6 +5060,73 @@ appointment came from"). The rest:
   mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
   `storage_folders` (the default path gives `Potential - Mediation`).
 
+## From the storage-seam arc — D5c-2e-3 (2026-12-30) — deferred
+
+Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
+
+- **Found in review of D5c-2e-3, each a gate before D5c-3:**
+  - *A row deleted after the listing is brought back by the move.* On key storage the
+    sweep's move registers through the shared upsert, which sets the row active and
+    clears a pending delete. A row that turned `deleted` or `missing` between the
+    inbox listing and the move, while its object still answers, is filed and linked
+    to the case. The mail refile refuses such a row; the sweep's `keyedMove` reads
+    the row's status once, before. Read the row again inside the move.
+  - *A Docket folder renamed in the template makes every later filing ambiguous.*
+    Rows in `Docket`, the template later saying `Docket & Pleadings`: two Docket
+    names, neither numbered, so the pick returns none and each filing reads
+    `docket_folder_ambiguous`, which no retry clears. Dropbox files such a case,
+    because the case holds only its real folder. The entry below records it as "not
+    a gate"; it is one.
+  - *A second copy of a paper filed in the Dropbox era reads `key_taken`.* Content
+    hashes on key storage are `md5:…`, Dropbox's are its own; after a firm moves, the
+    two never compare equal, so the copy is not seen as a duplicate.
+  - *More than 2000 entries in the inbox with nothing to act on answers `more: true`
+    with nothing considered, for ever.* The digest stops on no progress. On
+    2026-12-30 no stored workflow step, sequence step or scheduled job on the firm's
+    tenant named `court_docs_sweep`; a loop on its `more` written later would spin.
+- **A dry run with AI naming on still makes and logs its AI call**, on either storage:
+  "writes nothing anywhere" means the provider, the registry and the court tables.
+  Not a gate.
+- **No door into the to-sort folder on key storage.** The court-document sweep reads
+  the registry's view of `court_docs_inbox_path`: the active rows of the configured
+  source directly under that path. On Dropbox staff drop PDFs into the folder; on
+  storage that hands out keys nothing puts a file there — no upload page targets the
+  path, and the free look files to its own fallback folder (a separate setting, which
+  a firm may or may not point at the same path). Until a door exists (an upload target
+  for the path, or the free look landing there) the sweep has nothing to look at.
+- **A to-sort folder of more than 2000 entries.** The registry cuts a listing by
+  name, so the same files are left out on every sweep until a listed one is filed, and
+  files a person must look at (reviews stay in the folder) can fill the listing. The
+  sweep then says `truncated` and `more: true` on every call; a caller that loops on
+  `more` without checking that a page gave it something new would not stop (the digest
+  checks). It wants a listing paged by a cursor of the file's own (modified time, id),
+  which `documentService.listFolder` does not offer.
+- **A second copy whose registration committed and whose answer was lost** is recorded
+  `review` / `storage_error` while its row is already in `Already filed`; it is no
+  longer in the folder, so nothing retries it and the file row keeps the wrong word. The
+  filing move reads the row after a failure; the second-copy move does not. Not a gate.
+- **`filed` before the claim on Dropbox.** There `court_doc_files` turns `filed` and
+  `court_docket_entries.file_id` is set by the next statement; a run that dies between
+  the two leaves a filed file whose entry names no copy, and no later run looks at it
+  (reconcile reads `moving` rows only). On key storage the claim is written first. The
+  Dropbox order was not changed in this slice (its statements were to stay as they
+  were). Not a gate.
+- **The Docket folder and the template can disagree.** On key storage the pick reads
+  the folders the case's rows pass through and the first level of the template as it
+  reads today (the 2e-2 item on `templateSubfolders`). A case whose rows sit in a
+  Docket folder that is not the template's, once the template names another for the
+  same case number, has two and every filing is `docket_folder_ambiguous` until a
+  person moves the files. Not a gate.
+- **A file filed out of the to-sort folder keeps whatever links it had.** The
+  registration adds the case link; nothing takes back a link the file held before
+  (the mail filer's `reconcilePathLinks` step). Today nothing links a file in that
+  folder. Decide with the door.
+- **A name held 500 times** makes `freeLogicalPath` throw, which the plan reads as
+  `storage_error` (retried), not `name_taken`. Not a gate.
+- **Words.** `court_doc_files.inbox_external_id`'s comment, the internal function's
+  description and manual 05 chapter 10 describe a Dropbox folder; `content_hash` holds
+  `md5:<base64>` there.
+
 ## From the storage-seam arc — D5c-2e-2 (2026-12-30) — deferred
 
 Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
@@ -5140,10 +5207,10 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
   reads, the upload stores, the registration writes: two placements of one name
   at one moment are two rows at one path (the 2c item below). `listFolder`
   answers both.
-- **`listFolder` has two readers.** The email filers' name comparison and the
-  attachment folder picker read it (D5c-2e-2); `storage_list` and the court filing's
-  folder reads still call the provider's `list`, which refuses on such storage.
-  Moving them is D5c-2e. Recursive, its folders are derived from the rows it read, so
+- **`listFolder` has three readers.** The email filers' name comparison and the
+  attachment folder picker read it (D5c-2e-2), and the court filing's folder reads
+  (D5c-2e-3); `storage_list` still calls the provider's `list`, which refuses on such
+  storage. Moving it is D5c-2e. Recursive, its folders are derived from the rows it read, so
   a truncated answer can also lack folders; a picker over a large tree wants its own
   statement.
 - **`moveRow` announces every row.** It has no `emit: false`. A folder move on

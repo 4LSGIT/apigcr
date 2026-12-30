@@ -229,7 +229,8 @@ body. Governing migrations in `ref/migrations/`.*
   folder — an unbound case is `no_case_folder` (adversary proceedings live in a subfolder
   no record names); (3) the file row is `moving` with `to_path` BEFORE the move and the
   next run settles it from the provider's `stat` (the handle is move-stable) — a move that
-  THROWS is settled by `stat` too, since a lost answer is not a failed move; (4) identity
+  THROWS is settled by `stat` too, since a lost answer is not a failed move (on storage that
+  hands out keys both read the file's `documents` row instead: §27, D5c-2e-3); (4) identity
   is the docket key `case#doc[-att]`, taken from the footer stamp whose "Page 1 of N"
   equals the file's page count — extracted text does not keep a re-filed document's stamps
   in order, so "last stamp on page one" is only the fallback, and another entry stamped
@@ -4206,6 +4207,27 @@ by its path is listed from the registry: `registryCaseFolders` (the folders
 nothing records there until a file is filed into one) is the ONE set behind both
 `alignCaseFolder` and the Comms folder picker. Not done: `ref/plans.md`,
 "D5c-2e-2".
+**The court-document sweep on such storage (storage-seam D5c-2e-3):**
+`courtDocFilingService` asks `duplicateNamesAllowed()` once per sweep (an
+injected `deps.storage` is storage that lists unless `deps.keyed` says
+otherwise). Invariants where it is true: every folder is read from the registry
+(`listFolder`), never the provider's `list`, and the to-sort folder is the
+registry's view of `court_docs_inbox_path` — nothing puts a file there yet; a
+taken name is `freeLogicalPath`'s answer, asked at the plan and again at the
+move, and is `name_taken`, never a rename; the entry the provider's `move`
+answers is registered with `atomic: true` and that registration is the move —
+the row's place and its case link in one transaction, a failed one moved
+nothing; where a file IS, after a failed move and for a row left `moving`, is
+its `documents` row's path, never `stat` (whose answer has no path); a row found
+at `to_path` is the registration's own commit, so nothing is registered again,
+and `court_docket_entries.file_id` is written BEFORE `court_doc_files` turns
+`filed`; the Docket folder is picked among the registry's folders and the first
+level of the firm's template for the case. `skip` / `deadlineMs` / `more: true`
+are as on Dropbox — the order is each file's own modified time, then its name —
+and a listing the registry cut (by name, at 2000) says `more: true` as well as
+`truncated`: a caller that loops on `more` stops when a page gives it nothing
+new, as the digest does. A dry run writes nothing anywhere. Not done:
+`ref/plans.md`, "D5c-2e-3".
 **Per-file reporting + lost-batch recovery (S3, 2026-11-19):** both upload
 pages mint a batch key per run and report each file as it lands
 (`upload-landed`, fetch keepalive) into `client_upload_batches`

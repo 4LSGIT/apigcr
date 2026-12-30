@@ -86,9 +86,43 @@
  * every other statement goes through `db`; a `db` without getConnection is
  * taken to be a single connection already and holds the lock itself.
  *
+ * STORAGE THAT HANDS OUT KEYS (storage-seam D5c-2e-3; services/
+ * gcsDocumentProvider.js, unregistered today). There the bucket lists nothing,
+ * its stat answers no name and no path, and its move moves nothing: a file's
+ * name and folder are its `documents` row's. The same sweep runs, with these
+ * differences and no other:
+ *  - a folder is read from the registry (documentService.listFolder). The
+ *    to-sort folder is the registry's view of court_docs_inbox_path: the
+ *    active rows of the configured source directly under it. Nothing here
+ *    puts a file there. The registry cuts a long listing by NAME, so a cut
+ *    listing also says `more: true` (on Dropbox it says `truncated` alone);
+ *  - a listing entry carries no content hash; the download's answer does;
+ *  - the Docket folder is picked among the folders the case's rows pass
+ *    through AND the first level of the firm's folder template for the case
+ *    (a folder is a projection there: one nothing was filed into yet is in no
+ *    row). A new one is "Docket - <case number>", as on Dropbox;
+ *  - a taken name is the registry's answer (documentService.freeLogicalPath,
+ *    letter case ignored, a row not yet promoted to deleted counted), asked
+ *    when the file is planned and again at the move. Taken = a person's call
+ *    (name_taken), never a rename;
+ *  - THE ROW IS THE MOVE: the provider's move answers the entry at the new
+ *    path, and registering it writes the row's place and its case link in ONE
+ *    transaction. A registration that fails moved nothing. Where the file IS
+ *    — after a failure, and for a row an earlier run left `moving` — is the
+ *    row's path, never the provider's stat. The entry's claim (file_id) is
+ *    written before `filed`, so a run that dies between the two leaves a
+ *    `moving` row the next run settles;
+ *  - a second copy goes to "Already filed" under a free name of the
+ *    registry's (the provider renames nothing), its row moved the same way.
+ * Order, there as on Dropbox: oldest first by the file's modified time, then
+ * name (pickCandidates) — a key of the file itself, not a position in a
+ * listing, so a file filed between two calls takes no other file's turn.
+ *
  * `deps` (tests): { storage, parsePdf, resolveCase, caseFolder,
- * register, settings, nameDoc, clock } — each defaults to the real module,
- * required lazily (convention).
+ * register, settings, nameDoc, clock, keyed, source, documents,
+ * templateFolders } — each defaults to the real module, required lazily
+ * (convention). An injected `storage` is storage that lists, unless `keyed`
+ * says otherwise.
  *
  * Provider shapes are Dropbox's own until the seam normalizes them
  * (documentSourceService header): a listing entry is
@@ -355,6 +389,14 @@ function _deps(deps = {}) {
     // the AI read — reached only when court_docs_ai_naming is '1'
     nameDoc: deps.nameDoc || ((db, o) => require('./courtDocNamingService').nameFromText(db, o)),   // lazy require (convention)
     clock: deps.clock || (() => Date.now()),   // read only against a caller's deadlineMs
+    // Storage that hands out keys (D5c-2e-3), asked as the mail-attachment
+    // filer asks (documentSourceService.duplicateNamesAllowed). The provider
+    // was looked up just above, so the question cannot fail here.
+    keyed: deps.storage ? deps.keyed === true : require('./documentSourceService').duplicateNamesAllowed(),   // lazy require (convention)
+    source: () => deps.source || require('./documentSourceService').configured(),   // lazy require (convention)
+    documents: () => deps.documents || require('./documentService'),   // lazy require (convention)
+    // the firm's folder template for one case, as names under the case folder
+    templateFolders: deps.templateFolders || ((db, caseId) => require('./emailAttachmentFilingService').templateSubfolders(db, caseId)),   // lazy require (convention)
   };
 }
 
@@ -372,6 +414,80 @@ function folderOf(row) {
 function joinPath(storage, base, ...segments) {
   if (storage && typeof storage.joinPath === 'function') return storage.joinPath(base, ...segments);
   return [String(base).replace(/\/+$/, ''), ...segments].join('/');
+}
+
+// ─────────────────────────────────────────────────────────────
+// Storage that hands out keys (D5c-2e-3) — see the header
+// ─────────────────────────────────────────────────────────────
+
+// One folder's own entries, { entries, truncated }: the provider's listing, or
+// the registry's where the provider lists nothing. The same entry shape either
+// way (documentService.listFolder answers Dropbox's).
+async function listFolder(db, d, path) {
+  if (!d.keyed) return d.storage.list(db, { path }, { recursive: false, max: LIST_MAX });
+  const at = typeof d.storage.normalizePath === 'function' ? d.storage.normalizePath(path) : path;   // rows hold the provider's spelling of a path
+  return d.documents().listFolder(db, d.source(), at, { recursive: false, limit: LIST_MAX });
+}
+
+// Where a file IS now, as an entry with its path (null = no answer): the
+// provider's stat, or — where a stat knows no path — the file's `documents`
+// row of the configured source. A row that is not active has no place.
+async function whereNow(db, d, id) {
+  if (!d.keyed) return d.storage.stat(db, id);
+  const row = await d.documents().getByExternal(db, d.source(), id);
+  if (!row || row.status !== 'active' || !row.path) return null;
+  return { '.tag': 'file', id, name: row.name, path_display: row.path, path_lower: row.path_lower };
+}
+
+// The first level of the firm's folder template for a case: on such storage a
+// folder nothing was filed into is in no row, and the folder pickers offer
+// these names too (emailAttachmentFilingService.registryCaseFolders). Best
+// effort: none when the template cannot be read.
+async function templateTop(db, d, caseId) {
+  let names;
+  try {
+    names = await d.templateFolders(db, caseId);
+  } catch (_) {
+    names = [];
+  }
+  return (Array.isArray(names) ? names : []).map((n) => String(n).split('/')[0]).filter(Boolean);
+}
+
+// The move on such storage. The name is asked of the registry again (the
+// bucket refuses nothing): held, it is given the registry's next free name
+// when `rename`, else the move is refused (nameTaken). The provider answers
+// the entry at the new path; registering it — the row's place and its case
+// link, one transaction — is what moves the file. Throws when any of it did
+// not happen; the caller reads the row to learn what did.
+async function keyedMove(db, d, key, toPath, name, caseId, rename) {
+  const free = await d.documents().freeLogicalPath(db, d.source(), toPath, name, { exceptExternalId: key });
+  if (free.path !== toPath && !rename) {
+    const e = new Error('the name is already held in that folder');
+    e.nameTaken = true;
+    throw e;
+  }
+  const moved = await d.storage.move(db, key, free.path, { autorename: rename });
+  const entry = moved && moved.metadata;
+  if (!entry || !entry.name || !entry.path_display) throw new Error('the storage did not answer where the file is now');
+  const reg = await d.register(db, {
+    entry,
+    links: caseId ? [{ type: 'case', id: caseId }] : [],
+    createdBy: null,                    // a sweep, not a person
+    eventSource: 'court_doc_filing',
+    atomic: true,
+  });
+  if (!reg || !reg.ok) throw new Error(`its document record could not be moved: ${(reg && reg.error) || 'error'}`);
+  return entry;
+}
+
+// A file found at its to_path on such storage: the row there IS the
+// registration's commit (place and case link together), so nothing is left to
+// register. The entry's claim first, then `filed`: a run that dies between the
+// two leaves a `moving` row for the next run, never a filed file whose entry
+// names no copy.
+async function settleKeyed(db, fileRowId, docketKey, at, nowSql) {
+  if (docketKey) await db.query(SQL.setEntryFile, [fileRowId, docketKey]);
+  await db.query(SQL.markFiled, [at, nowSql, fileRowId]);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -594,15 +710,22 @@ async function evaluate(db, d, file, { inbox, planned, notices, aiNaming, credit
     plan: { action: 'review', reason, ...(detail ? { detail: clip(detail, DETAIL_MAX) } : {}), ...more },
     work: {},
   });
-  const hash = typeof file.content_hash === 'string' && file.content_hash ? file.content_hash : null;
+  let hash = typeof file.content_hash === 'string' && file.content_hash ? file.content_hash : null;
 
   // 1. the bytes and their text
   if (Number(file.size) > MAX_BYTES) return review('too_large');
   let buffer;
+  let metadata;
   try {
-    ({ buffer } = (await d.storage.download(db, file.id)) || {});
+    ({ buffer, metadata } = (await d.storage.download(db, file.id)) || {});
   } catch (e) {
     return review('storage_error', errText(e));
+  }
+  // The registry's listing carries no content hash; the download's own answer
+  // does. Kept on the entry: the file row of a review is written from it.
+  if (d.keyed && !hash && metadata && typeof metadata.content_hash === 'string' && metadata.content_hash) {
+    hash = metadata.content_hash;
+    file.content_hash = hash;
   }
   if (!buffer) return review('storage_error', 'the download returned no bytes');
   if (buffer.length === 0) return review('empty_file');   // a download that saved nothing (three in the real folder, 2026-12-24): never cured by waiting
@@ -679,11 +802,17 @@ async function evaluate(db, d, file, { inbox, planned, notices, aiNaming, credit
   if (!casePath) return review('no_case_folder', folder.linked ? LINK_UNREAD : null, known);
   let children;
   try {
-    children = await d.storage.list(db, { path: casePath }, { recursive: false, max: LIST_MAX });
+    children = await listFolder(db, d, casePath);
   } catch (e) {
     return review('storage_error', errText(e), known);
   }
   const folders = (children.entries || []).filter((e) => e && e['.tag'] === 'folder');
+  if (d.keyed) {
+    // a template folder no row passes through yet: the registry's spelling wins
+    for (const name of await templateTop(db, d, caseId)) {
+      if (!folders.some((e) => lower(e.name) === lower(name))) folders.push({ '.tag': 'folder', name });
+    }
+  }
   const picked = courtDocName.pickDocketFolder(folders.map((e) => e.name), stamp.caseNumber);
   let destFolder;
   let createFolder = false;
@@ -703,7 +832,17 @@ async function evaluate(db, d, file, { inbox, planned, notices, aiNaming, credit
     : courtDocName.ecfFileName({ caseNumber: stamp.caseNumber, docNo: stamp.docNo, attNo: stamp.attNo, title: t.title });
   if (!filedName) return review('no_name', null, known);
   const named = { ...known, title: t.title, titleSource: t.titleSource, filedName };
-  if (!createFolder) {
+  if (d.keyed) {
+    // the registry says whether the name is held — in a folder no row is in yet, too
+    const want = joinPath(d.storage, destFolder, filedName);
+    let free;
+    try {
+      free = await d.documents().freeLogicalPath(db, d.source(), want, filedName, { exceptExternalId: file.id });
+    } catch (e) {
+      return review('storage_error', errText(e), known);
+    }
+    if (!free || free.path !== want) return review('name_taken', null, named);
+  } else if (!createFolder) {
     let there;
     try {
       there = await d.storage.list(db, { path: destFolder }, { recursive: false, max: LIST_MAX });
@@ -777,7 +916,9 @@ async function apply(db, d, file, plan, work, { inbox, now }) {
     let moved;
     try {
       await d.storage.ensureFolder(db, { path: joinPath(d.storage, inbox, ALREADY_FILED) });
-      moved = await d.storage.move(db, file.id, plan.toPath, { autorename: true });   // a second copy of the same bytes may share a name
+      moved = d.keyed
+        ? { metadata: await keyedMove(db, d, file.id, plan.toPath, file.name, null, true) }
+        : await d.storage.move(db, file.id, plan.toPath, { autorename: true });   // a second copy of the same bytes may share a name
     } catch (e) {
       const failed = { action: 'review', reason: 'storage_error', detail: errText(e), docketKey: plan.docketKey, caseId: plan.caseId };
       await writeFileRow(db, file, failed, work, 'review', nowSql);
@@ -799,19 +940,22 @@ async function apply(db, d, file, plan, work, { inbox, now }) {
   let moved;
   try {
     if (work.createFolder) await d.storage.ensureFolder(db, { path: work.destFolder });
-    moved = await d.storage.move(db, file.id, plan.toPath, { autorename: false });
+    moved = d.keyed
+      ? { metadata: await keyedMove(db, d, file.id, plan.toPath, plan.filedName, plan.caseId, false) }
+      : await d.storage.move(db, file.id, plan.toPath, { autorename: false });
   } catch (e) {
     // A move that failed may still have HAPPENED (the provider applied it and
     // the answer was lost). Where the file is now decides, not the error.
     const detail = errText(e);
     let now_ = null;
-    try { now_ = await d.storage.stat(db, file.id); } catch (_) { now_ = null; }
+    try { now_ = await whereNow(db, d, file.id); } catch (_) { now_ = null; }
     const at_ = lower(now_ && (now_.path_lower || now_.path_display));
     if (at_ && at_ === lower(plan.toPath)) {
       moved = { metadata: now_ };                                   // it moved: finish as filed
     } else if (at_ && at_ === lower(file.path_lower || file.path_display)) {
-      await db.query(SQL.markReview, ['storage_error', detail, nowSql, fileRowId]);
-      return { ...plan, action: 'review', reason: 'storage_error', detail };
+      const reason = e && e.nameTaken ? 'name_taken' : 'storage_error';   // nameTaken: keyedMove's refusal only
+      await db.query(SQL.markReview, [reason, detail, nowSql, fileRowId]);
+      return { ...plan, action: 'review', reason, detail };
     } else {
       // unknown: the row stays `moving` and the next run's reconcile settles it
       return { ...plan, action: 'review', reason: 'move_unconfirmed', detail };
@@ -819,6 +963,10 @@ async function apply(db, d, file, plan, work, { inbox, now }) {
   }
   const meta = (moved && moved.metadata) || null;
   const at = (meta && (meta.path_display || meta.path_lower)) || plan.toPath;
+  if (d.keyed) {
+    await settleKeyed(db, fileRowId, plan.docketKey, at, nowSql);
+    return at === plan.toPath ? plan : { ...plan, toPath: at };
+  }
   await db.query(SQL.markFiled, [at, nowSql, fileRowId]);
   await db.query(SQL.setEntryFile, [fileRowId, plan.docketKey]);
   await registerFiled(db, d, meta, plan.caseId);
@@ -827,7 +975,8 @@ async function apply(db, d, file, plan, work, { inbox, now }) {
 
 /**
  * Rows an earlier run left `moving` (it died between the move and the `filed`
- * write). The provider says where the file is now: at to_path → filed; still at
+ * write). The provider says where the file is now (on storage that hands out
+ * keys, the file's `documents` row does): at to_path → filed; still at
  * from_path → back to review (move_unconfirmed, retried later); anywhere else,
  * or no answer → the row is left as it is.
  */
@@ -838,13 +987,16 @@ async function reconcileMoving(db, d, now) {
   for (const r of rows || []) {
     let meta;
     try {
-      meta = await d.storage.stat(db, r.inbox_external_id);
+      meta = await whereNow(db, d, r.inbox_external_id);
     } catch (_) {
       out.left++;
       continue;
     }
     const at = lower(meta && (meta.path_lower || meta.path_display));
-    if (at && r.to_path && at === lower(r.to_path)) {
+    if (at && r.to_path && at === lower(r.to_path) && d.keyed) {
+      await settleKeyed(db, r.id, r.docket_key, r.to_path, nowSql);
+      out.filed++;
+    } else if (at && r.to_path && at === lower(r.to_path)) {
       await db.query(SQL.markFiled, [r.to_path, nowSql, r.id]);
       if (r.docket_key) await db.query(SQL.setEntryFile, [r.id, r.docket_key]);
       await registerFiled(db, d, meta, r.case_id);
@@ -871,10 +1023,13 @@ async function runSweep(db, d, { live, forcedDryRun, inbox, limit, now, skip, ai
   };
   if (live) out.reconciled = await reconcileMoving(db, d, now);
 
-  const listing = await d.storage.list(db, { path: inbox }, { recursive: false, max: LIST_MAX });
+  const listing = await listFolder(db, d, inbox);
   const entries = (listing && listing.entries) || [];
   out.seen = entries.length;
   if (listing && listing.truncated) out.truncated = true;   // more than the listing cap: the rest waits for later sweeps
+  // The registry cuts a listing by name, so the files left out are the same
+  // ones every time until a listed one is filed: said as files still to look at.
+  if (d.keyed && out.truncated) out.more = true;
   const candidates = pickCandidates(entries, nowMs);
   if (!candidates.length) return out;
 
@@ -937,7 +1092,8 @@ async function runSweep(db, d, { live, forcedDryRun, inbox, limit, now, skip, ai
  *                proposedName?, proposal?:{ kind, court, parties, caseNumber, date, description },
  *                applied }],                                 proposedName / proposal: named_unfiled only
  *     counts:{ file, duplicate, review }, more?, reconciled? }
- *   more: true — the limit, or deadlineMs, stopped the sweep with files still to look at.
+ *   more: true — the limit, or deadlineMs, stopped the sweep with files still to look at
+ *   (on storage that hands out keys, also: the folder's listing was cut).
  *   reconciled: only in a live run.
  *   forcedDryRun: the filing switch is not '1', so this run could only report.
  */
