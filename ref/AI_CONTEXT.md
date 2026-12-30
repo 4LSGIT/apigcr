@@ -7906,7 +7906,7 @@ Design contract: `ref/BRANDS_DESIGN.md`; operator view and set-up checklist: man
 
 A tenant charging its own clients. Design, seams and slice list: `ref/BILLING_DESIGN.md`
 (living). Built: the schema (six `billing_*` tables, seven triggers — column facts in
-their COMMENTs) and the writer. No route, page or job yet.
+their COMMENTs), the writer, and the hand-run Clio import. No route, page or job yet.
 
 - **One writer.** `services/billing/ledger.js` is the only code that writes the
   invoice, charge, payment and ledger tables. A new billing write is a function there,
@@ -7928,5 +7928,16 @@ their COMMENTs) and the writer. No route, page or job yet.
 - **A case that any billing row names is not merged away** (`mergeCases` →
   `MERGE_BILLING`, 409; asked again inside the merge's transaction under a lock on the
   case row, so a write made at the same moment is seen). Nothing deletes a contact; a path that ever does asks first.
+- **The Clio import mirrors, it does not decide** (`services/billing/clioMirror.js`,
+  source `clio_mirror`; `scripts/billingClioFetch.js` then `scripts/billingClioImport.js`,
+  CHECK by default). One bill is one transaction through the writer. A bill whose
+  matter or client is on no row or on two, one Clio now tells differently, one whose
+  derived balance is not Clio's, and a stored one the run does not cover are LISTED —
+  never guessed, corrected or reconciled. A bill voided in Clio after import keeps its
+  entries (counted twice if it was issued again): show no balance from mirrored rows
+  until a charge can be voided (`ref/plans.md`). All Clio money sits in one fund `clio` (kind `other`): Clio's API does
+  not say which bank account took a payment. The fetched files are client records and
+  go under gitignored `local/` (the fetch refuses a folder git does not ignore).
 - Real-engine proof: `tests/billingB1aSchema.mysql.test.js` (the rules the database
-  holds), `tests/billingLedger.mysql.test.js` (the rules the writer holds).
+  holds), `tests/billingLedger.mysql.test.js` (the rules the writer holds),
+  `tests/billingClioImport.mysql.test.js` (the import).

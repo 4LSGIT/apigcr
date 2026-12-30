@@ -363,13 +363,32 @@ async function createInvoice(conn, o) {
   });
 }
 
-/** An invoice's state is the one thing about it that moves. Any of the three; the order is the caller's. */
+/** An invoice's state. Any of the three; the order is the caller's. (Its number, dates and attributes: setInvoiceDetails.) */
 async function setInvoiceState(conn, invoiceId, state) {
   id('invoice_id', invoiceId);
   oneOf('state', state, INVOICE_STATES);
   return atomic(conn, async () => {
     await lockRow(conn, 'invoice', invoiceId, 'invoice');
     await conn.query('UPDATE billing_invoices SET state = ? WHERE invoice_id = ?', [state, invoiceId]);
+  });
+}
+
+/**
+ * An invoice's number and dates, which the other system may give or change
+ * after the invoice was first imported (a draft that was issued since). All
+ * three are written: null clears one. The payer, case and currency never move.
+ */
+async function setInvoiceDetails(conn, invoiceId, o) {
+  id('invoice_id', invoiceId);
+  const number = text('number', o.number, 40, { optional: true });
+  const issued = day('issued_date', o.issued_date, { optional: true });
+  const due = day('due_date', o.due_date, { optional: true });
+  // attributes are the other system's own notes about the document: written only when the caller gives them
+  const attributes = o.attributes === undefined ? undefined : json('attributes', o.attributes);
+  return atomic(conn, async () => {
+    await lockRow(conn, 'invoice', invoiceId, 'invoice');
+    await conn.query('UPDATE billing_invoices SET number = ?, issued_date = ?, due_date = ? WHERE invoice_id = ?', [number, issued, due, invoiceId]);
+    if (attributes !== undefined) await conn.query('UPDATE billing_invoices SET attributes = ? WHERE invoice_id = ?', [attributes, invoiceId]);
   });
 }
 
@@ -790,7 +809,7 @@ async function caseHasBilling(db, id_, { lock = false } = {}) {
 
 module.exports = {
   CHARGE_KINDS, PAYMENT_STATES, INVOICE_STATES, ADJUST_TYPES,
-  createInvoice, setInvoiceState,
+  createInvoice, setInvoiceState, setInvoiceDetails,
   createDraftCharge, postCharge, addCharge, setChargeInvoice,
   recordPayment, setPaymentState,
   adjust, applyHeld, reverseEntry,

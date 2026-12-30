@@ -4,8 +4,9 @@ Living document. It describes what is built and what is decided; figures about
 any firm's money do not belong here (the repository is public).
 
 **Built so far:** B1a, the schema below, applied on every tenant; B1b part 1,
-the writer (`services/billing/ledger.js`) and the merge refusal. No route, page
-or job calls the writer yet.
+the writer (`services/billing/ledger.js`) and the merge refusal; B1b part 2,
+the `clio_mirror` import, run by hand from two scripts. No route, page or job
+calls the writer yet.
 
 ## What this is
 
@@ -187,7 +188,7 @@ privilege for them to fire.
 invoice, charge, payment and ledger tables. Its functions take a connection
 that is inside the caller's `withTransaction`, make no call outside the
 database, and refuse (`err.code` `BILLING_*`) before they write. Every one,
-the three setters included, is one fact or nothing: it runs inside a
+the four setters included, is one fact or nothing: it runs inside a
 SAVEPOINT, so a caller that catches a refusal and goes on (an import, row by
 row) commits no half of it. It refuses outside a transaction
 (`BILLING_NO_TX`) and while another call runs on the same connection
@@ -196,7 +197,7 @@ row) commits no half of it. It refuses outside a transaction
 
 | Function | What it writes |
 |---|---|
-| `createInvoice`, `setInvoiceState` | A document; its state |
+| `createInvoice`, `setInvoiceState`, `setInvoiceDetails` | A document; its state; its number and dates, the three written together (null clears one), and its `attributes` when the caller gives them |
 | `createDraftCharge`, `postCharge`, `addCharge` | A draft; its posting entry; both at once |
 | `setChargeInvoice` | The one change a posted charge allows |
 | `recordPayment` | An attempt and, when it succeeded, its applications and the money held |
@@ -284,14 +285,93 @@ row) commits no half of it. It refuses outside a transaction
   transaction short — one bill, never one import.
 - Not held by the writer: that an application's charge is on the invoice the
   same application names, and the order of an invoice's states.
-- Owed before the import (B1b part 2): an invoice's number and dates have no
-  setter and are not compared, so a bill imported as a draft and issued later
-  would keep its first number and due date with no signal. The import slice
-  adds the setter or the comparison.
+- An invoice's number and dates are not compared on a repeated import: the
+  importer writes what the other system now says with `setInvoiceDetails`.
 - Not written yet, and the slice that first needs each adds it here: a refund
   (B3), applying the unapplied rest of a payment (B3), plans (B5).
 
 Readers: `owedOnCase` (receivable only, per currency), `caseHasBilling`.
+
+## The Clio import (`clio_mirror`)
+
+A firm that bills in Clio Manage sees those bills and payments here before it
+bills here. The import reads Clio and writes through the writer (the one row
+it writes itself is its fund, for which the writer has no function); it
+changes nothing in Clio and sends nothing to anyone.
+
+Two scripts, run by hand, both ending on one GO / NO-GO line:
+
+1. `scripts/billingClioFetch.js --app https://<host> --out <dir>` reads three
+   Clio lists (bills, line items, allocations) through the running app's Clio
+   proxy with a session key (`YC_SESSION_KEY`), every page, and checks Clio's
+   record count when Clio sends one. The files hold client records: it refuses
+   a folder git does not ignore. `fetched.json`, the counts, is removed first
+   and written last, and the import refuses a folder without it or with other
+   counts — a fetch that died part-way is not imported.
+2. `scripts/billingClioImport.js --from <dir> --matter-field <key>
+   --client-field <key> [--apply]` connects with `.env`. Without `--apply` it
+   reads only and prints what it would do. It writes `import_report.json`
+   beside the files.
+
+`services/billing/clioMirror.js` holds the rules (`plan` is pure; `importBill`
+is one bill inside one `ledger.transaction`):
+
+| In Clio | Here |
+|---|---|
+| A bill `awaiting_payment` or `paid` | An `issued` invoice, `bill:<id>`, with Clio's number and dates |
+| A bill `void` or `deleted` | A `void` invoice with no number (Clio's is kept in `attributes`); its lines and allocations are not written |
+| A bill in any other state (a draft, awaiting approval) | Left out until Clio issues it |
+| A line item of type `ActivityLineItem` | A posted charge on the invoice, `line:<id>`; kind `service`, `expense`, or `fee` for anything else |
+| An allocation whose parent is a `Payment` | A `succeeded` payment `payment:<payment id>:<allocation id>`, driver `clio_mirror`, with one application to the invoice, `allocation:<id>`. One row per allocation: a Clio payment split over two bills, or voided and allocated again, is two rows, each naming Clio's payment in `attributes.clio_payment_id` |
+| An allocation whose parent is a `CreditMemo` | A credit on the invoice, `allocation:<id>` |
+| An allocation with `voided_at` | The reversal of its entry, `allocation_void:<id>`, dated the day it was voided; a payment's status becomes `voided` |
+
+- A matter is a case and a client is a contact only through the ids the
+  tenant stored in two custom fields, named on the command line and read from
+  the `custom` JSON. A bill whose matter or client is on no row, or on more
+  than one, is **listed and left out** — never guessed.
+- **It lists, it does not fix.** A stored bill that Clio now tells
+  differently (`BILLING_DIFFERS`: an edited line, an allocation moved) is
+  listed and left as stored, whole — nothing new on that bill is written
+  either. A bill whose derived balance is not Clio's `due` is imported and
+  listed with both figures. A stored bill that still stands here and that the
+  run does not cover — gone from the export, back to a draft in Clio, its
+  matter or client link lost — is listed as stored. Rows of an
+  imported bill that are not written (a void bill's lines and money, lines
+  that are not activities) are counted, and a void bill that has money
+  allocated in Clio is named. None of these makes the run a NO-GO; a bill
+  that was refused and is not stored does.
+- **A bill voided in Clio after it was imported becomes `void` here and keeps
+  its ledger entries**: its charges still count in what the case owes, so a
+  bill voided and issued again counts twice until a function that voids a
+  charge exists (`ref/plans.md`); money applied to it stays applied too. Every
+  run lists each void invoice of the import that has ledger entries, with
+  what they add up to — whether or not the bill is still in the export. No
+  screen shows a balance from mirrored rows before that is built.
+- Repeatable: a second run writes only what Clio gained (a payment, a void, a
+  number, a due date). For a bill that is imported, the invoice's state,
+  number, dates and `attributes` (`clio_state`, `clio_number`) follow Clio on
+  every run.
+- One import writes at a time (a named lock per database through `lib/dbLock`, held on its own
+  connection, so the pool needs two; a second run ends NO-GO at once). A bill
+  refused for a number another invoice holds is tried again at the end of the
+  run, for as long as a pass frees a number; two bills that swapped numbers
+  are both refused.
+- One fund, code `clio`, kind `other`, made by the first payment: Clio's API
+  does not say which bank account an allocation was paid into (an allocation
+  names no bank transaction, and a bank transaction no allocation), so the
+  mirror does not claim one.
+- Amounts are Clio's decimals as whole cents; a total, a balance or an
+  allocation finer than a cent, a missing date, or an allocation of an unknown
+  parent type stops the run before anything is written (a line's unit price,
+  which is not money owed, is rounded). A blank bill number is no number. Currency is USD: a second currency is a new slice. A
+  description is cut at 500 characters. A date is the calendar day Clio
+  writes, in the office's own offset.
+- Not imported: trust balances, payment plans (Clio's API does not return
+  them), interest, and anything on no bill.
+
+Proof: `tests/billingClioImport.mysql.test.js` (invented rows; the real
+engine, gated on `YC_BILLING_CLIO_MYSQL_URL`).
 
 ## Drivers
 
@@ -301,7 +381,7 @@ what the driver declares.
 
 - `manual` — cash, check, a transfer app, a payment taken elsewhere. Needs no vendor.
 - `clio_mirror` — a read-only import of another system's bills and payments,
-  for a firm's transition. Removed when the transition ends.
+  for a firm's transition (above). Removed when the transition ends.
 - `test` — moves no money; lets plans and events be built and tested.
 - A processor driver per vendor. At least one legal-vertical processor is
   required: a general processor may refuse a practice area outright.
@@ -344,7 +424,7 @@ codes and LEDES export (item attributes), one invoice split between payers
 | Slice | What ships |
 |---|---|
 | B1a | This schema |
-| B1b | The one writer module and the merge refusal for a case with billing (built); the `clio_mirror` import, which flags any invoice where the derived figure and the source system's disagree |
+| B1b | The one writer module and the merge refusal for a case with billing; the `clio_mirror` import, which lists any invoice where the derived figure and the source system's disagree (both built) |
 | B1c | A Billing tab on the case page: balance, charges, payments, failures |
 | B2 | Events from mirrored data; reader functions and template placeholders |
 | B3 | Catalog and funds pages; add, waive and write off a charge; manual payments; statements and receipts |

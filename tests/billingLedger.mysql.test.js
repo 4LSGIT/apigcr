@@ -671,6 +671,40 @@ suite('the billing writer on the real engine', () => {
     expect(await count('billing_ledger')).toBe(3);
   });
 
+  test('an invoice\'s number and dates are set together, null clears one; nothing else of it moves, and the setter keeps the guard', async () => {
+    const inv = await tx((c) => ledger.createInvoice(c, { case_id: 'C1', payer_contact_id: 7, state: 'issued', currency: 'USD', number: 'A-1', issued_date: '2026-01-02', due_date: '2026-02-01' }));
+    const other = await tx((c) => ledger.createInvoice(c, { case_id: 'C1', payer_contact_id: 7, state: 'issued', currency: 'USD', number: 'A-2' }));
+    const row = async (id) => (await q("SELECT number, DATE_FORMAT(issued_date, '%Y-%m-%d') AS issued, DATE_FORMAT(due_date, '%Y-%m-%d') AS due, state, case_id, payer_contact_id AS payer, currency FROM billing_invoices WHERE invoice_id = ?", [id]))[0][0];
+    await tx((c) => ledger.setInvoiceDetails(c, inv.invoice_id, { number: 'A-9', issued_date: '2026-01-03', due_date: null }));
+    expect(await row(inv.invoice_id)).toEqual({ number: 'A-9', issued: '2026-01-03', due: null, state: 'issued', case_id: 'C1', payer: 7, currency: 'USD' });
+    expect(await row(other.invoice_id)).toMatchObject({ number: 'A-2', issued: null });
+    await tx((c) => ledger.setInvoiceDetails(c, inv.invoice_id, { number: null, issued_date: null, due_date: '2026-03-01' }));
+    expect(await row(inv.invoice_id)).toMatchObject({ number: null, issued: null, due: '2026-03-01' });
+    // attributes are written only when given: null clears them, leaving them out keeps them
+    const attrs = async () => (await q('SELECT attributes FROM billing_invoices WHERE invoice_id = ?', [inv.invoice_id]))[0][0].attributes;
+    await tx((c) => ledger.setInvoiceDetails(c, inv.invoice_id, { due_date: '2026-03-01', attributes: { their_state: 'paid' } }));
+    expect(await attrs()).toEqual({ their_state: 'paid' });
+    expect((await q('SELECT attributes FROM billing_invoices WHERE invoice_id = ?', [other.invoice_id]))[0][0].attributes).toBeNull();
+    await tx((c) => ledger.setInvoiceDetails(c, other.invoice_id, { number: 'A-2', attributes: { theirs: 1 } }));
+    await tx((c) => ledger.setInvoiceDetails(c, inv.invoice_id, { due_date: '2026-03-01' }));
+    expect(await attrs()).toEqual({ their_state: 'paid' });
+    expect(await code(tx((c) => ledger.setInvoiceDetails(c, inv.invoice_id, { due_date: '2026-03-01', attributes: ['x'] })))).toBe('BILLING_INVALID');
+    await tx((c) => ledger.setInvoiceDetails(c, inv.invoice_id, { due_date: '2026-03-01', attributes: null }));
+    expect([await attrs(), await row(other.invoice_id)]).toEqual([null, expect.objectContaining({ number: 'A-2' })]);
+    expect((await q('SELECT attributes FROM billing_invoices WHERE invoice_id = ?', [other.invoice_id]))[0][0].attributes).toEqual({ theirs: 1 });
+    for (const [o, want] of [[{ number: 'x'.repeat(41) }, 'BILLING_INVALID'], [{ number: 7 }, 'BILLING_INVALID'], [{ issued_date: '2026-02-30' }, 'BILLING_INVALID'], [{ due_date: new Date() }, 'BILLING_INVALID'], [{ number: 'A-2' }, 'ER_DUP_ENTRY']]) {
+      expect([o, await code(tx((c) => ledger.setInvoiceDetails(c, inv.invoice_id, o)))]).toEqual([o, want]);
+    }
+    expect(await code(tx((c) => ledger.setInvoiceDetails(c, 999, { number: 'A-3' })))).toBe('BILLING_NOT_FOUND');
+    expect(await code(tx((c) => ledger.setInvoiceDetails(c, '1', { number: 'A-3' })))).toBe('BILLING_INVALID');
+    const bare = await db.getConnection();
+    try { expect(await code(ledger.setInvoiceDetails(bare, inv.invoice_id, { number: 'A-3' }))).toBe('BILLING_NO_TX'); } finally { bare.release(); }
+    expect(await tx((c) => Promise.all([code(ledger.addCharge(c, { ...CHARGE, description: 'beside' })), code(ledger.setInvoiceDetails(c, inv.invoice_id, { number: 'A-3' }))]))).toEqual(['NOT REFUSED', 'BILLING_BUSY']);
+    // a refusal after the write takes the write back, also when the caller goes on and commits
+    await tx(async (c) => { await ledger.setInvoiceDetails(c, inv.invoice_id, { number: 'A-4' }); await code(ledger.setInvoiceDetails(c, inv.invoice_id, { number: 'A-2' })); });
+    expect(await row(inv.invoice_id)).toMatchObject({ number: 'A-4', issued: null, due: null });
+  });
+
   test('the three setters keep the same guard: no transaction, an overlapping call and a lost transaction are refused', async () => {
     const inv = await tx((c) => ledger.createInvoice(c, { case_id: 'C1', payer_contact_id: 7, state: 'issued', currency: 'USD' }));
     const ch = await tx((c) => ledger.addCharge(c, CHARGE));

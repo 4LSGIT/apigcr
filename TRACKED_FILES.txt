@@ -1105,6 +1105,8 @@ scripts/backfillCaseRoleIds.js
 scripts/backfill_court_event_calendars_2026_08.js
 scripts/billingB1aSchema.expected.json
 scripts/billingB1aSchema.js
+scripts/billingClioFetch.js
+scripts/billingClioImport.js
 scripts/bookingRedirectColumn.js
 scripts/brandsBr13PortalCardsBrandId.js
 scripts/brandsBr14MarketingSender.js
@@ -1464,6 +1466,7 @@ services/aiService.js
 services/apptService.js
 services/assetService.js
 services/availabilityService.js
+services/billing/clioMirror.js
 services/billing/ledger.js
 services/bookingConsentService.js
 services/bookingFieldService.js
@@ -1783,6 +1786,7 @@ tests/autoGrow.test.js
 tests/automationRecordLinks.test.js
 tests/availabilityFirmTab.test.js
 tests/billingB1aSchema.mysql.test.js
+tests/billingClioImport.mysql.test.js
 tests/billingLedger.mysql.test.js
 tests/bookShell.test.js
 tests/bookingAddressNote.test.js

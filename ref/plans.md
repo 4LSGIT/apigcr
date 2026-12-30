@@ -142,7 +142,7 @@ go-to-market (legal first). Principles, not commitments.
   generated columns for hot fields. Never EAV. Design ratified 2026-09-22
   → `ref/CUSTOM_FIELDS_DESIGN.md` (living doc; v2 pilot S0–S6 shipped, S5-B's column drops included).
 - **Billing: agnostic core** — a ledger, charges, payments, plans, processor
-  drivers: `ref/BILLING_DESIGN.md` (living doc; B1a, the schema, is built).
+  drivers: `ref/BILLING_DESIGN.md` (living doc; its header says what is built).
   Trust accounting (IOLTA) is the one genuinely non-generic legal requirement —
   table stakes for the legal vertical, skippable elsewhere; it is an optional
   module there.
@@ -5153,3 +5153,35 @@ appointment came from"). The rest:
 - **The case page on storage without human links** still offers "Create Dropbox
   Folder" (`case_dropbox` is null for a path binding), and
   `storage_ensure_case_folder` returns `shared_link: null`. D5c-2e / D5c-3.
+
+## From the billing arc — B1b the Clio import (2026-12-30) — deferred
+
+- **The import is run by hand.** `scripts/billingClioFetch.js` then
+  `scripts/billingClioImport.js --apply`, on a dev machine. While the firm still
+  bills in Clio the mirror is as old as its last run. A scheduled job in the app
+  (the same `clioMirror.plan` / `run`, fed by the stored Clio credential) is the
+  next step once the Billing tab (B1c) makes staleness visible; it needs a
+  decision on who is told about the listed bills.
+- **Clio's payment plans are not imported.** Clio's API does not return them
+  (they exist only in its web app). They are entered or imported from a
+  spreadsheet export when plans are built (B5).
+- **One fund for all Clio money.** The API ties no allocation to a bank
+  account. If the firm needs operating and trust told apart for old payments,
+  that comes from Clio's bank-transaction export by hand, as a re-pointing of
+  `billing_payments.fund_id` — which has no writer function today.
+- **BEFORE B1c SHOWS A BALANCE: a bill voided in Clio after import keeps its
+  ledger entries.** The invoice becomes `void`, its charges still count in
+  `owedOnCase`, and a bill voided and issued again under a new id therefore
+  counts twice (measured in review: 80.00 owed read as 160.00); a paid bill
+  voided and issued again holds its charges and its payment twice at a net of
+  zero. Every run lists each void invoice that has entries (`voidWithEntries`). The fix is a writer function that voids a posted
+  charge (B3's `charge.voided`, pulled forward), called by the import for
+  every charge of a bill that turned void; decide there what happens to money
+  still applied to it, and to a bill Clio un-voids.
+- **A Clio payment is one row per allocation** (`payment:<payment>:<allocation>`,
+  `attributes.clio_payment_id`). A count of payments from mirrored rows counts
+  allocations; a screen that lists payments groups by that attribute if staff
+  expect Clio's count.
+- **Whether a void timestamp is always in the office's offset** was seen in the
+  firm's data, not found in Clio's documentation; a UTC stamp would date a
+  reversal a day late for an evening void.
