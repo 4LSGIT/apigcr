@@ -288,13 +288,19 @@ export command). Non-secret values inline.
   app_settings key. https only; unset = inert. The receiving flow must notify by a channel
   that is NOT our mailbox and NOT RingCentral, or it goes quiet with them. Test it with
   `node scripts/alertLastResortTest.js` (`--dry-run` first) from a checkout whose `.env`
-  holds it. `ALERT_SINK` (not a secret; NOT SET on the service) — exactly `platform` moves
+  holds it. `ALERT_SINK` (not a secret; set to `platform` on the service since 2026-12-30) — exactly `platform` moves
   the operator's alerts to the platform tenant's database; unset, blank or anything else
   leaves them on the wired tenant's. Before setting it: `ref/TENANCY_RUNBOOK.md`, "Alert
   mail on the platform tenant" (the readiness gate, what to watch, the way back). Once it
   is set it is one more name the private export and any `--env-vars-file` JSON must carry:
   a rebuild from an older export, or a deploy with a file that lacks it, unsets it without
-  an error and the sink is the wired tenant's again.
+  an error and the sink is the wired tenant's again. `OPERATOR_NOTICES` (not a secret; NOT
+  SET on the service) — exactly `platform` makes the platform tenant the sender of the
+  operator's notices (a session's alert, an issue report, a feature request: its mailbox,
+  senders and phone line); unset, blank or anything else leaves them with the wired tenant.
+  A switch of its own, set on another day than `ALERT_SINK`. Before setting it:
+  `ref/TENANCY_RUNBOOK.md`, "Moving the operator's notices to the platform tenant" (the
+  gate is `scripts/tenantNoticeReadiness.js`). The same export / `--env-vars-file` caution.
 
 ## 6. Rebuild runbook (dependency order)
 

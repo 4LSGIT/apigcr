@@ -33,7 +33,9 @@
  *                       build floor is a platform value), lib/healthProbe.js
  *                       (GET /api/healthz: is the platform database up),
  *                       lib/operatorNotice.js (T8d-3: a notice to the
- *                       platform operator is sent through its database),
+ *                       platform operator is sent through the operator's
+ *                       database — the wired tenant's by wiredDb(), or since
+ *                       R3 the platform tenant's as platformNow() hands it),
  *                       lib/roGrants.js (its own alerts)
  * 2. WHO READS THE AMBIENT: tenant.current() / must() — only
  *    lib/tenantDb.js, in tenantFor() (T4: the one "tenant of this handle"
@@ -84,9 +86,10 @@
  *    raises there too. Who calls what, and the handlers' list, is
  *    tests/doorbellTenant.sweep.test.js.
  *
- * 7. T8c (the resolver): there is no resolveHost. lib/tenant.ownerOfHost and
- *    soleOrNull are called by lib/frontDoor.js alone (tenantVerdict — the gate
- *    and the entry); the entry, frontDoor.tenantEntry, by server.js alone;
+ * 7. T8c (the resolver): there is no resolveHost. lib/tenant.ownerOfHost is
+ *    called by lib/frontDoor.js alone and soleOrNull by it (tenantVerdict — the
+ *    gate and the entry), by lib/platformDb.js and, for the boot grace of its
+ *    fallback, by lib/operatorNotice.js (R3); the entry, frontDoor.tenantEntry, by server.js alone;
  *    lib/loopbackTenant.js headersFor by the three loopback callers alone, each
  *    of which fetches 127.0.0.1 and nothing else; tenant.probeNoAmbient by
  *    routes/api.readonly.js alone.
@@ -908,7 +911,7 @@ describe('T8c: who decides which tenant a request is entered as', () => {
     expect(where(/resolveHost/)).toEqual({});
   });
 
-  test('the registry\'s answer for a name (ownerOfHost) is read by lib/frontDoor.js alone; the one-tenant answer (soleOrNull) by it and lib/platformDb.js about()', () => {
+  test('the registry\'s answer for a name (ownerOfHost) is read by lib/frontDoor.js alone; the one-tenant answer (soleOrNull) by it, lib/platformDb.js about() and the two fallbacks\' boot grace', () => {
     expect(where(/\bownerOfHost\(/)).toEqual({
       'lib/frontDoor.js': ['const owner = registry().ownerOfHost(name);'],
       'lib/tenant.js': ['function ownerOfHost(host) {'],
@@ -918,6 +921,8 @@ describe('T8c: who decides which tenant a request is entered as', () => {
         "if (st.claimedDoor && reg.soleOrNull() === null) return { kind: 'unavailable', reason: 'door_claim_unverified' };",
         "if (reg.soleOrNull() === null && onLoopback()) return refusal('loopback_call_names_no_tenant');",
       ],
+      // R3: the same boot state for the operator's notices — no platform tenant before the registry's first load is not yet a fallback to alert on
+      'lib/operatorNotice.js': ["const booting = reason === 'settings_not_loaded' || (reason === 'no_platform_tenant' && tenant.soleOrNull() !== null);"],
       // T8d-3: what the platform sink may be told of a fault nobody owns — the same count currentOrOnly uses, asked without the tally
       // R2c: before the registry's first load (one tenant object) a missing platform tenant is not yet a fallback to alert on
       'lib/platformDb.js': [

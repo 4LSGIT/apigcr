@@ -69,7 +69,9 @@ const { asOperator, mark } = require('../lib/operatorNotice');
 // (lib/tenantDefaults.js). FROM_ADDR and ADMIN_EMAIL are read ONLY inside
 // asOperator() (lib/operatorNotice.js): a report goes to the platform
 // operator for every tenant, so both answer for the operator, never for the
-// caller. APP_URL is the opposite: the Support Inbox link opens the REPORTING
+// caller — and for an operator that is not the wired tenant (the platform
+// tenant, tenancy R3) they are its rows or null: with no recipient or no
+// sender the report is filed, not mailed. APP_URL is the opposite: the Support Inbox link opens the REPORTING
 // tenant's own shell, so it is read in that tenant's context, before the
 // operator call — and a tenant with no app_url has no link to give: the
 // report is filed, not mailed, and says so (`emailed: false`).

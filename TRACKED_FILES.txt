@@ -1430,6 +1430,7 @@ scripts/taskEmailModeMigrate.js
 scripts/tasksMcpGrantColumn.js
 scripts/tenantAlertReadiness.js
 scripts/tenantAlertSweepSeed.js
+scripts/tenantNoticeReadiness.js
 scripts/tenantStarterSeed.js
 scripts/tenantTemplateFidelityFix.js
 scripts/tenants.js
@@ -2765,6 +2766,9 @@ tests/newCaseNewClient.test.js
 tests/newContactExistingCheck.test.js
 tests/noAmbientProbe.test.js
 tests/oauthService.lock.test.js
+tests/operatorNoticeOwner.boot.test.js
+tests/operatorNoticeOwner.flip.test.js
+tests/operatorNotices.platform.test.js
 tests/operatorSwitches.tenants.test.js
 tests/optout.mysql.test.js
 tests/optout.routes.test.js
@@ -3048,6 +3052,8 @@ tests/tenantKeys.chain.test.js
 tests/tenantLiteralOne.sweep.test.js
 tests/tenantMigrate.mysql.test.js
 tests/tenantMigrate.rules.test.js
+tests/tenantNoticeReadiness.mysql.test.js
+tests/tenantNoticeReadiness.test.js
 tests/tenantNotices.test.js
 tests/tenantOperatorLogin.mysql.test.js
 tests/tenantOverview.mysql.test.js

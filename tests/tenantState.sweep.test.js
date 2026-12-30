@@ -74,7 +74,9 @@ const STATE = {
   // T8b: the control plane's ONE key, read once — it encrypts every tenant's database password, and is no tenant's
   'lib/masterCredentials.js': { state: 'P', key: 'P' },
   // T8d-3: another tenant's budget of operator notices — keyed `t<tenant id>:<kind>`
-  'lib/operatorNotice.js': { spent: 'T' },
+  // R3: fallback — the notices' fallback in use and what was told of it (a code, times); saidEnv — the value of env
+  // OPERATOR_NOTICES last said as not understood. Who the operator is, is no tenant's own fact.
+  'lib/operatorNotice.js': { fallback: 'P', saidEnv: 'P', spent: 'T' },
   // R2a: a test seam — a function answering in sinkOwner()'s place, null outside a test (tests/alertSinkOwner.seam.test.js); whose database the sink is, is no tenant's own fact
   // R2c: choosing — sinkOwner() is deciding (a question asked meanwhile is answered the wired tenant); fallback — the
   // fallback in use and what was told of it (a code, times); saidEnv — the value of env ALERT_SINK last said as not

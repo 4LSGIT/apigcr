@@ -88,6 +88,43 @@ function zoneKnown(zone) {
 }
 
 /**
+ * Can the sender stored under `from` send? → { ok, text }. One SELECT; the
+ * password column is never selected: the engine answers the two questions
+ * asked of it. Shared with scripts/tenantNoticeReadiness.js (the operator's
+ * notices leave through the same kind of sender).
+ */
+async function senderState(send, from) {
+  const senders = await send(
+    `SELECT id, provider, bulk_ok, smtp_host, smtp_port, smtp_user, from_name,
+              (smtp_pass IS NOT NULL AND smtp_pass <> '') AS has_pass, (LEFT(smtp_pass, ?) = ?) AS pass_encrypted
+         FROM email_credentials WHERE email = ?`, [ENCRYPTED_PREFIX.length, ENCRYPTED_PREFIX, from]);
+  if (senders.length === 0) return { ok: false, text: `no sender is stored under ${mask(from)} (Admin → Channels → Senders) — a send fails with "No credentials found for sender"` };
+  if (senders.length > 1) return { ok: false, text: `${senders.length} senders are stored under ${mask(from)}` };
+  const s = senders[0];
+  const wrong = [];
+  if (Number(s.bulk_ok) !== 0) wrong.push('it is a marketing (bulk) sender, which no alert may leave through');
+  if (String(s.provider) !== 'smtp') wrong.push(`its provider is ${String(s.provider).slice(0, 20)}, not smtp — the alert path must not depend on Connections`);
+  else {
+    if (!String(s.smtp_host || '').trim()) wrong.push('no SMTP host');
+    if (!(Number(s.smtp_port) > 0)) wrong.push('no SMTP port');
+    if (!String(s.smtp_user || '').trim()) wrong.push('no SMTP user');
+    if (!Number(s.has_pass)) wrong.push('no password is stored');
+    else if (!Number(s.pass_encrypted)) wrong.push('its password is not stored encrypted (the sender refuses to send)');
+  }
+  if (!String(s.from_name || '').trim()) wrong.push('no display name');
+  if (wrong.length) return { ok: false, text: `sender ${s.id}: ${wrong.join('; ')}` };
+  return { ok: true, text: `sender ${s.id}: plain SMTP, host, port, user and display name set, password stored encrypted` };
+}
+
+/** Was the latest send from `from` accepted by the relay? → { ok, text }. One SELECT. */
+async function acceptedState(send, from) {
+  const sent = await send("SELECT message_id, to_email, processed_at FROM email_log WHERE source = 'outbound-smtp' AND from_email = ? ORDER BY id DESC LIMIT 1", [from]);
+  if (!sent.length) return { ok: false, text: `nothing has been sent from ${mask(from)} yet — press Test on the sender (Admin → Channels → Senders)` };
+  if (/^FAILED-/.test(String(sent[0].message_id))) return { ok: false, text: `the latest send from ${mask(from)} FAILED — the reason is in that email_log row's delivery_info; press Test on the sender after fixing it` };
+  return { ok: true, text: `the relay accepted the latest send from ${mask(from)} (to ${String(sent[0].to_email || '').split(',').map((a) => mask(a)).join(', ')})` };
+}
+
+/**
  * → { ok, line, checks: [{ name, ok, required, text }] }
  * `now`: the moment the heartbeat and the job's due time are measured from.
  */
@@ -176,39 +213,17 @@ async function run(conn, { say = console.log, masterDb = DEFAULT_MASTER, now = n
   // ── the sender can send ──
   let senderOk = false;
   if (fromKey && ADDRESS_RE.test(from)) {
-    // the password column is never selected: the engine answers the two questions asked of it
-    const senders = await send(
-      `SELECT id, provider, bulk_ok, smtp_host, smtp_port, smtp_user, from_name,
-              (smtp_pass IS NOT NULL AND smtp_pass <> '') AS has_pass, (LEFT(smtp_pass, ?) = ?) AS pass_encrypted
-         FROM email_credentials WHERE email = ?`, [ENCRYPTED_PREFIX.length, ENCRYPTED_PREFIX, from]);
-    if (senders.length === 0) no('the sender can send', `no sender is stored under ${mask(from)} (Admin → Channels → Senders) — a send fails with "No credentials found for sender"`);
-    else if (senders.length > 1) no('the sender can send', `${senders.length} senders are stored under ${mask(from)}`);
-    else {
-      const s = senders[0];
-      const wrong = [];
-      if (Number(s.bulk_ok) !== 0) wrong.push('it is a marketing (bulk) sender, which no alert may leave through');
-      if (String(s.provider) !== 'smtp') wrong.push(`its provider is ${String(s.provider).slice(0, 20)}, not smtp — the alert path must not depend on Connections`);
-      else {
-        if (!String(s.smtp_host || '').trim()) wrong.push('no SMTP host');
-        if (!(Number(s.smtp_port) > 0)) wrong.push('no SMTP port');
-        if (!String(s.smtp_user || '').trim()) wrong.push('no SMTP user');
-        if (!Number(s.has_pass)) wrong.push('no password is stored');
-        else if (!Number(s.pass_encrypted)) wrong.push('its password is not stored encrypted (the sender refuses to send)');
-      }
-      if (!String(s.from_name || '').trim()) wrong.push('no display name');
-      if (wrong.length) no('the sender can send', `sender ${s.id}: ${wrong.join('; ')}`);
-      else { senderOk = true; yes('the sender can send', `sender ${s.id}: plain SMTP, host, port, user and display name set, password stored encrypted`); }
-    }
+    const s = await senderState(send, from);
+    senderOk = s.ok;
+    (s.ok ? yes : no)('the sender can send', s.text);
   } else {
     no('the sender can send', 'not asked — no sender is named');
   }
 
   // ── a send was accepted ──
   if (senderOk) {
-    const sent = await send("SELECT message_id, to_email, processed_at FROM email_log WHERE source = 'outbound-smtp' AND from_email = ? ORDER BY id DESC LIMIT 1", [from]);
-    if (!sent.length) no('a send was accepted', `nothing has been sent from ${mask(from)} yet — press Test on the sender (Admin → Channels → Senders)`);
-    else if (/^FAILED-/.test(String(sent[0].message_id))) no('a send was accepted', `the latest send from ${mask(from)} FAILED — the reason is in that email_log row's delivery_info; press Test on the sender after fixing it`);
-    else yes('a send was accepted', `the relay accepted the latest send from ${mask(from)} (to ${String(sent[0].to_email || '').split(',').map((a) => mask(a)).join(', ')})`);
+    const a = await acceptedState(send, from);
+    (a.ok ? yes : no)('a send was accepted', a.text);
   } else {
     no('a send was accepted', 'not asked — the sender cannot send');
   }
@@ -232,7 +247,7 @@ async function run(conn, { say = console.log, masterDb = DEFAULT_MASTER, now = n
   return end(true, `GO — ${whose} can deliver alert mail: ${required.length} of ${required.length} required checks hold. Nothing was changed.`);
 }
 
-module.exports = { run, mask, zoneKnown, TABLES, SETTINGS, HEARTBEAT_MAX_MIN, OVERDUE_MAX_MIN, DEFAULT_MASTER };
+module.exports = { run, mask, zoneKnown, senderState, acceptedState, ADDRESS_RE, NAME_RE, STATEMENT_MS, TABLES, SETTINGS, HEARTBEAT_MAX_MIN, OVERDUE_MAX_MIN, DEFAULT_MASTER };
 
 // ─────────────────────────────────────────────────────────────
 // CLI

@@ -15,7 +15,8 @@
  *
  * WHAT IT COPIES FROM THE ROUTE, EXACTLY
  *   WHO IS TOLD   the PLATFORM OPERATOR, for every tenant
- *                 (lib/operatorNotice.js asOperator, kind 'alert'): every
+ *                 (lib/operatorNotice.js asOperator, kind 'alert'; who that
+ *                 is: its noticeOwner(), tenancy R3): every
  *                 setting read below is the operator's, the mail goes through
  *                 the operator's database, and another tenant's alert is
  *                 named in its subject and at the top of its text (mark).

@@ -417,9 +417,9 @@ time-limited), never a bypass account.
   requiring it to be a name the registry gives that tenant
   (`tenant.ownerOfHost`, today read by `lib/frontDoor.js` alone), at
   provisioning and wherever `app_url` is written, would keep a live token off
-  any other origin; the operator has no identity of its own — another
-  tenant's operator notices leave from tenant 1's firm sender and are logged
-  in tenant 1's `email_log`; the per-tenant budget of operator notices is in
+  any other origin; the operator has no identity of its own while env
+  `OPERATOR_NOTICES` is unset (R3, below) — another tenant's operator notices
+  leave from the firm's sender and are logged in the firm's `email_log`; the per-tenant budget of operator notices is in
   memory per instance (N instances allow N times it); the function catalog still shows
   4LSG's addresses and user 6 as `validate_case_trustee`'s defaults to every
   tenant's editor. Left
@@ -865,8 +865,10 @@ time-limited), never a bypass account.
     Tenants page there only. Left from it: a firm Admin layout that was
     given the tile while the page was the firm's still names it (drawn for
     nobody; not checked on the firm's stored layout); no other superuser tool is
-    platform-only yet. System Alerts and the Support Inbox show the
-    operator's alerts and notices on the wired tenant until R2 and R3. The
+    platform-only yet. System Alerts shows the operator's alerts on the
+    sink's tenant (R2). The Support Inbox shows each tenant its OWN reports:
+    R3 moves the mail of a notice to the platform tenant, not the stored
+    report (R3, below). The
     Database Console runs as the account of the tenant it is opened on: for
     the wired tenant that is the service's own login, and what that login
     may read outside its schema is a question of its grants that R1 did not
@@ -898,7 +900,7 @@ time-limited), never a bypass account.
       job running on tenant 1 (it rides the tick fan-out), and
       `firm_timezone`: an owner whose zone is not known has its own digest
       HELD (`tests/alertSinkOwner.alerting.test.js` pins it).
-    - **R2c — the flip: built, the switch not set.** `sinkOwner()` answers
+    - **R2c — the flip: built, and the switch set in production (2026-12-30).** `sinkOwner()` answers
       the platform tenant while env `ALERT_SINK` is exactly `platform` and
       that tenant can be written to (known to the registry, `active`, its
       pool handed out), and the wired tenant in every other case. That
@@ -986,7 +988,50 @@ time-limited), never a bypass account.
       is a Google or Pabbly sender reads NO-GO.
     - `routes/alert-test.js` serves a legacy mock feed under a name that
       reads as an alert test.
-  - **R3 — operator notices** (`lib/operatorNotice.js`, `routes/api.alertIt.js`).
+  - **R3 — operator notices: the platform tenant's, behind a switch that is
+    not set.** BUILT. `lib/operatorNotice.js` `noticeOwner()` is the one
+    answer to "who is the operator, for a notice", and `asOperator()` asks it
+    at each notice: the wired tenant unless env `OPERATOR_NOTICES` is exactly
+    `platform` and the platform tenant can be had (`lib/platformDb.js`
+    `platformNow()` — the sink's own test — and its settings read once);
+    otherwise the wired tenant sends that notice, with one log line per
+    change and an `operator_notice_fallback` alert a day through the sink. A
+    switch of its own, apart from `ALERT_SINK`, because a critical alert
+    texts. With it unset nothing behaves differently.
+    What the flip needs (`ref/TENANCY_RUNBOOK.md`, "Moving the operator's
+    notices to the platform tenant"): on the platform tenant an `email_it`
+    row, an `email_automations` sender that can send (and `alert_from_email`
+    if it is another address), `firm_timezone`, and — the open item — a
+    phone line of its own with `alert_critical_sms_to` and `sms_staff_from`:
+    `scripts/tenantNoticeReadiness.js` says NO-GO without it, because a
+    critical alert would be mailed and no longer texted.
+    RULED (Fred): with the platform tenant as operator the firm is another
+    tenant — its notices are named, counted against the 30-an-hour budget,
+    and `POST /api/alert/it` answers it with fixed sentences. That budget
+    is one per tenant and kind in each instance (`lib/operatorNotice.js`
+    `BUDGET`), so ALL the firm's session keys and the connected AI app's
+    alert tool then share 30 `alert` notices an hour, on top of each root
+    key's own 10 an hour.
+    Known limits, each a later slice if wanted:
+    - R3 moves the mail and the texts, not the store: an issue report or a
+      feature request is still a row of the tenant it was filed in, read in
+      THAT tenant's Support Inbox / request list. One inbox for the operator
+      across tenants is not built.
+    - A notice that waits (the operator is closed) is a `held_message` job
+      in the operator's `scheduled_jobs`, so after the flip it is released by
+      the PLATFORM tenant's job pass and on the platform tenant's hours.
+    - The readiness script counts a plain SMTP sender only (as R2b's does),
+      and cannot know that the phone provider's login works.
+    - "Its settings have been read" is asked of this process's cache: a
+      platform tenant whose first settings read fails keeps the notices on
+      the firm until it succeeds. The fallback's clock is looked at only
+      when a notice is sent: the alert is raised by the first notice sent
+      two minutes or more after the fallback began, and never if none
+      follows; and two separate faults with no notice between them count as
+      one fallback, measured from the first.
+    - "How long has the fallback lasted" is kept per process, as the sink's.
+    - `services/itAlert.js` and `routes/api.alertIt.js` still hold two copies
+      of the alert's steps (above); both ask `asOperator()`.
   - **R4 — the Scheduler tick.** Which host's tick fans out, the fan-out key
     and where it may be granted (`lib/tickFanOut.js`, `lib/apiKeys.js`
     `machineKeyScopes`).

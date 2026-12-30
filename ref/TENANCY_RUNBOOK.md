@@ -708,8 +708,9 @@ digest, schema drift) are written to ONE tenant's database and mailed by
 that tenant's sweep. Which one is env `ALERT_SINK` on the service
 (`lib/platformDb.js` `sinkOwner()`): exactly `platform` = the platform
 tenant's; unset = the wired tenant's (the firm's), as it has always been.
-The switch is NOT set. It is one environment variable; there is no
-migration and nothing to deploy with it.
+The switch is SET on the production service (`platform`, since 2026-12-30).
+It is one environment variable; there is no migration and nothing to deploy
+with it. The steps below are the record of how it is set, and the way back.
 
 **What changes when it is set.** The operator reads System Alerts on the
 platform tenant's host, and the mail comes from the platform tenant's sender
@@ -800,6 +801,99 @@ store meanwhile stay there and are still mailed by its sweep; nothing is
 moved. The firm's drift state is as it was left: no check runs there for
 what remains of the 24 hours since its last one, and then a tenant still
 behind is an error at once.
+
+### Moving the operator's notices to the platform tenant
+
+A notice to the operator is what a person or a session SENDS: a session
+key's alert (`POST /api/alert/it`), a connected AI app's alert, an issue
+report, a new feature request or a staff comment on one. For every tenant
+they are mailed (a critical alert also texted) by ONE tenant, the operator.
+Which one is env `OPERATOR_NOTICES` on the service (`lib/operatorNotice.js`
+`noticeOwner()`): exactly `platform` = the platform tenant; unset = the
+wired tenant (the firm), as it has always been. It is a switch of its own,
+apart from `ALERT_SINK`, and is flipped on its own day: a critical alert
+texts, and the platform tenant needs a phone line before it can. The switch
+is NOT set. It is one environment variable; there is no migration and
+nothing to deploy with it.
+
+**What changes when it is set.** Every notice goes to the platform tenant's
+`email_it`, from its `email_automations` (an alert: its `alert_from_email`
+first), through its mail credentials and into its `email_log`; a critical
+alert is texted from its line (`sms_staff_from`, else `sms_default_from`) to
+its `alert_critical_sms_to`; and a notice that can wait goes by ITS closed
+hours, held as a job in its `scheduled_jobs`. Nothing of the firm's answers
+for it: not a row, not the service's `IT_EMAIL` / `AUTO_EMAIL`, not a
+built-in address. The firm becomes "another tenant": its notices carry
+`[tenant 3 <slug>]` in the subject and "From tenant 3 (<slug>)." at the top,
+are counted against the budget of 30 an hour per kind — ONE budget in each
+instance for the whole firm (`lib/operatorNotice.js` `BUDGET`), so all the
+firm's session keys and the connected AI app's alert tool share 30 `alert`
+notices an hour, on top of each root key's own 10 an hour — and a failed
+`POST /api/alert/it` answers it with a fixed sentence ("email to the
+operator failed", "sms to the operator skipped", "held") — the detail is in
+the server log. The platform tenant's own notices are sent as before, with
+every word. What does NOT move: where a report or a request is stored and
+read (its own tenant's database, its own Support Inbox), each tenant's audit
+rows and rate limits, and the link in an issue report's mail (the reporting
+tenant's shell).
+
+**Before.**
+1. The readiness gate says GO, today, for the platform tenant:
+   `node scripts/tenantNoticeReadiness.js --database <the platform tenant's
+   schema>` (read-only; root through the Auth Proxy). It asks for a
+   recipient (`email_it`), the `email_automations` sender named, able to
+   send and with an accepted send (and the same of `alert_from_email` when
+   that is another address), `firm_timezone`, and the texts: at least one
+   number in `alert_critical_sms_to` and a line to text from that is an
+   active phone line of the platform tenant with its credential. A NO-GO is
+   not flipped — and "texts for a critical alert" above all: today a
+   critical alert is mailed and texted, and without that check it would be
+   mailed only, with a 200 and a note.
+2. The platform tenant's job pass runs (the alert readiness gate above asks
+   that of its sweep): a held notice is released by it.
+3. What the gate cannot know is checked by hand on the platform tenant:
+   one mail from each sender it named arrives (Test on the sender, Admin →
+   Channels → Senders), and one text sent from the line it named arrives.
+4. `OPERATOR_NOTICES` lives in the service's configuration and nowhere in
+   the repository — what step 4 of the alert sink's "Before" says of
+   `ALERT_SINK` is true of it word for word: add it to the private export
+   and to any `--env-vars-file` JSON after the flip, and after any rebuild
+   read it back:
+   `gcloud run services describe svpcac --region us-east1 --project lsg-api-425223 --format=export | grep -A1 OPERATOR_NOTICES`.
+
+**The flip.** `gcloud run services update svpcac --region us-east1 --project lsg-api-425223
+--update-env-vars OPERATOR_NOTICES=platform` (a new revision; the value is
+exact — `Platform` or `1` does not move the notices, and the log says so
+once).
+
+**What to watch.**
+1. The log. A line `[operatorNotice] env OPERATOR_NOTICES is "platform" and
+   the platform tenant cannot be had (<code>)` means THAT notice was sent by
+   the firm. As a warning with `no_platform_tenant` or `settings_not_loaded`
+   it is a boot's state (a notice sent in the first moments of an instance)
+   and is followed by `the operator of a notice is the platform tenant
+   again` at that instance's next notice. Any other code, or the same code
+   at a notice two minutes on, is a fault. Nothing here runs on a timer:
+   the state is looked at when a notice is sent, so a fallback is logged
+   and alerted by a notice and by nothing else.
+2. No `operator_notice_fallback` row in System Alerts (on the sink — the
+   platform tenant's store once `ALERT_SINK` is `platform`, else the
+   firm's). Its code says why: `no_platform_tenant`, `not_active`,
+   `no_credentials`, `no_key`, `bad_credentials`, `no_handle`,
+   `settings_not_loaded`. A warning when it starts, an error once one
+   process has been falling back for 15 minutes. Meanwhile the notices are
+   delivered by the firm, to the firm's `email_it`, as before the flip —
+   keep that an address the operator reads.
+3. One alert from a session key of the FIRM: it arrives in the platform
+   tenant's mailbox, tagged `[tenant 3 …]`, and its row is in the platform
+   tenant's `email_log`. One critical: the text arrives from the platform
+   tenant's line.
+
+**The way back.** `gcloud run services update svpcac --region us-east1 --project lsg-api-425223
+--remove-env-vars OPERATOR_NOTICES`. From the next notice on the firm is the
+operator again, exactly as before. Mail already sent stays in the platform
+tenant's `email_log`, and a notice held there is still released there;
+nothing is moved.
 
 ## A migration on every tenant
 

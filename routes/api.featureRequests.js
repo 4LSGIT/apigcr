@@ -80,7 +80,10 @@ function sendEmail(db, opts) {
 /**
  * The same, to the platform operator (lib/operatorNotice.js): the operator's
  * mailbox and sender, the operator's database; for a tenant other than the
- * implicit one the subject and the body name the tenant it came from.
+ * operator (its noticeOwner(), tenancy R3) the subject and the body name the
+ * tenant it came from. An operator that is not the wired tenant has no
+ * literal behind either reader: with no email_it or email_automations row
+ * nothing is mailed, and the log says so.
  * A throw (no operator reachable, or another tenant past its hourly budget
  * of operator notices) is the caller's catch — nothing is sent.
  */

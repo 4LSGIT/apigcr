@@ -3647,8 +3647,9 @@ against `rw_scratch`. Live namespaces: `fred` (manager session state),
 text), severity: info|warn|critical}` — same key/header. No `channel` param
 (a 400): delivery DERIVES from severity — info/warn email IT, critical also
 SMS. Reuses the `email_it`/`alert_from_email`/`alert_critical_sms_to`/
-`sms_staff_from` settings — the platform operator's (tenant 1's), whichever
-tenant's key called (§40, `lib/operatorNotice.js`); 10/hr per ROOT key (a child shares its parent's —
+`sms_staff_from` settings — the platform operator's (the firm's, or the
+platform tenant's once env `OPERATOR_NOTICES` is `platform`), whichever
+tenant's key called (§40, `lib/operatorNotice.js` `noticeOwner()`); 10/hr per ROOT key (a child shares its parent's —
 §30); audits to `admin_audit_log`
 tool=it_alert. Synchronous — a send that throws is a 502, but
 `sent.email:true` only means the relay took the handoff; confirm real
@@ -6949,7 +6950,10 @@ configurable), `lib/masterCredentials.js` (the cipher).
   boot instead of leaving a revision that answers 500), `lib/healthProbe.js`
   (the process's default database), `lib/appBuild.js` (`min_client_build` is
   the operator's SETTING, a row of the wired tenant's until the Platform
-  settings move) and `lib/operatorNotice.js` (R3). The schema drift watch
+  settings move) and `lib/operatorNotice.js` (the handle a notice is sent
+  through whenever the wired tenant is its operator; the platform tenant's
+  comes from `platformDb.platformNow()`, the sink's own "can it be had" test
+  with no switch and no fallback of its own — R3, below). The schema drift watch
   takes two handles for the same reason (below). No code asks `implicit()`
   for a reason of the sink's: `tests/alertSinkOwner.sweep.test.js` lists
   every site that names the wired tenant, with its reason, and fails on a
@@ -6962,8 +6966,8 @@ configurable), `lib/masterCredentials.js` (the cipher).
   row is `active` (a suspended tenant's sweep does not run) and
   `tenantDb.getDb` hands out its pool. Unset, blank or any other value: the
   implicit tenant, as before (a value that is not understood is said once in
-  the log). The env is not set anywhere yet: setting it is the operator's
-  step (`ref/TENANCY_RUNBOOK.md`, "Alert mail on the platform tenant").
+  the log). The env is `platform` on the production service since 2026-12-30; setting
+  it is the operator's step (`ref/TENANCY_RUNBOOK.md`, "Alert mail on the platform tenant").
   THE FALLBACK IS PERMANENT and decided inside `sinkOwner()`: the platform
   tenant's login is a registry row, so the fault the sink must report can
   take its handle away, and then the implicit tenant answers — `platformDb()`,
@@ -7190,23 +7194,57 @@ host list's time limit are per tenant and unchanged.
   or user id.
 - **A notice to the platform operator** (`lib/operatorNotice.js`, T8d-3; Fred
   2026-12-24): `POST /api/alert/it`, a new feature request or a staff comment
-  on one, and an issue report go to the operator for EVERY tenant. The
-  operator is the implicit tenant — no separate platform identity or setting
-  exists: its `email_it`, its `email_automations` (`alert_from_email` first for
-  the alert route), its SMS line and list, its mail credentials and
-  `email_log`. `asOperator(db, fn)` runs `fn(db, null)` in place for tenant 1
-  (unchanged byte for byte) and, for another tenant,
-  `fn(wiredDb(), origin)` inside `tenant.run(implicit)`, so every read in
+  on one, and an issue report go to the operator for EVERY tenant. WHO THE
+  OPERATOR IS has one answer, `noticeOwner()` (R3), asked at each notice and
+  never kept: the environment-wired tenant (the firm) unless env
+  `OPERATOR_NOTICES` is exactly `platform` AND the platform tenant can be had
+  at that moment — `platformDb.platformNow()` (the sink's own test: known,
+  active, a pool handed out) and its settings read at least once. The switch
+  is its own, not `ALERT_SINK` (a critical alert texts, and the platform
+  tenant needs a phone line first), read per call, and is NOT set; any other
+  value leaves the wired tenant and is logged once. Platform wanted and not
+  to be had → the wired tenant is the operator for that notice (delivered by
+  the firm beats not delivered): one log line per change and one
+  `operator_notice_fallback` alert a day through the alert sink, a code only
+  (`no_platform_tenant`, `not_active`, `no_handle`, lib/tenantDb's reason,
+  `settings_not_loaded`), warning then error after 15 minutes; the two boot
+  states are not told inside 2 minutes. There is no timer: the clock is read
+  when a notice is sent, so the alert is raised by the first notice after
+  that time and never if none follows, and two faults with no notice between
+  them are one fallback. No setting is new: the operator's `email_it`, its
+  `email_automations` (`alert_from_email` first for the alert route), its SMS
+  line and list, its closed hours, its mail credentials and `email_log`.
+  `asOperator(db, fn)` runs `fn(db, null)` in place for the operator itself
+  (the firm with the switch unset: unchanged byte for byte) and, for another
+  tenant, `fn(<the operator's handle>, origin)` inside `tenant.run(operator)`
+  — `wiredDb()` for the wired tenant, the handle `platformNow()` gave for the
+  platform tenant — so every read in
   `fn` answers for the operator and none of the caller's settings decides
-  where the notice goes; `mark(origin, mail)` puts `[tenant <id> <slug>]` in
+  where the notice goes. While the platform tenant is the operator THE FIRM
+  IS ANOTHER TENANT (Fred's ruling): named, budgeted and answered with the
+  fixed sentences below; and the 4LSG literals behind `lib/tenantDefaults.js`
+  and the env fallbacks answer null in `fn`, so a platform tenant with no
+  `email_it` / sender row mails nothing, and a critical alert is mailed and
+  NOT texted when it has no `alert_critical_sms_to` or both line settings
+  are empty (a noted skip, 200) or when `sms_staff_from` names a number that
+  is not one of its `phone_lines` rows (the send is attempted and fails:
+  502, "sms to the operator failed") — never the firm's line either way.
+  With it as operator all the firm's session keys and the MCP alert tool
+  share ONE budget of 30 `alert` notices an hour per instance (`BUDGET`), on
+  top of each root key's 10. `scripts/tenantNoticeReadiness.js --database <schema>`
+  is the read-only gate before the switch (texts missing is its NO-GO);
+  `ref/TENANCY_RUNBOOK.md` "Moving the operator's notices". R3 moves the
+  MAIL and the texts only: a report or request is still stored in its own
+  tenant's database and read in that tenant's Support Inbox.
+  `mark(origin, mail)` puts `[tenant <id> <slug>]` in
   the subject and "From tenant <id> (<slug>)." at the top of the body. What is
   the caller's own stays outside `fn`: its audit row, its stored report, its
   rate limit, the Support Inbox link (built from ITS `app_url`; none → the
   report is filed and `emailed:false`). A feature request's mail to its
-  SUBMITTER is the tenant's own (its sender, or no mail). A throw — no
-  platform handle, no tenant in context — sends nothing and never falls back
+  SUBMITTER is the tenant's own (its sender, or no mail). A throw — the
+  operator's handle unavailable, no tenant in context — sends nothing and never falls back
   to the caller's settings (`/api/alert/it` → 502). Two limits on another
-  tenant, neither on tenant 1's own calls. BUDGET: 30 notices an hour per
+  tenant, neither on the operator's own calls. BUDGET: 30 notices an hour per
   origin tenant and kind (`alert` / `feature` / `issue`), counted in memory
   per instance before `fn` runs; over it `asOperator` throws
   `OPERATOR_NOTICE_BUDGET`, nothing is sent, the request itself still

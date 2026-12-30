@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-30T19:46:48.368Z
+-- Generated: 2026-12-30T20:48:53.065Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:3f751152ac6efe42aaaebf3af7506ef5
+-- Fingerprint: sha256:088ec9240ace614909a6dab358c44650
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3907,12 +3907,12 @@ CREATE TABLE `phone_log_suppressions` (
 
 DROP TABLE IF EXISTS `phone_read_state`;
 CREATE TABLE `phone_read_state` (
-  `user` tinyint NOT NULL COMMENT 'users.user (FK by convention); the state is PER USER, like mail_read_state',
-  `line_number` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'phone_lines.phone_number = phone_event_log.line_number (10 digits): read state is per LINE — the same outside number on two lines is two conversations (the Phone tab lists them so). ''*'' with other_party ''*'' = the user''s global baseline (seeded at the migration)',
+  `user` tinyint NOT NULL COMMENT '-1 = the SHARED rows, which alone decide read / unread; else users.user (FK by convention) = who marked it. A query that decides unread binds -1, never the caller, like mail_read_state',
+  `line_number` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'phone_lines.phone_number = phone_event_log.line_number (10 digits): read state is per LINE — the same outside number on two lines is two conversations (the Phone tab lists them so). ''*'' with other_party ''*'' = the global baseline: user -1, the shared one (every write locks it first); a real user, theirs as seeded on 2026-11-16',
   `other_party` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'phone_event_log.other_party. ''*'' = the line''s "Mark all read" baseline (every conversation on the line read through read_through_id, unless its own row says otherwise)',
-  `read_through_id` int unsigned NOT NULL COMMENT 'phone_event_log.id: events of the conversation with id <= this are read for this user. UNREAD when the newest incoming text or missed/unanswered incoming call has a larger id. A conversation''s own row WINS over the baselines; 0 in it = marked unread by hand. Writers: phoneCommsService setConversationRead / setLinesRead only',
+  `read_through_id` int unsigned NOT NULL COMMENT 'phone_event_log.id: in a user -1 row, events of the conversation with id <= this are read for everyone. UNREAD when the newest incoming text or missed/unanswered incoming call has a larger id. A conversation''s own row WINS over the baselines; 0 in it = marked unread by hand. In a person''s row: the value their last mark left. Writers: phoneCommsService setConversationRead / setLinesRead only',
   `read_at` datetime NOT NULL COMMENT 'UTC (the pool runs UTC) — when the row was last written'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='PER-USER read state of the Comms Phone tab (comms-polish-2 B, 2026-11-16; migration 2026-11-16_phone_read_state.sql): conversations = (line, outside number). Rows outlive their events (no FK) — harmless. The rule lives in services/phoneCommsService.js "Read state"; manual/08-Admin-Tools/08-mailboxes.md "Phone lines — Comms"';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Read state of the Comms Phone tab, SHARED (Fred 2026-12-30): the rows with user = -1 say how far each conversation = (line, outside number) is read, for everyone who can read the line. Rows with a real user = what that person last did, read_at = when: history for the open conversation''s "Read by" line, they decide nothing. Rows outlive their events (no FK) — harmless. The rule lives in services/phoneCommsService.js "READ STATE"; the -1 is SHARED_READER in lib/mailReadState.js; manual/08-Admin-Tools/08-mailboxes.md "Phone lines — Comms"';
 
 -- --------------------------------------------------------
 

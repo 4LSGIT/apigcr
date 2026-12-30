@@ -22,22 +22,38 @@
 //
 // WHO IS TOLD — THE PLATFORM OPERATOR, for every tenant (lib/operatorNotice.js;
 //   Fred's ruling 2026-12-24): a session key is the operator's tool. Every
-//   setting below is the OPERATOR's — the implicit tenant's — whichever
-//   tenant's key called; the send goes through the operator's database and
-//   mail / phone lines, and for another tenant the subject, the body and the
-//   text name the tenant it came from. The caller's own settings decide
-//   nothing here. Its audit row and its rate limit stay its own.
+//   setting below is the OPERATOR's — the tenant lib/operatorNotice.js
+//   noticeOwner() names: the environment-wired tenant, or the platform tenant
+//   while env OPERATOR_NOTICES is `platform` and it can be had (tenancy R3) —
+//   whichever tenant's key called; the send goes through the operator's
+//   database and mail / phone lines, and for another tenant the subject, the
+//   body and the text name the tenant it came from. The caller's own settings
+//   decide nothing here. Its audit row and its rate limit stay its own.
+//   While the platform tenant is the operator the FIRM is another tenant: its
+//   alert is named, counted against the hourly budget of operator notices,
+//   and answered with the fixed sentences below.
 //
 // Recipients — settings, not code (reusing EXISTING settings; no new rows):
 //   email to    cfg('email_it')  (app_settings email_it → IT_EMAIL env),
 //               then 4LSG's own IT address — same chain as api.issueReports.
+//               The env and the literal answer the wired tenant only: the
+//               platform tenant as operator has its email_it row or the
+//               email fails ("no IT address configured").
 //   email from  alert_from_email setting → cfg('email_automations')
-//               (→ AUTO_EMAIL env). Same chain as lib/alerting's
-//               sendAlertEmail, for the same delivery-independence reason.
+//               (→ AUTO_EMAIL env, the wired tenant only). Same chain as
+//               lib/alerting's sendAlertEmail, for the same
+//               delivery-independence reason.
 //   sms to      alert_critical_sms_to (csv). Unset → SMS silently skipped
 //               and noted in the response (spec'd behavior).
 //   sms from    sms_staff_from → sms_default_from (the taskService /
-//               lib/alerting chain).
+//               lib/alerting chain). Both sms settings and the line itself
+//               are the operator's, and a platform tenant that cannot text
+//               sends NO text for a critical alert — never one from the
+//               firm's line. With no number to text, or both line settings
+//               empty, that is a skip, noted (200). With a line setting that
+//               names a number which is not one of its phone_lines rows (or
+//               holds blank characters only) the send is ATTEMPTED and
+//               fails: 502, "sms to the operator failed".
 //
 // Semantics:
 //   SYNCHRONOUS send — this is the one place respond-first is wrong: an
@@ -217,8 +233,8 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
     return notes.includes(fixed) ? 0 : notes.push(fixed);
   };
 
-  // Steps 3 and 4 run AS THE OPERATOR (lib/operatorNotice.js): for the implicit
-  // tenant exactly where and as they always did (opDb is req.db, origin null);
+  // Steps 3 and 4 run AS THE OPERATOR (lib/operatorNotice.js): for the operator
+  // itself exactly where and as they always did (opDb is req.db, origin null);
   // for another tenant inside the operator's context on the operator's handle,
   // so every setting read below is the operator's, and `origin` names the caller.
   try {
@@ -237,7 +253,8 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
         "no sender configured (alert_from_email setting / email_automations / AUTO_EMAIL env)"
       );
     }
-    const to = cfg("email_it") || implicitOnly("it@4lsg.com", "email_it");   // read as the operator: always the implicit tenant's
+    const to = cfg("email_it") || implicitOnly("it@4lsg.com", "email_it");   // read as the operator: the literal answers the wired tenant only
+    if (!to) throw new Error("no IT address configured (email_it)");          // an operator that is not the wired tenant, with no row
     // Lazy require — circular-dep safety convention (see lib/alerting.js).
     const emailService = require("../services/emailService");
     // text-only: textToHtml escapes, so message markup renders inert.
@@ -300,9 +317,9 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
   }, { kind: "alert" });
   } catch (err) {
     // The operator could not be reached at all (no tenant in context, the
-    // platform handle unavailable): nothing went out, and nothing falls back
-    // to the caller's own settings. A fixed sentence (the implicit tenant's
-    // own call cannot get here); the detail is logged.
+    // operator's handle unavailable): nothing went out, and nothing falls back
+    // to the caller's own settings. A fixed sentence (the operator's own call
+    // cannot get here); the detail is logged.
     console.error("[api.alertIt] the operator could not be reached:", err && err.message);
     failures.push(err && err.code === "OPERATOR_NOTICE_BUDGET" ? "too many notices to the operator this hour" : "the operator could not be reached");
   }
