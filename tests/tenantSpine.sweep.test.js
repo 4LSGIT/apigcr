@@ -110,7 +110,8 @@ const REQUIRERS = {
   // T8c: lib/loopbackTenant.js (isTenant: who a self-call may be made for), routes/api.readonly.js (also the no-ambient probe)
   // R0: services/platform/migrateTenants.js and tenantOverview.js read rules.IMPLICIT_ID alone (which tenant is the environment-wired one)
   // T8d-5: services/platform/schemaDrift.js reads rules.IMPLICIT_ID alone, for the reference's name in its texts
-  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/admin.platform.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'services/platform/migrateTenants.js', 'services/platform/provisionTenant.js', 'services/platform/schemaDrift.js', 'services/platform/tenantOverview.js', 'startup/init.js'],
+  // R1: routes/api.firmData.js asks isPlatform(req.tenant) alone (the shell's `platform` fact)
+  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/admin.platform.js', 'routes/api.assets.js', 'routes/api.firmData.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'services/platform/migrateTenants.js', 'services/platform/provisionTenant.js', 'services/platform/schemaDrift.js', 'services/platform/tenantOverview.js', 'startup/init.js'],
   tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/roGrants.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/admin.platform.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/gcsDocumentProvider.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
@@ -183,9 +184,13 @@ const PROP_READERS = {
   'lib/tenantDb.js': [
     'const named = opts && opts.tenant !== undefined && opts.tenant !== null ? opts.tenant : null;',
   ],
-  // PC2: the platform operator's routes exist on tenant 1 alone — the one comparison of the request's tenant with the implicit one
+  // PC2, R1: the platform operator's routes exist on the platform tenant alone — the one question asked of the request's tenant
   'routes/admin.platform.js': [
-    'if (tenant.isTenant(req.tenant) && req.tenant === tenant.implicit()) return next();',
+    'if (tenant.isPlatform(req.tenant)) return next();',
+  ],
+  // R1: the shell's `platform` fact — the same question, for what the launcher offers
+  'routes/api.firmData.js': [
+    'platform: tenant.isPlatform(req.tenant)',
   ],
   'routes/admin.apiKeys.js': [
     'const out = await apiKeys.createKey(req.db, label, req.auth.userId, req.body?.scopes, req.body?.ttlMinutes, req.tenant);',

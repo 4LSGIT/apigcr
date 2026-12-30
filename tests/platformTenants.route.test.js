@@ -355,8 +355,8 @@ describe('the source', () => {
   });
 
   test('one reader of req.tenant; no credential column, no pool module, no statement of its own', () => {
-    expect(code.match(/req\.tenant/g)).toHaveLength(2);
-    expect(code).toContain('if (tenant.isTenant(req.tenant) && req.tenant === tenant.implicit()) return next();');
+    expect(code.match(/req\.tenant/g)).toHaveLength(1);
+    expect(code).toContain('if (tenant.isPlatform(req.tenant)) return next();');
     expect(SOURCE).not.toMatch(/password_enc|username|startup\/|\.query\(|SELECT /);
   });
 });

@@ -9,20 +9,20 @@ person. The code is `services/platform/provisionTenant.js` (the steps),
 (`*.example.test`); the platform's app zone and every account name are
 deliberately in no committed file.
 
-**"Tenant 1" in this runbook is the environment-wired tenant** — the firm
-whose database, accounts and bucket are the service's own environment
+**"The wired tenant" in this runbook is the environment-wired tenant** — the
+firm whose database, accounts and bucket are the service's own environment
 (`lib/tenant.js` `implicit()`). Its id is the service's env
-`IMPLICIT_TENANT_ID`, and 1 while that is unset, which is production today.
-After the cutover in "Renumbering a tenant / the platform tenant" below, read
-every "tenant 1" here as that tenant under its new id: the commands print
-the id they judge by, and id 1 is then the platform's own tenant, an ordinary
-registry tenant.
+`IMPLICIT_TENANT_ID` (1 where that is unset): **3 in production**, where id 1
+is the platform's own tenant (`platform()`, slug `platform`), an ordinary
+registry tenant with one duty of its own so far, the Tenants page ("Seeing
+tenants in the app"). The commands print the id they judge by. How the ids
+came to be so: "Renumbering a tenant / the platform tenant" below.
 
 ## What must be true before the first tenant is created
 
 1. **The no-ambient list is empty** (AI_CONTEXT §40, "THE COUNT THAT ENDS THE
    ONE-TENANT ANSWER"). Inserting a second `tenants` row — in any status,
-   `provisioning` included — ends tenant 1's one-tenant allowance on every
+   `provisioning` included — ends the wired tenant's one-tenant allowance on every
    running instance within a minute. `provision` refuses to insert that row
    unless it is given `--i-know-second-row`, and prints why. The flag is
    needed once, for the second row only.
@@ -138,12 +138,12 @@ is who does it now.
   (`<slug>-portal` on the platform's zone is a tenant's client portal); a
   server-owned schema name; a
   database name, id or host another tenant holds; a real IANA zone (there is
-  no default zone) that the database server also knows; a host name tenant
-  1's own `hosts` table holds, in any status, or that is the host of
-  tenant 1's `app_url` setting; a schema of that name that already exists. A host name is checked again at each write that gives it
+  no default zone) that the database server also knows; a host name the wired
+  tenant's own `hosts` table holds, in any status, or that is the host of
+  the wired tenant's `app_url` setting; a schema of that name that already exists. A host name is checked again at each write that gives it
   to the tenant or turns it live — a run that stops on
   `HOST_HELD_ELSEWHERE` names the host: free it, or ask for another, and
-  run again. Tenant 1 itself — its
+  run again. The wired tenant itself — its
   slug or its database — is refused: nothing here creates or changes it. A
   name that is not already in normal form is refused, never corrected.
 - **Automates it:** already code; the console calls the same function.
@@ -167,7 +167,7 @@ is who does it now.
 - **Today:** the same `--apply` run, step `schema`.
 - **What it does:** runs the statements of `ref/database.sql` as
   `schemaTemplate.buildTemplate()` cuts them — without the `test` table,
-  without tenant 1's custom-field columns (the generated `cf_` columns of
+  without the wired tenant's custom-field columns (the generated `cf_` columns of
   `cases` and `contacts` and their indexes: a new firm's own fields make its
   own), and with the contacts trigger reading the zone from the tenant's own
   `firm_timezone` setting and logging as user 0. The count of statements done
@@ -196,7 +196,7 @@ is who does it now.
   `storage_provider` (the code default), `firm_timezone`, the alert settings
   (`alert_recipients` from `--alert-email`, the rest blank or the code
   defaults), `operator_access` = `1`; `users` — row 0, the Automations user
-  (`user_type` 0, as tenant 1's is: 1 is a person), and row 1, the operator
+  (`user_type` 0, as the wired tenant's is: 1 is a person), and row 1, the operator
   superuser (`user_type` 1), DISABLED and without a password, each
   with its `user_secrets` row (no hash, no reset link; a run again leaves a
   row that is there alone, so a password given since is kept); the
@@ -274,7 +274,7 @@ is who does it now.
   statement it runs, passwords included. Start the client with its history
   off (`MYSQL_HISTFILE=/dev/null`).
 - **The state this leaves is the one `scripts/roGrantsProvision.js --apply`
-  leaves tenant 1's database in** — the read-only account holds SELECT table
+  leaves the wired tenant's database in** — the read-only account holds SELECT table
   by table and nothing else; the app account holds its rights on the schema
   with GRANT OPTION — so the service's own upkeep (`lib/roGrants.js`
   `reconcile`: at every boot and before a read-only query, per tenant, on
@@ -284,7 +284,9 @@ is who does it now.
   passwords are exported in the shell session first, as in "The connection"
   — `password_ro` (the tenant's read-only account's) and `admin_password`
   (root's) — never typed on the command line; a value already in the
-  environment wins over `.env`:
+  environment wins over `.env`. This script takes the port from env `port`
+  (it does not read `admin_port`; the host is `admin_host`, else `host`) and
+  refuses to start without `admin_user` and a non-empty `admin_password`:
   ```
   database=<schema> user_ro=<prefix><id>_ro APP_DB_USER=<prefix><id>_app admin_user=root \
     node scripts/roGrantsProvision.js            # CHECK
@@ -342,16 +344,16 @@ is who does it now.
   `REPORT_DB_USER=<prefix><id>_report node scripts/reportGrantUserProvision.js --database <schema>`
   (CHECK), then `--apply --rotate` with `REPORT_DB_PASSWORD` in the
   environment. `--rotate` SETS the account's password to that value: give
-  it a new password for THAT tenant's report account (never tenant 1's),
+  it a new password for THAT tenant's report account (never the wired tenant's),
   and afterwards run `store-credentials <slug> --apply` again with all three
   passwords, or the service keeps a password that no longer opens the
   account. `REPORT_DB_USER` and `--database` must name the same tenant: an
   existing account that holds a grant on any other schema is a NO-GO with
   nothing written (the script revokes every grant an account has before it
   grants, so the wrong pair would strip another tenant's report access).
-  Tenant 1's invocation, without `--database`, is as before — and on
-  tenant 1's schema (env `database`) the script refuses every account but
-  env `user_report`, the one tenant 1's report pool logs in as, so a
+  The wired tenant's invocation, without `--database`, is as before — and on
+  the wired tenant's schema (env `database`) the script refuses every account but
+  env `user_report`, the one the wired tenant's report pool logs in as, so a
   tenant's run with `--database` forgotten grants nothing.
 - **Automates it:** the provisioner job, generating the passwords itself.
 
@@ -423,7 +425,7 @@ is who does it now.
   shape `services/gcsDocumentProvider.js` exports; the table's CHECK holds
   it too), and no two tenants hold one name (a unique key). It is on the
   registry and not in the tenant's settings because a firm's superuser can
-  write its own settings. Refused: tenant 1 (its bucket is the service's
+  write its own settings. Refused: the wired tenant (its bucket is the service's
   `DOC_BUCKET`, `ref/INFRA_GCP.md`), a name another tenant holds, a name of
   another shape, a name for an abandoned tenant (`--clear` works on one, so
   its name can be released), a registry without the column, and one
@@ -433,18 +435,18 @@ is who does it now.
   either. The same name again is nothing to do. Ledger record `doc_bucket`;
   `status <slug>` shows the bucket. Every instance reads the row at its next
   registry load, within about a minute.
-- **GATE — tenant 1's bucket is reserved first.** Tenant 1's bucket name is
+- **GATE — the wired tenant's bucket is reserved first.** The wired tenant's bucket name is
   not on the registry. The service keeps a row from naming it
   (`doc_bucket_is_implicit`) only where the SERVICE's environment has
   `DOC_BUCKET`; were that unset, `set-doc-bucket
-  <another tenant> --doc-bucket <tenant 1's bucket>` would pass every check.
-  So `DOC_BUCKET` stays set on the service to tenant 1's bucket, as it is
+  <another tenant> --doc-bucket <the wired tenant's bucket>` would pass every check.
+  So `DOC_BUCKET` stays set on the service to the wired tenant's bucket, as it is
   in production (`ref/INFRA_GCP.md`): it was set before any registry row
   was given a bucket and before the storage provider began to ask
   `tenantDb.docBucketFor`. The command itself compares with its own
   shell's environment, so the
   person running `set-doc-bucket` or `provision --doc-bucket` confirms by
-  hand that the name is not tenant 1's; either command prints one `!` line
+  hand that the name is not the wired tenant's; either command prints one `!` line
   saying so whenever a name is given and the shell
   it runs in has no `DOC_BUCKET` — the shell's environment is not the
   service's, so the line is a reminder, and its absence proves nothing.
@@ -528,7 +530,7 @@ is who does it now.
   Sets the seeded operator's password (users row 1, `operator`, role `su`;
   a password it has is replaced) and, when it is `disabled`, enables it, in
   one transaction; then reads back as the sign-in route does and compares
-  the hash. Ledger step `operator_login`. Refuses tenant 1, a tenant still
+  the hash. Ledger step `operator_login`. Refuses the wired tenant, a tenant still
   `provisioning`, a users row 1 that is not the seeded operator or has an
   address in `email` or `recovery_email`, an operator holding a live
   AI-app connection or having approved a live one that acts as an AI user
@@ -557,7 +559,7 @@ is who does it now.
 | T5 | Phone / SMS provider | a person | the wizard's OAuth connect |
 | T6 | Calendar | a person | the wizard's OAuth connect |
 | T7 | Document storage: the firm's own or the platform's (P8) | a person | the wizard |
-| T8 | The firm's own domain for the app or its public pages (optional) | the hosts script; a further `tenant_hosts` row is added by running that tenant's `provision` command again with one more `--host` and `--apply` (the row is `pending`), then `activate <slug> --apply` (it turns `active`). Never tenant 1: its hosts are its own `hosts` table | the wizard |
+| T8 | The firm's own domain for the app or its public pages (optional) | the hosts script; a further `tenant_hosts` row is added by running that tenant's `provision` command again with one more `--host` and `--apply` (the row is `pending`), then `activate <slug> --apply` (it turns `active`). Never the wired tenant: its hosts are its own `hosts` table | the wizard |
 | T9 | Data import (optional) | nobody | later |
 
 ### X1 — billing and suspension
@@ -568,15 +570,15 @@ is who does it now.
   node scripts/tenants.js suspend <slug> --apply
   ```
   A suspended tenant stays live and its scheduled jobs do not run;
-  `activate <slug> --apply` turns it back. Tenant 1 cannot be suspended.
+  `activate <slug> --apply` turns it back. The wired tenant cannot be suspended.
 - **Automates it:** a billing arc calling `suspend()`.
 
 ## A migration on every tenant
 
-**The standing rule: every migration applied to tenant 1 is run through
+**The standing rule: every migration applied to the wired tenant is run through
 `tenants.js migrate`, so that it reaches every tenant.** A migration script in
-`scripts/` loads `.env`, and `.env` names tenant 1's schema: run directly, it
-changes tenant 1 and no other tenant, and leaves no record. This holds for the
+`scripts/` loads `.env`, and `.env` names the wired tenant's schema: run directly, it
+changes the wired tenant and no other tenant, and leaves no record. This holds for the
 SQL step of every deploy (SQL → backend → frontend) from the second tenant on.
 
 ```
@@ -587,11 +589,11 @@ node scripts/tenants.js migrations                           # what is recorded;
 
 - **What it does.** Reads the registry on the admin connection and walks the
   tenants whose status is `active` or `suspended` — the environment-wired
-  tenant first (the canary: tenant 1 today), then the others by id. A `provisioning` tenant is skipped, and said. For each
+  tenant first (the canary: tenant 3 in production), then the others by id. A `provisioning` tenant is skipped, and said. For each
   tenant it starts the script as a child process with that tenant's schema in
   env `database` and the runner's own login under the names an ordinary
   script reads (`host`, `port`, `user`, `password` from `admin_*` when those
-  are set). The child's own `.env` load cannot put tenant 1's schema back:
+  are set). The child's own `.env` load cannot put the wired tenant's schema back:
   dotenv never replaces a variable that is already set. Before each child the
   runner prints `tenant <id> (<slug>) → schema <name>`, and the child's lines
   follow with the slug in front (`[demo] …`). The child's exit code is the
@@ -600,13 +602,13 @@ node scripts/tenants.js migrations                           # what is recorded;
   Stopping the child does not take back a statement it had already sent: an
   `ALTER` may still finish on the server. The row says `timeout`; run the
   same command again to settle it (a script with nothing left to do says so).
-- **The child's environment is this shell's, which is tenant 1's.** Only
+- **The child's environment is this shell's, which is the wired tenant's.** Only
   `database` and the login are the tenant's. A script that loads app modules
   (`require('../lib/…')` or `'../services/…'`) may derive a value from them
   or from the environment — the app's address, the firm's time zone, an
-  encryption key, the document bucket — and that value is tenant 1's on
+  encryption key, the document bucket — and that value is the wired tenant's on
   every tenant. The runner prints a WARNING before each such child on every
-  tenant but tenant 1; it is not a refusal. Read the script first.
+  tenant but the wired tenant; it is not a refusal. Read the script first.
 - **Test database addresses are not handed on.** Some thirty scripts connect
   to the address in a variable of their own (`BRANDS_TEST_DB_URL`,
   `YV_TEST_DB_URL`, …) whenever it is set, and ignore `database`. Every
@@ -633,7 +635,7 @@ node scripts/tenants.js migrations                           # what is recorded;
   the directory spells it (letter case counts, also where the file system
   does not care). The runner refuses, before anything is started: a script
   whose source names neither `process.env.database` nor a `--database`
-  option (it would run on tenant 1 whatever tenant it was started for); a
+  option (it would run on the wired tenant whatever tenant it was started for); a
   script whose source never names `'--apply'` (it has no read-only mode, so
   a CHECK of it would write on every tenant); on a server whose port is not
   the default, a script that does not read env `port` — by design that is
@@ -668,8 +670,8 @@ node scripts/tenants.js migrations                           # what is recorded;
   one script. A migration applied before the ledger existed, or by running
   its script directly, is in no row: no tenant is called behind on it while
   no tenant has a row for it. Once it is run through the runner on one
-  tenant alone (`--only`), every tenant without a row reads BEHIND — tenant
-  1 included, though it has had the change all along. The ledger knows what
+  tenant alone (`--only`), every tenant without a row reads BEHIND — the wired
+  tenant included, though it has had the change all along. The ledger knows what
   was recorded, not what a schema holds: `tenants.js drift` (below) reads
   the schemas, and the first line `migrations` prints says so.
   `status <slug>` shows the tenant's last ten rows.
@@ -683,22 +685,22 @@ node scripts/tenants.js migrations                           # what is recorded;
 
 The ledger answers for the migrations that went through the runner. The
 schemas themselves answer for everything: a script run directly, a change
-made by hand, a tenant created from a dump older than tenant 1's schema.
+made by hand, a tenant created from a dump older than the wired tenant's schema.
 
 ```
 node scripts/tenants.js drift [--only <slug>] [--json]
 ```
 
 - **What it compares.** Each `active` and `suspended` tenant's schema with
-  tenant 1's as the server describes them now (`information_schema`):
+  the wired tenant's as the server describes them now (`information_schema`):
   tables, columns (type, nullability, default, extra, character set and
   collation, generation expression), indexes, foreign keys, CHECK
-  constraints, triggers and views. Tenant 1 is the reference because every
+  constraints, triggers and views. The wired tenant is the reference because every
   migration is applied there first; nothing is read from `ref/database.sql`.
   It reads only, takes no lock and can run beside anything.
 - **What is not a difference.** Row counters and sizes (`AUTO_INCREMENT`),
   a DEFINER, the order of columns, the schema's own name inside a view or a
-  trigger, tenant 1's dead `test` table and its triggers (only the table of
+  trigger, the wired tenant's dead `test` table and its triggers (only the table of
   that name: a column or a view called `test` is compared), and the four words
   provisioning rewrites in the `after_contact_update` trigger
   (`services/platform/schemaTemplate.js`). A custom-field column or index is
@@ -713,9 +715,9 @@ node scripts/tenants.js drift [--only <slug>] [--json]
   routines and events, grants, and rows. For custom fields: a column whose
   type is not what its field asks for, and a field definition whose column
   is not there yet — the field reconciler repairs and reports both.
-- **Reading the answer.** Per tenant: *behind* (tenant 1 has something the
+- **Reading the answer.** Per tenant: *behind* (the wired tenant has something the
   tenant lacks, or the two differ), *ahead* (the tenant has a table, a
-  column or an index tenant 1 does not), custom columns no field accounts
+  column or an index the wired tenant does not), custom columns no field accounts
   for, and comments that differ. A foreign key, a CHECK, a trigger or a view
   has one class each (`fk_differs`, `check_differs`, `trigger_differs`,
   `view_differs`) whichever side holds it, so one that exists ONLY on the
@@ -725,15 +727,15 @@ node scripts/tenants.js drift [--only <slug>] [--json]
   short hashes, never as text. The last line is `GO` when every tenant is in
   step — comments alone are a note, not a NO-GO — and `NO-GO` naming each
   tenant with its counts otherwise. A tenant whose schema could not be read
-  is a NO-GO with a code. Tenant 1's schema name is never printed. With
+  is a NO-GO with a code. The wired tenant's schema name is never printed. With
   `--json` the output is the JSON document and nothing else — the heading
   and the GO / NO-GO line go to the error stream, the exit code is the
   verdict (0 = GO). `drift --apply` is refused: there is nothing to apply.
 - **What to do about a NO-GO.** *Behind*: find the migration
   (`node scripts/tenants.js migrations`) and run it through `tenants.js
-  migrate`. *Ahead*: something was applied to that tenant and not to tenant
-  1 — apply it to tenant 1, or undo it. *A custom column no field accounts
-  for*: on a tenant created before 2026-12-29 these are tenant 1's custom
+  migrate`. *Ahead*: something was applied to that tenant and not to the wired
+  tenant — apply it to the wired tenant, or undo it. *A custom column no field accounts
+  for*: on a tenant created before 2026-12-29 these are the wired tenant's custom
   columns, which the template then still carried; the field reconciler
   drops them the first time it runs for that tenant (a start of the
   service, or any custom-field change), and the report is clean after that.
@@ -760,24 +762,24 @@ node scripts/tenants.js drift [--only <slug>] [--json]
   blind after all or the schema has lost every trigger; look with
   `SHOW TRIGGERS` as root. `DRIFT_BLIND:views`: a view's text came back
   empty (no SHOW VIEW).
-- **Once a day, unasked.** The alert sweep of tenant 1 compares every active
-  tenant once in 24 hours (`services/platform/schemaDriftWatch.js`): tenant
-  1's schema is read once and each tenant compared with that reading. A
-  tenant that is behind raises one alert a day in tenant 1's alerts, kind
+- **Once a day, unasked.** The alert sweep of the wired tenant compares every active
+  tenant once in 24 hours (`services/platform/schemaDriftWatch.js`): the wired
+  tenant's schema is read once and each tenant compared with that reading. A
+  tenant that is behind raises one alert a day in the wired tenant's alerts, kind
   `schema_drift`: a warning on the first day, an error from the second
   (errors are emailed). A tenant that is only ahead, or differs only in
   comments or unaccounted custom columns, raises nothing: this command and
   the page show it. A schema that could not be read raises
   `schema_drift_unread` — per tenant, or ONE alert (`…:unread:reference`)
-  when it is tenant 1's and nothing could be compared: an error at once
+  when it is the wired tenant's and nothing could be compared: an error at once
   when the cause does not pass by itself (the account cannot see triggers
   or views, the schema is gone, access denied), else a warning the first
   day and an error from the second day in a row, so the watch cannot stay
   blind unnoticed. Across instances one run takes the turn (a 30-minute
-  lease in a state row of tenant 1's settings); the day is stamped when the
-  run finishes, so a run that died — or could not read tenant 1 — is tried
+  lease in a state row of the wired tenant's settings); the day is stamped when the
+  run finishes, so a run that died — or could not read the wired tenant — is tried
   again half an hour later. A run has 60 seconds; tenants it did not reach
-  come first the next day. Setting `schema_drift_watch` = `0` on tenant 1
+  come first the next day. Setting `schema_drift_watch` = `0` on the wired tenant
   turns it off.
 - **Automates it:** `drift` after every `migrate --apply` in the deploy
   pipeline, as the proof that the run reached everyone.
@@ -788,22 +790,42 @@ The **Tenants** page shows what `tenants.js list`, `status` and `migrations`
 show, without a terminal: every tenant with its hosts, which credentials are
 stored (the roles, never a value or an account name), where provisioning and
 migrations stand, whether its database answers, and whether its schema is
-in step with tenant 1's ("Is a tenant behind?", above). It changes nothing;
+in step with the wired tenant's ("Is a tenant behind?", above). It changes nothing;
 every change is still a command above.
 
-- **Who sees it.** A superuser of tenant 1, after the password step-up. On
-  any other tenant's address the route answers the app's ordinary "no such
-  route", before any sign-in, and serves no data; the page says "This page
-  is for the platform operator." (That the route exists is not a secret —
-  the repository is public; what another tenant never gets is the list.)
-- **Opening it.** "Tenants (SU)" under More actions in All, or Ctrl-K
-  "Tenants".
-- **A tile in Admin.** Signed in as a superuser on tenant 1, paste
+- **Who sees it.** A superuser of the PLATFORM tenant (id 1, slug
+  `platform`; `lib/tenant.js` `platform()`), signed in at the platform
+  tenant's own address, after the password step-up. On every other tenant's
+  address — the wired tenant's, the firm's, included — the route answers the
+  app's ordinary "no such route", before any sign-in, and serves no data,
+  and the shell offers no way in: no "Tenants" in All, in Ctrl-K, among the
+  shortcuts or in the Firm tab's lists, no tile, and a link to it opens
+  nothing — for that tenant's superusers too (`/api/firm-data` tells the
+  shell `platform`, and the launcher item carries the `platform` gate).
+  (That the route exists is not a secret — the repository is public; what
+  another tenant never gets is the list.) Where the service's environment is
+  wired to tenant 1 itself (`IMPLICIT_TENANT_ID` unset: a one-tenant
+  install), that tenant is the platform tenant and the page is on it,
+  whatever its slug. Anywhere else the platform tenant is the row with id 1
+  AND the slug `platform`: a tenant 1 under any other name is an ordinary
+  tenant and is not served the page. With no such live row on the registry
+  — not created, still `provisioning`, set aside by a fault of its row,
+  or named otherwise — there is no platform tenant and the page is on no
+  address: the wired tenant never stands in. Use the commands above until
+  the row is put right.
+- **Opening it.** At the platform tenant's address: "Tenants (SU)" under
+  More actions in All, or Ctrl-K "Tenants".
+- **A tile in Admin.** Signed in as a superuser on the platform tenant, paste
   `scripts/platformTenantsAdminTile.snippet.js` into the main YisraCase
   window's DevTools console. It checks that the page is deployed and that
-  this firm is the platform's, adds the tile last in the firm's Admin
+  this tenant is the platform's, adds the tile last in its Admin
   layout, re-reads to prove it, and ends on one `GO` / `NO-GO` line. Run
-  again: nothing to do.
+  again: nothing to do. (A tile placed on another tenant's Admin page while
+  the page was that tenant's is still named in its layout and is drawn for
+  nobody.)
+- **What it reads is the same from any tenant that may read it.** The
+  schema reference is the wired tenant by name, not the tenant that asks:
+  the platform tenant is itself compared with it, like any other tenant.
 - **Reading it.** "Registry" at the top is the loader's own state in this
   instance: when it last read the registry, and how many reads in a row
   failed. A tenant's health line is the age of its worker heartbeat; "no
@@ -815,7 +837,7 @@ every change is still a command above.
   Migrations, "N not recorded here" counts scripts recorded applied on
   another tenant with no recorded run on this one (the rule of `tenants.js
   migrations`) — a statement about the ledger, which cannot know what a
-  schema holds: tenant 1 reads that way for every script it ran before the
+  schema holds: the wired tenant reads that way for every script it ran before the
   ledger existed and another tenant ran through it. "Behind" is said only
   by the Schema check, which reads the schemas.
 - **The registry switch unset:** the page says so and lists nothing.
@@ -839,14 +861,22 @@ Two notions that were one number, apart since tenancy R0:
   one object. Once it does not, row 1 is an ordinary registry tenant: stored
   credentials, its own three accounts, its own hosts, a fault of its row sets
   only it aside, and it may be absent (`platform()` is then null). Only id 1
-  may hold the slug `platform`, and `provision --id 1` takes no other slug.
-  **No duty has moved to it**: the console, the operator's alerts and notices,
-  the Scheduler fan-out and the front door's fallback are still the wired
-  tenant's (`tenant.implicit()` at every site). Moving them is owed work
-  (`ref/plans.md`, "Platform tenant: the duties").
+  may hold the slug `platform`, and `provision --id 1` takes no other slug;
+  a row 1 that holds another slug all the same is not the platform tenant
+  (`platform()` is null for it too).
+  **One duty is its own: the console** — the Tenants page and its routes
+  are the platform tenant's, and its superusers are the operators ("Seeing
+  tenants in the app"). The operator's alerts and notices, the Scheduler
+  fan-out, the front door's fallback and the platform's own database handle
+  are still the wired tenant's (`tenant.implicit()` at every site). Moving
+  them is owed work (`ref/plans.md`, "Platform tenant: the duties").
 
-**Production today: `IMPLICIT_TENANT_ID` and `JWT_VERSION` are both unset; the
-firm is tenant 1; nothing below has been run.**
+**Production today: the cutover below ran on 2026-12-29. The firm is tenant
+3 and the wired tenant (`IMPLICIT_TENANT_ID=3` on the service and in `.env`);
+tenant 1 is `platform`, made the same day; tenant 2 is the demo tenant.
+`JWT_VERSION` was not changed and is still unset: the cutover took the
+option without a raise. The platform tenant's operator login is enabled
+(`operator-login platform`, run 2026-12-29).**
 
 ### The tool
 
@@ -1001,7 +1031,13 @@ So the window is carried by a warm instance and kept to a minute or two:
    <schema> --app-host <host> --timezone <zone> --apply`; then step 7; then
    its three accounts, `store-credentials platform`, `activate platform` —
    P2 to P11 above, as for any tenant. `migrate` then walks 3, 1, 2: the
-   wired tenant first, the rest by id, and says so.
+   wired tenant first, the rest by id, and says so. From `activate platform`
+   on, `tenants.js migrations` calls the platform tenant behind on every
+   script the ledger holds as applied on another tenant (the Tenants page:
+   "N not recorded here") — the ledger knows runs, not what the dump the
+   tenant was created from already held — until each of those scripts has
+   been run `node scripts/tenants.js migrate scripts/<name>.js --only
+   platform --apply`.
 7. **Before `activate platform`: put its contact ids above the firm's**, as
    root, so that no client portal token of the firm names a contact that can
    exist there (below). Read the firm's highest id, then set the counter of

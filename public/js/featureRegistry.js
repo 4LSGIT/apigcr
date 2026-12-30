@@ -77,7 +77,11 @@
  *                  else reveals (no item sets it since the Admin item retired, C4)
  *   gate           (ui-custom S6c) what the item's SERVER routes enforce, so
  *                  the launcher never shows a tile that answers 403: 'su'
- *                  (lib/auth.superuser — the su role) or a lib/capabilities
+ *                  (lib/auth.superuser — the su role), 'platform' (tenancy
+ *                  R1: a superuser AND the platform tenant — an operator's
+ *                  page, whose routes exist on that tenant alone; on every
+ *                  other tenant the item is in nobody's launcher) or a
+ *                  lib/capabilities
  *                  name (requireAuth({ can })). Absent = open to every staff
  *                  user. The shell's ycLauncher.computeEffective applies it
  *                  with the user's roles by lib/capabilities' rule (su passes
@@ -433,12 +437,14 @@ window.FEATURE_REGISTRY = {
   },
   // The platform operator's Tenants page (tenancy PC2): every tenant of the
   // registry, read-only. Its routes (routes/admin.platform.js) are
-  // superuserOnlyFor and exist on tenant 1 only — on any other tenant the page
-  // says one sentence. In no default layout: tenant 1's Admin page gets the
+  // superuserOnlyFor and exist on the PLATFORM tenant only (lib/tenant.js
+  // platform()), and the 'platform' gate offers the item there only, to its
+  // superusers: on every other tenant it is in nobody's launcher (tenancy
+  // R1). In no default layout: the platform tenant's Admin page gets the
   // tile by a data step (ref/TENANCY_RUNBOOK.md, "Seeing tenants in the app").
   adminPlatformTenants: {
     label: 'Tenants (SU)', icon: 'building', target: 'platformTenantsDiv', group: 'admin',
-    gate: 'su',
+    gate: 'platform',
   },
 
   // ── In no default layout: "More actions" (ui-custom S6b) ─────────────────

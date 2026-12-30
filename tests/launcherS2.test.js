@@ -86,6 +86,8 @@ const ALL_LISTED = [...ALL_PLACED, ...EXTRAS];
 // ui-custom S6c: a gate is the registry's own (`gate`), no longer derived from
 // the Admin grid; the Admin PAGE (firm:admin since C4) is visibility (the firm's visible_to).
 const GATED = new Set(Object.keys(REG).filter((k) => REG[k].gate));
+// tenancy R1: the 'platform' gate passes on the platform tenant only — no call here says platform, so a superuser's list lacks these too
+const PLATFORM_ONLY = new Set(Object.keys(REG).filter((k) => REG[k].gate === 'platform'));
 const ids = (eff) => eff.map((e) => e.id);
 // the firm's documents with More Features and Admin as its pages (launcher-nits C4); Admin
 // unrestricted unless a visible_to is given
@@ -110,8 +112,11 @@ describe('the effective registry (pure)', () => {
 
   test('admin: the Admin grid and the Admin item come back', () => {
     const eff = L.computeEffective({ isAdmin: true, ui: FUI() });
-    expect(ids(eff).sort()).toEqual([...ALL_LISTED, ...PAGES].sort());
-    for (const k of GATED) expect(ids(eff)).toContain(k);
+    expect(ids(eff).sort()).toEqual([...ALL_LISTED.filter((k) => !PLATFORM_ONLY.has(k)), ...PAGES].sort());
+    for (const k of GATED) expect([k, ids(eff).includes(k)]).toEqual([k, !PLATFORM_ONLY.has(k)]);
+    // on the platform tenant a superuser gets every one of them
+    const plat = L.computeEffective({ isAdmin: true, platform: true, ui: FUI() });
+    expect(ids(plat).sort()).toEqual([...ALL_LISTED, ...PAGES].sort());
   });
 
   test('denied ids go; the undeniable set and junk entries are ignored; a non-array is ignored', () => {
@@ -136,7 +141,8 @@ describe('the effective registry (pure)', () => {
     // under their own labels; no Firm group: the firm places both page items in Settings (L3)
     expect(eff.groups).toEqual(['Home', 'Records', 'Actions', 'Settings', 'More actions', 'More Features', 'Admin']);
     // S6b: the items no default layout places, in registry order
-    expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(EXTRAS);
+    expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(EXTRAS.filter((k) => !PLATFORM_ONLY.has(k)));
+    expect([...PLATFORM_ONLY]).toEqual(['adminPlatformTenants']);
     const g = Object.fromEntries(eff.map((e) => [e.id, e.group]));
     expect([g.cases, g.calendar, g.pipeline, g.newClient, g['firm:admin'], g.helpSupport, g.moreManuals, g.adminMailboxes])
       .toEqual(['Records', 'Records', 'Actions', 'Actions', 'Settings', 'Settings', 'More Features', 'Admin']);

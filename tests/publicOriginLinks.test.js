@@ -132,6 +132,11 @@ describe('index.html loadFirmData — the shell carries publicUrl to the panes',
       expect([v, none.firmEmail, none.rebookUrl]).toEqual([v, null, null]);
     }
   });
+  // Tenancy R1: is this tenant the platform tenant? The launcher's `platform` gate reads firmData.platform.
+  test('platform lands on window.firmData as a boolean: true only for true', async () => {
+    expect((await runLoader({ currentUser: { user: 6 }, platform: true })).platform).toBe(true);
+    for (const v of [undefined, null, false, 'true', 1, {}]) expect([v, (await runLoader({ currentUser: { user: 6 }, platform: v })).platform]).toEqual([v, false]);
+  });
   test('end to end: what the route sends reaches the Cancel text and a new view\'s footer through the loader', async () => {
     const fd = await runLoader({ currentUser: { user: 6 }, settings: { firm_phone: '5555550100' }, firmEmail: 'office@firm.example', rebookUrl: 'https://firm.example/b/x' });
     const src = read('index.html');
@@ -147,7 +152,7 @@ describe('index.html loadFirmData — the shell carries publicUrl to the panes',
     const route = fs.readFileSync(path.join(__dirname, '..', 'routes', 'api.firmData.js'), 'utf8');
     const body = route.slice(route.indexOf('res.json({', route.indexOf("status: 'success',") - 40), route.indexOf('} catch (err) {', route.indexOf("status: 'success',")));
     const sent = [...body.matchAll(/^      ([A-Za-z]+)[,:\n]/gm)].map((m) => m[1]).filter((k) => k !== 'status');
-    expect(sent).toEqual(['currentUser', 'phoneLines', 'emailFrom', 'users', 'settings', 'denied', 'ui', 'firmTimezone', 'publicUrl', 'firmEmail', 'rebookUrl']);
+    expect(sent).toEqual(['currentUser', 'phoneLines', 'emailFrom', 'users', 'settings', 'denied', 'ui', 'firmTimezone', 'publicUrl', 'firmEmail', 'rebookUrl', 'platform']);
     const loader = fnSrc(read('index.html'), 'loadFirmData');
     for (const k of sent) expect([k, loader.includes('data.' + k)]).toEqual([k, true]);
   });

@@ -1403,7 +1403,8 @@ async function walk(page, W, record) {
       await record('panel:mcpConnectionsDiv:confirm', await measure(page, fr), await shot('panel_mcp_connections_confirm'));
     }
     // Tenants (the platform operator's read-only registry page, tenancy PC2). In no layout: opened by
-    // its deep link. fixtures/api/admin/platform/tenants.json — four tenants: the firm itself, one
+    // its deep link, which the launcher follows on the platform tenant only (R1: fixtures/firm-data.json
+    // says `platform: true` — without it the item is in nobody's launcher and this step fails). fixtures/api/admin/platform/tenants.json — four tenants: the firm itself, one
     // with a 63-character slug, long unbroken host names and two migrations behind (one with a long
     // unbroken script name), a suspended one whose database gives no answer, one being provisioned;
     // a registry line with a failed read. Measured as the list (its table scrolls inside its own

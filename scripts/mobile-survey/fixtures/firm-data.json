@@ -106,6 +106,7 @@
   "trustees": []
  },
  "firmTimezone": "America/Detroit",
+ "platform": true,
  "ui": {
   "firm": {
    "registry_overrides": {

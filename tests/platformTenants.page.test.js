@@ -109,6 +109,13 @@ describe('where it may run', () => {
     expect(HTML).toContain('<link rel="stylesheet" href="/theme.css">');
     expect(HTML).not.toMatch(/style\.css/);
   });
+
+  // Tenancy R1: the reader is the platform tenant; the row marked isImplicit is the WIRED tenant, another firm
+  // wherever the two differ. No text of the page may call the wired tenant the reader's own.
+  test('the source: no text says "this firm" or "tenant 1" of the wired tenant', () => {
+    expect(SCRIPT).not.toMatch(/this firm|tenant 1\b/i);
+    expect(HTML.replace(/<!--[\s\S]*?-->/g, '')).not.toMatch(/this firm|tenant 1\b/i);
+  });
 });
 
 describe('the list', () => {
@@ -116,7 +123,7 @@ describe('the list', () => {
     const p = await page();
     expect(p.calls).toEqual([{ p: '/api/admin/platform/tenants', method: 'GET', body: undefined }]);
     expect(p.rows().map(p.cells)).toEqual([
-      ['4lsg (this firm)', 'active', 'one.example.test', 'yc_one', '—', 'ok · 30 s ago', 'all recorded', 'the reference', '—'],
+      ['4lsg (wired)', 'active', 'one.example.test', 'yc_one', '—', 'ok · 30 s ago', 'all recorded', 'the reference', '—'],
       ['acme', 'active', 'acme.platform.example.testwww.acme.example.test (pending)', 'yc_acme', 'acme-docs', 'ok · 30 s ago', 'all recorded', 'not checked', 'activate: done'],
     ]);
     expect([...p.d.querySelectorAll('#tenants thead th')].map((th) => th.textContent)).toEqual(['Tenant', 'Status', 'Hosts', 'Schema', 'Document bucket', 'Job runner', 'Migrations', 'Schema check', 'Provisioning']);
@@ -280,6 +287,7 @@ describe('the schema check (PC2.5)', () => {
     expect(row.querySelector('.word').textContent).toBe('1 behind, 1 unaccounted');
     expect(row.children[1].textContent).toMatch(/^Checked /);
     expect(row.querySelector('button#driftCheck').textContent).toBe('Check now');
+    expect([...body.querySelectorAll('p.muted')].map((e) => e.textContent)).toContain('Compared with the wired tenant\'s schema, where every migration is applied first. Behind = the wired tenant has something this tenant lacks, or the two differ. A result is kept for ten minutes.');
     expect([...body.querySelectorAll('ul.plain li')].map((li) => li.textContent)).toEqual([
       'Column missing: log.log_data — tenant 1 has it, this tenant does not',
       'Custom column with no field: cases.cf_stray — on this tenant: no active field definition accounts for this column',
@@ -306,7 +314,7 @@ describe('the schema check (PC2.5)', () => {
   test.each([
     [{ drift: null }, 'not checked', null],
     [{ drift: D({ behind: null, error: 'ER_BAD_DB_ERROR', side: 'tenant', findings: [] }) }, 'could not check (ER_BAD_DB_ERROR)', 'The two schemas could not be compared (the tenant\'s schema could not be read).'],
-    [{ drift: D({ behind: null, error: 'DRIFT_BLIND:triggers', side: 'reference', findings: [] }) }, 'could not check (DRIFT_BLIND:triggers)', 'The two schemas could not be compared (this firm\'s own schema could not be read).'],
+    [{ drift: D({ behind: null, error: 'DRIFT_BLIND:triggers', side: 'reference', findings: [] }) }, 'could not check (DRIFT_BLIND:triggers)', 'The two schemas could not be compared (the wired tenant\'s schema could not be read).'],
     [{ drift: D({ behind: null, error: 'DRIFT_TIMEOUT', side: null, findings: [] }) }, 'could not check (DRIFT_TIMEOUT)', 'The two schemas could not be compared.'],
   ])('the detail of a tenant whose drift is %j: "%s", and the button is still there', async (over, word, sentence) => {
     const p = await page({ one: detail(tenant(over)) });
@@ -319,7 +327,7 @@ describe('the schema check (PC2.5)', () => {
   });
 
   test.each([
-    [{ isImplicit: true }, 'This firm is the reference: every other tenant\'s schema is compared with this one.'],
+    [{ isImplicit: true }, 'The wired tenant is the reference: every other tenant\'s schema is compared with this one.'],
     [{ status: 'suspended', health: null }, 'The schema of a tenant that is suspended is not compared here. On the command line: node scripts/tenants.js drift'],
   ])('no button where nothing is compared: %j', async (over, sentence) => {
     const p = await page({ one: detail(tenant({ ...over, drift: null })) });
@@ -388,7 +396,7 @@ describe('one tenant', () => {
     [{}, { migrations: { recorded: 2, walked: true, behind: ['scripts/a.js'] } }, '1 script is recorded as applied on another tenant and not here:'],
     [{ docBucketColumn: false }, { docBucket: null }, 'Document bucket the registry has no document bucket column yet'],
     [{}, { docBucket: null }, 'Document bucket none'],
-    [{}, { isImplicit: true, credentialRoles: [] }, 'None: this firm uses the accounts of the service itself.'],
+    [{}, { isImplicit: true, credentialRoles: [] }, 'None: the wired tenant uses the accounts of the service itself.'],
     [{}, { hosts: [] }, 'No host name.'],
   ])('detail states: %j %j → "%s"', async (over, tOver, words) => {
     const p = await page({ one: detail(tenant(tOver), over) });

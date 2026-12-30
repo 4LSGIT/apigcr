@@ -6168,16 +6168,42 @@ runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
 (`GET /api/admin/platform/tenants`, `GET /api/admin/platform/tenants/:slug`),
 `services/platform/tenantOverview.js` (the reads; its header is the contract),
 the page `public/platformTenants.html` (feature-registry item
-`adminPlatformTenants`, "Tenants (SU)", group admin, gate su). Read-only: no
+`adminPlatformTenants`, "Tenants (SU)", group admin, gate `platform`). Read-only: no
 route here writes anything. Operator's steps: `ref/TENANCY_RUNBOOK.md`,
 "Seeing tenants in the app"; the page: manual 08 chapter 15.
-- **Who.** A superuser of the implicit tenant (tenant 1, the platform
-  operator's firm) with the password step-up — `superuserOnlyFor('platform')`,
-  nothing added to it; an API key is never a superuser. Operator accounts of
-  their own in `yc_master` are not built (`ref/plans.md`).
+- **Who.** A superuser of the PLATFORM tenant (`lib/tenant.js` `platform()`,
+  id 1 — tenancy R1) with the password step-up —
+  `superuserOnlyFor('platform')`, nothing added to it; an API key is never a
+  superuser (and env `INTERNAL_API_KEY` is the wired tenant's: on the
+  platform tenant it is no key at all). The platform tenant is the implicit
+  tenant only where the environment is wired to id 1; in production the
+  implicit tenant is 3, a customer firm, and it is NOT served. Where the
+  wired id is not 1 the platform tenant is the live row 1 whose slug is
+  `platform` — the slug rule is inside `platform()`, so no caller can leave
+  it out; a row 1 under another slug is a customer. With no such row
+  (`platform()` null) nobody is served: the implicit tenant never stands
+  in. Operator accounts of their own in `yc_master` are not built
+  (`ref/plans.md`).
+- **One question, asked in two places:** `tenant.isPlatform(req.tenant)` —
+  the router's first layer, and `/api/firm-data` `platform`, which the shell
+  copies to `firmData.platform` and hands the launcher
+  (`applyAccess({ platform })`). The registry gate `platform` is the su gate
+  on the platform tenant only: on any other tenant the item is in nobody's
+  effective registry, so All, Ctrl-K, the shortcut picker, a placed tile, the
+  deep link (`exec` refuses) and the Firm tab's catalogues all lack it. A
+  caller of `computeEffective` with opts of its own passes `platform` or
+  gets the item hidden (`tests/launcherS6c.test.js` sweeps the callers); a
+  new operator page takes the same gate and joins the sweep in
+  `tests/platformConsoleR1.test.js`.
+- **The handlers never read the asker's tenant.** The registry is the
+  control-plane handle, a tenant's database is reached by the id of its
+  registry row, and the schema reference is `tenant.implicit()` by name —
+  the platform tenant is itself a compared tenant. The page's texts say "the
+  wired tenant", never "this firm".
 - **Every other tenant gets the app's own "no such route".** The router's
   first layer (`platformOnly`) passes only a request whose `req.tenant` IS
-  `tenant.implicit()`; anything else — another tenant, no tenant — leaves the
+  `tenant.platform()`; anything else — another tenant, the implicit tenant
+  where it is not tenant 1, no tenant — leaves the
   router (`next('router')`) and gets the answer of an unknown address. It is
   decided BEFORE authentication, so a signed-out caller, staff and a
   superuser of another tenant all read the same bytes, and no data. That the

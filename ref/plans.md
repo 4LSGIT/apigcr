@@ -827,13 +827,23 @@ time-limited), never a bypass account.
 - **Platform tenant: the duties (after tenancy R0).** R0 (2026-12-29) made
   the environment-wired tenant's id configurable (env `IMPLICIT_TENANT_ID`),
   made "the platform tenant" (id 1, slug `platform`) a notion of its own and
-  built `scripts/ycMasterRenumber.js`; nothing was run and no duty moved —
-  every platform duty still asks `tenant.implicit()`. The cutover itself
-  (the firm to id 3, the platform tenant provisioned at id 1) is Fred's to
-  schedule: `ref/TENANCY_RUNBOOK.md` "Renumbering a tenant / the platform
-  tenant". Owed, each its own slice, none started:
-  - **R1 — the console.** `routes/admin.platform.js` `platformOnly` and the
-    shell's gate ask `tenant.platform()`; an `isPlatform` for pages.
+  built `scripts/ycMasterRenumber.js`. The cutover ran on 2026-12-29: the
+  firm is tenant 3 and the wired tenant, tenant 1 is `platform`
+  (`ref/TENANCY_RUNBOOK.md` "Renumbering a tenant / the platform tenant").
+  The duties move one slice at a time:
+  - **R1 — the console: the platform tenant's.** `routes/admin.platform.js`
+    `platformOnly` and `/api/firm-data` `platform` ask
+    `tenant.isPlatform(req.tenant)`; the launcher's `platform` gate offers the
+    Tenants page there only. Left from it: a firm Admin layout that was
+    given the tile while the page was the firm's still names it (drawn for
+    nobody; not checked on the firm's stored layout); no other superuser tool is
+    platform-only yet. System Alerts and the Support Inbox show the
+    operator's alerts and notices on the wired tenant until R2 and R3. The
+    Database Console runs as the account of the tenant it is opened on: for
+    the wired tenant that is the service's own login, and what that login
+    may read outside its schema is a question of its grants that R1 did not
+    check (`SHOW GRANTS` as root). Still the wired tenant's, each its own
+    slice, none started:
   - **R2 — the alert sink.** Where the operator's alerts are written and
     mailed from, the last-resort slot and the operator's address
     (`lib/alerting.js`, `lib/alertLastResort.js`, `lib/platformDb.js`).

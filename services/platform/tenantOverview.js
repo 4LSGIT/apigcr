@@ -4,7 +4,9 @@
 // of the registry with its hosts, which database credentials are stored, where
 // its provisioning and its migrations stand, and whether its own database
 // answers. READ-ONLY, and the one caller is routes/admin.platform.js — a
-// stepped-up superuser on the implicit tenant. Operator's side: ref/TENANCY_RUNBOOK.md,
+// stepped-up superuser on the PLATFORM tenant (tenancy R1), which is not the
+// implicit tenant wherever the two differ: nothing here reads an ambient
+// tenant, and `implicitId` names the schema reference. Operator's side: ref/TENANCY_RUNBOOK.md,
 // "Seeing tenants in the app".
 //
 // THE REGISTRY is read through the control-plane handle the caller injects

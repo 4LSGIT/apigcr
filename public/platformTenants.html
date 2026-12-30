@@ -9,8 +9,15 @@
 <!--
   The platform operator's Tenants page (tenancy PC2): every tenant of the
   registry, read-only. Routes: routes/admin.platform.js — a stepped-up
-  superuser of tenant 1; any other tenant is answered "no such route" and no
-  data, and this page says one sentence.
+  superuser of the PLATFORM tenant (lib/tenant.js platform()); any other
+  tenant is answered "no such route" and no data, and this page says one
+  sentence (no launcher item opens it there: the registry's 'platform' gate).
+
+  THE READER IS NOT THE REFERENCE (tenancy R1). The row marked isImplicit is
+  the WIRED tenant — the one the service's environment is set up for, whose
+  schema every other tenant's is compared with. The reader is the platform
+  tenant, which is another row wherever the two differ: no text here calls
+  the wired tenant "this firm".
 
   Rules this page keeps:
     - every value from the server is written with textContent, never as HTML
@@ -19,7 +26,7 @@
     - it asks only when the shell is its parent (the shell's apiSend carries
       the session and the password step-up);
     - nothing refreshes by itself: the Refresh button reads again, and a
-      tenant's schema is compared with tenant 1's when its detail is opened
+      tenant's schema is compared with the wired tenant's when its detail is opened
       with nothing kept, or when "Check now" is pressed — never by the list;
     - the wide table scrolls inside its own box, never the page.
 -->
@@ -175,7 +182,7 @@
     if (n > 0) return n + ' not recorded here';
     return Number(m.recorded) > 0 ? 'all recorded' : 'not recorded';
   }
-  // A tenant's schema against tenant 1's → { word, tone, rest }. The list holds only what the server has kept.
+  // A tenant's schema against the wired tenant's → { word, tone, rest }. The list holds only what the server has kept.
   function schemaWords(t) {
     if (t.isImplicit === true) return { word: 'the reference', tone: '', rest: '' };
     if (t.status !== 'active') return { word: '—', tone: '', rest: '' };
@@ -235,7 +242,7 @@
       const slugBtn = node('button', 'slug', text(t.slug));
       slugBtn.type = 'button';
       first.appendChild(slugBtn);
-      if (t.isImplicit === true) first.appendChild(node('span', 'muted', ' (this firm)'));
+      if (t.isImplicit === true) first.appendChild(node('span', 'muted', ' (wired)'));
       tr.appendChild(first);
       const st = node('td'); st.appendChild(badge(t.status)); tr.appendChild(st);
       const hosts = node('td', 'wrapok');
@@ -350,7 +357,7 @@
     const creds = section(body, 'Stored database credentials');
     const roles = Array.isArray(t.credentialRoles) ? t.credentialRoles : [];
     creds.appendChild(node('div', '', t.isImplicit === true
-      ? 'None: this firm uses the accounts of the service itself.'
+      ? 'None: the wired tenant uses the accounts of the service itself.'
       : (roles.length ? 'Stored for: ' + roles.join(', ') + '.' : 'None stored.')));
     creds.appendChild(node('div', 'muted', 'Which accounts are stored, never their passwords.'));
 
@@ -385,7 +392,7 @@
   // The detail's "Schema check" section: the counts, when it was checked, the findings as text, and "Check now".
   function drawSchema(body, t) {
     body.appendChild(node('h2', '', 'Schema check'));
-    if (t.isImplicit === true) { body.appendChild(node('p', 'muted', 'This firm is the reference: every other tenant\'s schema is compared with this one.')); return; }
+    if (t.isImplicit === true) { body.appendChild(node('p', 'muted', 'The wired tenant is the reference: every other tenant\'s schema is compared with this one.')); return; }
     if (t.status !== 'active') { body.appendChild(node('p', 'muted', 'The schema of a tenant that is ' + text(t.status) + ' is not compared here. On the command line: node scripts/tenants.js drift')); return; }
     const d = t.drift;
     const w = schemaWords(t);
@@ -401,9 +408,9 @@
     again.addEventListener('click', () => openDetail(t.slug, true));
     line.appendChild(again);
     body.appendChild(line);
-    body.appendChild(node('p', 'muted', 'Compared with this firm\'s own schema, where every migration is applied first. Behind = this firm has something the tenant lacks, or the two differ. A result is kept for ten minutes.'));
+    body.appendChild(node('p', 'muted', 'Compared with the wired tenant\'s schema, where every migration is applied first. Behind = the wired tenant has something this tenant lacks, or the two differ. A result is kept for ten minutes.'));
     if (!d) return;
-    if (d.error) { body.appendChild(node('p', '', 'The two schemas could not be compared' + (d.side === 'reference' ? ' (this firm\'s own schema could not be read)' : (d.side === 'tenant' ? ' (the tenant\'s schema could not be read)' : '')) + '.')); return; }
+    if (d.error) { body.appendChild(node('p', '', 'The two schemas could not be compared' + (d.side === 'reference' ? ' (the wired tenant\'s schema could not be read)' : (d.side === 'tenant' ? ' (the tenant\'s schema could not be read)' : '')) + '.')); return; }
     const list = Array.isArray(d.findings) ? d.findings : [];
     if (!list.length) return;
     const total = typeof d.total === 'number' ? d.total : list.length;

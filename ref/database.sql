@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-29T23:18:40.585Z
+-- Generated: 2026-12-30T01:13:49.639Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:40e793e2653742998706c6deb8c34412
+-- Fingerprint: sha256:164a1fe4175478024cb099e343a72b64
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3510,6 +3510,32 @@ CREATE TABLE `mcp_clients` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `mcp_drafts`
+--
+
+DROP TABLE IF EXISTS `mcp_drafts`;
+CREATE TABLE `mcp_drafts` (
+  `id` int NOT NULL,
+  `grant_id` int NOT NULL COMMENT 'mcp_grants.id of the connection that filed it. The filing limit (20 an hour) is counted per connection on this column and created_at. A draft whose connection has ended is kept, never deleted by a cascade',
+  `user_id` tinyint NOT NULL COMMENT 'users.user — the PERSON the filing connection acts as, and the only one who may open, change, send or discard the draft. Taken from the connection, never from an argument. Never an AI user: such a connection files no draft',
+  `channel` varchar(8) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'email | sms, exactly (ck_mcp_drafts_channel compares bytes). Says what from_id and recipients hold',
+  `from_id` int unsigned NOT NULL COMMENT 'what it is sent from: mailboxes.id when channel is email, phone_lines.id when sms. No foreign key. The person held Send access on it when the draft was filed; the send route asks again when it is sent',
+  `recipients` json NOT NULL COMMENT 'who it goes to, in the shape the send route''s body takes. email: {"to": [address, …], "cc": [address, …]} — bare lower-case addresses, To and Cc together at most 5, no Bcc. sms: {"to": "2485550123"} — one US number, ten digits. What the AI named, unverified: show whose address or number each is before it is sent',
+  `subject` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'email only (NULL on a text: ck_mcp_drafts_email_only): one line, never empty. For a reply filed without one, the subject the send route would write ("Re: …")',
+  `body` mediumtext COLLATE utf8mb4_general_ci NOT NULL COMMENT 'the message as PLAIN TEXT, written by the AI: at most 200,000 characters for an email, 1,000 for a text (checked by the writer). Never HTML: render it as text and send it as text (body_text / message), whatever it looks like',
+  `in_reply_to_message_fk` bigint unsigned DEFAULT NULL COMMENT 'email only (NULL on a text): mail_messages.id of the stored message this answers, as POST /api/mail/send names it. No foreign key. The person could read that message when the draft was filed; the send route asks again',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when it was filed (UTC)',
+  `sent_at` datetime DEFAULT NULL COMMENT 'set once, when the person sent it (UTC). NULL at filing. Never set together with discarded_at (ck_mcp_drafts_one_end)',
+  `discarded_at` datetime DEFAULT NULL COMMENT 'set once, when the person discarded it or it was removed unsent (UTC). NULL at filing. Never set together with sent_at (ck_mcp_drafts_one_end)',
+  `provider_message_id` varchar(512) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'what was sent, as the send route answered: provider_message_id of POST /api/mail/send, or the provider''s id of the text. NULL until sent, and NULL when the route gave none. A reference for a person to trace, never compared',
+  CONSTRAINT `ck_mcp_drafts_channel` CHECK ((cast(`channel` as char charset binary) in (_utf8mb4'email',_utf8mb4'sms'))),
+  CONSTRAINT `ck_mcp_drafts_email_only` CHECK (((`channel` = _utf8mb4'email') or ((`subject` is null) and (`in_reply_to_message_fk` is null)))),
+  CONSTRAINT `ck_mcp_drafts_one_end` CHECK (((`sent_at` is null) or (`discarded_at` is null)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Message drafts (ref/MCP_OAUTH_DESIGN.md §15): ONE email or ONE text a connected AI app filed for the person it acts as, to read, change and send themselves under their own login. Filing sends nothing and nothing here is ever sent by the server on its own. Only the person (user_id) may open one. A row is sent once or discarded once, never both. Holds message text and recipients, never a secret. Sensitive tier (lib/sqlGuard)';
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `mcp_grant_levels`
 --
 
@@ -6382,6 +6408,14 @@ ALTER TABLE `mcp_clients`
   ADD UNIQUE KEY `uk_mcp_clients_client_id` (`client_id`);
 
 --
+-- Indexes for table `mcp_drafts`
+--
+ALTER TABLE `mcp_drafts`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `idx_mcp_drafts_user` (`user_id`,`created_at`),
+  ADD KEY `idx_mcp_drafts_grant` (`grant_id`,`created_at`);
+
+--
 -- Indexes for table `mcp_grant_levels`
 --
 ALTER TABLE `mcp_grant_levels`
@@ -7664,6 +7698,12 @@ ALTER TABLE `mcp_clients`
   MODIFY `id` int NOT NULL AUTO_INCREMENT;
 
 --
+-- AUTO_INCREMENT for table `mcp_drafts`
+--
+ALTER TABLE `mcp_drafts`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
 -- AUTO_INCREMENT for table `mcp_grant_levels`
 --
 ALTER TABLE `mcp_grant_levels`
@@ -8235,6 +8275,12 @@ ALTER TABLE `mailboxes`
 --
 ALTER TABLE `mcp_auth_requests`
   ADD CONSTRAINT `fk_mcp_auth_requests_client` FOREIGN KEY (`mcp_client_id`) REFERENCES `mcp_clients` (`id`);
+
+--
+-- Constraints for table `mcp_drafts`
+--
+ALTER TABLE `mcp_drafts`
+  ADD CONSTRAINT `fk_mcp_drafts_grant` FOREIGN KEY (`grant_id`) REFERENCES `mcp_grants` (`id`);
 
 --
 -- Constraints for table `mcp_grant_levels`

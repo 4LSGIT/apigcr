@@ -9,24 +9,42 @@
 //   GET /api/admin/platform/tenants/:slug    one tenant, with its provisioning
 //                                            ledger, its last migrations and,
 //                                            for an active tenant other than
-//                                            tenant 1, how its schema differs
-//                                            from tenant 1's (PC2.5). `?fresh=1`
+//                                            the wired one, how its schema differs
+//                                            from the wired tenant's (PC2.5). `?fresh=1`
 //                                            compares again; without it a result
 //                                            kept for up to ten minutes is
 //                                            answered. The list answers only what
 //                                            is kept (`drift` null = not checked).
 //
-// WHO: a superuser of TENANT 1 — the platform operator's own firm — with the
-// password step-up, through superuserOnlyFor('platform') (a staff login only:
-// an API key is never a superuser). Nothing is added to that guard.
+// WHO: a superuser of THE PLATFORM TENANT (lib/tenant.js platform(): the
+// tenant with id 1, the operator's control tenant) with the password step-up,
+// through superuserOnlyFor('platform') (a staff login only: an API key is
+// never a superuser). Nothing is added to that guard. The superuser is the
+// platform tenant's own: its users table, its tokens, its audit log (req.db).
+//
+// THE PLATFORM TENANT AND THE WIRED TENANT are two notions (lib/tenant.js,
+// IMPLICIT AND PLATFORM). Where the service's environment is wired to tenant
+// 1 they are one tenant and this page is on it, as it always was. Where the
+// environment is wired to another tenant, this page is on the registry's
+// tenant 1 and NOT on the wired tenant, whose superusers are a customer's.
+// With no live tenant 1 (no such row, not loaded yet, being provisioned, set
+// aside) there is no platform tenant and NOBODY is served: never the wired
+// tenant by default. The registry is then read from the command line
+// (scripts/tenants.js).
+//
+// WHAT THE HANDLERS READ does not depend on which tenant asked: the registry
+// through the control-plane handle, each tenant's own database by the id of
+// its registry row, and the schema reference by name — the WIRED tenant
+// (tenant.implicit()), whose schema the environment and every landing's dump
+// describe. Nothing here reads the ambient tenant's pool but the guard.
 //
 // ANY OTHER TENANT IS SERVED NOTHING HERE. The first layer of this router
-// sends a request that was not entered as tenant 1 on to the rest of the app,
-// which knows no such path: the answer is the app's own "no such route", the
-// same bytes an unknown address gets, and it is decided BEFORE any
-// authentication — a signed-out stranger on another tenant's host, its staff
-// and its superusers all get that one answer, and no data. A request with no
-// tenant is treated the same way.
+// sends a request that was not entered as the platform tenant on to the rest
+// of the app, which knows no such path: the answer is the app's own "no such
+// route", the same bytes an unknown address gets, and it is decided BEFORE
+// any authentication — a signed-out stranger on another tenant's host, its
+// staff and its superusers all get that one answer, and no data. A request
+// with no tenant is treated the same way.
 // That the route EXISTS is not a secret and this does not make it one: the
 // route catalog is one per process (lookup_routes, and lib/codeRunGate.js's
 // route-class check, tell a catalogued path from an unknown one on any
@@ -55,9 +73,9 @@ const overviewService = require('../services/platform/tenantOverview');
 const TOOL = 'platform';
 const guard = superuserOnlyFor(TOOL);
 
-// Tenant 1 only, decided before anything else of this router runs. See the header.
+// The platform tenant only, decided before anything else of this router runs. See the header.
 function platformOnly(req, res, next) {
-  if (tenant.isTenant(req.tenant) && req.tenant === tenant.implicit()) return next();
+  if (tenant.isPlatform(req.tenant)) return next();
   return next('router');
 }
 router.use('/api/admin/platform', platformOnly);
@@ -77,7 +95,7 @@ function service() {
     masterPool: registry().masterDb(),
     tenantPoolFor,
     registryHealth: registry().health,
-    implicitId: tenant.implicit().id,
+    implicitId: tenant.implicit().id,          // the schema reference, by name: the wired tenant, whoever asks
   });
 }
 

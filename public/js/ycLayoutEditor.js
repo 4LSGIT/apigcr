@@ -1416,7 +1416,8 @@
   function firmCatalog(ui) {
     var ro = isObj(ui) && isObj(ui.firm) && isObj(ui.firm.registry_overrides) ? ui.firm.registry_overrides : {};
     var fl = isObj(ui) && isObj(ui.firm) && isObj(ui.firm.layout) ? { layout: ui.firm.layout } : {};
-    var list = L.computeEffective({ isAdmin: true, roles: ['su'], denied: [], ui: { firm: Object.assign({ registry_overrides: ro }, fl) } });
+    // platform: the operator's items are in the catalogue on the platform tenant only (the 'platform' gate)
+    var list = L.computeEffective({ isAdmin: true, roles: ['su'], denied: [], platform: !!(window.firmData && window.firmData.platform === true), ui: { firm: Object.assign({ registry_overrides: ro }, fl) } });
     var mine = list.filter(function (e) { return !USER_ID_RE.test(e.id); });
     var isPg = function (e) { return !!(e.action && e.action.type === 'page'); };
     return {

@@ -170,7 +170,7 @@ function makeBackend({ doc = null, canEdit = true, lenient = false, getFails = n
 }
 
 // ── the three frames ─────────────────────────────────────────────────────
-function makeTop(backend, shellDoc, users, shellLayout) {
+function makeTop(backend, shellDoc, users, shellLayout, platform) {
   const page = `<!DOCTYPE html><html><head>${DENIED_CSS}<script>${ICON_SRC}</script><script>${REGISTRY_SRC}</script><script>${RENDERER_SRC}</script></head><body>
     <nav id="appSidebar"><script>ycLauncher.mount('sidebar')</script></nav>
     <div id="tabHome" class="tab-main"><script>ycLauncher.mount('home')</script></div>
@@ -187,8 +187,9 @@ function makeTop(backend, shellDoc, users, shellLayout) {
   w.eval(PICKER_SRC);
   w.firmData = { ui: { firm: shellDoc ? { registry_overrides: clone(shellDoc), ...(shellLayout ? { layout: clone(shellLayout) } : {}) } : {}, user: {} } };
   if (users) w.firmData.users = clone(users);
+  if (platform !== undefined) w.firmData.platform = platform;   // tenancy R1: what the shell's loader holds on the platform tenant
   w.apiSend = backend.api;
-  w.ycLauncher.applyAccess({ isAdmin: true, denied: [], ui: w.firmData.ui });
+  w.ycLauncher.applyAccess({ isAdmin: true, denied: [], ui: w.firmData.ui, platform: w.firmData.platform === true });
   return w;
 }
 function writeFrame(iframe, html) {
@@ -206,7 +207,7 @@ async function makeConfigShell(top) {
 /** Everything: the shell, the Config shell, the Firm page booted on its tab. */
 async function boot(opts = {}) {
   const backend = makeBackend(opts);
-  const top = makeTop(backend, opts.shellDoc === undefined ? opts.doc : opts.shellDoc, opts.users, opts.shellLayout);
+  const top = makeTop(backend, opts.shellDoc === undefined ? opts.doc : opts.shellDoc, opts.users, opts.shellLayout, opts.platform);
   const mid = await makeConfigShell(top);
   mid.switchSubPage('firm');
   const firm = writeFrame(mid.document.getElementById('subpage-firm'), FIRM_HTML);
@@ -278,8 +279,9 @@ describe('Launcher form: grouping and catalog', () => {
     // computeEffective's group record was left exactly as the shell's
     expect(L.groups()).toEqual(groupsBefore);
     const rowIds = $$('[data-row-id]').map((e) => e.dataset.rowId);
-    const all = Object.keys(top.FEATURE_REGISTRY).filter((id) => !top.FEATURE_REGISTRY[id].placeholder);
+    const all = Object.keys(top.FEATURE_REGISTRY).filter((id) => !top.FEATURE_REGISTRY[id].placeholder && top.FEATURE_REGISTRY[id].gate !== 'platform');   // tenancy R1: the operator's items are not a firm's to arrange — this shell is not the platform tenant's
     expect(rowIds.slice().sort()).toEqual(all.sort());
+    expect(rowIds).not.toContain('adminPlatformTenants');
     for (const id of ['moreSettings', 'helpSupport']) {
       const c = $$(`[data-hide="${id}"]`)[0];
       expect([id, c.disabled, c.checked]).toEqual([id, true, false]);
@@ -290,6 +292,15 @@ describe('Launcher form: grouping and catalog', () => {
     expect($$('[data-row-id^="firm:"]')).toEqual([]);           // firm items are edited below, not here
   });
 
+  test('tenancy R1: the operator\'s items are in both catalogues on the platform tenant, and on no other, whatever else firmData.platform holds', async () => {
+    const rows = async (platform) => {
+      const { $$ } = await boot({ doc: { hidden: [], locked: [], renames: {}, items: [SHELL_ITEM] }, platform });
+      return [$$('[data-row-id]').map((e) => e.dataset.rowId).includes('adminPlatformTenants'), $$('[data-who-id]').map((e) => e.dataset.whoId).includes('adminPlatformTenants')];
+    };
+    expect(await rows(true)).toEqual([true, true]);
+    for (const v of [undefined, false, 'true', 1]) expect([v, await rows(v)]).toEqual([v, [false, false]]);
+  });
+
   test('launcher-nits C4: with production\'s firm (More Features and Admin as firm pages) the groups follow the pages', async () => {
     const hub = hubFirm({ items: [SHELL_ITEM] });
     const { $, $$, L, top, F, mid, setVal } = await boot({ doc: hub.registry_overrides, shellLayout: hub.layout });
@@ -297,10 +308,10 @@ describe('Launcher form: grouping and catalog', () => {
     expect(titles).toEqual(['Records', 'Actions', 'Settings', 'More actions', 'More Features', 'Admin']);
     expect(titles).toEqual(L.groups().filter((g) => g !== 'Firm' && g !== 'Home'));
     const inGroup = (g) => F.LauncherSection.st.catalog.entries.filter((e) => e.group === g).map((e) => e.id);
-    expect(inGroup('More actions')).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'adminPlatformTenants', 'myTasks', 'logout', 'code']);   // S12: the Casey Admin tile until the Admin page places it
+    expect(inGroup('More actions')).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'myTasks', 'logout', 'code']);   // S12: the Casey Admin tile until the Admin page places it
     expect(inGroup('Admin')).toContain('adminDbConsole');
     expect(inGroup('More Features')).toEqual(expect.arrayContaining(['moreReports', 'casey']));
-    const all = Object.keys(top.FEATURE_REGISTRY).filter((id) => !top.FEATURE_REGISTRY[id].placeholder);
+    const all = Object.keys(top.FEATURE_REGISTRY).filter((id) => !top.FEATURE_REGISTRY[id].placeholder && top.FEATURE_REGISTRY[id].gate !== 'platform');   // tenancy R1
     expect($$('[data-row-id]').map((e) => e.dataset.rowId).sort()).toEqual(all.sort());
     // Who sees what: the same groups, then the firm's items it places nowhere; the two page items sit
     // in Settings, where the firm's sidebar places them (L3)
@@ -819,7 +830,7 @@ describe('S3.4: Who sees what', () => {
     const titles = t.$$('#fm-sec-who .fm-group-title').map((e) => e.textContent);
     expect(titles).toEqual(['Records', 'Actions', 'Settings', 'More actions', 'Firm']);   // More actions: S6b — and, with no firm pages, every hub item (C4)
     const rowIds = t.$$('[data-who-id]').map((e) => e.dataset.whoId);
-    const all = Object.keys(t.top.FEATURE_REGISTRY).filter((id) => !t.top.FEATURE_REGISTRY[id].placeholder);
+    const all = Object.keys(t.top.FEATURE_REGISTRY).filter((id) => !t.top.FEATURE_REGISTRY[id].placeholder && t.top.FEATURE_REGISTRY[id].gate !== 'platform');   // tenancy R1, as the Launcher section
     expect(rowIds.slice().sort()).toEqual([...all, 'firm:payroll'].sort());
     for (const id of ['moreSettings', 'helpSupport']) {
       const sel = whoRow(t.firm, id).querySelector('[data-mode]');

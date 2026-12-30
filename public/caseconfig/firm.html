@@ -411,6 +411,10 @@ function makeId(label, taken) {
  *  pages (launcher-nits C4) — More Features and Admin are a page item's label
  *  and its page's lists — so without them every hub item would land in More
  *  actions. */
+/** Is this shell the platform tenant's (the launcher's 'platform' gate, tenancy
+ *  R1)? Both catalogues ask with it: the operator's items are a firm's to
+ *  arrange on the platform tenant only. Anything but true is no. */
+function onPlatform() { return !!(P.firmData && P.firmData.platform === true); }
 function catalogUi(stored) {
   const items = isObj(stored) && Array.isArray(stored.items) ? stored.items : [];
   const fd = P.firmData, f = fd && isObj(fd.ui) && isObj(fd.ui.firm) ? fd.ui.firm : {};
@@ -423,7 +427,7 @@ function catalogUi(stored) {
  *  listed too. computeEffective is pure (ui-custom S4a): the group order comes
  *  back on the list (.groups) and the shell's All tab is untouched. */
 function launcherCatalog(L, stored) {
-  const all = L.computeEffective({ isAdmin: true, denied: [], ui: catalogUi(stored) });
+  const all = L.computeEffective({ isAdmin: true, denied: [], platform: onPlatform(), ui: catalogUi(stored) });
   const entries = all.filter((e) => !FIRM_ID_RE.test(e.id));
   const groups = (all.groups || []).filter((g) => entries.some((e) => e.group === g));
   const undeniable = Array.isArray(L.UNDENIABLE) ? L.UNDENIABLE.slice() : ['moreSettings', 'helpSupport'];
@@ -1253,7 +1257,7 @@ const SU_TIP = 'Superusers always see everything';
  *  STORED document's firm items, grouped like All — the shell's own
  *  computeEffective (pure), as launcherCatalog does. */
 function whoCatalog(L, stored) {
-  const all = L.computeEffective({ isAdmin: true, denied: [], ui: catalogUi(stored) });
+  const all = L.computeEffective({ isAdmin: true, denied: [], platform: onPlatform(), ui: catalogUi(stored) });
   const entries = all.slice();
   const groups = (all.groups || []).filter((g) => entries.some((e) => e.group === g));
   const undeniable = Array.isArray(L.UNDENIABLE) ? L.UNDENIABLE.slice() : ['moreSettings', 'helpSupport'];

@@ -329,6 +329,12 @@
       // An unknown gate fails CLOSED for everyone, su included (hidden, with a
       // console error — a typo must be seen, never silently open). Visibility
       // only: the route still refuses.
+      // 'platform' (tenancy R1) is the platform operator's gate: the su gate,
+      // and ONLY on the platform tenant — opts.platform, /api/firm-data's
+      // `platform` (lib/tenant.js isPlatform). On every other tenant the item
+      // is in nobody's launcher, a superuser's included: no tile, no All or
+      // palette entry, no shortcut, no deep link (exec refuses an id that is
+      // not effective). Anything but true is "not the platform tenant".
       var CAP_ROOT = { 'firm.settings': false, 'users.manage': true, 'users.impersonate': false, 'automations.manage': false, 'archives.purge': false,
         'comms.read_all': false, 'templates.code': false, 'tools.author': true, 'system.settings': false, 'firm.lists': false,
         'campaigns.bulk': false, 'followups.view': false, 'followups.manage': false };
@@ -337,6 +343,7 @@
         form_dev: ['templates.code'], staff: ['firm.lists', 'followups.view', 'followups.manage'], automation: [] };
       function gatePasses(gate, opts) {
         if (gate == null) return true;
+        if (gate === 'platform') { if (opts.platform !== true) return false; gate = 'su'; }
         if (gate !== 'su' && !hasOwn(CAP_ROOT, gate)) { warn('unknown gate "' + gate + '" — hidden'); return false; }
         if (opts.isAdmin) return true;
         var mine = roleSet(opts.roles);
@@ -699,22 +706,24 @@
       }
 
       // ── Access: the effective registry + the hide pass ─────────────────
-      // applyAccess({ isAdmin, denied, ui, roles }) — loadUserContext calls it
+      // applyAccess({ isAdmin, denied, ui, roles, platform }) — loadUserContext calls it
       // once after firm data; the editors call it again with what they
       // changed. Fields left out keep their last value. Re-runnable: the hide
       // pass is idempotent.
       // roles = the user's users.roles members (an array), for visible_to.
+      // platform = is this tenant the platform tenant (the 'platform' gate).
       var STATE = null, EFFECTIVE = [], lastDenied = null;
       var DENIED_ATTR = 'data-yc-denied';   // CSS: [data-yc-denied] { display:none !important }
 
       function applyAccess(opts) {
         opts = opts || {};
-        var prev = STATE || { isAdmin: false, denied: [], ui: null, roles: [] };
+        var prev = STATE || { isAdmin: false, denied: [], ui: null, roles: [], platform: false };
         STATE = {};
-        ['isAdmin', 'denied', 'ui', 'roles'].forEach(function (k) {
+        ['isAdmin', 'denied', 'ui', 'roles', 'platform'].forEach(function (k) {
           STATE[k] = Object.prototype.hasOwnProperty.call(opts, k) ? opts[k] : prev[k];
         });
         STATE.isAdmin = !!STATE.isAdmin;
+        STATE.platform = STATE.platform === true;
         EFFECTIVE = computeEffective(STATE);
         GROUPS = EFFECTIVE.groups;
         var firm = firmOverlay(STATE.ui, true), hide = cleanDenied(STATE.denied);
@@ -7332,8 +7341,9 @@
   </div>
 
   <!-- Tenants: the platform operator's read-only view of the tenant registry
-       (tenancy PC2, routes/admin.platform.js). Its routes exist on tenant 1
-       only; on any other tenant the page says so in one sentence. -->
+       (tenancy PC2, routes/admin.platform.js). Its routes exist on the
+       platform tenant only, and so does its launcher item (the registry's
+       'platform' gate): on any other tenant nothing opens this pane. -->
   <div id="platformTenantsDiv" style="display:none; margin-top:10px;">
     <iframe data-src="/platformTenants.html"
             style="width:100%; height:80vh; border:1px solid var(--border); border-radius:6px; background:var(--page-bg);"></iframe>
@@ -8487,6 +8497,10 @@ async function loadFirmData() {
   // confirmation's "To book a new time"). null = the firm has none.
   window.firmData.firmEmail   = (typeof data.firmEmail === 'string' && data.firmEmail) ? data.firmEmail : null;
   window.firmData.rebookUrl   = (typeof data.rebookUrl === 'string' && data.rebookUrl) ? data.rebookUrl : null;
+  // Is this tenant the platform tenant? The launcher's 'platform' gate reads
+  // it (ycLauncher.applyAccess, from loadUserContext): the operator's pages
+  // are offered there and nowhere else. Anything but true is false.
+  window.firmData.platform    = data.platform === true;
   if (!window.firmData.currentUser) throw new Error("No user data returned");
 }
 
@@ -8897,7 +8911,7 @@ async function initAuth() {
       // S3.4). Before the ?open= restore below, so a restored All tab renders
       // full. A launcher bug must not take the boot down.
       try {
-        ycLauncher.applyAccess({ isAdmin, denied: window.firmData.denied, ui: window.firmData.ui, roles: String(user.roles || "").split(",").map(r => r.trim()).filter(Boolean) });
+        ycLauncher.applyAccess({ isAdmin, denied: window.firmData.denied, ui: window.firmData.ui, roles: String(user.roles || "").split(",").map(r => r.trim()).filter(Boolean), platform: window.firmData.platform === true });
       } catch (err) { console.error('[ycLauncher] applyAccess failed:', err); }
 
       tasksBadgeRefresh();   // sidebar Tasks badge (fire-and-forget)

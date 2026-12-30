@@ -88,6 +88,7 @@ function fallbackLinkOrNull(v) {
 }
 const router      = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
+const tenant = require('../lib/tenant');
 const { loadTrusteeRoster } = require('../lib/trusteeRoster');
 const { deniedFor } = require('../services/entitlementService');
 const { readFor: uiConfigFor } = require('../services/uiConfigService');
@@ -224,7 +225,12 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       firmTimezone: firmTzOrNull(),
       publicUrl: publicUrlOrNull(),
       firmEmail,
-      rebookUrl
+      rebookUrl,
+      // Is this tenant the platform tenant (lib/tenant.js isPlatform)? The
+      // shell shows the operator's pages (the launcher's `platform` gate) only
+      // where this is true. Visibility only: routes/admin.platform.js decides
+      // for itself. Not a secret: the platform tenant's slug is `platform`.
+      platform: tenant.isPlatform(req.tenant)
     });
   } catch (err) {
     console.error('GET /api/firm-data error:', err);

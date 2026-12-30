@@ -2769,6 +2769,7 @@ tests/pipelineMoveCandidates.test.js
 tests/pipelineR15RuleSeeds.test.js
 tests/pipelineRequirementsRoute.test.js
 tests/pipelineService.test.js
+tests/platformConsoleR1.test.js
 tests/platformDb.provisioning.test.js
 tests/platformDb.test.js
 tests/platformTenants.page.test.js

@@ -1,7 +1,8 @@
 // scripts/platformTenantsAdminTile.snippet.js — tenancy PC2: the Tenants tile
-// on the Admin page of TENANT 1 (the platform operator's own firm). NOT a node
+// on the Admin page of the PLATFORM tenant (id 1, the operator's own tenant —
+// not the firm the service is wired to, wherever the two differ). NOT a node
 // script: paste the whole file into the main YisraCase window's DevTools
-// console on tenant 1, as a signed-in superuser who holds firm.settings
+// console on the platform tenant, as a signed-in superuser who holds firm.settings
 // (CLAUDE.md "An action that needs Fred's own browser session"), AFTER the PC2
 // deploy (the registry entry adminPlatformTenants and the route
 // GET /api/admin/platform/tenants must exist on the running build). Until it
@@ -9,7 +10,7 @@
 //
 // The Admin page is the firm's own document (ui_config scope firm, key layout,
 // pages['firm:admin'].tiles — edited in-app since launcher-nits C4), so the
-// tile is a data step, not a deploy, and it is tenant 1's alone: on any other
+// tile is a data step, not a deploy, and it is the platform tenant's alone: on any other
 // tenant the route answers "no such route", and this refuses there before it reads the
 // layout. It asserts the base it expects (the running build knows the item;
 // the route answers this session; the Admin page has tiles and the item is

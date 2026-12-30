@@ -88,9 +88,10 @@ const EGG_CSS = (() => { const h = STYLES.filter((s) => s.includes('.home-egg-ro
 
 const HOME_ALL = '<div class="home-egg-row"><button type="button" id="homeAll" class="home-egg" onclick="openMainTab(\'tabAll\')" title="All features" aria-label="All features"><i class="fa-solid fa-table-cells" aria-hidden="true"></i></button></div>';
 const SU_TILES = ['adminReadonlyKeys', 'adminApiKeys', 'adminCtaLinks', 'adminDbConsole', 'adminConnections', 'adminApiTester', 'adminTools',
-  'adminScratch', 'adminSystemAlerts', 'adminSupportInbox', 'adminMailboxes', 'mcpConnect', 'mcpConnections', 'adminPlatformTenants'];   // mcpConnect: the MCP OAuth consent pane — su while the connector is superusers-only, in no layout
+  'adminScratch', 'adminSystemAlerts', 'adminSupportInbox', 'adminMailboxes', 'mcpConnect', 'mcpConnections'];   // mcpConnect: the MCP OAuth consent pane — su while the connector is superusers-only, in no layout
 const CAP_TILES = ['adminUsers', 'adminSharedValues', 'adminCasey'];   // S12: Casey Admin (system.settings) — registered and gated, but NOT in the frozen Admin layout (HISTORIC is a record): the live page gets it by a data step, the tests list it among the extras
-const UNPLACED = ['adminCasey', 'mcpConnect', 'mcpConnections', 'adminPlatformTenants'];   // adminPlatformTenants (tenancy PC2): tenant 1's Admin page gets it by a data step
+const PLATFORM_TILES = ['adminPlatformTenants'];   // tenancy R1: the operator's page — gate 'platform' (su, and on the platform tenant only); in no effective registry here, where no call says platform (tests/platformConsoleR1.test.js)
+const UNPLACED = ['adminCasey', 'mcpConnect', 'mcpConnections', 'adminPlatformTenants'];   // adminPlatformTenants (tenancy PC2): the platform tenant's Admin page gets it by a data step
 const GATED_ELSEWHERE = ['followups'];   // Follow-ups F4: a gated Home/sidebar item, not an Admin tile
 const SURFACES = ['home', 'sidebar', 'homeIcons'];   // the mounted ones; More and Admin are pages (C4)
 const FIRM_URL = { id: 'firm:payroll', label: 'Payroll', icon: 'money-check', action: { type: 'url', href: 'https://payroll.example.com/', present: 'window' } };
@@ -103,7 +104,8 @@ const SU = { isAdmin: true, roles: ['su'], denied: [] };
 describe('1. gates', () => {
   test('the Admin tiles: superuser tools use su, Users and Shared values use their capability, Etch and the Admin page (firm:admin) are open', () => {
     const gated = Object.keys(REG).filter((k) => REG[k].gate !== undefined);
-    expect(gated.sort()).toEqual([...SU_TILES, ...CAP_TILES, ...GATED_ELSEWHERE].sort());
+    expect(gated.sort()).toEqual([...SU_TILES, ...CAP_TILES, ...GATED_ELSEWHERE, ...PLATFORM_TILES].sort());
+    for (const k of PLATFORM_TILES) expect([k, REG[k].gate]).toEqual([k, 'platform']);
     expect(REG.followups.gate).toBe('followups.view');
     for (const k of SU_TILES) expect([k, REG[k].gate]).toEqual([k, 'su']);
     expect(REG.adminUsers.gate).toBe('users.impersonate');
@@ -235,7 +237,7 @@ describe('2. icon rows: the surfaces and their markup', () => {
 
   test('the effective registry: casey is placed (group More Features, after its grid); all is placed (group Settings, the sidebar wins); the extras are myTasks, logout and code', () => {
     const eff = VL.computeEffective({ ...SU, ui: hub() });
-    expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'adminPlatformTenants', 'myTasks', 'logout', 'code']);   // S12: the Casey Admin tile until the live Admin page places it (a data step)
+    expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'myTasks', 'logout', 'code']);   // S12: the Casey Admin tile until the live Admin page places it (a data step)
     expect(ids(eff.filter((e) => e.group === 'More Features'))).toEqual([...hubTiles('firm:more'), 'casey']);
     expect(eff.find((e) => e.id === 'all').group).toBe('Settings');
     expect(eff.groups).toEqual(['Home', 'Records', 'Actions', 'Settings', 'More actions', 'More Features', 'Admin']);   // no Firm: both page items sit in Settings (L3)
@@ -245,7 +247,7 @@ describe('2. icon rows: the surfaces and their markup', () => {
     const e2 = VL.computeEffective({ ...SU, ui: hub({ layout: { pages: { 'firm:admin': { ...pages['firm:admin'], icons: [{ item: 'myTasks' }] } } } }) }, REG, lay);
     expect(e2.find((e) => e.id === 'myTasks').group).toBe('Admin');
     expect(e2.find((e) => e.id === 'logout').group).toBe('Home');
-    expect(ids(e2.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'adminPlatformTenants', 'code']);   // S12: the unplaced tile
+    expect(ids(e2.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'code']);   // S12: the unplaced tile
   });
 });
 
@@ -254,13 +256,13 @@ describe('2. icon rows: the surfaces and their markup', () => {
 // div), #ycPages (More Features and Admin are built there, C4), the panel
 // stage, the page's own tab / drill / icon-row CSS and the page functions the
 // items call, as recording stubs.
-function boot() {
+function boot(registryExtra = '') {   // registryExtra: script text run after the registry and before the launcher mounts anything
   const tabs = new Set(['tabHome', 'tabAll', 'tabSettings']);
   for (const it of Object.values(REG)) for (const t of [it.tab, it.tabAlso]) if (t) tabs.add(t);
   const plainTabs = [...tabs].filter((t) => !['tabHome', 'tabAll'].includes(t))
     .map((t) => `<div id="${t}" class="tab-main"></div>`).join('');
   const page = `<!DOCTYPE html><html><head>
-    <script>${ICON_SRC}</script><script>${REGISTRY_SRC}</script><script id="ycLauncher">${RENDERER_SRC}</script>${HIDE_CSS}<style>${EGG_CSS}</style></head><body>
+    <script>${ICON_SRC}</script><script>${REGISTRY_SRC}</script><script>${registryExtra}</script><script id="ycLauncher">${RENDERER_SRC}</script>${HIDE_CSS}<style>${EGG_CSS}</style></head><body>
     <nav id="appSidebar"><div class="sb-item" data-tab="tabHome" onclick="openMainTab('tabHome')"></div>
       <div class="sb-item" id="sbOpenFiles"></div><div id="tabOpenFiles"></div><script>ycLauncher.mount('sidebar')</script></nav>
     <div id="tabHome" class="tab-main"><br><br>
@@ -733,6 +735,126 @@ describe('5. the renderer under a firm layout, for real', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────
+describe('7. the platform gate (tenancy R1): the operator\'s items exist on the platform tenant only', () => {
+  const ID = 'adminPlatformTenants';
+  const eff = (o) => ids(VL.computeEffective({ denied: [], ui: hub(), ...o }));
+
+  test('the gate: su AND the platform tenant; anything but platform === true is not the platform tenant', () => {
+    expect(REG[ID].gate).toBe('platform');
+    expect(eff({ isAdmin: true, roles: ['su'], platform: true })).toContain(ID);
+    expect(eff({ isAdmin: false, roles: ['su'], platform: true })).toContain(ID);
+    // a customer's superuser: absent
+    for (const platform of [false, undefined, null, 'true', 1, {}]) expect([platform, eff({ isAdmin: true, roles: ['su'], platform }).includes(ID)]).toEqual([platform, false]);
+    // on the platform tenant, anyone but a superuser: absent (the su gate under it)
+    for (const roles of [['it'], ['admin'], ['staff'], []]) expect([roles, eff({ isAdmin: false, roles, platform: true }).includes(ID)]).toEqual([roles, false]);
+    // every other item is as it was: the platform fact changes nothing but the platform items
+    const without = (list) => list.filter((k) => k !== ID);
+    expect(without(eff({ isAdmin: true, roles: ['su'], platform: true }))).toEqual(eff({ isAdmin: true, roles: ['su'] }));
+    expect(eff({ isAdmin: false, roles: ['staff'], platform: true })).toEqual(eff({ isAdmin: false, roles: ['staff'] }));
+  });
+
+  test('for real: a tile the Admin page holds is drawn, clicked and opened on the platform tenant; on any other tenant a superuser has no tile, no pill, no exec, no hidden element', () => {
+    const t = boot();
+    try {
+      // the pane, as index.html has it, and the tile where the data step puts it: last on the Admin page
+      const stage = t.d.getElementById('ycPanels');
+      stage.insertAdjacentHTML('beforeend', `<div id="${REG[ID].target}" style="display:none"><iframe data-src="/platformTenants.html"></iframe></div>`);
+      const pages = hubPages();
+      const withTile = hub({ layout: { pages: { 'firm:admin': { ...pages['firm:admin'], tiles: [...pages['firm:admin'].tiles, { item: ID }] } } } });
+      const tile = () => t.pageOf('firm:admin').querySelector(`:scope > .big-button[data-yc-shortcut="${ID}"]`);
+      const everywhere = () => t.d.querySelectorAll(`[data-yc-shortcut="${ID}"]`).length;
+      const pills = () => { const A = t.pageOf('firm:admin'); t.w.openMainTab(A.id); t.w.ensureStrip(A); return [...A.querySelectorAll(':scope > .feature-strip .pill-button')].map((p) => p.textContent.trim()); };
+
+      // a customer's superuser: the firm's layout still names the tile, and nothing draws it
+      t.L.applyAccess({ ...SU, ui: withTile });
+      expect([tile(), everywhere()]).toEqual([null, 0]);
+      expect(ids(t.L.effectiveRegistry())).not.toContain(ID);
+      expect(pills()).not.toContain('Tenants (SU)');
+      expect(t.L.exec(ID)).toBe(false);
+      expect(t.shown(t.d.getElementById(REG[ID].target))).toBe(false);
+      const quiet = t.errors.filter((e) => !/not in this user's launcher/.test(e));
+      expect(quiet).toEqual([]);
+
+      // the platform tenant's superuser: the tile is there; a click opens the pane in place
+      t.L.applyAccess({ platform: true });
+      expect(ids(t.L.effectiveRegistry())).toContain(ID);
+      expect([!!tile(), everywhere()]).toEqual([true, 1]);
+      expect([t.shown(tile()), tile().textContent.trim()]).toEqual([true, 'Tenants (SU)']);
+      expect(pills()).toContain('Tenants (SU)');
+      const A = t.pageOf('firm:admin');
+      t.w.openMainTab(A.id);
+      tile().click();
+      expect([t.w.currentMainTabId(), t.shown(t.d.getElementById(REG[ID].target)), A.classList.contains('drill-active')]).toEqual([A.id, true, true]);
+
+      // a later call that does not say keeps what it knew; one that says false takes the tile away again
+      t.L.applyAccess({ roles: ['su'] });
+      expect(!!tile()).toBe(true);
+      t.L.applyAccess({ platform: false });
+      expect([tile(), everywhere(), ids(t.L.effectiveRegistry()).includes(ID)]).toEqual([null, 0, false]);
+      // and on the platform tenant a non-superuser gets none either
+      t.L.applyAccess({ isAdmin: false, roles: ['it'], platform: true });
+      expect([tile(), everywhere(), ids(t.L.effectiveRegistry()).includes(ID)]).toEqual([null, 0, false]);
+    } finally { t.close(); }
+  });
+
+  test('a user\'s own placement on Home and on the sidebar: drawn and not denied on the platform tenant, gone on any other', () => {
+    const t = boot();
+    try {
+      t.d.getElementById('ycPanels').insertAdjacentHTML('beforeend', `<div id="${REG[ID].target}" style="display:none"><iframe data-src="/platformTenants.html"></iframe></div>`);
+      const layout = { placed: { home: [...placed('home').map((item) => ({ item })), { item: ID }], sidebar: [...LAY.sidebar.map((e) => J(e)), { item: ID }] } };
+      const els = () => [...t.d.querySelectorAll(`#tabHome [data-yc-shortcut="${ID}"], #appSidebar [data-yc-shortcut="${ID}"]`)];
+      t.L.applyAccess({ ...SU, platform: true, ui: hub({}, layout) });
+      expect(els()).toHaveLength(2);
+      for (const el of els()) expect([t.shown(el), el.hasAttribute('data-yc-denied'), el.hasAttribute('data-yc-unplaced')]).toEqual([true, false, false]);
+      t.L.applyAccess({ platform: false });
+      expect(els().filter((el) => t.shown(el) && !el.hasAttribute('data-yc-denied'))).toEqual([]);
+      expect(els()).toEqual([]);                                                            // a neutral shortcut of an item that is not effective is not drawn at all
+    } finally { t.close(); }
+  });
+
+  // The hide pass of applyAccess (data-yc-denied on an item's DEFAULT elements) is what hides a gated item that a
+  // shipped layout places. No shipped layout places a platform item (tests/platformConsoleR1.test.js), so under the
+  // real layouts that pass never meets one: this shell is booted with the item added to the shipped Home, as a
+  // later slice might ship it, so the pass has an element to judge.
+  test('the hide pass uses the platform fact: a platform item a shipped layout places is denied off the platform tenant and shown on it', () => {
+    const t = boot(`window.DEFAULT_LAYOUTS = Object.assign({}, window.DEFAULT_LAYOUTS, { home: window.DEFAULT_LAYOUTS.home.concat([{ item: '${ID}' }]) });`);
+    try {
+      const el = t.L.elementsOf(ID).home;
+      expect(el && el.isConnected).toBe(true);
+      const state = () => [t.shown(el), el.hasAttribute('data-yc-denied')];
+      t.L.applyAccess({ ...SU, ui: ui() });                       // a customer's superuser
+      expect(state()).toEqual([false, true]);
+      t.L.applyAccess({ platform: true });                        // the platform tenant's
+      expect(state()).toEqual([true, false]);
+      t.L.applyAccess({ isAdmin: false, roles: ['it'] });         // there, not a superuser
+      expect(state()).toEqual([false, true]);
+      t.L.applyAccess({ isAdmin: true, roles: ['su'], platform: false });
+      expect(state()).toEqual([false, true]);
+    } finally { t.close(); }
+  });
+
+  test('the shell: the loader\'s fact is what loadUserContext hands the launcher, and the firm catalogue asks with it', () => {
+    expect(RAW).toContain("window.firmData.platform    = data.platform === true;");
+    expect(RAW).toContain("roles: String(user.roles || \"\").split(\",\").map(r => r.trim()).filter(Boolean), platform: window.firmData.platform === true });");
+    // every caller under public/ that builds a list with opts of its own says which tenant it is on (found by sweep:
+    // a catalogue that forgot would lack the operator's items on the platform tenant, and one that said `true` would
+    // show them to a customer). The shell's own call inside applyAccess passes STATE, which holds it.
+    const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+    const calls = {};
+    for (const f of walk(path.join(ROOT, 'public')).filter((x) => /\.(html|js)$/.test(x))) {
+      const lines = fs.readFileSync(f, 'utf8').split('\n').filter((l) => /\.computeEffective\(\{/.test(l)).map((l) => (/platform: ([^,]+(?:\([^)]*\))?[^,]*),/.exec(l) || [])[1] || null);
+      if (lines.length) calls[path.relative(path.join(ROOT, 'public'), f)] = lines;
+    }
+    expect(calls).toEqual({
+      'caseconfig/firm.html': ['onPlatform()', 'onPlatform()'],
+      'js/ycLayoutEditor.js': ['!!(window.firmData && window.firmData.platform === true)'],
+    });
+    expect(fs.readFileSync(path.join(ROOT, 'public/caseconfig/firm.html'), 'utf8')).toContain('function onPlatform() { return !!(P.firmData && P.firmData.platform === true); }');
+    expect(RENDERER_SRC.match(/computeEffective\(/g)).toHaveLength(2);                     // its definition and applyAccess's call
+    expect(RENDERER_SRC).toContain('EFFECTIVE = computeEffective(STATE);');
+  });
+});
+
 describe('6. the user editor carries homeIcons through a save', () => {
   test('a stored homeIcons list is written back as stored, is not dirty, and survives an edit elsewhere', () => {
     const ctx = vm.createContext({ URL, console: { error: (m) => { throw new Error(String(m)); }, warn() {} } });
