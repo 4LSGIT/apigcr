@@ -22,7 +22,7 @@
  *   - Comparisons on folder / thread_key / message_id are case-insensitive.
  *   - JSON columns come back parsed and DATETIMEs as Date (mysql2, timezone Z).
  *   - users.roles is a SET: a comma-separated string, '' when empty.
- *   - INSERT … SELECT read-state writes count only NEW rows (the anti-join).
+ *   - INSERT IGNORE counts only the rows it inserted.
  *   - Transactions snapshot at BEGIN and restore on ROLLBACK.
  *   - The list's scope predicates (mailReadService.scopeWhere) are parsed by ONE
  *     function shared by the list and the filtered bulk mark-read, so the two
@@ -48,6 +48,7 @@
 'use strict';
 
 const { EG, effectiveGrants, effectiveFor, answerGrantRead, SENDER_COLS, SENDER_JOINS, senderColumns } = require('./effectiveGrants');
+const { SHARED_READER } = require('../../lib/mailReadState');
 
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const ci = (a, b) => a != null && b != null && String(a).toLowerCase() === String(b).toLowerCase();
@@ -176,7 +177,7 @@ function makeWorld() {
     T,
     statements,
     user(user, { auth = 'authorized', roles = '' } = {}) {
-      T.users.push({ user, username: `u${user}`, user_name: `User ${user}`, user_auth: auth, roles });
+      T.users.push({ user, username: `u${user}`, user_name: `User ${user}`, user_initials: `U${user}`, user_auth: auth, roles });
       return user;
     },
     mailbox(id, over = {}) {
@@ -247,9 +248,14 @@ function makeWorld() {
       T.mail_sends.push(row);
       return row.id;
     },
-    read(user, message_fk) {
-      T.mail_read_state.push({ user, message_fk, read_at: new Date() });
+    /** `user` opened it: their own row, and the shared one that makes it read for everyone. */
+    read(user, message_fk, read_at = new Date()) {
+      T.mail_read_state.push({ user, message_fk, read_at });
+      if (!isRead(SHARED_READER, message_fk)) T.mail_read_state.push({ user: SHARED_READER, message_fk, read_at });
     },
+    /** The messages that are read (the shared rows). */
+    sharedSet() { return W.readSet(SHARED_READER); },
+    /** The messages `user` has opened (their own rows). */
     readSet(user) {
       return T.mail_read_state.filter(r => r.user === user).map(r => r.message_fk).sort((a, b) => a - b);
     },
@@ -653,11 +659,11 @@ function makeWorld() {
         })];
     }
     // Two reads, one with `active` (summary, for syncOf) and one without: each gets the columns it named.
-    const cfgRead = /^SELECT id, (active, )?ingest_enabled, ingest_folders, ingest_state FROM mailboxes WHERE id IN \(\?\)$/.exec(sql);
+    const cfgRead = /^SELECT id, (address, active, )?ingest_enabled, ingest_folders, ingest_state FROM mailboxes WHERE id IN \(\?\)$/.exec(sql);
     if (cfgRead) {
       const ids = new Set(p[0].map(Number));
       return [T.mailboxes.filter(b => ids.has(Number(b.id)))
-        .map(b => ({ id: b.id, ...(cfgRead[1] ? { active: b.active !== undefined ? b.active : 1 } : {}), ingest_enabled: b.ingest_enabled !== undefined ? b.ingest_enabled : 1,
+        .map(b => ({ id: b.id, ...(cfgRead[1] ? { address: b.address, active: b.active !== undefined ? b.active : 1 } : {}), ingest_enabled: b.ingest_enabled !== undefined ? b.ingest_enabled : 1,
           ingest_folders: parseJsonCol(b.ingest_folders), ingest_state: parseJsonCol(b.ingest_state) }))];
     }
 
@@ -698,26 +704,35 @@ function makeWorld() {
     }
 
     // ── read state ──
-    if (sql === 'INSERT INTO mail_read_state (user, message_fk, read_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE read_at = read_at') {
-      if (isRead(p[0], p[1])) return [{ affectedRows: 1 }]; // CLIENT_FOUND_ROWS: matched, unchanged
-      T.mail_read_state.push({ user: Number(p[0]), message_fk: Number(p[1]), read_at: new Date() });
-      return [{ affectedRows: 1 }];
+    // The two writes of mailReadService.writeRead: the shared row (IGNORE counts
+    // only what it inserted) and the reader's own (a later open moves read_at).
+    const WRITE_SRC = ' INTO mail_read_state (user, message_fk, read_at) SELECT ?, m.id, UTC_TIMESTAMP() FROM mail_messages m WHERE m.id IN (?) ORDER BY m.id';
+    if (sql === `INSERT IGNORE${WRITE_SRC}` || sql === `INSERT${WRITE_SRC} ON DUPLICATE KEY UPDATE read_at = UTC_TIMESTAMP()`) {
+      const ignore = sql.startsWith('INSERT IGNORE');
+      const ids = new Set(p[1].map(Number));
+      let n = 0;
+      for (const x of T.mail_messages.filter(r => ids.has(r.id))) {
+        const have = T.mail_read_state.find(r => r.user === Number(p[0]) && r.message_fk === x.id);
+        if (!have) { T.mail_read_state.push({ user: Number(p[0]), message_fk: x.id, read_at: new Date() }); n++; }
+        else if (!ignore) { have.read_at = new Date(); n++; }
+      }
+      return [{ affectedRows: n }];
+    }
+    // readByFor: every read row of the messages, with the person's name
+    if (sql === 'SELECT rs.message_fk, rs.user, rs.read_at, u.user_name, u.user_initials FROM mail_read_state rs LEFT JOIN users u ON u.user = rs.user WHERE rs.message_fk IN (?)') {
+      const ids = new Set(p[0].map(Number));
+      return [T.mail_read_state.filter(r => ids.has(r.message_fk)).map(r => {
+        const u = userRow(r.user);
+        return { message_fk: r.message_fk, user: r.user, read_at: new Date(r.read_at), user_name: u ? u.user_name : null, user_initials: u ? u.user_initials : null };
+      })];
     }
     if (sql === 'DELETE FROM mail_read_state WHERE user = ? AND message_fk = ?') {
       const before = T.mail_read_state.length;
       T.mail_read_state = T.mail_read_state.filter(r => !(r.user === Number(p[0]) && r.message_fk === Number(p[1])));
       return [{ affectedRows: before - T.mail_read_state.length }];
     }
-    const bulk = (rows, user) => {
-      let n = 0;
-      for (const x of rows) {
-        if (isRead(user, x.id)) continue;
-        T.mail_read_state.push({ user: Number(user), message_fk: x.id, read_at: new Date() }); n++;
-      }
-      return [{ affectedRows: n }];
-    };
-    // A13X: the {ids} form's own SELECT, read before the INSERT — the ids the
-    // route answers (the same predicate, the same params minus the first user).
+    // A13X: the {ids} form's own SELECT, read before the writes — the ids the
+    // route answers.
     const IDS_SEL_HEAD = 'SELECT m.id FROM mail_messages m LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id WHERE m.id IN (?) AND ';
     const IDS_SEL_TAIL = ' AND rs.message_fk IS NULL ORDER BY m.id ASC';
     if (sql.startsWith(IDS_SEL_HEAD) && sql.endsWith(IDS_SEL_TAIL)) {
@@ -726,37 +741,17 @@ function makeWorld() {
       if (d.pi !== p.length) throw new Error('mailboxS2World: bulk read id-select params mismatch');
       return [T.mail_messages.filter(x => ids.has(x.id) && d.test(x) && !isRead(p[0], x.id)).sort((a, b) => a.id - b.id).map(x => ({ id: x.id }))];
     }
-    const IDS_HEAD = 'INSERT INTO mail_read_state (user, message_fk, read_at) SELECT ?, m.id, UTC_TIMESTAMP() FROM mail_messages m LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id WHERE m.id IN (?) AND ';
-    const IDS_TAIL = ' AND rs.message_fk IS NULL ON DUPLICATE KEY UPDATE read_at = mail_read_state.read_at';
-    if (sql.startsWith(IDS_HEAD) && sql.endsWith(IDS_TAIL)) {
-      if (p[0] !== p[1]) throw new Error('mailboxS2World: bulk read user params differ');
-      const ids = new Set(p[2].map(Number));
-      const d = parseDisj(sql.slice(IDS_HEAD.length, sql.length - IDS_TAIL.length), p, 3);
-      if (d.pi !== p.length) throw new Error('mailboxS2World: bulk read params mismatch');
-      return bulk(T.mail_messages.filter(x => ids.has(x.id) && d.test(x)), p[0]);
-    }
-    const ALL_HEAD = `INSERT INTO mail_read_state (user, message_fk, read_at) SELECT ?, m.id, UTC_TIMESTAMP() FROM mail_messages m ${JOINS} WHERE m.mailbox_id IN (?) AND rs.message_fk IS NULL`;
-    const ALL_TAIL = ' ON DUPLICATE KEY UPDATE read_at = mail_read_state.read_at';
-    if (sql.startsWith(ALL_HEAD) && sql.endsWith(ALL_TAIL)) {
-      if (p[0] !== p[1]) throw new Error('mailboxS2World: bulk read user params differ');
-      const mbs = new Set(p[2].map(Number));
-      const { preds, pi } = parsePreds(sql.slice(ALL_HEAD.length, sql.length - ALL_TAIL.length), p, 3);
+    // {all}: the ids of the unread rows in scope, direct boxes then one per alias
+    const ALL_HEAD = `SELECT m.id FROM mail_messages m ${JOINS} WHERE m.mailbox_id IN (?) AND rs.message_fk IS NULL`;
+    const ALL_HEAD2 = `SELECT m.id FROM mail_messages m ${JOINS} WHERE m.mailbox_id = ? AND rs.message_fk IS NULL`;
+    if (sql.startsWith(ALL_HEAD) || sql.startsWith(ALL_HEAD2)) {
+      const direct = sql.startsWith(ALL_HEAD);
+      const rest = sql.slice((direct ? ALL_HEAD : ALL_HEAD2).length);
+      const mbs = new Set((direct ? p[1] : [p[1]]).map(Number));
+      const { preds, pi } = parsePreds(rest, p, 2);
       if (pi !== p.length) throw new Error(`mailboxS2World: bulk-all params mismatch (${pi} used of ${p.length})`);
-      const rows = T.mail_messages.filter(x => mbs.has(x.mailbox_id)).filter(x => { const j = joined(x, p[0]); return j.unread === 1 && preds.every(f => f(j)); });
-      return bulk(rows, p[0]);
-    }
-    // S3-R: mark-all's per-ALIAS statement — the parent's rows, the slice +
-    // the slice's own Inbox as scope predicates (parsePreds).
-    const ALL_HEAD2 = `INSERT INTO mail_read_state (user, message_fk, read_at) SELECT ?, m.id, UTC_TIMESTAMP() FROM mail_messages m ${JOINS} WHERE m.mailbox_id = ? AND rs.message_fk IS NULL`;
-    if (sql.startsWith(ALL_HEAD2) && sql.endsWith(ALL_TAIL)) {
-      if (p[0] !== p[1]) throw new Error('mailboxS2World: bulk read user params differ');
-      const parent = Number(p[2]);
-      const { preds, pi } = parsePreds(sql.slice(ALL_HEAD2.length, sql.length - ALL_TAIL.length), p, 3);
-      if (pi !== p.length) throw new Error(`mailboxS2World: bulk-all alias params mismatch (${pi} used of ${p.length})`);
-      const frags = splitAnd(sql.slice(ALL_HEAD2.length, sql.length - ALL_TAIL.length).replace(/^ AND /, ''));
-      if (frags[0] !== ALIAS_FRAG) throw new Error('mailboxS2World: alias mark-all without a leading slice predicate');
-      const rows = T.mail_messages.filter(x => x.mailbox_id === parent).filter(x => { const j = joined(x, p[0]); return j.unread === 1 && preds.every(f => f(j)); });
-      return bulk(rows, p[0]);
+      if (!direct && splitAnd(rest.replace(/^ AND /, ''))[0] !== ALIAS_FRAG) throw new Error('mailboxS2World: alias mark-all without a leading slice predicate');
+      return [T.mail_messages.filter(x => mbs.has(x.mailbox_id)).filter(x => { const j = joined(x, p[0]); return j.unread === 1 && preds.every(f => f(j)); }).map(x => ({ id: x.id }))];
     }
 
     // viewCounts: one COUNT per view's direct boxes + one per alias slice

@@ -154,6 +154,7 @@ function fakeDb(w) {
     if (/FROM email_ingest_executions WHERE log_id IN/.test(s)) return [[]];
     if (/FROM mail_sends WHERE case_id = \?/.test(s)) return [[]];
     if (/FROM mail_messages m LEFT JOIN mail_read_state rs/.test(s)) {
+      if (params[0] !== -1) throw new Error(`fakeDb: read state is shared — the unread join must bind -1, not ${params[0]}`);
       const boxes = inList(params[1]);
       return [w.mail.filter(r => boxes.includes(String(r.mailbox_id))).map(r => ({ ...r, unread: 0 }))];
     }

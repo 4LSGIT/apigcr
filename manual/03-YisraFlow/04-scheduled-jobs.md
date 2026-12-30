@@ -53,7 +53,7 @@ For `one_time` and `recurring` jobs, the *actual execution flavor* is stored in 
 | `campaign_send` | Sends one campaign message to one contact (system-created via Campaign Manager) |
 | `task_due_reminder` | Sends a single task due-date reminder (system-created via taskService) |
 | `task_start_reminder` | Fires at 8am on a deferred task's **start** date — the moment it becomes live, and the assignee's first notice since the assignment email (system-created via taskService). Same skip rules as `task_due_reminder`. See [Tasks](../01-YisraCase-overview/05-tasks.md) |
-| `mail_sent_read_seed` / `mail_sent_case_link` | After a Comms send: mark the stored copy read for the sender / link it to the case picked in the composer — retried until the copy is stored (system-created by the mail composer) |
+| `mail_sent_read_seed` / `mail_sent_case_link` | After a Comms send: mark the stored Sent copy read, for everyone (never the copy that arrived in a mailbox) / link it to the case picked in the composer — retried until the copy is stored (system-created by the mail composer) |
 
 When you create a job via `POST /scheduled-jobs`, you pass the **scheduling type** as `type` and the **execution flavor** as `job_type` — the route translates `job_type` into `data.type` for you. (Confusingly, the API parameter name is `job_type` even though it ends up in `data.type` in the row.)
 

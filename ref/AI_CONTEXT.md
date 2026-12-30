@@ -861,6 +861,13 @@ body. Governing migrations in `ref/migrations/`.*
     `tests/mailboxS2.render.test.js`), with a CSP `<meta>` first. Never render
     `body_html` any other way; `body_html`/`body_text` leave the API only from
     the thread / single-message routes, never the list.
+  - **Mail read state is SHARED**: the `mail_read_state` row with `user` = -1
+    (`SHARED_READER`, `lib/mailReadState.js`; present = read) decides for everyone;
+    a person's own row is only history ("Read by"). Bind the constant wherever a
+    query decides unread, never the caller; write through `mailReadService`
+    (`setRead` / `markRead`), never the table. A grant to mark mail read is
+    therefore a grant to clear it for everyone. Phone is still per person
+    (`phone_read_state`). Design §4.3.
   - **`users.roles` 'attorney' = READ on every mailbox** (`mailboxService.roleBypass`,
     DB-sourced). READ only: `getAccess` keeps `su:false` and send/manage from
     the grants — routes that test `access.su` still mean SU.
@@ -1051,8 +1058,8 @@ body. Governing migrations in `ref/migrations/`.*
     sends; a copy would double-store and double-emit. The send service also
     never calls it for a `gmail` credential.
   - **`scheduled_jobs` `data.type` `mail_sent_read_seed`** (`one_time`,
-    dispatched in `lib/job_executor`): marks a hub send's stored copy read for
-    its sender once ingest has stored it; throws to retry, completes quietly
+    dispatched in `lib/job_executor`): marks a hub send's stored SENT copy read (never
+    the copy that arrived in a mailbox) once ingest has stored it; throws to retry, completes quietly
     on its last attempt.
   - **List filter `sent_only`** (`mailReadService.SENT_WHERE`): the Gmail
     `\Sent` label is a BOUND parameter — written into SQL text as `'\Sent'`

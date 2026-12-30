@@ -299,6 +299,30 @@ describe('summary / badge counts + views', () => {
     expect(su.find((m) => m.id === RENA)).toMatchObject({ alias_of: 2, inbox_total: 1 });   // 306
   });
 
+  test('a colleague opens a slice row: the alias reader\'s count and list say read', async () => {
+    W.read(SU, 302);
+    const box = (await call('GET', '/api/mail/mailboxes', { t: tok(AREADER) })).json.mailboxes[0];
+    expect(box).toMatchObject({ id: IT, inbox_total: 5, inbox_unread: 4 });
+    const list = (await call('GET', '/api/mail/messages', { t: tok(AREADER) })).json.messages;
+    expect(list.find((m) => m.id === 302).unread).toBe(false);
+    expect(list.filter((m) => m.unread)).toHaveLength(4);
+  });
+
+  test('a colleague opens a slice row: the badge and a saved view of the alias reader count it read', async () => {
+    const v = (await call('POST', '/api/mail/views', { t: tok(AREADER), body: { name: 'IT', mailbox_ids: [IT] } })).json.view;
+    const n = async () => [(await call('GET', '/api/mail/mailboxes', { t: tok(AREADER) })).json.inbox_unread_distinct,
+      (await call('GET', '/api/mail/views/counts', { t: tok(AREADER) })).json.counts[v.id]];
+    expect(await n()).toEqual([5, 5]);
+    W.read(SU, 302);
+    expect(await n()).toEqual([4, 4]);
+  });
+
+  test('an alias says whose mailbox its mail is in; a mailbox of its own says nothing', async () => {
+    const box = async (u, id) => (await call('GET', '/api/mail/mailboxes', { t: tok(u) })).json.mailboxes.find((m) => m.id === id);
+    expect(await box(AREADER, IT)).toMatchObject({ alias_of: 2, alias_of_address: 'stuart@firm.test' });
+    expect(await box(PREADER, 2)).not.toHaveProperty('alias_of_address');
+  });
+
   test('a saved view over the alias counts the slice\'s unread', async () => {
     const v = (await call('POST', '/api/mail/views', { t: tok(AREADER), body: { name: 'IT', mailbox_ids: [IT] } })).json.view;
     W.read(AREADER, 302);

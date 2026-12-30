@@ -26,7 +26,7 @@
  *     YCMailboxColor.variants() — per-theme legible values on the row stripe,
  *     its chip, the picker and the thread; no colour = muted grey.
  *   - Mark all read sends the picker set + the on-screen filters, after a
- *     confirm (per-user state, no undo).
+ *     confirm (shared state, no undo; its text: tests/mailboxS2P.pane.test.js).
  *   - Read state is unmistakable (follow-up): unread rows carry the class +
  *     "Unread." screen-reader text; thread cards say Unread / New and toggle
  *     Mark read ↔ Mark unread against the server and the list row.

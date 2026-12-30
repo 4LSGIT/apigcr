@@ -15,7 +15,7 @@
  *   listMessages(db, userId, query)          the mixed-inbox list (keyset-paginated, NO bodies)
  *   getThread(db, userId, threadKey)         one thread, merged across readable mailboxes (bodies)
  *   getMessage(db, userId, id)               one message (bodies) — threadless mail
- *   setRead(db, userId, id, read)            per-user read state, idempotent
+ *   setRead(db, userId, id, read)            the message's SHARED read state, idempotent
  *   markRead(db, userId, body)               bulk: {ids} or {all, mailbox_ids?, filters?}; the {ids}
  *                                            form also answers the ids it marked (A13X)
  *   countMarkRead(db, userId, body)          READ-ONLY twin of markRead {all}: the rows it would
@@ -76,9 +76,17 @@
  * (public/js/mailRender.js). Nothing here interprets it.
  *
  * ── READ STATE (§4.3) ────────────────────────────────────────────────────────
- * Per user in mail_read_state (row present = read). The server's \Seen is
- * never written. Writes are idempotent (INSERT … ON DUPLICATE KEY UPDATE /
- * DELETE no-op).
+ * SHARED (Fred, 2026-12-30): a message is read or unread for everyone who can
+ * see it, in every mailbox. The state is the mail_read_state row whose user is
+ * SHARED_READER (lib/mailReadState.js; present = read) — every query below that
+ * decides unread binds it, never the caller. Marking read (writeRead) writes
+ * that row AND the reader's own row (read_at = now) in one transaction; Mark
+ * unread deletes the shared row only. The readers' own rows are history: they
+ * decide nothing and feed the reader's "Read by" line (readByFor). WHO may mark
+ * is unchanged — read access to the mailbox. Two stored copies of one email are
+ * two messages here: marking one leaves the other (the pane marks every copy it
+ * shows, i.e. every copy the reader can read). The server's \Seen is never
+ * written. Writes are idempotent.
  *
  * ── THE LIST (keyset) ────────────────────────────────────────────────────────
  * One statement: a UNION ALL of one branch per mailbox in scope, each a
@@ -159,16 +167,18 @@ const { scrub } = require('../../lib/accountMailScrub');
 const { inferDirection, firmDomains } = require('../emailIngestService');
 const { emitText, folderConfig } = require('./mailboxIngestService');
 const { escapeLike } = require('../../lib/escapeLike');
-const { withTransaction } = require('../../lib/withTransaction');
+const { withTransaction, retryOnDeadlock } = require('../../lib/withTransaction');
 const { utcToLocal } = require('../timezoneService');
 const mailboxColor = require('../../public/js/mailboxColor');
 
 const { httpError } = mbx;
+const { SHARED_READER } = require('../../lib/mailReadState');
 
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 100;
 const THREAD_MAX = 100;
 const BULK_READ_MAX = 500;
+const READ_WRITE_CHUNK = 500;            // messages per writeRead transaction
 const VIEWS_MAX = 50;
 const VIEW_IDS_MAX = 50;
 const Q_MAX = 200;
@@ -460,8 +470,9 @@ async function readableScope(db, userId) {
 // Shared SQL
 // ─────────────────────────────────────────────────────────────────────────────
 
-// unread / case come from the caller's read state and the log row's
-// about-link. The about-link join copies logService.getLogEntry's (gated on
+// unread / case come from the message's shared read state (the ? is always
+// SHARED_READER — READ STATE, header) and the log row's about-link. The
+// about-link join copies logService.getLogEntry's (gated on
 // log_about_type in ON, PK probes).
 const JOINS = `
   LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id
@@ -690,6 +701,52 @@ async function sentByFor(db, rows) {
   return out;
 }
 
+/**
+ * "Read by" for the reader view (READ STATE, header): of the READ rows given,
+ * who last marked each read — the own row with the newest read_at (a tie: the
+ * higher user id). The page marks only what is unread, so that is who cleared
+ * it, not everyone who has looked at it since. A message whose shared row is gone gets no entry. The name is null
+ * when that user row is deleted, or when only the shared row is there; `at` is
+ * then all there is to say. One query, by message (idx_mail_read_state_message).
+ * @returns {Map<number, {user:number|null, initials:string|null, name:string|null, at:Date}>}
+ */
+async function readByFor(db, rows) {
+  const out = new Map();
+  const ids = rows.filter(r => !Number(r.unread)).map(r => Number(r.id));
+  if (!ids.length) return out;
+  const [marks] = await db.query(
+    `SELECT rs.message_fk, rs.user, rs.read_at, u.user_name, u.user_initials
+       FROM mail_read_state rs
+       LEFT JOIN users u ON u.user = rs.user
+      WHERE rs.message_fk IN (?)`,
+    [ids]
+  );
+  const shared = new Map();
+  const last = new Map();
+  const time = (r) => { const d = toDate(r.read_at); return d ? d.getTime() : 0; };
+  for (const r of marks) {
+    const id = Number(r.message_fk);
+    if (Number(r.user) === SHARED_READER) { shared.set(id, r); continue; }
+    const p = last.get(id);
+    if (!p || time(r) > time(p) || (time(r) === time(p) && Number(r.user) > Number(p.user))) last.set(id, r);
+  }
+  for (const [id, s] of shared) {
+    const own = last.get(id);
+    const text = (v) => (v == null || String(v).trim() === '' ? null : String(v).trim());
+    out.set(id, own
+      ? { user: Number(own.user), initials: text(own.user_initials), name: text(own.user_name), at: toDate(own.read_at) }
+      : { user: null, initials: null, name: null, at: toDate(s.read_at) });
+  }
+  return out;
+}
+
+/** The merged email's "Read by": none while any copy is unread, else the newest of its copies'. */
+function readByOf(copies) {
+  if (copies.some(c => c.unread)) return null;
+  return copies.map(c => c.read_by).filter(Boolean)
+    .reduce((a, b) => (a && a.at >= b.at ? a : b), null);
+}
+
 /** Attach sent_by (+ sent_link while a Case-field link is in flight / failed) to shaped messages. */
 function attachSentBy(messages, sendMap) {
   for (const m of messages) {
@@ -772,7 +829,7 @@ function syncOf(mb, { su = false, now = Date.now() } = {}) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Readable mailboxes with the caller's Inbox counts — one grouped query, not
+ * Readable mailboxes with their Inbox counts — one grouped query, not
  * one per mailbox. Unread counts the Inbox only (in_inbox — INBOX / SENT
  * above): the hub's default scope, and a Sent copy is mail the mailbox itself
  * sent.
@@ -823,7 +880,7 @@ async function summary(db, userId) {
          LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id
         WHERE m.mailbox_id IN (?) AND m.in_inbox = 1
         GROUP BY m.mailbox_id`,
-      [Number(userId), direct]
+      [SHARED_READER, direct]
     );
     for (const r of rows) counts.set(Number(r.mailbox_id), { total: Number(r.total) || 0, unread: Number(r.unread) || 0 });
   }
@@ -836,7 +893,7 @@ async function summary(db, userId) {
          FROM mail_messages m
          LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id
         WHERE m.mailbox_id = ? AND ${ALIAS_WHERE} AND ${ALIAS_INBOX_WHERE}`,
-      [Number(userId), Number(e.alias_of), ...aliasSliceParams(e), aliasAddrRe(e)]
+      [SHARED_READER, Number(e.alias_of), ...aliasSliceParams(e), aliasAddrRe(e)]
     );
     counts.set(Number(e.id), { total: Number(r && r.total) || 0, unread: Number(r && r.unread) || 0 });
   }
@@ -856,7 +913,7 @@ async function summary(db, userId) {
       `SELECT ${DISTINCT_EMAILS} AS n FROM mail_messages m
          LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id
         WHERE m.mailbox_id IN (?) AND m.in_inbox = 1 AND rs.message_fk IS NULL`,
-      [Number(userId), plan.direct]
+      [SHARED_READER, plan.direct]
     );
     unreadDistinct += Number(row && row.n) || 0;
   }
@@ -865,7 +922,7 @@ async function summary(db, userId) {
       `SELECT ${DISTINCT_EMAILS} AS n FROM mail_messages m
          LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id
         WHERE m.mailbox_id = ? AND ${ALIAS_WHERE} AND ${ALIAS_INBOX_WHERE} AND rs.message_fk IS NULL`,
-      [Number(userId), Number(e.alias_of), ...aliasSliceParams(e), aliasAddrRe(e)]
+      [SHARED_READER, Number(e.alias_of), ...aliasSliceParams(e), aliasAddrRe(e)]
     );
     unreadDistinct += Number(row && row.n) || 0;
   }
@@ -875,11 +932,12 @@ async function summary(db, userId) {
   // parent's sync (its mail lives there).
   const syncIds = [...new Set([...direct, ...aliases.map(e => Number(e.alias_of))])];
   const syncById = new Map();
+  const addressById = new Map();
   if (syncIds.length) {
     const [cfg] = await db.query(
-      'SELECT id, active, ingest_enabled, ingest_folders, ingest_state FROM mailboxes WHERE id IN (?)', [syncIds]
+      'SELECT id, address, active, ingest_enabled, ingest_folders, ingest_state FROM mailboxes WHERE id IN (?)', [syncIds]
     );
-    for (const b of cfg) syncById.set(Number(b.id), syncOf(b, { su: viewer.su }));
+    for (const b of cfg) { syncById.set(Number(b.id), syncOf(b, { su: viewer.su })); addressById.set(Number(b.id), b.address); }
   }
 
   const mailboxes = [...scope.values()].map(r => {
@@ -894,6 +952,8 @@ async function summary(db, userId) {
       can_send: !!r.can_send,
       can_manage: !!r.can_manage,
       alias_of: r.alias_of == null ? null : Number(r.alias_of),
+      // whose mailbox an alias's mail is stored in: "Mark all read" names it, read state is that mailbox's too
+      ...(r.alias_of == null ? {} : { alias_of_address: addressById.get(Number(r.alias_of)) || null }),
       inbox_total: c.total,
       inbox_unread: c.unread,
       sync: syncById.get(Number(r.alias_of != null ? r.alias_of : r.id)) || null,
@@ -966,7 +1026,7 @@ function strictFilters(f, label = 'filters') {
  * never EXISTS: MySQL flattens an EXISTS into a semi-join when it likes the
  * cost, and measured on 8.0.46 the has_files one (a) lost the list's
  * backward index walk + LIMIT (DuplicateWeedout + a filesort per branch) and
- * (b) MARKED NOTHING inside markRead's INSERT … SELECT while the same
+ * (b) MARKED NOTHING inside an INSERT … SELECT while the same
  * predicate listed the right rows. A scalar subquery is never flattened — it
  * stays a dependent subquery evaluated per walked row
  * (tests/mailboxS2.mysql.test.js pins the plan and the mark-all count).
@@ -1317,7 +1377,7 @@ async function listMessages(db, userId, query = {}) {
          WHERE m.mailbox_id = ?${extra}
          ORDER BY m.date DESC, m.id DESC LIMIT ?)`
     );
-    params.push(uid, id, ...wParams, limit + 1);
+    params.push(SHARED_READER, id, ...wParams, limit + 1);
   }
   // An ALIAS branch walks the PARENT on (mailbox_id, date) and filters to
   // the slice — in_inbox never orders a slice (its rows are archived), and
@@ -1330,7 +1390,7 @@ async function listMessages(db, userId, query = {}) {
          WHERE m.mailbox_id = ?${w.extra}
          ORDER BY m.date DESC, m.id DESC LIMIT ?)`
     );
-    params.push(Number(e.id), uid, Number(e.alias_of), ...w.params, limit + 1);
+    params.push(Number(e.id), SHARED_READER, Number(e.alias_of), ...w.params, limit + 1);
   }
   params.push(limit + 1);
   const [rows] = await db.query(
@@ -1505,6 +1565,7 @@ function collapse(list) {
       case: primary.case || (copies.find(c => c.case) || {}).case || null,
       sent_by: primary.sent_by || (copies.find(c => c.sent_by) || {}).sent_by || undefined,
       sent_link: primary.sent_link || (copies.find(c => c.sent_link) || {}).sent_link || undefined,
+      read_by: readByOf(copies),
       copies: copies.map(c => ({ id: c.id, mailbox_id: c.mailbox_id, mailbox_address: c.mailbox_address, folder: c.folder, place: c.place, unread: c.unread })),
     });
   }
@@ -1594,7 +1655,7 @@ async function getThread(db, userId, threadKey) {
     `SELECT ${FULL_COLS} FROM mail_messages m${JOINS}
       WHERE m.thread_key = ? AND ${disj.sql}
       ORDER BY m.date DESC, m.id DESC LIMIT ?`,
-    [Number(userId), key, ...disj.params, THREAD_MAX + 1]
+    [SHARED_READER, key, ...disj.params, THREAD_MAX + 1]
   );
   if (!rows.length) throw httpError(404, 'Thread not found');
   const window = rows.slice(0, THREAD_MAX);
@@ -1602,12 +1663,14 @@ async function getThread(db, userId, threadKey) {
   // uid / provider_id — all before the alias re-tag). Batched per thread.
   const statuses = await logStatusFor(db, window);
   const sendMap = await sentByFor(db, window);
+  const readBy = await readByFor(db, window);
   retagAlias(plan, window); // slice rows present as the alias box (ALIAS SLICE)
   // Back to oldest-first (date, id) — the order collapse() picks primaries in.
   const list = window.reverse().map(r => {
     const m = shapeFull(r, scope);
     m.provider_id = r.provider_id || null;
     m.log_status = statuses.get(m.id) || { state: 'store_only' };
+    m.read_by = readBy.get(m.id) || null;
     return m;
   });
   attachSentBy(list, sendMap); // before collapse, so any copy's match survives the merge
@@ -1644,15 +1707,17 @@ async function getMessage(db, userId, messageId) {
   const scope = await readableScope(db, userId);
   const [[row]] = await db.query(
     `SELECT ${FULL_COLS} FROM mail_messages m${JOINS} WHERE m.id = ? LIMIT 1`,
-    [Number(userId), v.id]
+    [SHARED_READER, v.id]
   );
   if (!row) throw httpError(404, 'Message not found');
   const statuses = await logStatusFor(db, [row]); // before the re-tag (real box)
   const sendMap = await sentByFor(db, [row]);
+  const readBy = await readByFor(db, [row]);
   if (v.via_alias) row.mailbox_id = Number(v.via_alias.id); // re-tag (ALIAS SLICE)
   const m = shapeFull(row, scope);
   m.provider_id = row.provider_id || null;
   m.log_status = statuses.get(m.id) || { state: 'store_only' };
+  m.read_by = readBy.get(m.id) || null;
   attachSentBy([m], sendMap);
   return {
     thread_key: m.thread_key,
@@ -1670,11 +1735,11 @@ async function getMessage(db, userId, messageId) {
 // Remote images stay blocked by default (a tracking pixel is a read receipt).
 // A reader may trust a SENDER ADDRESS for themselves: messages from it then
 // render with remote images allowed and inline images fetched, exactly as if
-// "Show images" had been clicked. Per user (privacy is personal; read state is
-// too), per exact address (never a whole domain). The From header is the
-// sender's own claim, so a forged From from a trusted address can at most
-// learn that the message was opened — the sanitizer, the sandbox and the CSP
-// are unchanged whatever the trust (mailRender only widens img-src).
+// "Show images" had been clicked. Per user (privacy is personal), per exact
+// address (never a whole domain). The From header is the sender's own claim,
+// so a forged From from a trusted address can at most learn that the message
+// was opened — the sanitizer, the sandbox and the CSP are unchanged whatever
+// the trust (mailRender only widens img-src).
 
 const SENDER_RE = /^[^\s@<>"(),;:[\]\\]+@[^\s@<>"(),;:[\]\\]+\.[^\s@<>"(),;:[\]\\]+$/;
 
@@ -1862,17 +1927,55 @@ async function firstSeen(db, userId, address) {
 // Read state (§4.3) — idempotent, never \Seen
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Mark messages read for everyone, by `userId` (READ STATE, header): the shared
+ * row — left as it is when it is there, so its read_at stays the first read —
+ * and the reader's own row at now, in one transaction per READ_WRITE_CHUNK.
+ * The caller has checked access; these are ids. Selected from mail_messages, so
+ * a message deleted in between gets no orphan row. The reads that find the ids
+ * are plain, never part of an INSERT … SELECT anti-join on the shared row: two
+ * people opening one new message would each hold the gap that row goes into and
+ * deadlock. The writes go in id order; a deadlock is re-run once (pure DB).
+ * INSERT IGNORE counts the rows it inserted only, whatever CLIENT_FOUND_ROWS
+ * makes of an ON DUPLICATE no-op. The batches are independent: when one fails
+ * the earlier ones stay applied, and calling again finishes (it finds only what
+ * is still unread).
+ * @returns {number} messages that were unread and are now read
+ */
+async function writeRead(db, userId, messageIds) {
+  const list = [...new Set(messageIds.map(Number))].sort((a, b) => a - b);
+  let marked = 0;
+  for (let i = 0; i < list.length; i += READ_WRITE_CHUNK) {
+    const part = list.slice(i, i + READ_WRITE_CHUNK);
+    marked += await retryOnDeadlock(() => withTransaction(db, async (conn) => {
+      const [r] = await conn.query(
+        `INSERT IGNORE INTO mail_read_state (user, message_fk, read_at)
+         SELECT ?, m.id, UTC_TIMESTAMP() FROM mail_messages m WHERE m.id IN (?) ORDER BY m.id`,
+        [SHARED_READER, part]
+      );
+      await conn.query(
+        `INSERT INTO mail_read_state (user, message_fk, read_at)
+         SELECT ?, m.id, UTC_TIMESTAMP() FROM mail_messages m WHERE m.id IN (?) ORDER BY m.id
+         ON DUPLICATE KEY UPDATE read_at = UTC_TIMESTAMP()`,
+        [Number(userId), part]
+      );
+      return Number(r && r.affectedRows) || 0;
+    }));
+  }
+  return marked;
+}
+
+/**
+ * One message, for everyone. Unread takes the shared row away and no reader's
+ * own row (history). Read (POST /api/mail/messages/:id/read) always writes the
+ * caller's own row at now, also on a message already read: the caller is then
+ * its "Read by". The page never does that — it posts unread ids to markRead,
+ * which leaves a message somebody has already read alone.
+ */
 async function setRead(db, userId, messageId, read) {
   const v = await loadVisible(db, userId, messageId);
-  if (read) {
-    await db.query(
-      `INSERT INTO mail_read_state (user, message_fk, read_at) VALUES (?, ?, UTC_TIMESTAMP())
-       ON DUPLICATE KEY UPDATE read_at = read_at`,
-      [Number(userId), v.id]
-    );
-  } else {
-    await db.query('DELETE FROM mail_read_state WHERE user = ? AND message_fk = ?', [Number(userId), v.id]);
-  }
+  if (read) await writeRead(db, userId, [v.id]);
+  else await db.query('DELETE FROM mail_read_state WHERE user = ? AND message_fk = ?', [SHARED_READER, v.id]);
   return { id: v.id, unread: !read };
 }
 
@@ -1882,7 +1985,7 @@ async function setRead(db, userId, messageId, read) {
  * route marks): the body validated as markRead does (unknown field, bad
  * mailbox_ids, a filter key the vocabulary lacks → 400), the readable boxes ∩
  * `mailbox_ids`, the branch plan and ONE statement body per branch — the
- * FROM/WHERE text the INSERT … SELECT and the COUNT share, byte for byte.
+ * FROM/WHERE text markRead's SELECT and the COUNT share, byte for byte.
  * @returns {{ids:number[], filters:object, scope:Map, plan:{direct,aliases}, branches:{where:string, params:any[]}[]}}
  */
 async function bulkAllScope(db, userId, body) {
@@ -1897,8 +2000,8 @@ async function bulkAllScope(db, userId, body) {
     const { extra, params } = scopeWhere(filters, null);
     branches.push({ where: `m.mailbox_id IN (?) AND rs.message_fk IS NULL${extra}`, params: [plan.direct, ...params] });
   }
-  // One statement per alias slice (ALIAS SLICE, header); the anti-join
-  // keeps overlapping slices from counting a row twice.
+  // One statement per alias slice (ALIAS SLICE, header). Two slices can
+  // overlap: markRead takes the ids as a set.
   for (const e of plan.aliases) {
     const w = scopeWhere(filters, null, e);
     branches.push({ where: `m.mailbox_id = ? AND rs.message_fk IS NULL${w.extra}`, params: [Number(e.alias_of), ...w.params] });
@@ -1918,17 +2021,18 @@ function checkBulkBody(body) {
 }
 
 /**
- * Bulk mark-read: exactly one of
+ * Bulk mark-read, for everyone who can see each message (READ STATE, header):
+ * exactly one of
  *   { ids: [..≤500] }                              those of them the caller can read
  *   { all: true, mailbox_ids?: [..], filters?: {} } every message the LIST would show
  *       for (readable ∩ mailbox_ids) + filters, every page — the same scope
  *       predicates (scopeWhere: the Inbox unless all_folders, then every
  *       FILTER_KEYS filter). "Mark all read" with a filter on clears the
  *       filtered list, never the whole mailbox behind it.
- * Grant scoping is in the statement itself (mailbox_id IN readable). The
- * anti-join keeps `marked` = rows newly marked (mysql2 sets CLIENT_FOUND_ROWS,
- * so an ON DUPLICATE no-op would otherwise count as affected); the ON
- * DUPLICATE clause only absorbs a concurrent writer.
+ * Grant scoping is in the SELECT that finds the messages (mailbox_id IN
+ * readable): the ones still unread, which writeRead then marks. `marked` =
+ * messages newly read (a concurrent reader can only make it smaller). A message
+ * somebody had already read is not touched: its "Read by" stays theirs.
  * The {ids} form also answers `ids` (A13X): the requested ids the caller can
  * read that were still unread when this call ran — the rows it marks — so the
  * sync bus can announce each (public/js/yc-sync.js); ≤ BULK_READ_MAX by
@@ -1939,20 +2043,17 @@ async function markRead(db, userId, body) {
   const all = checkBulkBody(body);
   const uid = Number(userId);
   if (all) {
-    const { ids, branches } = await bulkAllScope(db, uid, body);
-    if (!ids.length) return { marked: 0 };
-    let marked = 0;
+    const { branches } = await bulkAllScope(db, uid, body);
+    const unread = new Set();
     for (const b of branches) {
-      const [r] = await db.query(
-        `INSERT INTO mail_read_state (user, message_fk, read_at)
-         SELECT ?, m.id, UTC_TIMESTAMP() FROM mail_messages m${JOINS}
-          WHERE ${b.where}
-         ON DUPLICATE KEY UPDATE read_at = mail_read_state.read_at`,
-        [uid, uid, ...b.params]
+      const [rows] = await db.query(
+        `SELECT m.id FROM mail_messages m${JOINS}
+          WHERE ${b.where}`,
+        [SHARED_READER, ...b.params]
       );
-      marked += Number(r && r.affectedRows) || 0;
+      for (const r of rows) unread.add(Number(r.id));
     }
-    return { marked };
+    return { marked: await writeRead(db, uid, [...unread]) };
   }
   if (has(body, 'mailbox_ids') || has(body, 'filters')) throw httpError(400, 'mailbox_ids / filters go with all: true');
   if (!Array.isArray(body.ids) || !body.ids.length) throw httpError(400, 'ids must be a non-empty array');
@@ -1960,32 +2061,22 @@ async function markRead(db, userId, body) {
   const scope = await readableScope(db, uid);
   const disj = scopeDisjunction(branchPlan(scope, [...scope.keys()]));
   if (!disj) return { marked: 0, ids: [] };
-  // The rows this call marks — the INSERT's own SELECT, read first (a
-  // concurrent writer can only make `marked` smaller; every id answered is
-  // read for the caller once this returns).
+  // Every id answered is read once this returns, by this call or a concurrent one.
   const [rows] = await db.query(
     `SELECT m.id FROM mail_messages m
        LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id
       WHERE m.id IN (?) AND ${disj.sql} AND rs.message_fk IS NULL
       ORDER BY m.id ASC`,
-    [uid, want, ...disj.params]
+    [SHARED_READER, want, ...disj.params]
   );
   const ids = (Array.isArray(rows) ? rows : []).map(r => Number(r.id));
-  const [r] = await db.query(
-    `INSERT INTO mail_read_state (user, message_fk, read_at)
-     SELECT ?, m.id, UTC_TIMESTAMP() FROM mail_messages m
-       LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id
-      WHERE m.id IN (?) AND ${disj.sql} AND rs.message_fk IS NULL
-     ON DUPLICATE KEY UPDATE read_at = mail_read_state.read_at`,
-    [uid, uid, want, ...disj.params]
-  );
-  return { marked: Number(r && r.affectedRows) || 0, ids };
+  return { marked: await writeRead(db, uid, ids), ids };
 }
 
 /**
  * READ-ONLY twin of markRead {all} (A13X): how many rows that body would mark
- * for the caller right now — the same validation, scope and statement bodies
- * (bulkAllScope), a COUNT where the INSERT … SELECT writes. Also names the
+ * right now — the same validation, scope and statement bodies (bulkAllScope),
+ * a COUNT where markRead SELECTs the ids. Also names the
  * boxes in scope (address) so a card can say them. body: {all: true,
  * mailbox_ids?, filters?} — the {ids} form is a 400 here.
  * @returns {{count:number, mailboxes:{id:number, address:string, alias_of:number|null}[], filters:object}}
@@ -2000,7 +2091,7 @@ async function countMarkRead(db, userId, body) {
     const [[r]] = await db.query(
       `SELECT COUNT(*) AS n FROM mail_messages m${JOINS}
         WHERE ${b.where}`,
-      [uid, ...b.params]
+      [SHARED_READER, ...b.params]
     );
     count += Number(r && r.n) || 0;
   }
@@ -2048,7 +2139,7 @@ async function listViews(db, userId) {
 
 /**
  * Unread per saved view: how many messages the view's list holds that are
- * unread for the caller — its mailboxes ∩ readable, its filters, through
+ * unread — its mailboxes ∩ readable, its filters, through
  * scopeWhere (the list's own predicates, so the number is what opening the
  * view with Unread on shows). Inbox only (in_inbox), whatever the view's
  * all_folders says: a Sent copy is never "read" by anyone, so counting other
@@ -2084,7 +2175,7 @@ async function viewCounts(db, userId) {
       const where = scopeWhere(f, null);
       const [[row]] = await db.query(
         `SELECT COUNT(*) AS n FROM mail_messages m${JOINS} WHERE m.mailbox_id IN (?)${where.extra}`,
-        [uid, plan.direct, ...where.params]
+        [SHARED_READER, plan.direct, ...where.params]
       );
       n += Number(row && row.n) || 0;
     }
@@ -2092,7 +2183,7 @@ async function viewCounts(db, userId) {
       const w = scopeWhere(f, null, e);
       const [[row]] = await db.query(
         `SELECT COUNT(*) AS n FROM mail_messages m${JOINS} WHERE m.mailbox_id = ?${w.extra}`,
-        [uid, Number(e.alias_of), ...w.params]
+        [SHARED_READER, Number(e.alias_of), ...w.params]
       );
       n += Number(row && row.n) || 0;
     }
@@ -2508,10 +2599,12 @@ module.exports = {
   PAGE_MAX,
   THREAD_MAX,
   BULK_READ_MAX,
+  labelsOf,
   // S2P
   logStatusFor,
   sentByFor,
   attachSentBy,
+  readByFor,
   mergeCopies,
   collapse,
   statusRank,

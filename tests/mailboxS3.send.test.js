@@ -99,6 +99,7 @@ const jwt = require('jsonwebtoken');
 const { makeWorld, SENT_MATRIX } = require('./helpers/mailboxS3World');
 const transport = require('../services/mailbox/imapTransport');
 const sendSvc = require('../services/mailbox/mailboxSendService');
+const read = require('../services/mailbox/mailReadService');
 const emailService = require('../services/emailService');
 const { mintElevationToken } = require('../lib/auth.superuser');
 const { encrypt } = require('../lib/credentialCrypto');
@@ -403,7 +404,7 @@ describe('SMTP send (an APPEND host)', () => {
     // carry #3: INBOX.Sent is polled → the seed job by Message-ID
     expect(r.json.read_seed.scheduled).toBe(true);
     const job = W.T.scheduled_jobs[0];
-    expect(JSON.parse(job.data)).toEqual({ type: 'mail_sent_read_seed', user: SENDER, mailbox_id: 1, sent_at: expect.any(String), provider_id: null, message_id: r.json.rfc_message_id });
+    expect(JSON.parse(job.data)).toEqual({ type: 'mail_sent_read_seed', user: SENDER, mailbox_id: 1, sent_at: expect.any(String), provider_id: null, message_id: r.json.rfc_message_id, sent_folder: 'INBOX.Sent' });
     expect([job.max_attempts, job.backoff_seconds]).toEqual([4, 300]);
     expect(new Date(job.scheduled_time).getTime()).toBeGreaterThan(Date.now() + 5 * 60_000);
     // audit: who sent as which box — never addresses or bodies
@@ -958,20 +959,77 @@ describe('the read-state seed (carry #3)', () => {
     await expect(sendSvc.seedSentReadState(W.db, job(), { final: true })).resolves.toEqual({ seeded: 0, found: 0, gave_up: true });
   });
 
-  test('marks the stored copy read for the SENDER only, found by Gmail id within a day of the send', async () => {
-    W.message(301, { mailbox_id: 2, folder: '[Gmail]/All Mail', provider_id: '1a2b3c4d5e6f7081', date: new Date('2026-10-11T14:00:05Z') });
-    W.message(302, { mailbox_id: 2, folder: '[Gmail]/All Mail', provider_id: '1a2b3c4d5e6f7081', date: new Date('2026-10-01T10:00:00Z') }); // same id, long before: not this send
+  const SENT = JSON.stringify(['\\Sent']);
+  const FROM_SS = { mailbox_id: 2, folder: '[Gmail]/All Mail', gmail_labels: SENT, from_addr: 'Office <stuart@firm.test>', to_addrs: 'client@outside.test' };
+
+  test('marks the stored Sent copy read for everyone, by the sender, found by Gmail id within a day of the send', async () => {
+    W.message(301, { ...FROM_SS, provider_id: '1a2b3c4d5e6f7081', date: new Date('2026-10-11T14:00:05Z') });
+    W.message(302, { ...FROM_SS, provider_id: '1a2b3c4d5e6f7081', date: new Date('2026-10-01T10:00:00Z') }); // same id, long before: not this send
     expect(await sendSvc.seedSentReadState(W.db, job())).toEqual({ seeded: 1, found: 1 });
+    expect(W.sharedSet()).toEqual([301]);
     expect(W.readSet(SS)).toEqual([301]);
     expect(W.readSet(SU)).toEqual([]);
   });
 
-  test('by Message-ID across the mailboxes the sender can READ — never one they cannot', async () => {
+  test('a copy in a mailbox the message was SENT TO stays unread, though the sender reads that mailbox too', async () => {
+    const mid = { provider_id: null, message_id: 'uuid-9@firm.test' };
+    W.message(303, { ...FROM_SS, message_id: mid.message_id, to_addrs: 'billing@firm.test' });
+    W.message(304, { mailbox_id: 1, folder: 'INBOX', message_id: mid.message_id, to_addrs: 'billing@firm.test' });
+    expect((await read.listMessages(W.db, SS, { mailbox_ids: '1' })).messages.map((m) => m.id)).toContain(304); // SS does read box 1
+    expect(await sendSvc.seedSentReadState(W.db, job(mid))).toEqual({ seeded: 1, found: 1 });
+    expect(W.sharedSet()).toEqual([303]);
+  });
+
+  test('only the arrived copy is stored yet: not the Sent copy, so the job retries and marks nothing', async () => {
+    W.message(305, { mailbox_id: 1, folder: 'INBOX', message_id: 'uuid-5@firm.test' });
+    await expect(sendSvc.seedSentReadState(W.db, { user: SENDER, mailbox_id: 1, sent_at: new Date().toISOString(), message_id: 'uuid-5@firm.test', provider_id: null }))
+      .rejects.toThrow(/not stored yet/);
+    expect(W.T.mail_read_state).toEqual([]);
+  });
+
+  test.each([
+    ['to the account\'s own address', { to_addrs: 'Office <STUART@firm.test>' }, 0],
+    ['with the account in Cc', { cc_addrs: 'x@outside.test, stuart@firm.test' }, 0],
+    ['shown in the Inbox', { gmail_labels: JSON.stringify(['\\Sent', '\\Inbox']), in_inbox: 1 }, 0],
+    ['to an address that only contains it', { to_addrs: 'notstuart@firm.test' }, 1],
+  ])('Gmail\'s ONE row for a message sent %s', async (_n, over, seeded) => {
+    W.message(306, { ...FROM_SS, provider_id: '1a2b3c4d5e6f7081', date: new Date('2026-10-11T14:00:05Z'), ...over });
+    expect(await sendSvc.seedSentReadState(W.db, job())).toEqual({ seeded, found: 1, ...(seeded ? {} : { left_unread: 1 }) });
+    expect(W.sharedSet()).toEqual(seeded ? [306] : []);
+  });
+
+  test('Gmail\'s one row for a message sent to another ADDRESS of the account: by To, or by that alias\'s label', async () => {
+    W.mailbox(41, { address: 'desk@firm.test', alias_of: 2, alias_label: 'Desk' });
+    const g = { ...FROM_SS, date: new Date('2026-10-11T14:00:05Z') };
+    W.message(307, { ...g, provider_id: 'aa01', to_addrs: 'desk@firm.test' });
+    W.message(308, { ...g, provider_id: 'aa02', gmail_labels: JSON.stringify(['\\Sent', 'Desk']) });               // a Bcc or a list
+    W.message(309, { ...g, provider_id: 'aa03', gmail_labels: JSON.stringify(['\\Sent', 'Desk']), from_addr: 'desk@firm.test' }); // sent AS it
+    const out = [];
+    for (const provider_id of ['aa01', 'aa02', 'aa03']) out.push((await sendSvc.seedSentReadState(W.db, job({ provider_id }))).seeded);
+    expect(out).toEqual([0, 0, 1]);
+    expect(W.sharedSet()).toEqual([309]);
+  });
+
+  test('a Sent folder no name rule knows is the one the send appended to; without it the copy is not taken for a Sent one', async () => {
+    W.message(310, { mailbox_id: 1, folder: 'INBOX.Verzonden', message_id: 'uuid-2@firm.test' });
+    const d = { user: SENDER, mailbox_id: 1, sent_at: new Date().toISOString(), message_id: 'uuid-2@firm.test', provider_id: null };
+    await expect(sendSvc.seedSentReadState(W.db, d)).rejects.toThrow(/not stored yet/);
+    expect(await sendSvc.seedSentReadState(W.db, { ...d, sent_folder: 'INBOX.Verzonden' })).toEqual({ seeded: 1, found: 1 });
+  });
+
+  test('a sender who can no longer read the mailbox marks nothing', async () => {
+    W.message(313, { mailbox_id: 2, folder: 'INBOX.Sent', message_id: 'uuid-3@firm.test' });
+    expect(await sendSvc.seedSentReadState(W.db, { user: SENDER, mailbox_id: 2, sent_at: new Date().toISOString(), message_id: 'uuid-3@firm.test', provider_id: null }))
+      .toEqual({ seeded: 0, skipped: 'the sender cannot read the mailbox it was sent from' });
+    expect(W.T.mail_read_state).toEqual([]);
+  });
+
+  test('by Message-ID in the mailbox it was sent from — never another', async () => {
     W.message(311, { mailbox_id: 1, folder: 'INBOX.Sent', message_id: 'uuid-1@firm.test' });
     W.message(312, { mailbox_id: 2, folder: 'INBOX', message_id: 'uuid-1@firm.test' });
     expect(await sendSvc.seedSentReadState(W.db, { user: SENDER, mailbox_id: 1, sent_at: new Date().toISOString(), message_id: 'uuid-1@firm.test', provider_id: null }))
       .toEqual({ seeded: 1, found: 1 });
-    expect(W.readSet(SENDER)).toEqual([311]);
+    expect(W.sharedSet()).toEqual([311]);
   });
 
   test('lib/job_executor dispatches the type, final on the last attempt', async () => {

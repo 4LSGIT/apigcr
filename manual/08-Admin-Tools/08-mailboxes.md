@@ -768,8 +768,8 @@ tool `mailboxes`.
 
 ## Reading mail — Comms
 
-**Where:** **Comms** in the sidebar (and on Home), with your unread count on
-it. Everyone sees it; with nothing shared, the Email and Phone tabs each say
+**Where:** **Comms** in the sidebar (and on Home), with the unread count of
+your mailboxes and lines on it. Everyone sees it; with nothing shared, the Email and Phone tabs each say
 so and who to ask. It piloted under
 Admin → Comms. It shows the mail of every box you can read in one list; the
 **Phone** tab shows texts and calls on the firm's phone lines ([Phone lines —
@@ -812,7 +812,7 @@ Comms](#phone-lines--comms), below).
   on the left instead of the two menus: click a view (or **All mail** — every
   box, no filters) to show it; tick mailboxes to combine them, or click a
   box's name to read just that one (its name again brings every box back). Each box shows
-  your unread count, and a **read-only** tag when you cannot send as it; each view
+  its unread count, and a **read-only** tag when you cannot send as it; each view
   shows how many unread Inbox messages it holds under its own filters (the
   same count appears in the view menu; a view of **Sent** shows none — sent
   mail is never unread). When the screen no longer matches
@@ -837,11 +837,19 @@ Comms](#phone-lines--comms), below).
     **Not filed**, saved as a view, is the "documents clients sent that nobody
     has filed yet" queue.
   - **Not on a case** is mail not yet on any case's log.
-- **Read / unread is yours alone.** An unread message stands out in the
+- **Read / unread is shared.** A message somebody has opened is read for
+  everyone who can open that mailbox, and any of them can put it back with
+  **Mark unread**. An unread message stands out in the
   list: a blue dot, bold sender, subject and date, on a white row (the lighter
   row in the dark theme); read ones are plain, on the page's grey. Opening a
-  conversation marks it read for you, not for the other people on the box. In
-  the conversation, messages that were unread when you opened it keep a
+  conversation marks it read. Under a read message's header, **Read by SS** and a
+  time says who last marked it read: opening it while it is unread does that,
+  opening it once it is read does not (rest on it for the full name; somebody
+  whose user was deleted leaves only the time). What a colleague does shows on your page at
+  the next refresh of the list, or when you open the conversation. An email that
+  came to two mailboxes is one row for somebody who reads both, and opening it
+  marks it read in both; somebody who reads one of them leaves the other
+  mailbox's copy as it was. In the conversation, messages that were unread when you opened it keep a
   **New** tag (and a blue left edge), so you can still see what arrived since
   you last looked; **Mark unread** / **Mark read** in a message's **⋯** menu
   switches it (the tag then says **Unread**). A Casey card that runs one of
@@ -853,7 +861,8 @@ Comms](#phone-lines--comms), below).
   YisraCase never marks anything read on the mail server, so Outlook and
   webmail are unaffected. **Mark all read** clears exactly what the list
   shows — the ticked boxes and the filters on screen, including pages not
-  loaded yet — after asking you to confirm (there is no undo).
+  loaded yet — for everyone who can open those mailboxes, not only you; the
+  question it asks first names them, and for a send-as address the mailbox its mail is in (there is no undo).
 - **Conversations** gather every message with the same thread across all the
   boxes you can read. The same email in two boxes appears once. A very long
   conversation shows its latest 100 messages. Each message's header is one
@@ -1107,7 +1116,8 @@ anyone who may send from at least one box.
   cannot tell whether it went: look in the box's Sent folder before sending
   it again.
 - **Where it shows.** A sent email appears after the box's next check —
-  about 2 minutes — under **Sent**, already marked read for you; an open
+  about 2 minutes — under **Sent**, already marked read (if you also wrote to one
+  of the office's mailboxes, the copy that arrives there is unread); an open
   conversation re-reads itself for a few minutes after you reply.
   - **The Google mailbox**: Google files the email in Sent itself and the
     poll of All Mail picks it up, exactly like mail sent from Gmail —
@@ -1176,7 +1186,7 @@ What that gives:
   email starts from a real mailbox.
 - It is never checked for mail — its mail is in Stuart's box. The copy of
   what it sends lands there too (Google files it under Sent), already marked
-  read for the sender. In Admin → Channels it shows as a **send-as** row
+  read. In Admin → Channels it shows as a **send-as** row
   naming its box and label; its own row carries no password or ingest. To
   point it at a different box, **Edit** it and choose another **Of
   mailbox** (its connection follows; mailboxes are never deleted, so this is
@@ -1264,7 +1274,7 @@ lines alike (design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.4, slice S-PH).
   access: **R** read · **S** send · **M** manage, and the number of
   conversations on the line you have not read); on a narrow one pick the
   line in the bar. Your last line is remembered in this browser.
-- **Read / unread is yours alone** (as in Email). A conversation is unread
+- **Read / unread is yours alone** (unlike Email, where it is shared). A conversation is unread
   for you when it has an incoming text, or a missed or unanswered incoming
   call, newer than the last time you opened it — an answered call, or
   anything the firm sent, never makes it unread. Unread rows stand out in
@@ -1277,7 +1287,7 @@ lines alike (design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.4, slice S-PH).
   sidebar's Comms badge adds it to your unread mail. When the feature
   arrived (2026-11-16) everything already there counted as read, so only
   what came in afterwards shows as unread; a user given phone access later
-  starts with every conversation unread (as in Email) — **Mark all read**
+  starts with every conversation unread — **Mark all read**
   under **All numbers** clears the history in one go. The badge counts
   numbers, not lines: a number that texted two of your lines is one unread
   conversation.

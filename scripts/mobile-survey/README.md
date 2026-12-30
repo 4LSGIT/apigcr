@@ -248,7 +248,8 @@ values — `cta/10/executions` for browsing a detail by hand), twelve mailboxes
 (`mailboxes` — one with an overlong address and display name, one per state of a mailbox's sender), and the comms
 hub (`mail/mailboxes`, `mail/messages`, `mail/views`, plus one conversation at
 `mail/threads/t1%40example-firm.test` — the list's first row, one attachment
-filed (its card, scrolled to the attachments, is `dialog:comms-thread-files`)
+filed (its card, scrolled to the attachments, is `dialog:comms-thread-files`;
+the message that was read, with its "Read by" line, is `dialog:comms-read-by`)
 — and `mail/attachments/preview` behind the File attachments dialog,
 surveyed as `dialog:comms-file-attachments` with the list's select mode as
 `dialog:comms-select`; the composers are `dialog:comms-compose` /

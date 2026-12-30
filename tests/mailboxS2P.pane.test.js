@@ -275,6 +275,136 @@ describe('D.1 — the ⋯ menu', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Read state is shared (migadu-native E3a). Mutation-checked: the "Read by" line
+// always drawn / never removed / without a name; the confirm naming no mailbox;
+// the opened conversation not repainting the list.
+describe('shared read state', () => {
+  const AT = '2026-10-08T15:05:00.000Z';
+  const thread = (...messages) => () => ({ thread_key: 'root@x.test', subject: 's', truncated: false, messages: messages.map(fresh) });
+  const withThread = (h, over = {}) => ({ handler: standard({ 'GET /api/mail/threads/root%40x.test': h, ...over }) });
+  const menuItem = (doc, label) => { doc.querySelector('.menu-btn').click(); return [...doc.querySelectorAll('.mmenu button')].find((b) => b.textContent.trim() === label); };
+
+  test.each([
+    ['initials, the full name on hover', { user: 1, initials: 'SS', name: 'Sam S', at: AT }, /· Read by SS, \S.*2026/, 'Sam S'],
+    ['no initials: the name', { user: 1, initials: null, name: 'Sam S', at: AT }, /· Read by Sam S, \S/, 'Sam S'],
+    ['a deleted user: the time alone', { user: 77, initials: null, name: null, at: AT }, /· Read (?!by)\S/, ''],
+  ])('the reader says who last marked it read — %s', async (_n, read_by, re, title) => {
+    const { window, doc, errors } = await boot(withThread(thread(TMSG({ read_by }))));
+    await openThread(window, doc);
+    const el = logline(doc).querySelector('.readby');
+    expect(el.textContent).toMatch(re);
+    expect(el.title).toBe(title);
+    expect(el.getAttribute('style')).toBeNull();
+    expect(doc.querySelector('#msg-list').textContent).not.toMatch(/Read by/);
+    expect(errors).toEqual([]);
+  });
+
+  test('no line without an answer; a name is text, never markup', async () => {
+    let b = await boot(withThread(thread(TMSG({ read_by: null }))));
+    await openThread(b.window, b.doc);
+    expect(b.doc.querySelector('.readby')).toBeNull();
+    b = await boot(withThread(thread(TMSG({ read_by: { user: 1, initials: '<img src=x>', name: '"><b>x', at: AT } }))));
+    await openThread(b.window, b.doc);
+    expect(b.doc.querySelector('.readby').children).toHaveLength(0);
+    expect(b.doc.querySelector('.readby').textContent).toContain('<img src=x>');
+  });
+
+  test('Mark unread takes the line away at once and paints the card and the list row; Mark read brings no made-up line back', async () => {
+    const { window, doc, calls } = await boot(withThread(thread(TMSG({ read_by: { user: 1, initials: 'SS', name: 'Sam S', at: AT } })),
+      { 'DELETE /api/mail/messages/11/read': () => ({ id: 11, unread: true }) }));
+    await openThread(window, doc);
+    const item = menuItem(doc, 'Mark unread');
+    expect(item.title).toBe('For everyone who can open this mailbox');
+    item.click();
+    await tick(window, 60);
+    expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/mail/messages/11/read')).toBe(true);
+    expect(doc.querySelector('.readby')).toBeNull();
+    expect(doc.querySelector('.mcard .mstate').textContent).toBe('Unread');
+    expect(doc.querySelector('.mcard .mstate').title).toBe('Unread for everyone who can open this mailbox');
+    expect(doc.querySelector('#msg-list .msg').classList.contains('unread')).toBe(true);
+    menuItem(doc, 'Mark read').click();
+    await tick(window, 60);
+    expect(doc.querySelector('.readby')).toBeNull();
+    expect(doc.querySelector('#msg-list .msg').classList.contains('unread')).toBe(false);
+  });
+
+  test('a colleague read it since the list was drawn: opening it repaints the row and asks for the counts, and marks nothing', async () => {
+    const stale = ROW({ unread: true, copies: [{ id: 11, mailbox_id: 1, mailbox_address: 'billing@firm.test', folder: 'INBOX', place: null, unread: true }] });
+    const { window, doc, calls } = await boot(withThread(thread(TMSG({ read_by: { user: 1, initials: 'SS', name: 'Sam S', at: AT } })),
+      { 'GET /api/mail/messages': () => ({ messages: [fresh(stale)], next_cursor: null }) }));
+    const row = () => doc.querySelector('#msg-list .msg');
+    expect(row().classList.contains('unread')).toBe(true);
+    const asked = calls.filter((c) => c.url === '/api/mail/mailboxes').length;
+    await openThread(window, doc);
+    expect(row().classList.contains('unread')).toBe(false);
+    expect(calls.some((c) => c.url === '/api/mail/read')).toBe(false);
+    await tick(window, 500);
+    expect(calls.filter((c) => c.url === '/api/mail/mailboxes').length).toBe(asked + 1);
+    expect(row().classList.contains('unread')).toBe(false);
+  });
+
+  test('a row with another copy still unread, in no opened message, stays unread', async () => {
+    const two = ROW({ unread: true, copies: [
+      { id: 11, mailbox_id: 1, mailbox_address: 'billing@firm.test', folder: 'INBOX', place: null, unread: true },
+      { id: 31, mailbox_id: 2, mailbox_address: 'intake-with-a-long-name@firm.test', folder: 'INBOX', place: null, unread: true }] });
+    const { window, doc } = await boot(withThread(thread(TMSG()), { 'GET /api/mail/messages': () => ({ messages: [fresh(two)], next_cursor: null }) }));
+    await openThread(window, doc);
+    expect(doc.querySelector('#msg-list .msg').classList.contains('unread')).toBe(true);
+  });
+
+  test('Mark all read says it is for everyone, and whose mailboxes: one, two, more than three; cancelled, nothing is sent', async () => {
+    const ask = async (boxes, untick = []) => {
+      const { window, doc, calls } = await boot({ handler: standard({ 'GET /api/mail/mailboxes': () => ({ mailboxes: fresh(boxes), viewer: { su: false, role: null, can_send: true }, inbox_unread_distinct: 3 }) }) });
+      doc.getElementById('mb-btn').click();
+      for (const id of untick) { const b = doc.querySelector(`#mb-panel input[data-id="${id}"]`); b.checked = false; b.dispatchEvent(new window.Event('change')); }
+      await tick(window, 60);
+      const asked = [];
+      window.confirm = (m) => { asked.push(m); return false; };
+      doc.getElementById('readall-btn').click();
+      await tick(window);
+      expect(calls.some((c) => c.url === '/api/mail/read')).toBe(false);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatch(/^Mark every message in this list as read, including pages not loaded yet\?/);
+      expect(asked[0]).toMatch(/for everyone, not only you/);
+      expect(asked[0]).toMatch(/cannot be undone/);
+      return asked[0];
+    };
+    expect(await ask(MB, [2])).toContain('whoever can open billing@firm.test will see');
+    expect(await ask(MB)).toContain('whoever can open billing@firm.test or intake-with-a-long-name@firm.test will see');
+    // an alias: its mail is the parent's own, so the parent is named - once, and not when it is in the list itself
+    const parent = { ...MB[0], id: 9, address: 'main@firm.test', alias_of: null };
+    const alias = (id, over = {}) => ({ ...MB[0], id, address: `as${id}@firm.test`, alias_of: 9, alias_of_address: 'main@firm.test', ...over });
+    expect(await ask([alias(7)])).toContain('whoever can open as7@firm.test, and everyone who reads main@firm.test, will see');
+    expect(await ask([alias(7), alias(8)])).toContain('whoever can open as7@firm.test or as8@firm.test, and everyone who reads main@firm.test, will see');
+    expect(await ask([parent, alias(7)])).toContain('whoever can open main@firm.test or as7@firm.test will see');
+    expect(await ask([alias(7, { alias_of_address: null })])).toContain('and everyone who reads the mailbox behind it, will see');
+    expect(await ask([1, 2, 3, 4].map((id) => alias(id, { alias_of: 10 + id, alias_of_address: `p${id}@firm.test` }))))
+      .toContain('whoever can open these 4 mailboxes, and everyone who reads the 4 mailboxes behind them, will see');
+    const four = [1, 2, 3, 4].map((id) => ({ ...MB[0], id, address: `box${id}@firm.test` }));
+    expect(await ask(four)).toContain('whoever can open these 4 mailboxes will see');
+  });
+
+  test('Mark all read that fails part way: said, and the list and the counts are read again', async () => {
+    const { window, doc, calls, errors } = await boot({ handler: standard({ 'POST /api/mail/read': () => { throw new Error('batch 2 failed'); } }) });
+    window.confirm = () => true;
+    const n = (url) => calls.filter((c) => c.method === 'GET' && c.url === url).length;
+    const before = [n('/api/mail/messages'), n('/api/mail/mailboxes')];
+    doc.getElementById('readall-btn').click();
+    await tick(window, 60);
+    expect(calls.filter((c) => c.url === '/api/mail/read')).toHaveLength(1);
+    expect(doc.body.textContent).toContain("Couldn't mark all read: batch 2 failed");
+    expect([n('/api/mail/messages'), n('/api/mail/mailboxes')]).toEqual([before[0] + 1, before[1] + 1]);
+    expect(doc.getElementById('readall-btn').disabled).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('the page says nowhere that mail read state is the reader\'s own', () => {
+    expect(HTML).not.toMatch(/Unread counts are yours alone|'Read state is yours alone'|You have not read this yet/);
+    expect(HTML).toContain('read for everyone who can open that mailbox');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 describe('D.5 — from: in the search box; Filters (n)', () => {
   test('from:court.gov parses into from_domain; the rest stays q; a saved view\'s from_domain shows as from:x', async () => {
     const views = [{ id: 4, name: 'Court', mailbox_ids: null, filters: { from_domain: 'court.gov', q: 'order' }, is_default: true, sort_order: 0 }];

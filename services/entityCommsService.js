@@ -19,6 +19,7 @@
 
 const mbx = require('./mailboxService');
 const mailRead = require('./mailbox/mailReadService');
+const { SHARED_READER } = require('../lib/mailReadState');
 const logService = require('./logService');
 const archiveView = require('./commsArchiveView');
 const { inferDirection, firmDomains } = require('./emailIngestService');
@@ -357,7 +358,7 @@ async function loadMail(db, userId, entity, identities, assoc) {
        FROM mail_messages m
        LEFT JOIN mail_read_state rs ON rs.user = ? AND rs.message_fk = m.id
       WHERE m.mailbox_id IN (?)`,
-    [Number(userId), storageIds]
+    [SHARED_READER, storageIds]   // read / unread is the message's, for everyone (lib/mailReadState.js)
   );
   const visible = [];
   for (const r of rows) {

@@ -76,7 +76,7 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'ai', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 69, byId: 48, staff: 17, person: 28, ai: 3, flags: 9, never: 13 };
+const CLASS_COUNTS = { who: 70, byId: 48, staff: 17, person: 28, ai: 3, flags: 9, never: 13 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
 const SQL_COUNT = 31;
 const JS_COUNT = 26;
@@ -355,6 +355,7 @@ const INVENTORY = {
   ],
   'services/mailbox/mailReadService.js': [
     ['who'],
+    ['who'],   // the last person to open a message, for its "Read by" line
   ],
   'services/mailbox/mailboxScheduledSendService.js': [
     ['byId'],

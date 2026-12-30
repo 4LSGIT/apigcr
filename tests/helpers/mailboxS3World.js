@@ -363,6 +363,27 @@ function makeWorld() {
       if (i >= 0) T.request_idempotency.splice(i, 1);
       return [{ affectedRows: i >= 0 ? 1 : 0 }];
     }
+    // seedSentReadState: the Sent copy in the box it was sent from, and that account's boxes
+    const SEED_COLS = 'id, folder, gmail_labels, in_inbox, from_addr, to_addrs, cc_addrs';
+    const seedRow = (x) => ({ id: x.id, folder: x.folder, gmail_labels: x.gmail_labels == null ? null : JSON.parse(JSON.stringify(x.gmail_labels)),
+      in_inbox: x.in_inbox == null ? Number(String(x.folder).toUpperCase() === 'INBOX') : Number(x.in_inbox), from_addr: x.from_addr, to_addrs: x.to_addrs, cc_addrs: x.cc_addrs });
+    if (sql === `SELECT ${SEED_COLS} FROM mail_messages WHERE mailbox_id = ? AND date >= ? AND provider_id = ?`) {
+      rec();
+      const since = new Date(p[1]).getTime();
+      return [T.mail_messages.filter(x => x.mailbox_id === Number(p[0]) && x.date != null && new Date(x.date).getTime() >= since && x.provider_id === p[2]).map(seedRow)];
+    }
+    if (sql === `SELECT ${SEED_COLS} FROM mail_messages WHERE message_id = ? AND mailbox_id = ?`) {
+      rec();
+      return [T.mail_messages.filter(x => ci(x.message_id, p[0]) && x.mailbox_id === Number(p[1])).map(seedRow)];
+    }
+    if (sql === 'SELECT alias_of FROM mailboxes WHERE id = ?') {
+      rec();
+      return [T.mailboxes.filter(b => b.id === Number(p[0])).map(b => ({ alias_of: b.alias_of == null ? null : b.alias_of }))];
+    }
+    if (sql === 'SELECT address, alias_label FROM mailboxes WHERE id = ? OR alias_of = ?') {
+      rec();
+      return [T.mailboxes.filter(b => b.id === Number(p[0]) || Number(b.alias_of) === Number(p[1])).map(b => ({ address: b.address, alias_label: b.alias_label == null ? null : b.alias_label }))];
+    }
     if (sql === 'SELECT id FROM mail_messages WHERE mailbox_id IN (?) AND date >= ? AND provider_id = ?') {
       rec();
       const ids = new Set(p[0].map(Number));

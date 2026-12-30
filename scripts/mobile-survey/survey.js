@@ -1549,6 +1549,9 @@ async function walk(page, W, record) {
       // (…/threads/t1%40example-firm.test.json part 3 — that card alone is comms-thread-files), and the
       // list's select mode with every row ticked.
       ['comms-thread-files', "openMessage(state.messages[0]).then(() => { const a = document.querySelector('.mcard.anchor .atts'); if (a) a.scrollIntoView(); })"],
+      // The reader's "Read by" line at its longest (the same fixture's message 298: a full name for want of
+      // initials, two digits in day and hour), its folded card opened.
+      ['comms-read-by', "openMessage(state.messages[0]).then(() => { const c = document.querySelector('.mcard[data-id=\"298\"]'); if (c) { c.querySelector('.mhead').click(); c.scrollIntoView(); } })"],
       ['comms-file-attachments', 'openMessage(state.messages[0]).then(() => openFileDialog([301, 300]))'],
       ['comms-select', 'setSelectMode(true); for (const m of state.messages) state.sel.add(m.id); renderList()'],
     ];

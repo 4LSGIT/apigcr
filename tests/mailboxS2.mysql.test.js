@@ -224,7 +224,8 @@ maybe('mailbox S2 on real MySQL', () => {
     expect((await call('POST', '/api/mail/read', { t: tok(READER), body: { all: true } })).json.marked).toBe(0);
     await call('DELETE', '/api/mail/messages/101/read', { t: tok(READER) });
     await call('DELETE', '/api/mail/messages/101/read', { t: tok(READER) });
-    expect((await q('SELECT message_fk FROM mail_read_state WHERE user = ? ORDER BY message_fk', [READER])).map((r) => r.message_fk)).toEqual([102, 103, 104, 105]);
+    expect((await q('SELECT message_fk FROM mail_read_state WHERE user = ? ORDER BY message_fk', [READER])).map((r) => r.message_fk)).toEqual([101, 102, 103, 104, 105]); // the reader's own rows stay (history)
+    expect((await q('SELECT message_fk FROM mail_read_state WHERE user = -1 ORDER BY message_fk')).map((r) => r.message_fk)).toEqual([102, 103, 104, 105]);
     expect(ids(await call('GET', '/api/mail/messages?unread_only=1', { t: tok(READER) }))).toEqual([101]);
   });
 
@@ -299,7 +300,7 @@ maybe('mailbox S2 on real MySQL', () => {
   });
 
   test('review follow-up on the engine: filtered mark-all = the filtered list; newest thread window', async () => {
-    // has_case on the engine (log + cases joins inside INSERT … SELECT … ON DUPLICATE KEY UPDATE)
+    // has_case on the engine (log + cases joins in the SELECT of the ids)
     const l = await call('POST', '/api/mail/messages/101/case-link', { t: tok(SU), body: { case_id: 'CaseA1' } });
     expect(l.status).toBe(200);
     expect((await call('POST', '/api/mail/read', { t: tok(READER), body: { all: true, filters: { has_case: true } } })).json.marked).toBe(1);

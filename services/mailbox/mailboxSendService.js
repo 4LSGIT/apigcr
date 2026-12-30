@@ -63,16 +63,19 @@
  * finds no Sent folder is a WARNING in the response — the mail was sent; the
  * send is never reported as failed for it.
  *
- * ── READ STATE FOR THE SENDER (carry #3; S3-R: an alias sender's probe also
- *    walks the alias's PARENT box — the copy lives there — and the grant-
- *    scoped markRead admits it through the alias slice) ──────────────────────
+ * ── THE SENT COPY IS BORN READ (carry #3; S3-R: an alias's copy lives in its
+ *    PARENT box, and the grant-scoped markRead admits it through the alias
+ *    slice) ──────────────────────────────────────────────────────────────────
  * The sent copy does not exist at send time: it arrives with a later ingest
  * tick (All Mail on Gmail; a polled Sent folder after APPEND). So the send
  * SCHEDULES the seed — a one_time scheduled_jobs row ('mail_sent_read_seed',
  * first try SEED_FIRST_DELAY after the send, then SEED_BACKOFF doubling, up
- * to SEED_MAX_ATTEMPTS) — that marks every copy the sender can read, by the
- * Gmail id (provider_id) or our Message-ID, read for them through
- * mailReadService.markRead (grant-scoped). Not found yet → the job retries;
+ * to SEED_MAX_ATTEMPTS) — that finds the copy by the Gmail id (provider_id)
+ * or our Message-ID and marks it read through mailReadService.markRead
+ * (grant-scoped). Read state is shared (lib/mailReadState.js), so ONLY the
+ * sender's own Sent copy is marked: a copy in a mailbox the message was sent
+ * to is somebody's unread mail and stays unread (isSentCopy / arrivedHere).
+ * Not found yet → the job retries;
  * on its last try it completes quietly (no alert: a copy that is never
  * stored — an unpolled Sent folder — is not a failure). Scheduled only when
  * a copy will be stored with a key we know: Gmail sends (provider id), or an
@@ -1108,6 +1111,7 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn, opts = {}) {
       readSeed.job_id = await scheduleSeed(db, {
         user: Number(userId), mailbox_id: Number(mailbox.id), sent_at: sentAt.toISOString(),
         provider_id: seedKey.provider_id || null, message_id: seedKey.message_id || null,
+        sent_folder: append.appended ? append.folder : null,
       });
       readSeed.scheduled = true;
     } catch (err) {
@@ -1297,12 +1301,35 @@ async function scheduleCaseLink(db, data) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Mark the copies of a hub send READ for its sender. Copies = rows in any
- * mailbox the sender can read NOW carrying the send's Gmail id (within a day
- * of the send; the probe rides idx_mail_messages_mailbox_provider — or the
- * (mailbox_id, date) index, the optimizer's pick) or its Message-ID. None yet
- * → throw (the job retries);
- * on the job's last attempt (`final`) → done quietly instead.
+ * Is the Sent copy ALSO the copy that arrived? Gmail keeps ONE row per account
+ * for a message sent from it to itself — to the same address, or to another
+ * send-as address of the account, whose box here reads a slice of that row. So
+ * a labelled row counts as arrived when it is in the Inbox, when an address of
+ * the account is in To / Cc, or when it carries the label of an alias other
+ * than the sender (Bcc, a list). Elsewhere the arrived copy is a row of its own
+ * and the Sent folder's copy is only that. `boxes`: the storage box + aliases.
+ */
+function arrivedHere(row, boxes) {
+  if (Number(row.in_inbox)) return true;
+  const labels = read.labelsOf(row.gmail_labels);
+  if (!labels) return false;
+  const lower = (v) => String(v || '').toLowerCase();
+  const to = new Set([...read.addressList(row.to_addrs), ...read.addressList(row.cc_addrs)].map(a => a.email));
+  const from = read.senderOf(row.from_addr);
+  return boxes.some(b => to.has(lower(b.address))
+    || (b.alias_label != null && labels.includes(String(b.alias_label)) && lower(b.address) !== from));
+}
+
+/**
+ * Mark the stored Sent copy of a hub send READ — for everyone, read state is
+ * shared. Only the mailbox it was sent from is looked at (an alias's parent),
+ * and only while the sender can read it (the alias, or its parent): the message's copies in other
+ * mailboxes are the recipients' mail. The rows carry the send's Gmail id
+ * (within a day of the send; the probe rides idx_mail_messages_mailbox_provider
+ * — or the (mailbox_id, date) index, the optimizer's pick) or its Message-ID.
+ * A Sent copy that is also the arrived one is left unread (`left_unread`).
+ * No Sent copy yet → throw (the job retries); on the job's last attempt
+ * (`final`) → done quietly instead.
  */
 async function seedSentReadState(db, data, { final = false } = {}) {
   const user = Number(data && data.user);
@@ -1310,34 +1337,46 @@ async function seedSentReadState(db, data, { final = false } = {}) {
   const pid = data.provider_id && GMAIL_ID_RE.test(String(data.provider_id)) ? String(data.provider_id) : null;
   const mid = cleanMid(data.message_id);
   if (!pid && !mid) return { seeded: 0, skipped: 'no message key in the job data' };
-  // S3-R: a send AS an alias lands its copy in the PARENT box's rows — probe
-  // the parents of readable alias boxes too; markRead (the disjunction) is
-  // the grant seat and marks only what the caller's slices actually admit
-  // (the copy carries the alias in From, so it does).
+  // S3-R: a send AS an alias lands its copy in the PARENT box's rows; markRead
+  // (the disjunction) is the grant seat and marks only what the sender's own
+  // slices admit (the copy carries the alias in From, so it does).
   const readable = await mbx.listReadable(db, user, 'mailbox');
-  const scope = [...new Set(readable.map(r => Number(r.alias_of != null ? r.alias_of : r.id)))];
-  if (!scope.length) return { seeded: 0, skipped: 'the sender can read no mailbox' };
+  const sentAs = readable.find(r => Number(r.id) === Number(data.mailbox_id));
+  let storageId = sentAs ? Number(sentAs.alias_of != null ? sentAs.alias_of : sentAs.id) : null;
+  if (!sentAs) {
+    // Sent as an alias the sender may not read: its copy is in the parent, which they may.
+    const [[box]] = await db.query('SELECT alias_of FROM mailboxes WHERE id = ?', [Number(data.mailbox_id)]);
+    if (box && box.alias_of != null && readable.some(r => Number(r.id) === Number(box.alias_of))) storageId = Number(box.alias_of);
+  }
+  if (storageId == null) return { seeded: 0, skipped: 'the sender cannot read the mailbox it was sent from' };
 
-  const ids = new Set();
+  const cols = 'id, folder, gmail_labels, in_inbox, from_addr, to_addrs, cc_addrs';
+  const found = new Map();
   if (pid) {
     const t = Date.parse(data.sent_at);
     const since = new Date((Number.isFinite(t) ? t : Date.now()) - 24 * 3600_000);
     const [rows] = await db.query(
-      'SELECT id FROM mail_messages WHERE mailbox_id IN (?) AND date >= ? AND provider_id = ?',
-      [scope, since, pid]
+      `SELECT ${cols} FROM mail_messages WHERE mailbox_id = ? AND date >= ? AND provider_id = ?`,
+      [storageId, since, pid]
     );
-    for (const r of rows) ids.add(Number(r.id));
+    for (const r of rows) found.set(Number(r.id), r);
   }
   if (mid) {
-    const [rows] = await db.query('SELECT id FROM mail_messages WHERE message_id = ? AND mailbox_id IN (?)', [mid, scope]);
-    for (const r of rows) ids.add(Number(r.id));
+    const [rows] = await db.query(`SELECT ${cols} FROM mail_messages WHERE message_id = ? AND mailbox_id = ?`, [mid, storageId]);
+    for (const r of rows) found.set(Number(r.id), r);
   }
-  if (!ids.size) {
+  // The folder the send appended to counts by name too (one no name rule knows, in another language).
+  const appended = data.sent_folder ? String(data.sent_folder).toLowerCase() : null;
+  const sent = [...found.values()].filter(r => isSentCopy(r) || (appended && String(r.folder || '').toLowerCase() === appended));
+  if (!sent.length) {
     if (final) return { seeded: 0, found: 0, gave_up: true };
     throw new Error('the sent copy is not stored yet — will retry');
   }
-  const r = await read.markRead(db, user, { ids: [...ids].slice(0, read.BULK_READ_MAX) });
-  return { seeded: r.marked, found: ids.size };
+  const [boxes] = await db.query('SELECT address, alias_label FROM mailboxes WHERE id = ? OR alias_of = ?', [storageId, storageId]);
+  const born = sent.filter(r => !arrivedHere(r, boxes)).map(r => Number(r.id));
+  const left = sent.length - born.length;
+  const seeded = born.length ? (await read.markRead(db, user, { ids: born.slice(0, read.BULK_READ_MAX) })).marked : 0;
+  return { seeded, found: sent.length, ...(left ? { left_unread: left } : {}) };
 }
 
 
@@ -1347,8 +1386,8 @@ async function seedSentReadState(db, data, { final = false } = {}) {
 
 /**
  * Link the stored copy of a hub send to the case its sender asked for. The
- * copy is found the way seedSentReadState finds it (the same keys, the same
- * sender-readable scope with alias parents), then mailReadService.caseLink
+ * copy is found by the send's keys in any mailbox the sender can read (alias
+ * parents included), then mailReadService.caseLink
  * runs AS THE SENDER — the grant seat is unchanged; this job holds no power a
  * fresh click of "Link to case" would not.
  *
@@ -1389,7 +1428,7 @@ async function linkSentCase(db, data, { final = false } = {}) {
   const mid = cleanMid(data.message_id);
   if (!pid && !mid) return giveUp('the job data carries no message key');
 
-  // The seed's probe: sender-readable boxes, alias parents included.
+  // Sender-readable boxes, alias parents included.
   const readable = await mbx.listReadable(db, user, 'mailbox');
   const scope = [...new Set(readable.map(r => Number(r.alias_of != null ? r.alias_of : r.id)))];
   if (!scope.length) return giveUp('the sender can no longer read any mailbox');

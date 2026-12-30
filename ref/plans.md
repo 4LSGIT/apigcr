@@ -2366,7 +2366,7 @@ since 2026-11-11. What is left, and why:
   composer keeps unsent text in the page only). A server-side draft store is
   a YisraMail / comms decision before it is a Casey card.
 - **Flags (flagged / answered), archive, delete** — the hub writes no IMAP
-  flags (read state is per user, never `\Seen`); nothing to call.
+  flags (read state is YisraCase's own, shared, never `\Seen`); nothing to call.
 - **Reading an HTML-only body.** `mail.message` returns body_text only; the
   worker's derived text (`emitText`) could serve HTML-only mail, behind the same
   untrusted-sender note.
@@ -4830,10 +4830,13 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      its three tabs: mailboxes, each row with its sender's state, "Link it" and "Edit
      sender" (E2d-2), phone lines (E2c), senders (E2d-1).
   4. M5b and M5c, below.
-  5. E3: shared read state for mail and phone. One read state per message for everyone;
-     each reader's own row is kept as history, with a "Read by" line. No guard for
-     readers who see a mailbox only through the attorney role or superuser override —
-     Fred weighed it and chose not to add it. Then personal tags and tasks.
+  5. E3a, built: shared read state for mail (same document, §4.3), with the "Read by" line.
+     Next, E3b: the same for the Phone tab (`phone_read_state` is still per person, per line
+     and number). Then personal tags and tasks.
+     Idea, not planned: a mark made by one person reaches another person's open Comms page
+     only at its next refresh or when they open the conversation. The sync bus joins the
+     tabs of one browser, so showing it live needs the server to say it — a light "what
+     changed" number the page asks for, or a push.
 - **Known effects of Everyone, left as they are** (ruled with E1a).
   A mailbox opened to Everyone for Send joins every staff member's From list in Comms,
   and a new Compose starts from the first box they can send as (real boxes before

@@ -61,7 +61,8 @@ With **Change records** on, the AI app can make ordinary changes on a fixed list
 - notes in the log, and tasks;
 - a contact's addresses, relations and roles; a case's docket; marking an appointment attended or a calendar event done;
 - linking a document to a case or a contact, and filling in a form;
-- your own lists and marks — read and unread mail and texts, saved mail views, follow-ups, votes.
+- your own lists and marks — read and unread texts, saved mail views, follow-ups, votes;
+- marking mail read, which is for everyone who can open that mailbox (it cannot mark mail unread).
 
 Tasks it makes are from you, and it can give a task only to active staff. It can complete or reopen a task and hand one to someone else, but not delete one or change who it is from, and it cannot change a task that is from or for someone who is no longer active staff.
 

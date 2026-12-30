@@ -17,7 +17,8 @@
  *   - loadVisible 404 → 403 for an unreadable message                   → no-oracle test
  *   - escapeLike dropped from q / from_domain                           → LIKE tests
  *   - keyset tie-break (m.id < ?) dropped                               → pagination walk
- *   - ON DUPLICATE / anti-join dropped from read writes                  → idempotency
+ *   - IGNORE / ON DUPLICATE / anti-join dropped from read writes         → idempotency
+ *   - any read-state query binding the caller, not the shared row        → shared read state tests
  *   - `AND user = ?` dropped from view UPDATE / DELETE                   → ownership
  *   - emissionPending() short-circuited to false                        → case-link 409
  *   - body_html added to the list projection                            → no-bodies test
@@ -354,10 +355,11 @@ describe('keyset pagination on (date, id)', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('filters', () => {
-  test('unread_only uses the caller\'s own read state', async () => {
+  test('unread_only: what nobody has read, whoever asks', async () => {
     W.read(READER, 101);
     W.read(SU, 102);
-    expect(ids(await call('GET', '/api/mail/messages?unread_only=1', { t: tok(READER) }))).toEqual([104, 103, 102]);
+    expect(ids(await call('GET', '/api/mail/messages?unread_only=1', { t: tok(READER) }))).toEqual([104, 103]);
+    expect(ids(await call('GET', '/api/mail/messages?unread_only=1&mailbox_ids=1', { t: tok(SU) }))).toEqual([104, 103]);
   });
 
   test('has_case = the log row\'s about-link is a real case', async () => {
@@ -570,17 +572,139 @@ describe('threads', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe('read state (per user, idempotent, never \\Seen)', () => {
-  test('POST twice → one row; DELETE twice → none; other users untouched', async () => {
+describe('read state (shared, idempotent, never \\Seen)', () => {
+  test('POST twice → one shared row + one of the reader\'s own; DELETE twice → the shared row gone, every person\'s own row kept', async () => {
     W.read(SU, 101);
     expect((await call('POST', '/api/mail/messages/101/read', { t: tok(READER) })).json).toMatchObject({ id: 101, unread: false });
     expect((await call('POST', '/api/mail/messages/101/read', { t: tok(READER) })).status).toBe(200);
     expect(W.readSet(READER)).toEqual([101]);
+    expect(W.sharedSet()).toEqual([101]);
     expect((await call('DELETE', '/api/mail/messages/101/read', { t: tok(READER) })).json).toMatchObject({ id: 101, unread: true });
     expect((await call('DELETE', '/api/mail/messages/101/read', { t: tok(READER) })).status).toBe(200);
-    expect(W.readSet(READER)).toEqual([]);
+    expect(W.sharedSet()).toEqual([]);
+    expect(W.readSet(READER)).toEqual([101]);
     expect(W.readSet(SU)).toEqual([101]);
     expect(W.T.mail_messages.every((m) => m.flags === '')).toBe(true);
+  });
+
+  /** What each surface says about message `id` to user `u`: list, single message, thread, box count, unread view count. */
+  const surfaces = async (u, id) => {
+    const t = tok(u);
+    const list = (await call('GET', '/api/mail/messages?mailbox_ids=1', { t })).json.messages;
+    const one = (await call('GET', `/api/mail/messages/${id}`, { t })).json.messages[0];
+    const thread = (await call('GET', '/api/mail/threads/root%40x.test', { t })).json.messages;
+    const copy = (ms) => ms.flatMap((m) => m.copies || []).find((c) => c.id === id).unread;
+    const box = (await call('GET', '/api/mail/mailboxes', { t })).json.mailboxes.find((m) => m.id === 1).inbox_unread;
+    const unreadList = ids(await call('GET', '/api/mail/messages?mailbox_ids=1&unread_only=1', { t }));
+    return { list: copy(list), one: one.unread, thread: copy(thread), box, in_unread_list: unreadList.includes(id) };
+  };
+
+  test('one person opens a message: read for the other on every surface; the other marks it unread: unread for the first', async () => {
+    const unread = { list: true, one: true, thread: true, box: 4, in_unread_list: true };
+    const isRead = { list: false, one: false, thread: false, box: 3, in_unread_list: false };
+    expect([await surfaces(READER, 101), await surfaces(SU, 101)]).toEqual([unread, unread]);
+    await call('POST', '/api/mail/messages/101/read', { t: tok(READER) });
+    expect([await surfaces(READER, 101), await surfaces(SU, 101)]).toEqual([isRead, isRead]);
+    await call('DELETE', '/api/mail/messages/101/read', { t: tok(SU) });
+    expect([await surfaces(READER, 101), await surfaces(SU, 101)]).toEqual([unread, unread]);
+  });
+
+  test('a saved view\'s count and the distinct badge are the shared state too', async () => {
+    await call('POST', '/api/mail/views', { t: tok(READER), body: { name: 'Box 1', mailbox_ids: [1] } });
+    const n = async () => [
+      (await call('GET', '/api/mail/views/counts', { t: tok(READER) })).json.counts['1'],
+      (await call('GET', '/api/mail/mailboxes', { t: tok(READER) })).json.inbox_unread_distinct,
+    ];
+    expect(await n()).toEqual([4, 4]);
+    await call('POST', '/api/mail/messages/103/read', { t: tok(SU) });
+    expect(await n()).toEqual([3, 3]);
+  });
+
+  test('"Read by": the last person to open it, in the thread and the single message, never on the list', async () => {
+    W.read(READER, 101, new Date('2026-10-05T10:00:00Z'));
+    W.read(SU, 101, new Date('2026-10-05T09:00:00Z'));
+    const want = { user: READER, initials: `U${READER}`, name: `User ${READER}`, at: '2026-10-05T10:00:00.000Z' };
+    const one = await call('GET', '/api/mail/messages/101', { t: tok(SU) });
+    expect(one.json.messages[0].read_by).toEqual(want);
+    const thread = await call('GET', '/api/mail/threads/root%40x.test', { t: tok(READER) });
+    expect(thread.json.messages.map((m) => [m.id, m.read_by])).toEqual([[101, want], [102, null]]);
+    const list = await call('GET', '/api/mail/messages', { t: tok(READER) });
+    expect(JSON.stringify(list.json)).not.toMatch(/read_by/);
+    // opening it again moves the person's own time, not the shared row's
+    const sharedAt = W.T.mail_read_state.find((r) => r.user === -1 && r.message_fk === 101).read_at;
+    await call('POST', '/api/mail/messages/101/read', { t: tok(SU) });
+    const again = (await call('GET', '/api/mail/messages/101', { t: tok(READER) })).json.messages[0].read_by;
+    expect(again.user).toBe(SU);
+    expect(W.T.mail_read_state.find((r) => r.user === -1 && r.message_fk === 101).read_at).toEqual(sharedAt);
+  });
+
+  test('"Read by": nothing once it is unread again; a deleted user, or a shared row alone, is a time with no name', async () => {
+    W.read(READER, 101, new Date('2026-10-05T10:00:00Z'));
+    await call('DELETE', '/api/mail/messages/101/read', { t: tok(SU) });
+    expect((await call('GET', '/api/mail/messages/101', { t: tok(SU) })).json.messages[0].read_by).toBeNull();
+    W.read(77, 102, new Date('2026-10-06T10:00:00Z')); // no such user row
+    expect((await call('GET', '/api/mail/messages/102', { t: tok(READER) })).json.messages[0].read_by)
+      .toEqual({ user: 77, initials: null, name: null, at: '2026-10-06T10:00:00.000Z' });
+    W.T.mail_read_state.push({ user: -1, message_fk: 103, read_at: new Date('2026-10-07T10:00:00Z') });
+    expect((await call('GET', '/api/mail/messages/103', { t: tok(READER) })).json.messages[0].read_by)
+      .toEqual({ user: null, initials: null, name: null, at: '2026-10-07T10:00:00.000Z' });
+  });
+
+  test('two copies are two messages: marking one leaves the other; the merged email has a "Read by" only when no copy is unread', async () => {
+    const merged = async () => (await call('GET', '/api/mail/threads/root%40x.test', { t: tok(SU) })).json.messages.find((m) => m.copies.length === 2);
+    await call('POST', '/api/mail/messages/102/read', { t: tok(READER) }); // the reader cannot see 201
+    expect(W.sharedSet()).toEqual([102]);
+    expect(await merged()).toMatchObject({ unread: true, read_by: null });
+    await call('POST', '/api/mail/read', { t: tok(SU), body: { ids: [102, 201] } });
+    expect(W.sharedSet()).toEqual([102, 201]);
+    expect(await merged()).toMatchObject({ unread: false, read_by: { user: SU } });
+  });
+
+  test('a person who cannot read the box changes nothing, alone or in bulk', async () => {
+    for (const u of [NOBODY, SENDONLY]) {
+      expect((await call('POST', '/api/mail/messages/101/read', { t: tok(u) })).status).toBe(404);
+      expect((await call('POST', '/api/mail/read', { t: tok(u), body: { ids: [101, 102] } })).json).toMatchObject({ marked: 0, ids: [] });
+      expect((await call('POST', '/api/mail/read', { t: tok(u), body: { all: true } })).json).toMatchObject({ marked: 0 });
+    }
+    expect(W.T.mail_read_state).toEqual([]);
+    W.read(READER, 101);
+    expect((await call('DELETE', '/api/mail/messages/101/read', { t: tok(NOBODY) })).status).toBe(404);
+    expect(W.sharedSet()).toEqual([101]);
+  });
+
+  test('bulk {all} takes what is unread for everyone: a message a colleague read is neither marked nor counted', async () => {
+    W.read(SU, 101);
+    expect((await call('POST', '/api/mail/read', { t: tok(READER), body: { all: true } })).json.marked).toBe(3);
+    expect(W.sharedSet()).toEqual([101, 102, 103, 104]);
+    expect(W.readSet(READER)).toEqual([102, 103, 104]);
+  });
+
+  test('bulk {ids}, and the count the Casey card shows, leave out what a colleague read', async () => {
+    W.read(SU, 101);
+    expect(await read.countMarkRead(W.db, READER, { all: true })).toMatchObject({ count: 3 });
+    expect((await call('POST', '/api/mail/read', { t: tok(READER), body: { ids: [101, 102] } })).json).toMatchObject({ marked: 1, ids: [102] });
+  });
+
+  test('a deadlock while the rows are written is tried once more, whole; a second one is the caller\'s', async () => {
+    const real = W.db.getConnection;
+    let fail; let tries;
+    W.db.getConnection = async () => {
+      const conn = await real();
+      const query = async (sql, params) => {
+        if (/INSERT IGNORE INTO mail_read_state/.test(sql)) {
+          tries += 1;
+          if (tries <= fail) throw Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK' });
+        }
+        return conn.query(sql, params);
+      };
+      return Object.assign(Object.create(conn), { query });
+    };
+    [fail, tries] = [1, 0];
+    expect((await call('POST', '/api/mail/messages/101/read', { t: tok(READER) })).status).toBe(200);
+    expect([tries, W.sharedSet(), W.readSet(READER)]).toEqual([2, [101], [101]]);
+    [fail, tries] = [2, 0];
+    expect((await call('POST', '/api/mail/messages/102/read', { t: tok(READER) })).status).toBe(500);
+    expect([tries, W.sharedSet()]).toEqual([2, [101]]);
   });
 
   test('bulk {ids}: only the readable ones, new rows counted once', async () => {

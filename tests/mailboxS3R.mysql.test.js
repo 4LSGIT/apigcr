@@ -171,7 +171,7 @@ maybe('mailbox S3-R on real MySQL', () => {
     expect(out.marked).toBe(inboxN);
     expect((await read.summary(pool, AREADER)).mailboxes[0].inbox_unread).toBe(0);
     // the parent's own rows stayed untouched for everyone
-    expect((await q('SELECT COUNT(*) AS n FROM mail_read_state'))[0].n).toBe(inboxN);
+    expect((await q('SELECT COUNT(*) AS n FROM mail_read_state WHERE user = -1'))[0].n).toBe(inboxN);
   });
 
   test('the sent-copy seed probes the alias\'s parent and marks through the slice', async () => {

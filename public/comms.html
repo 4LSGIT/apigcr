@@ -266,7 +266,7 @@
   /* the sender takes the line on a phone; pill / clip / date wrap under it */
   .mhead .mfrom { font-weight: 700; flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
   .mhead .mdate { font-size: 11px; color: var(--text-muted); white-space: nowrap; flex: 0 0 auto; }
-  /* Read state on a card: "Unread" (filled) while it is unread for you, "New"
+  /* Read state on a card: "Unread" (filled) while nobody has it read, "New"
      (outlined) when it was unread as this conversation opened — opening marks
      it read, so without this the new messages in a long thread are lost. */
   .mstate {
@@ -301,6 +301,7 @@
   .logline { display: flex; flex-wrap: wrap; gap: 3px 7px; align-items: center; padding: 0 10px 4px; font-size: 11px; color: var(--text-muted); min-width: 0; }
   .logline .chip.case { max-width: 220px; }
   .logline .linkish { flex: 0 0 auto; }
+  .logline .readby { min-width: 0; overflow-wrap: anywhere; }
   /* The ⋯ menu: real buttons, Escape closes, one open at a time (D.1).
      Anchored to the button's LEFT edge: the ⋯ sits at the header's left
      (D.1), and a right-anchored menu hung off the thread column's left edge,
@@ -763,7 +764,7 @@
       <div id="rail-dirty"></div>
       <div class="ph">Mailboxes</div>
       <div id="rail-boxes" role="group" aria-label="Mailboxes in this list"></div>
-      <div class="hint">Tick mailboxes to combine them in one list; click a name to read just that one (click it again for all). Unread counts are yours alone.</div>
+      <div class="hint">Tick mailboxes to combine them in one list; click a name to read just that one (click it again for all). Read and unread are shared: a message somebody has opened is read for everyone who can open that mailbox.</div>
     </aside>
 
     <!-- ── List ── -->
@@ -798,7 +799,7 @@
         <button class="fchip" type="button" id="f-files" aria-pressed="false" title="Has attachments (images drawn inside the message do not count)"><i class="fa-solid fa-paperclip" aria-hidden="true"></i> Has files</button>
         <button class="fchip" type="button" id="f-notfiled" aria-pressed="false" title="Has attachments and none of them filed yet — not by docs@ and not with File attachments"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Not filed</button>
       </div>
-      <div class="status-line"><span id="status"></span><span id="sync-line" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0"></span><button class="btn small" type="button" id="readall-btn" hidden>Mark all read</button></div>
+      <div class="status-line"><span id="status"></span><span id="sync-line" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0"></span><button class="btn small" type="button" id="readall-btn" hidden title="Mark every message in this list read, for everyone who can open these mailboxes">Mark all read</button></div>
       <div class="sel-bar" id="sel-bar" role="toolbar" aria-label="Selected emails" hidden>
         <span class="sel-n" id="sel-n">0 selected</span>
         <button class="btn small" type="button" id="sel-all" title="Tick every email in the list as it is shown">All shown</button>
@@ -1800,6 +1801,24 @@ function markRowsRead(ids, unread) {
   }
 }
 
+/**
+ * The list rows of an opened conversation, as the server has just answered
+ * them: read state is shared and nothing pushes it, so a colleague may have
+ * read a message this list still shows unread (or marked one unread again).
+ */
+function syncRowsTo(msgs) {
+  let changed = false;
+  for (const x of msgs) for (const c of (x.copies || [])) {
+    const row = busListRow(c.id);
+    if (!row) continue;
+    const now = busUnreadAfter(row, c.id, !!c.unread);
+    if (now === !!row.unread) continue;
+    markRowsRead([row.id], now);
+    changed = true;
+  }
+  if (changed) refreshCountsSoon();
+}
+
 let summaryTimer = null;
 function refreshCountsSoon() {
   clearTimeout(summaryTimer);
@@ -1876,6 +1895,7 @@ async function openMessage(m) {
     };
     renderThread();
     loadRelated(m.id, seq);
+    syncRowsTo(msgs);
     // Mark-read on open: every unread copy of every message shown.
     const ids = [];
     for (const x of msgs) for (const c of (x.copies || [])) if (c.unread) ids.push(c.id);
@@ -2237,7 +2257,7 @@ function cardMenuItems(m, card) {
   const rs = state.render.get(m.id) || {};
   const hasHtml = hasHtmlBody(m);
   return [
-    [m.unread ? 'Mark read' : 'Mark unread', 'Read state is yours alone', () => (m.unread ? markRead(m) : markUnread(m))],
+    [m.unread ? 'Mark read' : 'Mark unread', 'For everyone who can open this mailbox', () => (m.unread ? markRead(m) : markUnread(m))],
     hasHtml ? [rs.mode === 'text' ? 'Formatted' : 'Plain text', 'How the message body is shown', () => { rs.mode = rs.mode === 'text' ? 'html' : 'text'; refill(card, m); }] : null,
     ['Taller', 'Give the message more height', () => {
       rs.tall = !rs.tall;
@@ -2293,7 +2313,20 @@ function logLine(m) {
   }
   // F: shared-box attribution
   if (m.sent_by && m.sent_by.name) line.append(`· Sent by ${m.sent_by.name} via YisraCase`);
+  const rb = readByText(m.read_by);
+  if (rb) line.append(h('span', { className: 'readby', title: m.read_by.name || '' }, `· ${rb}`));
   return line;
+}
+
+/**
+ * Who last marked it read (opening it unread does), from the server's own answer (read state is shared): a
+ * deleted user leaves the time alone. Cleared wherever this page changes the
+ * read state, so the line is never older than the pill beside it.
+ */
+function readByText(rb) {
+  if (!rb || !rb.at) return '';
+  const who = rb.initials || rb.name;
+  return who ? `Read by ${who}, ${fullDate(rb.at)}` : `Read ${fullDate(rb.at)}`;
 }
 
 function messageCard(m, { expanded, anchor }) {
@@ -2371,9 +2404,11 @@ function paintCardState(m, cardIn) {
   const pill = card.querySelector('.mstate');
   pill.textContent = m.unread ? 'Unread' : (isNew ? 'New' : '');
   pill.classList.toggle('unread', !!m.unread);
-  pill.title = m.unread ? 'You have not read this yet' : (isNew ? 'Unread when you opened this conversation' : '');
+  pill.title = m.unread ? 'Unread for everyone who can open this mailbox' : (isNew ? 'Unread when you opened this conversation' : '');
   card.classList.toggle('is-unread', !!m.unread);
   card.classList.toggle('is-new', !m.unread && isNew);
+  const rb = card.querySelector('.readby');
+  if (rb && !m.read_by) rb.remove();
   // (the Mark read/unread action lives in the ⋯ menu since S2P — its label is
   // built fresh on every open, so there is nothing to repaint here)
 }
@@ -2500,6 +2535,7 @@ async function markUnread(m) {
   try {
     await api(`/api/mail/messages/${id}/read`, 'DELETE');
     m.unread = true;
+    m.read_by = null;
     for (const c of (m.copies || [])) if (c.id === id) c.unread = true;
     markRowsRead([id], true);
     paintCardState(m);
@@ -2517,6 +2553,7 @@ async function markRead(m) {
   try {
     await api('/api/mail/read', 'POST', { ids });
     m.unread = false;
+    m.read_by = null;
     for (const c of (m.copies || [])) c.unread = false;
     markRowsRead(ids, false);
     paintCardState(m);
@@ -3378,14 +3415,31 @@ async function deleteView(v) {
 /**
  * Everything the list shows — the picker's boxes + the filters on screen,
  * every page — and nothing behind it (the server applies the same scope).
- * Read state is per user and has no undo, hence the confirm.
+ * Read state is shared and this has no undo, hence the confirm: it says whose
+ * unread marks go.
  */
+function boxesText(ids) {
+  const names = (ids ? ids.map(boxById).filter(Boolean) : state.mailboxes).map((m) => m.address);
+  if (!names.length || names.length > 3) return names.length ? `these ${names.length} mailboxes` : 'these mailboxes';
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
+/**
+ * An alias's messages are its parent mailbox's own: whoever reads the parent
+ * sees them read too. The parents of the aliases in scope, unless named already.
+ */
+function parentsText(ids) {
+  const boxes = ids ? ids.map(boxById).filter(Boolean) : state.mailboxes;
+  const parents = [...new Set(boxes.filter((m) => m.alias_of != null && !boxes.some((b) => b.id === m.alias_of))
+    .map((m) => m.alias_of_address || 'the mailbox behind it'))];
+  if (!parents.length) return '';
+  return `, and everyone who reads ${parents.length > 3 ? `the ${parents.length} mailboxes behind them` : parents.join(' or ')},`;
+}
 async function markAllRead() {
   const body = { all: true, filters: currentFilters() };
   const ids = scopeIds();
   if (ids) body.mailbox_ids = ids;
   const narrowed = Object.keys(body.filters).some((k) => k !== 'all_folders' && k !== 'sent_only');
-  if (!window.confirm(`Mark every message in this list as read${narrowed ? ' (only those matching the filters)' : ''}, including pages not loaded yet?`)) return;
+  if (!window.confirm(`Mark every message in this list as read${narrowed ? ' (only those matching the filters)' : ''}, including pages not loaded yet?\n\nThis is for everyone, not only you: whoever can open ${boxesText(ids)}${parentsText(ids)} will see these messages as read. It cannot be undone.`)) return;
   E('readall-btn').disabled = true;
   state.bulkSelf = true; // the bus marker this write raises is ours (A13X)
   try {
@@ -3396,6 +3450,9 @@ async function markAllRead() {
     loadList({ silent: true });
   } catch (err) {
     toast(`Couldn't mark all read: ${err.message}`);
+    // The server marks in batches: some may be read already. Show what is true now.
+    loadSummary().catch(() => {});
+    loadList({ silent: true });
   } finally {
     state.bulkSelf = false;
     E('readall-btn').disabled = false;
@@ -6237,7 +6294,7 @@ if (window.YC) {
     if (has('unread') && typeof fields.unread === 'boolean') {
       const row = busListRow(id);
       if (row) markRowsRead([row.id], busUnreadAfter(row, id, fields.unread));
-      for (const x of busThreadMessages(id)) { x.unread = busUnreadAfter(x, id, fields.unread); paintCardState(x); }
+      for (const x of busThreadMessages(id)) { x.unread = busUnreadAfter(x, id, fields.unread); x.read_by = null; paintCardState(x); }
       refreshCountsSoon();
     }
     if (has('case_id') && (fields.case_id == null || fields.case_id === '')) {

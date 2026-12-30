@@ -115,6 +115,16 @@ describe('the comms hub hears mail:<id>', () => {
     expect(errors).toEqual([]);
   });
 
+  test('{unread: true}: the open message loses its "Read by" line', async () => {
+    const { window, doc, errors } = await bootHub([ROW({ unread: false, read_by: { user: 3, initials: 'KM', name: 'Kay M', at: '2026-10-08T15:00:00.000Z' } })]);
+    rowEl(doc, 11).click();
+    await tick(window, 120);
+    expect(doc.querySelector('.mcard .readby').textContent).toMatch(/Read by KM/);
+    window.YC.emit('mail:11', { unread: true }, 'test');
+    expect(doc.querySelector('.mcard .readby')).toBeNull();
+    expect(errors).toEqual([]);
+  });
+
   test('{unread}: a merged row stays unread while ANY copy is; a message not listed is ignored', async () => {
     const copies = [{ id: 11, mailbox_id: 1, folder: 'INBOX', unread: true }, { id: 12, mailbox_id: 1, folder: 'Archive', unread: true }];
     const { window, doc } = await bootHub([ROW({ copies })]);

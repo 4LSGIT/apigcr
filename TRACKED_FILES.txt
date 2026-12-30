@@ -161,6 +161,7 @@ lib/legacyTrap.js
 lib/logMeta.js
 lib/logWriteAlert.js
 lib/loopbackTenant.js
+lib/mailReadState.js
 lib/maintenance.js
 lib/masterCredentials.js
 lib/mcpGrantContext.js
@@ -906,6 +907,7 @@ ref/migrations/2026-12-29_client_upload_batches_files_comment.sql
 ref/migrations/2026-12-29_leads_l3c_appt_attribution.sql
 ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql
 ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
+ref/migrations/2026-12-30_mail_shared_read_comments.sql
 ref/migrations/2026-12-30_mcp_drafts_d1.sql
 ref/migrations/2026-12-30_mcp_drafts_d2_send_started.sql
 ref/migrations/2026-12-30_yc_master_storage_buckets.sql
@@ -1246,6 +1248,8 @@ scripts/leadsL2bMigrate.js
 scripts/leadsL3aMigrate.js
 scripts/leadsL3cMigrate.js
 scripts/loginLinkPasswordScrub.js
+scripts/mailSharedReadBackfill.js
+scripts/mailSharedReadComments.js
 scripts/mailboxIngestStateComment.js
 scripts/mailboxRepairShellRows.js
 scripts/mcpDraftsD1Migrate.js
@@ -2639,6 +2643,7 @@ tests/mailProviderView.pane.test.js
 tests/mailProviderView.test.js
 tests/mailProviderWatch.mysql.test.js
 tests/mailProviderWatch.test.js
+tests/mailSharedRead.mysql.test.js
 tests/mailboxAdd.mysql.test.js
 tests/mailboxAdd.pane.test.js
 tests/mailboxAdd.test.js

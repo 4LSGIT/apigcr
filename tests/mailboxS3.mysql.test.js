@@ -210,7 +210,7 @@ maybe('mailbox S3 on real MySQL', () => {
   test('the seed probes: Gmail id within a day of the send (an index probe, never a scan); Message-ID; final', async () => {
     await q("UPDATE mail_messages SET provider_id = 'abc1', date = '2026-10-11 14:00:05' WHERE id = 401");
     await q("UPDATE mail_messages SET provider_id = 'abc1', date = '2026-09-01 10:00:00' WHERE id = 402");
-    const r = await S.seedSentReadState(pool, { user: SS, sent_at: '2026-10-11T14:00:00Z', provider_id: 'abc1', message_id: null });
+    const r = await S.seedSentReadState(pool, { user: SS, mailbox_id: 2, sent_at: '2026-10-11T14:00:00Z', provider_id: 'abc1', message_id: null });
     expect(r).toEqual({ seeded: 1, found: 1 });
     expect(await q('SELECT message_fk FROM mail_read_state WHERE user = ?', [SS])).toEqual([{ message_fk: 401 }]);
     const plan = await q('EXPLAIN SELECT id FROM mail_messages WHERE mailbox_id IN (?) AND date >= ? AND provider_id = ?', [[1, 2], new Date('2026-10-10T14:00:00Z'), 'abc1']);
@@ -218,8 +218,8 @@ maybe('mailbox S3 on real MySQL', () => {
     // range; production 8.4.6 on live rows: idx_mail_messages_mailbox_provider — reviewer EXPLAIN 2026-10-11)
     expect(['range', 'ref']).toContain(plan[0].type);
     expect(['idx_mail_messages_mailbox_date', 'idx_mail_messages_mailbox_provider']).toContain(plan[0].key);
-    expect(await S.seedSentReadState(pool, { user: SENDER, sent_at: '2026-10-11T14:00:00Z', message_id: 'm408@x.test' })).toEqual({ seeded: 1, found: 1 });
-    await expect(S.seedSentReadState(pool, { user: SENDER, sent_at: '2026-10-11T14:00:00Z', message_id: 'nope@x.test' })).rejects.toThrow(/not stored yet/);
-    await expect(S.seedSentReadState(pool, { user: SENDER, message_id: 'nope@x.test' }, { final: true })).resolves.toMatchObject({ gave_up: true });
+    expect(await S.seedSentReadState(pool, { user: SENDER, mailbox_id: 1, sent_at: '2026-10-11T14:00:00Z', message_id: 'm408@x.test' })).toEqual({ seeded: 1, found: 1 });
+    await expect(S.seedSentReadState(pool, { user: SENDER, mailbox_id: 1, sent_at: '2026-10-11T14:00:00Z', message_id: 'nope@x.test' })).rejects.toThrow(/not stored yet/);
+    await expect(S.seedSentReadState(pool, { user: SENDER, mailbox_id: 1, message_id: 'nope@x.test' }, { final: true })).resolves.toMatchObject({ gave_up: true });
   });
 });
