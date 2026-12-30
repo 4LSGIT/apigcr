@@ -105,6 +105,9 @@
  *                 name against canStore(name) -> { ok, reason? } — what the
  *                 provider itself can hold, after trimEnd(name), the end the
  *                 folder writers strip (lib/storageFolderCheck.js, D4b).
+ *                 duplicateNamesAllowed(source?) is how a writer asks whether
+ *                 duplicateNames is 'allowed' (D5c-2e-1): a free name from the
+ *                 registry before the upload, and the file by its id after it.
  *   attribution   'path' | 'ancestry' — how a synced file finds its owning
  *                 folder (design §5); the sync engine's _matchCase dispatches
  *                 on it and throws on a value it has no strategy for.
@@ -159,6 +162,23 @@ function get(source) {
 /** Registered source names (for admin/debug surfaces). */
 function list() {
   return [...providers.keys()];
+}
+
+/**
+ * True when `source` (the configured provider when none is named) keeps two
+ * files of one name in one folder — it declares nameRules.duplicateNames
+ * 'allowed' (D5c-2e-1). Two things follow for a writer, and both are asked
+ * here so no writer reads the declaration its own way:
+ *   - the provider renames nothing, so the writer asks
+ *     documentService.freeLogicalPath for a free name BEFORE it uploads;
+ *   - a path names no ONE file there, so a file is addressed by the id its
+ *     upload answered, never by the path it was filed under.
+ * A provider that declares nothing is one that renames on a collision and
+ * reads a path (Dropbox; every stand-in written before this).
+ */
+function duplicateNamesAllowed(source) {
+  const p = get(source || configured());
+  return !!(p && p.nameRules && p.nameRules.duplicateNames === 'allowed');
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -578,6 +598,7 @@ module.exports = {
   register,
   get,
   list,
+  duplicateNamesAllowed,
   // exported for tests / direct reuse
   dropboxProvider,
   dropboxNameRules,

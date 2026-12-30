@@ -4158,6 +4158,28 @@ batch row, and the page tries once more, then shows "Failed". The two
 pages carry the send rule inline (their hosts serve only their own paths), held
 to `public/js/yc-upload.js` by `tests/storageSeamD5c2dSenders.test.js`. Detail:
 `ref/DOCUMENTS_V3_DESIGN.md`, the D5 row.
+**The registry's own move and folder read (storage-seam D5c-2e-1):** on such
+storage a file's path and name live only in its `documents` row, so
+`documentService.moveRow` / `renameRow` ARE the move and the rename, and
+`documentService.listFolder` is the listing. Invariants: the place columns
+(`name`, `path`, `path_lower`, `path_hash`, `ext`) have ONE definition,
+`_placeColumns`, shared with the upsert; a row's `name` is its path's last
+segment (a mismatch is refused); neither function calls a provider or checks
+for a row already at the path — the caller asks `freeLogicalPath` first, and
+that pair is not atomic; the event is `document.updated` with
+`changes.path_lower` / `changes.name` and `extra.via` `'move'` (the catalog in
+`triggerService.EVENT_TYPES` lists the three `via` values), held on
+`opts.events` inside a caller's transaction. `listFolder` lists status
+`active` rows of one source, derives folders from deeper rows (an empty folder
+does not exist), refuses the root, and matches the folder exactly — under
+`utf8mb4_bin` beside the column's own collation, which equates accented
+letters. A server-side writer asks `documentSourceService
+.duplicateNamesAllowed()` — never the provider's declaration its own way — and
+where it is true asks `freeLogicalPath` BEFORE the upload and addresses the
+file by the id the upload answered, never by its path
+(`filePlacementService.placeAndRegister`, `esignFilingService`, the free-look
+fallback). A new server-side uploader does the same in its own slice. What is
+not done: `ref/plans.md`, "D5c-2e-1".
 **Per-file reporting + lost-batch recovery (S3, 2026-11-19):** both upload
 pages mint a batch key per run and report each file as it lands
 (`upload-landed`, fetch keepalive) into `client_upload_batches`

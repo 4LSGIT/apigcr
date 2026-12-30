@@ -45,6 +45,9 @@
  *   freeLogicalPath(db, source, path, name, o) -> { path, name }   D5c-2c, storage that hands out keys
  *   list(db, opts)                           -> { documents, total, limit, offset }
  *   update(db, id, fields, opts)             -> row|null
+ *   moveRow(db, id, { path, name? }, opts)   -> row|null   D5c-2e-1, the row's logical place
+ *   renameRow(db, id, newName, opts)         -> row|null   D5c-2e-1, moveRow in the same folder
+ *   listFolder(db, source, folderPath, o)    -> { entries, count, truncated }   D5c-2e-1, a folder read from the rows
  *   setSharedLink(db, id, url)               -> string|null
  *   link(db, documentId, type, id, opts)     -> { linked, created, row }
  *   unlink(db, documentId, type, id)         -> boolean
@@ -352,6 +355,22 @@ async function freeLogicalPath(db, source, path, name, { exceptExternalId } = {}
 const MEANINGFUL_KEYS = ['rev', 'path_lower', 'name', 'status'];
 
 /**
+ * The five columns that say WHERE a file is: name, path, path_lower,
+ * path_hash, ext. ONE definition — the upsert (through _entryColumns) and the
+ * row move (moveRow / renameRow, D5c-2e-1) both call it, so a moved row and a
+ * re-synced row can never disagree on how a hash or an extension is derived.
+ */
+function _placeColumns(name, path, pathLower) {
+  return {
+    name:       _col('name', name),
+    path,
+    path_lower: pathLower,
+    path_hash:  pathLower ? _sha1(pathLower) : null,
+    ext:        _col('ext', _extOf(name)),
+  };
+}
+
+/**
  * Provider entry → the exact column values that reach SQL.
  *
  * ── WHY THIS IS A SEPARATE FUNCTION ───────────────────────────────────────
@@ -388,11 +407,7 @@ function _entryColumns(source, entry) {
     src,
     extId,
     next: {
-      name:            _col('name', entry.name),
-      path:            pathDisp,
-      path_lower:      pathLower,
-      path_hash:       pathLower ? _sha1(pathLower) : null,
-      ext:             _col('ext', _extOf(entry.name)),
+      ..._placeColumns(entry.name, pathDisp, pathLower),
       mime:            _col('mime', entry.mime ?? null),
       size:            entry.size == null ? null : _toIntOrNull(entry.size),
       content_hash:    _clamp(entry.content_hash ?? null, 64),
@@ -1381,6 +1396,300 @@ async function update(db, id, fields = {}, opts = {}) {
   return row;
 }
 
+// ─────────────────────────────────────────────────────────────
+// moveRow / renameRow / listFolder (storage-seam D5c-2e-1)
+//
+// On storage that hands out keys (services/gcsDocumentProvider.js) the bucket
+// knows neither a path nor a name: a move or a rename is this table's UPDATE
+// and nothing else, and a folder is whatever rows say they are in it.
+// ─────────────────────────────────────────────────────────────
+
+/** A refusal of what the caller asked for: `code` for code, status 400 for a route. */
+function _placeError(code, message) {
+  const e = new Error(`documentService: ${message}`);
+  e.code = code;
+  e.status = 400;
+  return e;
+}
+
+/**
+ * A full logical path (and, when given, its name) → the place columns.
+ * The name is the path's last segment: given none it is read from the path,
+ * given one that is not that segment the call is refused — a row whose `name`
+ * and `path` disagree has two answers to "what is this file called".
+ */
+function _placeOf(path, name) {
+  if (typeof path !== 'string' || path === '') {
+    throw _placeError('DOC_PLACE_PATH_REQUIRED', 'a path is required');
+  }
+  const last = path.slice(path.lastIndexOf('/') + 1);
+  const nm = name === undefined ? last : name;
+  if (typeof nm !== 'string' || nm === '') {
+    throw _placeError('DOC_PLACE_NAME_REQUIRED', 'a name is required (the path ends in none)');
+  }
+  if (nm !== last) {
+    throw _placeError('DOC_PLACE_NAME_MISMATCH', 'the name is not the last part of the path');
+  }
+  return _placeColumns(nm, path, path.toLowerCase());
+}
+
+/** Write `next` (from _placeOf) over the row `prior`; the shared body of moveRow and renameRow. */
+async function _placeRow(db, prior, next, opts) {
+  const cols = Object.keys(next);
+  if (cols.every((k) => (prior[k] ?? null) === (next[k] ?? null))) return prior;
+
+  await db.query(
+    `UPDATE documents SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`,
+    [...cols.map((k) => next[k]), prior.id],
+  );
+  const row = await getById(db, prior.id);
+
+  // The MEANINGFUL_KEYS a move can change, in the upsert's own order: the
+  // same map a provider's move arrives with (changes.path_lower is what a
+  // rule, or a caller reconciling path-links, reads to know a file moved).
+  // A change of letter case in a FOLDER's name alone moves `path` and nothing
+  // in this map: it is written and, as in the upsert, not announced.
+  const changes = domainEvents.buildChanges(prior, next, MEANINGFUL_KEYS.filter((k) => k in next));
+  if (Object.keys(changes).length) {
+    _emitOrHold(db, opts.events, (h) => domainEvents.emit(h, 'document.updated', {
+      ..._attribution(opts),
+      data: _eventData(row),
+      changes,
+      extra: { updated_fields: Object.keys(changes), via: 'move' },
+    }));
+  }
+  return row;
+}
+
+/**
+ * Set a row's LOGICAL place: name, path, path_lower, path_hash, ext — by the
+ * helper the upsert uses (_placeColumns). `path` is the full path, file name
+ * included, as `documents.path` holds it; path_lower is its lower case.
+ *
+ * This is the move on storage whose provider moves nothing (its `move` /
+ * `rename` answer `stored: 'unchanged'`). It does NOT call a provider and
+ * does NOT look for a row already at that path: the caller asks
+ * freeLogicalPath first, as the upload commits do. On Dropbox a row follows
+ * the file through upsertFromEntry with the entry the provider's move
+ * answered, never through here.
+ *
+ * A missing row yields null. With nothing to change, returns the current row
+ * unchanged, writes nothing and emits nothing. Status and pending_delete_at
+ * are left as they are.
+ *
+ * EMISSION: 'document.updated' with the upsert's `changes` map (path_lower
+ * and/or name) and extra.via 'move'. `opts.events` (a list) holds it for a
+ * caller on a transaction's connection — see _emitOrHold.
+ *
+ * @param {object} db
+ * @param {number} id
+ * @param {object} place — { path, name? }; a name, when given, must be the path's last segment
+ * @param {object} [opts] — { events?, eventSource?, actorUserId? }
+ * @returns {Promise<object|null>} the row as it is now
+ * @throws Error with .code DOC_PLACE_PATH_REQUIRED | DOC_PLACE_NAME_REQUIRED |
+ *         DOC_PLACE_NAME_MISMATCH (status 400), before anything is read
+ */
+async function moveRow(db, id, place, opts = {}) {
+  const { path, name } = place || {};
+  const next = _placeOf(path, name);
+  const prior = await getById(db, id);
+  if (!prior) return null;
+  return _placeRow(db, prior, next, opts);
+}
+
+/**
+ * Rename a row where it is: moveRow with the row's own parent folder.
+ * Everything moveRow says holds — no provider call, no look for a row that
+ * already has the name (freeLogicalPath first), the same event.
+ *
+ * A name with a "/" is refused (that is a move), and so is a row that has no
+ * path to keep the folder of (a key registered with none).
+ *
+ * @param {object} db
+ * @param {number} id
+ * @param {string} newName
+ * @param {object} [opts] — as moveRow
+ * @returns {Promise<object|null>}
+ * @throws Error with .code DOC_PLACE_NAME_REQUIRED | DOC_PLACE_NAME_INVALID |
+ *         DOC_PLACE_NO_PATH (status 400)
+ */
+async function renameRow(db, id, newName, opts = {}) {
+  if (typeof newName !== 'string' || newName === '') {
+    throw _placeError('DOC_PLACE_NAME_REQUIRED', 'a name is required');
+  }
+  if (newName.includes('/')) {
+    throw _placeError('DOC_PLACE_NAME_INVALID', 'a name holds no "/" — moving a file is moveRow');
+  }
+  const prior = await getById(db, id);
+  if (!prior) return null;
+  if (prior.path == null || prior.path === '') {
+    throw _placeError('DOC_PLACE_NO_PATH', `document ${prior.id} has no path to rename within`);
+  }
+  const at = String(prior.path);
+  const next = _placeOf(at.slice(0, at.lastIndexOf('/') + 1) + newName, newName);
+  return _placeRow(db, prior, next, opts);
+}
+
+/** listFolder's `limit` when the caller names none (dropboxService.listFolder's own default) and its ceiling. */
+const LIST_FOLDER_DEFAULT = 2000;
+const LIST_FOLDER_MAX = 10000;
+
+/**
+ * A DATETIME as it is read back (a Date on the app's pools, which run UTC; the
+ * naive string on a pool that asks for strings) → the ISO form a provider
+ * entry carries. Through _toMysqlDT, so the column's UTC wall clock is read
+ * the one way it was written.
+ */
+function _isoOrNull(v) {
+  const s = _toMysqlDT(v);
+  return s ? `${s.replace(' ', 'T')}Z` : null;
+}
+
+function _fileEntry(r) {
+  return {
+    '.tag':          'file',
+    id:              r.external_id,
+    name:            r.name,
+    path_display:    r.path,
+    path_lower:      r.path_lower,
+    size:            r.size == null ? null : Number(r.size),
+    server_modified: _isoOrNull(r.server_modified),
+    document_id:     r.id,
+  };
+}
+
+function _folderEntry(pathDisplay, pathLower) {
+  return {
+    '.tag':       'folder',
+    name:         pathDisplay.slice(pathDisplay.lastIndexOf('/') + 1),
+    path_display: pathDisplay,
+    path_lower:   pathLower,
+  };
+}
+
+/**
+ * A folder's contents, read from the ROWS — the listing of a provider that
+ * cannot list (services/gcsDocumentProvider.js `list` answers
+ * STORAGE_NO_LISTING: the bucket holds keys, and a path lives only here).
+ *
+ * Answers what a provider's `list` answers, { entries, count, truncated },
+ * with entries in the Dropbox entry shape its readers already read:
+ *   file    { '.tag': 'file', id (the external_id), name, path_display,
+ *             path_lower, size, server_modified (ISO, UTC), document_id }
+ *   folder  { '.tag': 'folder', name, path_display, path_lower }
+ * Folders first (by path_lower, byte order), then files by name, then id.
+ * Two rows that hold one path are two entries (freeLogicalPath is not atomic).
+ *
+ * WHICH ROWS: this `source`, status 'active' — the filter `list` applies by
+ * default. So a 'deleted' or 'missing' row is not listed, and a row waiting
+ * out a pending delete (status still 'active') IS, as it is in every other
+ * listing until it is promoted.
+ *
+ * A FOLDER IS DERIVED. Not recursive: the files whose path is directly in the
+ * folder, and one folder entry for each next segment that deeper rows pass
+ * through. Recursive: every file below the folder, and every folder those
+ * rows pass through. An EMPTY folder therefore does not exist here — nothing
+ * records one — and a folder's display spelling is one of its rows' (the
+ * least `path` in byte order when they differ in letter case).
+ *
+ * THE MATCH IS EXACT. The folder is compared in lower case against
+ * path_lower with "%", "_" and "\" escaped, a trailing "/" ignored; the root
+ * ("" or "/") is refused — that is the whole source, which `list` pages.
+ * `path_lower` is utf8mb4_general_ci, under which LIKE also equates accented
+ * letters ("café" and "cafe"), so each statement carries the pattern twice:
+ * once in the column's collation, the form idx_docs_path_lower(191) can
+ * range over, and once under utf8mb4_bin, which decides. That prefix index is
+ * the only one that serves this read: beyond a path's first 191 characters,
+ * and for the ORDER BY, the rows are read and sorted.
+ *
+ * `limit` bounds the entries answered (default 2000, at most 10000);
+ * `truncated` says something was left out. Recursive, folders are derived
+ * from the rows that were read, so a truncated answer can also lack folders.
+ *
+ * @param {object} db
+ * @param {string} source
+ * @param {string} folderPath
+ * @param {object} [o] — { recursive = false, limit }
+ * @returns {Promise<{entries: object[], count: number, truncated: boolean}>}
+ * @throws Error with .code DOC_FOLDER_REQUIRED (status 400) for the root or a non-string
+ */
+async function listFolder(db, source, folderPath, { recursive = false, limit } = {}) {
+  if (typeof folderPath !== 'string') {
+    throw _placeError('DOC_FOLDER_REQUIRED', 'listFolder needs a folder path');
+  }
+  let end = folderPath.length;
+  while (end > 0 && folderPath[end - 1] === '/') end--;
+  const folder = folderPath.slice(0, end).toLowerCase();
+  if (folder === '') {
+    throw _placeError('DOC_FOLDER_REQUIRED', 'listFolder does not list the root — name a folder');
+  }
+
+  const src = _col('source', source);
+  const n   = Math.trunc(Number(limit));
+  const max = n > 0 ? Math.min(n, LIST_FOLDER_MAX) : LIST_FOLDER_DEFAULT;
+  const under = _escapeLike(folder) + '/%';      // anything below the folder
+  const deeper = under + '/%';                   // …that is inside a folder of it
+  const depth = folder.split('/').length;        // segments of the folder, a leading "" counted
+  const FILE_COLS = 'id, external_id, name, path, path_lower, size, server_modified';
+  const UNDER = `source = ? AND status = 'active'
+        AND path_lower LIKE ? AND path_lower COLLATE utf8mb4_bin LIKE ?`;
+
+  let folders;
+  let files;
+  if (recursive) {
+    const [rows] = await db.query(
+      `SELECT ${FILE_COLS} FROM documents
+        WHERE ${UNDER}
+        ORDER BY name ASC, id ASC
+        LIMIT ?`,
+      [src, under, under, max + 1],
+    );
+    files = rows;
+    const seen = new Map();   // folder path_lower → its display path
+    for (const r of rows.slice(0, max)) {
+      const low  = String(r.path_lower).split('/');
+      const disp = String(r.path).split('/');
+      // a display path that does not split as the lower-case one does (a NULL one included) spells no folder
+      const show = disp.length === low.length ? disp : low;
+      for (let i = depth + 1; i < low.length; i++) {
+        const key = low.slice(0, i).join('/');
+        const was = seen.get(key);
+        const now = show.slice(0, i).join('/');
+        if (was === undefined || now < was) seen.set(key, now);
+      }
+    }
+    folders = [...seen.keys()].sort().map((key) => _folderEntry(seen.get(key), key));
+  } else {
+    const [subs] = await db.query(
+      `SELECT SUBSTRING_INDEX(path_lower COLLATE utf8mb4_bin, '/', ?) AS folder_lower,
+              SUBSTRING_INDEX(MIN(path COLLATE utf8mb4_bin), '/', ?) AS folder_path
+         FROM documents
+        WHERE ${UNDER}
+        GROUP BY folder_lower
+        ORDER BY folder_lower ASC
+        LIMIT ?`,
+      [depth + 1, depth + 1, src, under, deeper, max + 1],
+    );
+    folders = subs.map((r) => _folderEntry(String(r.folder_path == null ? r.folder_lower : r.folder_path), String(r.folder_lower)));
+    files = [];
+    if (folders.length <= max) {
+      const [rows] = await db.query(
+        `SELECT ${FILE_COLS} FROM documents
+          WHERE ${UNDER}
+            AND path_lower COLLATE utf8mb4_bin NOT LIKE ?
+          ORDER BY name ASC, id ASC
+          LIMIT ?`,
+        [src, under, under, deeper, max - folders.length + 1],
+      );
+      files = rows;
+    }
+  }
+
+  const all = [...folders, ...files.map(_fileEntry)];
+  const entries = all.slice(0, max);
+  return { entries, count: entries.length, truncated: all.length > max };
+}
+
 /**
  * Cache a provider-minted PERMANENT shared link on the row.
  *
@@ -1845,6 +2154,11 @@ module.exports = {
   FREE_NAME_TRIES,
   list,
   update,
+  moveRow,
+  renameRow,
+  listFolder,
+  LIST_FOLDER_DEFAULT,
+  LIST_FOLDER_MAX,
   setSharedLink,
   link,
   unlink,

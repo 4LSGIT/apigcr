@@ -216,9 +216,22 @@ router.post('/api/court/free-look', jwtOrApiKey, async (req, res) => {
   // 5. Fallback — the consumed doc must not be lost
   const fbFile = ensurePdf(`${sanitizeName(case_number, 'unknown-case')} - ${sanitizeName(title, 'court-doc')} - ${nowStamp()}`);
   try {
-    const meta = await storage().upload(db, {
-      path: `${(await fallbackDir(db)).replace(/\/+$/, '')}/${fbFile}`,
-    }, buffer);
+    const fbPath = `${(await fallbackDir(db)).replace(/\/+$/, '')}/${fbFile}`;
+    // Storage that keeps two files of one name (D5c-2e-1) renames nothing: the
+    // free name is the registry's, asked before the bytes are stored. The look
+    // is consumed, so a name that could not be checked is stored as asked —
+    // two rows of one name, never a lost document.
+    let target = fbPath;
+    if (sources.duplicateNamesAllowed()) {
+      try {
+        // The path as the provider stores it (joinPath), or the check reads a
+        // spelling no row holds and never sees the name taken.
+        target = (await require('../services/documentService').freeLogicalPath(db, sources.configured(), storage().joinPath(fbPath), fbFile)).path;   // lazy (convention)
+      } catch (e) {
+        console.error(`[free-look] could not check the name for ${case_number}: ${e.message} — storing as ${fbPath}`);
+      }
+    }
+    const meta = await storage().upload(db, { path: target }, buffer);
     await registerCourtDoc(db, meta, caseId);
     return res.json({
       status: 'success', target: 'fallback', reason: fallbackReason || 'unknown', case_number,

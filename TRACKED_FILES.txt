@@ -2128,6 +2128,7 @@ tests/documentIngest.s4.test.js
 tests/documentLink.test.js
 tests/documentRelink.test.js
 tests/documentService.test.js
+tests/documentServicePlace.test.js
 tests/documentSourceService.test.js
 tests/documentSyncService.test.js
 tests/documentsGenerate.routes.test.js
@@ -2961,6 +2962,8 @@ tests/storageSeamD5c2dClientUpload.mysql.test.js
 tests/storageSeamD5c2dClientUpload.routes.test.js
 tests/storageSeamD5c2dCompletion.test.js
 tests/storageSeamD5c2dSenders.test.js
+tests/storageSeamD5c2e1Registry.mysql.test.js
+tests/storageSeamD5c2e1Writers.test.js
 tests/storageService.putStream.tenant.test.js
 tests/su.stepup.test.js
 tests/systemAlertStatusFn.test.js

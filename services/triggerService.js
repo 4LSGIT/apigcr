@@ -577,7 +577,7 @@ const EVENT_TYPES = {
   },
   'document.updated': {
     label: 'Document updated',
-    description: "Fires post-commit from documentService in TWO shapes, told apart by extra.via. via='sync': upsertFromEntry saw a real change on a file it already knew — and ONLY for rev, path_lower, name or status, so a re-sync that changes nothing (the overwhelming majority) is silent. A file that had been marked deleted/missing and re-appears comes back through here with changes.status. via='edit': documentService.update wrote title, doc_type, tags or status from a human/AI surface. contact_id / case_id are ALWAYS NULL (see document.created). S2's backfill suppresses emissions entirely. For ANY column in the catalog: changes.<column> (exists = changed), changes.<column>.from / .to via Custom path.",
+    description: "Fires post-commit from documentService in THREE shapes, told apart by extra.via. via='sync': upsertFromEntry saw a real change on a file it already knew — and ONLY for rev, path_lower, name or status, so a re-sync that changes nothing (the overwhelming majority) is silent. A file that had been marked deleted/missing and re-appears comes back through here with changes.status. via='edit': documentService.update wrote title, doc_type, tags or status from a human/AI surface. via='move': documentService.moveRow / renameRow set the row's path or name on storage where the registry holds them (the provider moves nothing) — changes.path_lower and/or changes.name, the same map a provider's move arrives with under via='sync'. contact_id / case_id are ALWAYS NULL (see document.created). S2's backfill suppresses emissions entirely. For ANY column in the catalog: changes.<column> (exists = changed), changes.<column>.from / .to via Custom path.",
     fields: [
       ...COMMON_FIELDS,
       { path: 'data.id',          label: 'documents.id' },
@@ -596,7 +596,7 @@ const EVENT_TYPES = {
       { path: 'changes.path_lower.to', label: 'New path (lowercased)' },
       { path: 'changes.rev',           label: 'File contents revised (exists = yes)' },
       { path: 'changes.name',          label: 'File renamed (exists = yes)' },
-      { path: 'extra.via',             label: "'sync' (provider feed) | 'edit' (human/AI write)" },
+      { path: 'extra.via',             label: "'sync' (provider feed) | 'edit' (human/AI write) | 'move' (the registry's own move or rename)" },
       { path: 'extra.updated_fields',  label: 'Changed field list' },
     ],
   },

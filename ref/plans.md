@@ -5060,6 +5060,53 @@ appointment came from"). The rest:
   mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
   `storage_folders` (the default path gives `Potential - Mediation`).
 
+## From the storage-seam arc — D5c-2e-1 (2026-12-30) — deferred
+
+Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
+
+- **`moveRow` and `renameRow` take a row of any source.** On a Dropbox row they
+  rewrite the path the sync wrote, and the registry disagrees with Dropbox until the
+  next sync. Their header says they are for storage whose paths live only in the row;
+  nothing enforces it. The first caller (D5c-2e-2 or later) either passes through a
+  guard on the row's provider, or the functions refuse a human-managed source. Found
+  in review; not a gate while no caller exists.
+- **A server-side upload whose registration fails is an object with no row.**
+  `filePlacementService.placeAndRegister`, `esignFilingService` and the free-look
+  route register through `registerWrittenSafe`, which never throws: on Dropbox the
+  next sync finds the file, on storage that hands out keys nothing does — the file
+  is stored under `doc/<uuid>` and no row says where or whose. The client doors
+  raise an alert for this (`client_upload_unregistered`); these three writers say
+  nothing. Either the registration is the filing there (throw, and remove the
+  object), or the same alert with the key.
+- **The writers still answer and store a PATH.** `placeAndRegister`'s `path`,
+  `signing_requests.signed_pdf_path` / `cert_pdf_path` and the free look's
+  `dropbox_path` are the logical path on such storage. A reader that later opens
+  the file by that value (a workflow step fed `path`, anything that opens
+  `signed_pdf_path`) cannot: a path names no one file there. They need the document
+  id (`placeAndRegister` already answers `document_id`) and a sweep of the readers.
+- **A free look always takes the fallback folder there.** `routes/freelook.js`
+  files into the case folder only through `caseFolderLink(...).link`; a case bound
+  by its path (D5c-2b) has none, so every court document lands in the unsorted
+  court-docs folder, linked to its case but not in its folder. It wants the
+  `bound` / `folderPath` reading the placement ladder has.
+- **The free name is not atomic for these writers either.** `freeLogicalPath`
+  reads, the upload stores, the registration writes: two placements of one name
+  at one moment are two rows at one path (the 2c item below). `listFolder`
+  answers both.
+- **`listFolder` has no reader.** The listing readers (`storage_list`, the email
+  filers' name comparison, the court filing's folder reads, the attachment folder
+  picker) still call the provider's `list`, which refuses on such storage. Moving
+  them is D5c-2e. Recursive, its folders are derived from the rows it read, so a
+  truncated answer can lack folders; a picker over a large tree wants its own
+  statement.
+- **`moveRow` announces every row.** It has no `emit: false`. A folder move on
+  such storage is one `moveRow` per file and one `document.updated` apiece; the
+  caller that moves a folder decides whether that is a storm (as the delete
+  cascade decided) before it loops.
+- **Words.** The upload failure text and the "Dropbox autorenamed" log line in
+  `filePlacementService` / `esignFilingService`, and `dropbox_path` in the free
+  look's answer, name Dropbox on every provider (D5b's rename).
+
 ## From the storage-seam arc — the uploads and archive buckets are named by a setting (2026-12-30) — a gate before any customer superuser
 
 - **A tenant names its own uploads bucket and its own comms archive bucket, and nothing

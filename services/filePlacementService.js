@@ -36,6 +36,10 @@
  * folder by hand there, so there is nothing for a person to merge. (True for a
  * firm born on that storage; a firm moved onto it from Dropbox needs its
  * bindings carried across first — ref/DOCUMENTS_V3_DESIGN.md, D5 row.)
+ * STORAGE THAT KEEPS TWO FILES OF ONE NAME (documentSourceService
+ * .duplicateNamesAllowed, D5c-2e-1) renames nothing on a collision, so the
+ * upload asks documentService.freeLogicalPath for a free "name (1).ext" first,
+ * and the temp link is asked for by the uploaded file's id, not its path.
  * For contact / appt / unlinked: straight to the bin root as a loose file
  * carrying `unsortedFilenamePrefix`, and NO task (the caller owns whatever
  * surfaces these; a task per anonymous file would duplicate that signal).
@@ -605,9 +609,17 @@ async function placeAndRegister(db, {
 
   // ── upload — the path Dropbox RETURNS is authoritative (autorename) ──────
   const requested = storage().joinPath(prep.folderPath, `${prep.filenamePrefix}${fileName}`);
+  // Storage that keeps two files of one name (D5c-2e-1) renames nothing: the
+  // free name is the registry's, asked before the bytes are stored. Inside the
+  // try — a name that cannot be found is a file that was not filed.
+  const keyed = sources.duplicateNamesAllowed();
   let meta;
   try {
-    meta = await storage().upload(db, { path: requested }, content, { credentialId: prep.credentialId });
+    const target = keyed
+      ? (await require('./documentService').freeLogicalPath(   // deferred (convention)
+        db, sources.configured(), requested, `${prep.filenamePrefix}${fileName}`)).path
+      : requested;
+    meta = await storage().upload(db, { path: target }, content, { credentialId: prep.credentialId });
   } catch (err) {
     throw new Error(
       `could not upload the ${artifactLabel} to Dropbox (${requested}): ${err.message}` +
@@ -668,7 +680,8 @@ async function placeAndRegister(db, {
   let tempLink = null;
   const warnings = prep.warnings.slice();
   try {
-    const tl = await storage().tempViewUrl(db, actualPath, { credentialId: prep.credentialId });
+    // a path names no one file on such storage: the file is the id its upload answered
+    const tl = await storage().tempViewUrl(db, keyed ? meta.id : actualPath, { credentialId: prep.credentialId });
     tempLink = tl.url;
   } catch (err) {
     warnings.push(

@@ -48,6 +48,11 @@
  * rung 1 reads that path with no provider call, and rung 2's auto-create emits
  * NO warning — nobody can have made an unlinked folder by hand there.
  *
+ * On storage that keeps two files of one name (documentSourceService
+ * .duplicateNamesAllowed, D5c-2e-1) an upload asks the registry for a free
+ * "name (1).ext" first (documentService.freeLogicalPath), and an unsorted
+ * filing on storage without human links adds no direct link — none is asked for.
+ *
  * `placement` ('case' | 'unsorted') rides on the verdict so the announcer can
  * word the task truthfully — "move this file" is a different job from
  * "download it from Zoho by hand".
@@ -432,7 +437,12 @@ async function prepareCaseFolder(db, request) {
  */
 async function _upload(db, credentialId, folderPath, filename, content, request) {
   const requested = storage().joinPath(folderPath, filename);
-  const meta = await storage().upload(db, { path: requested }, content, { credentialId });
+  // Storage that keeps two files of one name (D5c-2e-1) renames nothing: the
+  // free name is the registry's, asked before the bytes are stored.
+  const target = sources.duplicateNamesAllowed()
+    ? (await require('./documentService').freeLogicalPath(db, sources.configured(), requested, filename)).path   // deferred (convention)
+    : requested;
+  const meta = await storage().upload(db, { path: target }, content, { credentialId });
 
   // files/upload returns FileMetadata. path_display preserves the case the
   // user sees; path_lower is the canonical handle. Either is a valid path.
@@ -487,6 +497,7 @@ async function _annotateUnsorted(db, prep, out) {
   if (prep.placement !== 'unsorted') return;
   if (prep.placementNote) out.warnings.push(prep.placementNote);
   try {
+    if (entityFolders().noHumanLink()) return;   // D5c-2e-1: no link exists to make; the provider is not asked
     const url = await storage().ensureSharedLink(db, out.signedPdfPath, { credentialId: prep.credentialId });
     if (url) out.warnings.push(`Direct link to the signed document: ${url}`);
   } catch (err) {
