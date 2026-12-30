@@ -5139,6 +5139,73 @@ appointment came from"). The rest:
   mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
   `storage_folders` (the default path gives `Potential - Mediation`).
 
+## From the storage-seam arc — D5c-2e-4 (2026-12-30) — deferred
+
+The automation functions by document number. None of these touches Dropbox.
+
+- **A folder cannot be moved, renamed or deleted by an automation on key storage.**
+  `storage_move` / `storage_rename` / `storage_delete` take one file by `document_id`
+  there. Workflow 28's filed-case relocation moves a whole case folder by its link: on
+  key storage that is a change of the case's bound path plus a `moveRow` of every row
+  under it, in one transaction, and it is not built. A gate before a firm on key
+  storage runs workflow 28.
+- **A move into another case's folder adds no link to that case.** The machine's
+  path-link to the case whose folder the file left is taken back; the file is then
+  linked to no case by its place. Add the link by `casePathLower` of the new path
+  (the court sweep and the mail refile pass the case to `registerWritten`; the
+  function is not told a case).
+- **A path is not resolved to its one row.** A path or link to the file functions is
+  refused on key storage even when exactly one live row holds that path. Decide
+  whether a unique path may stand in for the number; until then every workflow there
+  carries `document_id`.
+- **The save-time rule of `storage_import_url` still asks for `path` or `human_link`.**
+  On key storage a case-folder import needs neither (`case_id` + `filename`), and the
+  editor refuses to save the step without one of them. The rule cannot read the
+  provider at save time; relax it to "`path`, `human_link` or `case_id`" with the
+  run-time check as the judge.
+- **`freeLogicalPath` then the write is not atomic** (as in D5c-2c): two steps moving
+  or importing to one name at the same moment can both be given it, and the registry
+  then shows two files of one name in one folder. Nothing is lost.
+- **Any step may name any document by number.** `lib/documentAttachments.js` lets an
+  outgoing message attach only documents the same run filed; these functions make no
+  such check, because their path and link params already reach every file. Rule on
+  whether a destructive step by number should be narrower (Fred).
+- **An import whose registration failed and whose removal also failed** leaves an
+  object with no row; the step fails and a warning is logged, and nothing sweeps such
+  objects. The same sweep as D5c-2d's unregistered uploads would cover it.
+- **`STORAGE_DELETE_INCOMPLETE` waits for a rerun.** The row is deleted and the object
+  is still stored until the step runs again; no job retries it. The export job, or an
+  orphan sweep, should count such objects.
+- **`wait: false` means nothing for an in-app import**, and its download holds a job
+  worker for up to `timeout_ms` (5 minutes at most). A very large or slow source
+  belongs in a queued job.
+- **An in-app import holds the whole file in memory, twice at the end** (the chunks
+  and their concatenation: up to about 80 MB for a 40 MB file) and nothing bounds how
+  many steps do so at once. Stream the body to the provider, or put a small limit on
+  concurrent imports, before a firm on key storage imports in bulk.
+- **An in-app import ignores `human_link` when `case_id` + `filename` are given**
+  (the link cannot name a folder there, so the case's bound folder is used without a
+  word), **and stores whatever the server answers 200 with**: an HTML error or sign-in
+  page is filed as the document. Only an empty body is refused. Check the answer's
+  type against the file name's, at least for `.pdf`.
+- **`query_ai` with an empty `document_id` placeholder sends the prompt with no
+  file.** A blank value reads as "not given", as the other file params do, so a step
+  whose `{{var}}` resolved to nothing asks the model about a file it was never sent.
+  Decide whether a step that NAMES the param and resolves it blank should fail.
+- **A failed link clean-up after a move is logged only.** The file is moved, the
+  machine's link to the case it left stays, and nothing but a second move (or the
+  case-side reconcile) takes it back. No alert.
+- **The twin's order-independence against sibling twins on a shared `_test` DB is not
+  shown.** It builds `cases`, `entity_folders`, `documents`, `document_links` and was
+  run alone on its own database; a forced-order run with the other storage-seam twins
+  has not been done.
+- **The Dropbox golden's failing cases are provider failures and one argument
+  refusal.** The function-level "requires …" messages that this slice reworded are not
+  in it.
+- **Not tried against the real provider.** The tests use a stand-in with
+  `gcsDocumentProvider`'s declared capabilities and refusals; the gated bucket twin
+  does not run these functions.
+
 ## From the storage-seam arc — D5c-2e-3 (2026-12-30) — deferred
 
 Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.

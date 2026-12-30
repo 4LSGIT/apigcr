@@ -107,6 +107,7 @@ lib/hostBrand.js
 lib/ingestCodeGate.js
 lib/ingestSampleProjection.js
 lib/internal_functions/README.md
+lib/internal_functions/_documentRef.js
 lib/internal_functions/ai.js
 lib/internal_functions/ai_match.js
 lib/internal_functions/appointments.js
@@ -2291,6 +2292,7 @@ tests/fixtures/storageReplay.workflowSteps.json
 tests/fixtures/storageSeamD1f.before.json
 tests/fixtures/storageSeamD3c.templates.before.json
 tests/fixtures/storageSeamD3d.steps.before.json
+tests/fixtures/storageSeamD5c2e4.dropboxGolden.json
 tests/fixtures/tenMigrate/runCli.js
 tests/fixtures/tenMigrate/scripts/addColumn.js
 tests/fixtures/tenMigrate/scripts/appModules.js
@@ -2978,6 +2980,8 @@ tests/storageSeamD5c2e2EmailFiling.test.js
 tests/storageSeamD5c2e2Refile.mysql.test.js
 tests/storageSeamD5c2e3CourtFiling.mysql.test.js
 tests/storageSeamD5c2e3CourtFiling.test.js
+tests/storageSeamD5c2e4Functions.mysql.test.js
+tests/storageSeamD5c2e4Functions.test.js
 tests/storageService.putStream.tenant.test.js
 tests/su.stepup.test.js
 tests/systemAlertStatusFn.test.js

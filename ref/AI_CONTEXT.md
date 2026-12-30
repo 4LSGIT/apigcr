@@ -4228,6 +4228,48 @@ and a listing the registry cut (by name, at 2000) says `more: true` as well as
 `truncated`: a caller that loops on `more` stops when a page gives it nothing
 new, as the digest does. A dry run writes nothing anywhere. Not done:
 `ref/plans.md`, "D5c-2e-3".
+**The automation functions by document number (storage-seam D5c-2e-4):**
+`storage_move`, `storage_rename`, `storage_delete`, `storage_human_link`,
+`parse_pdf` and `query_ai` take `document_id` beside their path and link
+params, exactly one way of naming the file per call
+(`lib/internal_functions/_documentRef.js`: `idOf` judges the value's TYPE
+before its digits, `load` reads the row). Invariants: the provider and whether
+it keeps files by key are the ROW's source's, never the configured storage's,
+so a firm with rows of two storages is served by each; "by key" is
+duplicate names allowed AND not human-managed — a provider that says both is
+moved by its own call as Dropbox is, since `moveRow` refuses its rows; on key
+storage a name is asked of the provider's `nameRules.canStore` and of
+`documents.name`'s 512 characters before any provider call or row write
+(`STORAGE_BAD_NAME`); a row that is not
+`active`, is waiting out a delete or has no external id is refused with a code,
+and only `storage_delete` on key storage accepts an already-deleted row (its
+second run); the number is open to any step — it is NOT limited to documents
+the same run filed, as an attachment by number is. On Dropbox a number is
+the file's external id handed to the same provider call a path makes, and the
+row is not written (the sync does that). Where the configured storage keeps
+files by key (`duplicateNamesAllowed()`), a path or link to those five
+functions is refused before any provider call (`STORAGE_NEEDS_DOCUMENT_ID`).
+The keyed move is `freeLogicalPath` (own key excepted; a taken name refused
+unless `autorename`) → the provider's `move` → `moveRow`, then the machine's
+path-links to cases whose folder the file left are taken back best-effort; the
+rename is the same with `renameRow` and never renames around a taken name; the
+delete marks the ROW deleted first and removes the object second
+(`STORAGE_DELETE_INCOMPLETE`, a rerun converges, not-found is done).
+`storage_list` falls back to `documentService.listFolder` on
+`STORAGE_NO_LISTING`; `storage_import_url`, where the provider's
+`capabilities.importUrl` is false, downloads through `lib/guardedFetch.js`
+with a streamed cap (`mailAttachmentService.DEFAULT_MAX_BYTES`) and registers
+with `atomic: true`, removing the object when that fails (and raising the
+`storage_import_unregistered` alert, `error`, one per object, when the removal
+fails too); an empty body is `STORAGE_IMPORT_EMPTY`; the fallback listing asks
+`listFolder` for the provider's `normalizePath` of the path;
+`storage_ensure_folder` `with_link` there succeeds with a null link and
+`link_unavailable`, and `storage_human_link` by number answers the staff
+in-app link (`in_app: true`). `document_id` is in no `ctaInputParams`. Golden:
+`tests/fixtures/storageSeamD5c2e4.dropboxGolden.json` was recorded on the
+functions as they stood before the slice. Real engine:
+`tests/storageSeamD5c2e4Functions.mysql.test.js`. Not done: `ref/plans.md`,
+"D5c-2e-4".
 **Per-file reporting + lost-batch recovery (S3, 2026-11-19):** both upload
 pages mint a batch key per run and report each file as it lands
 (`upload-landed`, fetch keepalive) into `client_upload_batches`

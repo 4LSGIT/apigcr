@@ -120,29 +120,33 @@ Plus `POST /internal/dropbox/create-folder` `{case_id}` — the case-page button
 
 All in `lib/internal_functions/storage.js`, category `storage`, chainable via `{{this.output.*}}`. They are provider-neutral: a "human link" is a URL a person opens (today a Dropbox shared link), and the provider is the firm's. Output keys are unchanged from the `dropbox_*` functions they replaced (2026-11-17), so `set_vars` written against `shared_link`, `metadata.path_display` or `entries` keep working.
 
+**A file by its document number.** Six of them — `storage_move`, `storage_rename`, `storage_delete`, `storage_human_link`, and `parse_pdf` and `query_ai` for the file they read — also take `document_id`: the number of the file's row in the document registry (`documents.id`; a `query_db` step reads it, and on storage that keeps files by number `storage_list` and `storage_import_url` return it). Give the number or a path / link, never both. A number that names no document, or a document that is deleted, missing or waiting out a delete, fails the step with a code (`DOCUMENT_NOT_FOUND`, `DOCUMENT_NOT_AVAILABLE`); a value that is not a whole number is `DOCUMENT_ID_INVALID`. On Dropbox the number is only another way to name the file: the step does exactly what it does for the file's path, and the sync keeps the registry in step as before.
+
+**Storage that keeps each file under its number** (no folders of its own, no links a person opens — none is offered to a firm today): a path or a link names no one file there, so `storage_move`, `storage_rename`, `storage_delete`, `parse_pdf` and `query_ai` take ONLY `document_id` and refuse a path or link with `STORAGE_NEEDS_DOCUMENT_ID`. A file's name there must be one the storage can hold and no longer than 512 characters, or the step fails with `STORAGE_BAD_NAME` before anything is moved, renamed or fetched. A folder cannot be moved, renamed or deleted by these functions there. What each function does there is said under it below.
+
 #### `storage_ensure_case_folder`
 `{ case_id, force? }` → `{ existed, stage, path, shared_link, ... }`. The workflow-facing wrapper over `ensureCaseDropboxFolder`. Use at the top of filing pipelines to guarantee a folder exists; capture `{{this.output.shared_link}}`.
 
 #### `storage_ensure_folder`
-`{ path, subfolders?, with_link? }` → `{ path, existed, subfolders_created, shared_link }`. Raw folder creation for non-case-convention needs; `with_link: true` mints the human link.
+`{ path, subfolders?, with_link? }` → `{ path, existed, subfolders_created, shared_link }`. Raw folder creation for non-case-convention needs; `with_link: true` mints the human link. On storage without human links the step still succeeds: `shared_link` is null and the output carries `link_unavailable`, a sentence saying why.
 
 #### `storage_human_link`
-`{ path }` → `{ shared_link }`.
+`{ path | document_id }` → `{ shared_link }` (with `document_id` when asked by number). On storage without human links a path fails the step (`STORAGE_NO_HUMAN_LINK`); a `document_id` answers the file's link inside YisraCase, which only signed-in staff can open, with `in_app: true` — do not send that one to a client.
 
 #### `storage_list`
-`{ path | human_link, subfolder?, recursive?, max_entries? }` → `{ entries, count, truncated }`. Branch on `{{this.output.count}}` for "did the client upload anything" checks (e.g. `human_link: {{cases.case_dropbox}}, subfolder: Client Uploads`).
+`{ path | human_link, subfolder?, recursive?, max_entries? }` → `{ entries, count, truncated }`. Branch on `{{this.output.count}}` for "did the client upload anything" checks (e.g. `human_link: {{cases.case_dropbox}}, subfolder: Client Uploads`). On storage that cannot list a folder the answer comes from the document registry in the same shape, each file with its `document_id`; `recursive` and `max_entries` are honoured, folders are the ones files pass through (an empty folder does not exist there), and a `human_link` fails the step — list by `path`.
 
 #### `storage_move`
-`{ from_path | from_human_link, to_path, autorename? }`. The filed-case relocation: `from_human_link: {{case_folder_link}}` (the case folder's link, read by the step before it with `query_db`'s virtual column `cases.case_folder_link` — the binding's link; the retiring `cases.case_dropbox` column is no longer named by any workflow), `to_path` = the Active-tree convention written with resolver placeholders in the workflow config.
+`{ from_path | from_human_link | document_id, to_path, autorename? }`. The filed-case relocation: `from_human_link: {{case_folder_link}}` (the case folder's link, read by the step before it with `query_db`'s virtual column `cases.case_folder_link` — the binding's link; the retiring `cases.case_dropbox` column is no longer named by any workflow), `to_path` = the Active-tree convention written with resolver placeholders in the workflow config. Or `document_id` for one file. Where files are kept by number, a taken name at `to_path` fails the step (`STORAGE_NAME_TAKEN`) unless `autorename: true`, which files it as `name (1).ext`; the file's registry row moves with it, and the machine's link to a case whose folder it left is taken back (no link to the new folder's case is added).
 
 #### `storage_rename`
-`{ path | human_link, new_name }`. Same parent; `new_name` keeps leading spaces, no `/`.
+`{ path | human_link | document_id, new_name }`. Same parent; `new_name` keeps leading spaces, no `/`. A name already taken in that folder fails the step on every storage (`STORAGE_NAME_TAKEN` where files are kept by number).
 
 #### `storage_delete`
-`{ path | human_link }`. Refuses root.
+`{ path | human_link | document_id }`. Refuses root. Where files are kept by number the registry row is marked deleted first and the stored file removed second: if the second half fails the step fails with `STORAGE_DELETE_INCOMPLETE` and running it again finishes the job (a file already gone counts as done).
 
 #### `storage_import_url`
-`{ url, path | human_link + filename, subfolder?, wait?, timeout_ms?, case_id?, contact_id? }` → `{ status, path, metadata?, async_job_id? }`. Pull email attachments / generated documents into the case folder by URL (the transfer runs on the provider's side); registers the file, linked to the case or contact when given.
+`{ url, path | human_link + filename, subfolder?, wait?, timeout_ms?, case_id?, contact_id? }` → `{ status, path, metadata?, async_job_id? }`. Pull email attachments / generated documents into the case folder by URL (the transfer runs on the provider's side); registers the file, linked to the case or contact when given. On storage that cannot fetch an address itself the app downloads the file (public addresses only, 40 MB at most, 60 seconds unless `timeout_ms` says otherwise, 5 minutes at most), files it under a free name and registers it in one step — `status` is always `complete`, the output carries `document_id`, `wait` means nothing, an empty answer fails the step (`STORAGE_IMPORT_EMPTY`), and a file that could not be registered is removed and fails the step (if it cannot be removed either, IT gets an alert naming it). A `human_link` cannot name the folder there: give `path`, or `case_id` + `filename` (+ `subfolder`) to file into the case's folder.
 
 ### Setup
 

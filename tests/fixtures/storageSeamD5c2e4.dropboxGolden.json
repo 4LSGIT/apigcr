@@ -1,0 +1,984 @@
+{
+  "storage_ensure_folder with subfolders and a link": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/ New Case",
+            "shareLink": true,
+            "subfolders": [
+              "Client Uploads"
+            ]
+          }
+        ],
+        "fn": "createFolderWithOptions"
+      }
+    ],
+    "fn": "storage_ensure_folder",
+    "output": {
+      "existed": false,
+      "path": "/  Law/ New Case",
+      "shared_link": "https://www.dropbox.com/scl/fo/fake0003?dl=0",
+      "subfolders_created": [
+        {
+          "existed": false,
+          "path": "/  Law/ New Case/Client Uploads"
+        }
+      ]
+    },
+    "params": {
+      "path": "/  Law/ New Case",
+      "subfolders": [
+        "Client Uploads"
+      ],
+      "with_link": true
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_ensure_folder plain": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/Bin/ Plain"
+          }
+        ],
+        "fn": "createFolder"
+      }
+    ],
+    "fn": "storage_ensure_folder",
+    "output": {
+      "existed": false,
+      "path": "/  Law/Bin/ Plain",
+      "shared_link": null,
+      "subfolders_created": []
+    },
+    "params": {
+      "path": "/  Law/Bin/ Plain"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_human_link by path": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/ Case A/Drafts"
+          }
+        ],
+        "fn": "getOrCreateSharedLink"
+      }
+    ],
+    "fn": "storage_human_link",
+    "output": {
+      "shared_link": "https://www.dropbox.com/scl/fo/fake0003?dl=0"
+    },
+    "params": {
+      "path": "/  Law/ Case A/Drafts"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_list by path, recursive, bounded": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "maxEntries": 50,
+            "path": "/  Law/ Case A",
+            "recursive": true
+          }
+        ],
+        "fn": "listFolder"
+      }
+    ],
+    "fn": "storage_list",
+    "output": {
+      "count": 4,
+      "entries": [
+        {
+          ".tag": "folder",
+          "id": "id:F0003",
+          "name": "Client Uploads",
+          "path_display": "/  Law/ Case A/Client Uploads",
+          "path_lower": "/  law/ case a/client uploads"
+        },
+        {
+          ".tag": "file",
+          "client_modified": "2026-11-17T12:00:01Z",
+          "content_hash": "929cfd1b545bd602dcc919b1ce99c002c990c54dfb947ec11c6ca206295fd23b",
+          "id": "id:f0001",
+          "is_downloadable": true,
+          "name": "Statement.pdf",
+          "path_display": "/  Law/ Case A/Client Uploads/Statement.pdf",
+          "path_lower": "/  law/ case a/client uploads/statement.pdf",
+          "rev": "rev000001",
+          "server_modified": "2026-11-17T12:00:01Z",
+          "size": 18
+        },
+        {
+          ".tag": "folder",
+          "id": "id:F0004",
+          "name": "Drafts",
+          "path_display": "/  Law/ Case A/Drafts",
+          "path_lower": "/  law/ case a/drafts"
+        },
+        {
+          ".tag": "file",
+          "client_modified": "2026-11-17T12:00:02Z",
+          "content_hash": "9698103cd397cda6f9807a2e2bf51935727f47a62d9b6d4f82e54ef60c6ba831",
+          "id": "id:f0002",
+          "is_downloadable": true,
+          "name": "scan.png",
+          "path_display": "/  Law/ Case A/Drafts/scan.png",
+          "path_lower": "/  law/ case a/drafts/scan.png",
+          "rev": "rev000002",
+          "server_modified": "2026-11-17T12:00:02Z",
+          "size": 9
+        }
+      ],
+      "truncated": false
+    },
+    "params": {
+      "max_entries": 50,
+      "path": "/  Law/ Case A",
+      "recursive": true
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_list by link and subfolder": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {}
+        ],
+        "fn": "_resolveCredential"
+      },
+      {
+        "args": [
+          8,
+          {
+            "expectFolder": true,
+            "sharedLink": "https://www.dropbox.com/scl/fo/fake0001?dl=0"
+          }
+        ],
+        "fn": "resolveLocation"
+      },
+      {
+        "args": [
+          {
+            "path": "/  law/ case a/Client Uploads",
+            "recursive": false
+          }
+        ],
+        "fn": "listFolder"
+      }
+    ],
+    "fn": "storage_list",
+    "output": {
+      "count": 1,
+      "entries": [
+        {
+          ".tag": "file",
+          "client_modified": "2026-11-17T12:00:01Z",
+          "content_hash": "929cfd1b545bd602dcc919b1ce99c002c990c54dfb947ec11c6ca206295fd23b",
+          "id": "id:f0001",
+          "is_downloadable": true,
+          "name": "Statement.pdf",
+          "path_display": "/  Law/ Case A/Client Uploads/Statement.pdf",
+          "path_lower": "/  law/ case a/client uploads/statement.pdf",
+          "rev": "rev000001",
+          "server_modified": "2026-11-17T12:00:01Z",
+          "size": 18
+        }
+      ],
+      "truncated": false
+    },
+    "params": {
+      "human_link": "https://www.dropbox.com/scl/fo/fake0001?dl=0",
+      "subfolder": "Client Uploads"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_list by link": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "recursive": false,
+            "sharedLink": "https://www.dropbox.com/scl/fo/fake0001?dl=0"
+          }
+        ],
+        "fn": "listFolder"
+      }
+    ],
+    "fn": "storage_list",
+    "output": {
+      "count": 2,
+      "entries": [
+        {
+          ".tag": "folder",
+          "id": "id:F0003",
+          "name": "Client Uploads",
+          "path_display": "/  Law/ Case A/Client Uploads",
+          "path_lower": "/  law/ case a/client uploads"
+        },
+        {
+          ".tag": "folder",
+          "id": "id:F0004",
+          "name": "Drafts",
+          "path_display": "/  Law/ Case A/Drafts",
+          "path_lower": "/  law/ case a/drafts"
+        }
+      ],
+      "truncated": false
+    },
+    "params": {
+      "human_link": "https://www.dropbox.com/scl/fo/fake0001?dl=0"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_move by path": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "autorename": false,
+            "fromPath": "/  Law/Bin/old.pdf",
+            "toPath": "/  Law/ Case A/Drafts/old.pdf"
+          }
+        ],
+        "fn": "movePath"
+      }
+    ],
+    "fn": "storage_move",
+    "output": {
+      "metadata": {
+        ".tag": "file",
+        "client_modified": "2026-11-17T12:00:03Z",
+        "content_hash": "bcf1ba1156cb54657b6a3b4fb2bc2e69bca4953b950b8050a716103f049f7401",
+        "id": "id:f0003",
+        "is_downloadable": true,
+        "name": "old.pdf",
+        "path_display": "/  Law/ Case A/Drafts/old.pdf",
+        "path_lower": "/  law/ case a/drafts/old.pdf",
+        "rev": "rev000003",
+        "server_modified": "2026-11-17T12:00:03Z",
+        "size": 8
+      }
+    },
+    "params": {
+      "from_path": "/  Law/Bin/old.pdf",
+      "to_path": "/  Law/ Case A/Drafts/old.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_move by link, autorename": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "autorename": true,
+            "fromSharedLink": "https://www.dropbox.com/scl/fo/fake0001?dl=0",
+            "toPath": "/  Law/ Case A moved"
+          }
+        ],
+        "fn": "movePath"
+      }
+    ],
+    "fn": "storage_move",
+    "output": {
+      "metadata": {
+        ".tag": "folder",
+        "id": "id:F0002",
+        "name": " Case A moved",
+        "path_display": "/  Law/ Case A moved",
+        "path_lower": "/  law/ case a moved"
+      }
+    },
+    "params": {
+      "autorename": true,
+      "from_human_link": "https://www.dropbox.com/scl/fo/fake0001?dl=0",
+      "to_path": "/  Law/ Case A moved"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_rename by path": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "newName": " older.pdf",
+            "path": "/  Law/Bin/old.pdf"
+          }
+        ],
+        "fn": "renamePath"
+      }
+    ],
+    "fn": "storage_rename",
+    "output": {
+      "metadata": {
+        ".tag": "file",
+        "client_modified": "2026-11-17T12:00:03Z",
+        "content_hash": "bcf1ba1156cb54657b6a3b4fb2bc2e69bca4953b950b8050a716103f049f7401",
+        "id": "id:f0003",
+        "is_downloadable": true,
+        "name": " older.pdf",
+        "path_display": "/  Law/Bin/ older.pdf",
+        "path_lower": "/  law/bin/ older.pdf",
+        "rev": "rev000003",
+        "server_modified": "2026-11-17T12:00:03Z",
+        "size": 8
+      }
+    },
+    "params": {
+      "new_name": " older.pdf",
+      "path": "/  Law/Bin/old.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_rename by link": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "newName": " Case A2",
+            "sharedLink": "https://www.dropbox.com/scl/fo/fake0001?dl=0"
+          }
+        ],
+        "fn": "renamePath"
+      }
+    ],
+    "fn": "storage_rename",
+    "output": {
+      "metadata": {
+        ".tag": "folder",
+        "id": "id:F0002",
+        "name": " Case A2",
+        "path_display": "/  law/ Case A2",
+        "path_lower": "/  law/ case a2"
+      }
+    },
+    "params": {
+      "human_link": "https://www.dropbox.com/scl/fo/fake0001?dl=0",
+      "new_name": " Case A2"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_delete by path": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/Bin/old.pdf"
+          }
+        ],
+        "fn": "deletePath"
+      }
+    ],
+    "fn": "storage_delete",
+    "output": {
+      "deleted": true,
+      "path": "/  Law/Bin/old.pdf"
+    },
+    "params": {
+      "path": "/  Law/Bin/old.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_delete by link": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "sharedLink": "https://www.dropbox.com/scl/fo/fake0002?dl=0"
+          }
+        ],
+        "fn": "deletePath"
+      }
+    ],
+    "fn": "storage_delete",
+    "output": {
+      "deleted": true,
+      "path": "/  law/ case a/client uploads/statement.pdf"
+    },
+    "params": {
+      "human_link": "https://www.dropbox.com/scl/fo/fake0002?dl=0"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_import_url to a path, for a case": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/Bin/a.pdf",
+            "url": "https://files.example/a.pdf"
+          }
+        ],
+        "fn": "saveUrl"
+      }
+    ],
+    "fn": "storage_import_url",
+    "output": {
+      "metadata": {
+        ".tag": "file",
+        "client_modified": "2026-11-17T12:00:04Z",
+        "content_hash": "f00a5bafd8ada5ac285c3d2636431b69f939e89856d7d381b6575e8e1b1c9081",
+        "id": "id:f0004",
+        "is_downloadable": true,
+        "name": "a.pdf",
+        "path_display": "/  Law/Bin/a.pdf",
+        "path_lower": "/  law/bin/a.pdf",
+        "rev": "rev000004",
+        "server_modified": "2026-11-17T12:00:04Z",
+        "size": 16
+      },
+      "path": "/  Law/Bin/a.pdf",
+      "status": "complete"
+    },
+    "params": {
+      "case_id": "C1",
+      "path": "/  Law/Bin/a.pdf",
+      "url": "https://files.example/a.pdf"
+    },
+    "registered": [
+      {
+        "createdBy": null,
+        "entry": {
+          ".tag": "file",
+          "client_modified": "2026-11-17T12:00:04Z",
+          "content_hash": "f00a5bafd8ada5ac285c3d2636431b69f939e89856d7d381b6575e8e1b1c9081",
+          "id": "id:f0004",
+          "is_downloadable": true,
+          "name": "a.pdf",
+          "path_display": "/  Law/Bin/a.pdf",
+          "path_lower": "/  law/bin/a.pdf",
+          "rev": "rev000004",
+          "server_modified": "2026-11-17T12:00:04Z",
+          "size": 16
+        },
+        "eventSource": "automation",
+        "links": [
+          {
+            "id": "C1",
+            "type": "case"
+          }
+        ]
+      }
+    ],
+    "sql": []
+  },
+  "storage_import_url to a link, no wait, a contact": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "filename": " a.pdf",
+            "sharedLink": "https://www.dropbox.com/scl/fo/fake0001?dl=0",
+            "subfolder": "Client Uploads",
+            "timeoutMs": 90000,
+            "url": "https://files.example/a.pdf",
+            "wait": false
+          }
+        ],
+        "fn": "saveUrl"
+      }
+    ],
+    "fn": "storage_import_url",
+    "output": {
+      "metadata": {
+        ".tag": "file",
+        "client_modified": "2026-11-17T12:00:04Z",
+        "content_hash": "f00a5bafd8ada5ac285c3d2636431b69f939e89856d7d381b6575e8e1b1c9081",
+        "id": "id:f0004",
+        "is_downloadable": true,
+        "name": " a.pdf",
+        "path_display": "/  Law/ Case A/Client Uploads/ a.pdf",
+        "path_lower": "/  law/ case a/client uploads/ a.pdf",
+        "rev": "rev000004",
+        "server_modified": "2026-11-17T12:00:04Z",
+        "size": 16
+      },
+      "path": "/  Law/ Case A/Client Uploads/ a.pdf",
+      "status": "complete"
+    },
+    "params": {
+      "contact_id": 7,
+      "filename": " a.pdf",
+      "human_link": "https://www.dropbox.com/scl/fo/fake0001?dl=0",
+      "subfolder": "Client Uploads",
+      "timeout_ms": 90000,
+      "url": "https://files.example/a.pdf",
+      "wait": false
+    },
+    "registered": [
+      {
+        "createdBy": null,
+        "entry": {
+          ".tag": "file",
+          "client_modified": "2026-11-17T12:00:04Z",
+          "content_hash": "f00a5bafd8ada5ac285c3d2636431b69f939e89856d7d381b6575e8e1b1c9081",
+          "id": "id:f0004",
+          "is_downloadable": true,
+          "name": " a.pdf",
+          "path_display": "/  Law/ Case A/Client Uploads/ a.pdf",
+          "path_lower": "/  law/ case a/client uploads/ a.pdf",
+          "rev": "rev000004",
+          "server_modified": "2026-11-17T12:00:04Z",
+          "size": 16
+        },
+        "eventSource": "automation",
+        "links": [
+          {
+            "id": 7,
+            "type": "contact"
+          }
+        ]
+      }
+    ],
+    "sql": []
+  },
+  "parse_pdf by path": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/ Case A/Client Uploads/Statement.pdf"
+          }
+        ],
+        "fn": "downloadFile"
+      }
+    ],
+    "fn": "parse_pdf",
+    "output": {
+      "from_matched": null,
+      "pages_returned": 1,
+      "text": "parsed 18 bytes",
+      "text_length": 18,
+      "to_matched": null,
+      "total_pages": 1,
+      "truncated": false
+    },
+    "params": {
+      "dropbox_path": "/  Law/ Case A/Client Uploads/Statement.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "parse_pdf by link with a credential": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "credentialId": 21,
+            "sharedLink": "https://www.dropbox.com/scl/fo/fake0002?dl=0"
+          }
+        ],
+        "fn": "downloadFile"
+      }
+    ],
+    "fn": "parse_pdf",
+    "output": {
+      "from_matched": null,
+      "pages_returned": 1,
+      "text": "parsed 18 bytes",
+      "text_length": 18,
+      "to_matched": null,
+      "total_pages": 1,
+      "truncated": false
+    },
+    "params": {
+      "credential_id": 21,
+      "dropbox_link": "https://www.dropbox.com/scl/fo/fake0002?dl=0"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "parse_pdf by url": {
+    "ai": [],
+    "calls": [],
+    "fn": "parse_pdf",
+    "output": {
+      "from_matched": null,
+      "pages_returned": 1,
+      "text": "parsed 13 bytes",
+      "text_length": 13,
+      "to_matched": null,
+      "total_pages": 1,
+      "truncated": false
+    },
+    "params": {
+      "url": "https://court.example/1.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "query_ai with a file by path": {
+    "ai": [
+      {
+        "attachments": [
+          {
+            "data_base64": "UE5HIGJ5dGVz",
+            "media_type": "image/png",
+            "type": "image"
+          }
+        ],
+        "consumerRef": "query_ai",
+        "inlineSystem": "p",
+        "max_tokens": 1024,
+        "model": "claude-sonnet-4-6",
+        "outputType": "text",
+        "userInput": null
+      }
+    ],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/ Case A/Drafts/scan.png"
+          }
+        ],
+        "fn": "downloadFile"
+      }
+    ],
+    "fn": "query_ai",
+    "output": "said",
+    "params": {
+      "file_dropbox_path": "/  Law/ Case A/Drafts/scan.png",
+      "prompt": "p"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "query_ai with a file by link and a credential": {
+    "ai": [
+      {
+        "attachments": [
+          {
+            "data_base64": "JVBERi0xLjcgc3RhdGVtZW50",
+            "media_type": "application/pdf",
+            "type": "document"
+          }
+        ],
+        "consumerRef": "query_ai",
+        "inlineSystem": "p",
+        "max_tokens": 1024,
+        "model": "claude-sonnet-4-6",
+        "outputType": "text",
+        "userInput": null
+      }
+    ],
+    "calls": [
+      {
+        "args": [
+          {
+            "credentialId": 21,
+            "sharedLink": "https://www.dropbox.com/scl/fo/fake0002?dl=0"
+          }
+        ],
+        "fn": "downloadFile"
+      }
+    ],
+    "fn": "query_ai",
+    "output": "said",
+    "params": {
+      "credential_id": 21,
+      "file_dropbox_link": "https://www.dropbox.com/scl/fo/fake0002?dl=0",
+      "prompt": "p"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "query_ai with a file by url": {
+    "ai": [
+      {
+        "attachments": [
+          {
+            "type": "document",
+            "url": "https://x.example/a.pdf"
+          }
+        ],
+        "consumerRef": "query_ai",
+        "inlineSystem": "p",
+        "max_tokens": 1024,
+        "model": "claude-sonnet-4-6",
+        "outputType": "text",
+        "userInput": null
+      }
+    ],
+    "calls": [],
+    "fn": "query_ai",
+    "output": "said",
+    "params": {
+      "file_url": "https://x.example/a.pdf",
+      "prompt": "p"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "query_ai text only": {
+    "ai": [
+      {
+        "consumerRef": "query_ai",
+        "inlineSystem": "p",
+        "max_tokens": 1024,
+        "model": "claude-sonnet-4-6",
+        "outputType": "text",
+        "userInput": "text"
+      }
+    ],
+    "calls": [],
+    "fn": "query_ai",
+    "output": "said",
+    "params": {
+      "input": "text",
+      "prompt": "p"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_move by path, a source that is not there": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "autorename": false,
+            "fromPath": "/  Law/ Case A/nothing.pdf",
+            "toPath": "/  Law/ Case A/Drafts/n.pdf"
+          }
+        ],
+        "fn": "movePath"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "dropbox path/not_found/.. (409)"
+    },
+    "fn": "storage_move",
+    "params": {
+      "from_path": "/  Law/ Case A/nothing.pdf",
+      "to_path": "/  Law/ Case A/Drafts/n.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_rename by path, a file that is not there": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "newName": "n.pdf",
+            "path": "/  Law/ Case A/nothing.pdf"
+          }
+        ],
+        "fn": "renamePath"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "dropbox path/not_found/.. (409)"
+    },
+    "fn": "storage_rename",
+    "params": {
+      "new_name": "n.pdf",
+      "path": "/  Law/ Case A/nothing.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_delete of the root": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/"
+          }
+        ],
+        "fn": "deletePath"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "dropbox: refusing to delete root path"
+    },
+    "fn": "storage_delete",
+    "params": {
+      "path": "/"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_delete by path, a file that is not there": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/ Case A/nothing.pdf"
+          }
+        ],
+        "fn": "deletePath"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "dropbox path/not_found/.. (409)"
+    },
+    "fn": "storage_delete",
+    "params": {
+      "path": "/  Law/ Case A/nothing.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_list of a folder that is not there": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/No Such Folder",
+            "recursive": false
+          }
+        ],
+        "fn": "listFolder"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "dropbox path/not_found/.. (409)"
+    },
+    "fn": "storage_list",
+    "params": {
+      "path": "/  Law/No Such Folder"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_human_link of a path that is not there": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/ Case A/nothing.pdf"
+          }
+        ],
+        "fn": "getOrCreateSharedLink"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "dropbox path/not_found/.. (409)"
+    },
+    "fn": "storage_human_link",
+    "params": {
+      "path": "/  Law/ Case A/nothing.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "parse_pdf by path, a file that is not there": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/ Case A/nothing.pdf"
+          }
+        ],
+        "fn": "downloadFile"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "parse_pdf: dropbox path/not_found/.. (409)"
+    },
+    "fn": "parse_pdf",
+    "params": {
+      "dropbox_path": "/  Law/ Case A/nothing.pdf"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "query_ai with a file by path that is not there": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "path": "/  Law/ Case A/nothing.pdf"
+          }
+        ],
+        "fn": "downloadFile"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "query_ai: dropbox path/not_found/.. (409)"
+    },
+    "fn": "query_ai",
+    "params": {
+      "file_dropbox_path": "/  Law/ Case A/nothing.pdf",
+      "prompt": "p"
+    },
+    "registered": [],
+    "sql": []
+  },
+  "storage_import_url with a link and no file name": {
+    "ai": [],
+    "calls": [
+      {
+        "args": [
+          {
+            "sharedLink": "https://www.dropbox.com/scl/fo/fake0001?dl=0",
+            "url": "https://files.example/a.pdf"
+          }
+        ],
+        "fn": "saveUrl"
+      }
+    ],
+    "error": {
+      "code": null,
+      "message": "dropbox: filename is required with sharedLink"
+    },
+    "fn": "storage_import_url",
+    "params": {
+      "human_link": "https://www.dropbox.com/scl/fo/fake0001?dl=0",
+      "url": "https://files.example/a.pdf"
+    },
+    "registered": [],
+    "sql": []
+  }
+}

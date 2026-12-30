@@ -1200,6 +1200,7 @@ Send a prompt (plus optional untrusted input text) to Claude and use the respons
 | `max_tokens` | integer | optional, default 1024, max 8192 | Response length cap. |
 | `timeout_ms` | integer | optional, default 20000, clamped 1000–60000 | Per-attempt API timeout. Long compositions at high `max_tokens` may need more than the 20s default. |
 | `output_var` | string | optional | Also copy the output into a named workflow variable for later steps (same convention as `query_db`). |
+| `file_url` / `file_dropbox_path` / `file_dropbox_link` / `file_asset_id` / `document_id` | string / integer | optional, at most one | A file (PDF or image, 20MB cap) attached to the request. `document_id` is the file's number in the document registry; on storage that keeps files by number it is the only way to name a stored file. Detail in `lib/internal_functions/ai.js` `__meta`. |
 
 Output access: in the **same step's** `set_vars`, use `{{this.output}}` (text) or `{{this.output.field}}` (json object). Later steps must use `output_var` — the next step's `this` is reset.
 
@@ -1258,7 +1259,7 @@ for the match-set registry, the citation contract and the stage map.
 
 #### `parse_pdf` (both engines)
 
-Extract text from a PDF (by URL, Dropbox path, or Dropbox file shared link) for use in later steps — e.g. feed `{{this.output.text}}` or an `output_var` into `query_ai`'s `input`. **Text-layer extraction only, no OCR** — scanned/image-only PDFs return empty text; for scans use `query_ai` with a file attachment instead. 25MB cap; page selection (`"2-4,6"`), `from_text`/`to_text` anchors, `max_length` truncation. Provide exactly one of `url` / `dropbox_path` / `dropbox_link`. Full param detail in `lib/internal_functions/pdf.js` `__meta`.
+Extract text from a PDF (by URL, Dropbox path, Dropbox file shared link, or the file's document number) for use in later steps — e.g. feed `{{this.output.text}}` or an `output_var` into `query_ai`'s `input`. **Text-layer extraction only, no OCR** — scanned/image-only PDFs return empty text; for scans use `query_ai` with a file attachment instead. 25MB cap; page selection (`"2-4,6"`), `from_text`/`to_text` anchors, `max_length` truncation. Provide exactly one of `url` / `dropbox_path` / `dropbox_link` / `document_id` (the file's number in the document registry; on storage that keeps files by number it is the only way to name a stored file, and a path or link is refused with `STORAGE_NEEDS_DOCUMENT_ID`). Full param detail in `lib/internal_functions/pdf.js` `__meta`.
 
 #### `render_submission_pdf` (workflow only) — X5
 
@@ -2165,7 +2166,8 @@ They replaced the `dropbox_*` functions on 2026-11-17 (same bodies, provider-
 neutral names: a shared link is a `human_link`); the live workflows were
 migrated in place, output keys unchanged.
 
-They are documented with the service that backs them, including the stage-aware
+Four of them, and `parse_pdf` and `query_ai`, also take a file by its document
+number (`document_id`). They are documented with the service that backs them, including the stage-aware
 case-folder logic and the naming-convention templates:
 **[Integrations → Dropbox](../04-Integrations/05-dropbox.md)**.
 
