@@ -53,7 +53,7 @@ jest.mock('../services/emailService', () => ({
 }));
 // The platform handle: a stand-in, and a count of who asked for it.
 const mockPlatform = { db: null, asked: 0, fails: null };
-jest.mock('../lib/platformDb', () => ({ platformDb: () => { mockPlatform.asked += 1; if (mockPlatform.fails) throw new Error(mockPlatform.fails); return mockPlatform.db; } }));
+jest.mock('../lib/platformDb', () => ({ wiredDb: () => { mockPlatform.asked += 1; if (mockPlatform.fails) throw new Error(mockPlatform.fails); return mockPlatform.db; } }));
 const mockTasks = [];
 jest.mock('../services/taskService', () => ({
   createTask: jest.fn(async (db, o) => { mockTasks.push(o); return { task_id: 501 }; }),

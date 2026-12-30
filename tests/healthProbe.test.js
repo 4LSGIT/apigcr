@@ -225,7 +225,7 @@ describe('check(db): a handle that is not the platform\'s is probed itself, with
   beforeEach(() => healthProbe._test({ viaPlatformDb: true }));
 
   test('the platform\'s own handle (the implicit tenant\'s request) is the platform answer: one cache, one probe', async () => {
-    const platform = require('../lib/platformDb').platformDb();
+    const platform = require('../lib/platformDb').wiredDb();
     expect(platform).toBe(mockMain);
     await expect(healthProbe.check(platform)).resolves.toBe(true);
     await expect(healthProbe.check()).resolves.toBe(true);
@@ -308,8 +308,8 @@ describe('check(db) when whose handle it is cannot be told (T8d-3)', () => {
     jest.resetModules();
     const platformQuery = jest.fn(async () => [[{ ok: 1 }], []]);
     jest.doMock('../lib/platformDb', () => ({
-      platformDb: () => ({ query: platformQuery }),
-      owns: () => { throw new Error('registry not readable'); },
+      wiredDb: () => ({ query: platformQuery }),
+      ownsWired: () => { throw new Error('registry not readable'); },
     }));
     const probe = require('../lib/healthProbe');   // required inside the test: the late require of platformDb resolves in this registry
     const theirs = { query: jest.fn(async () => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); }) };

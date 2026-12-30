@@ -6294,8 +6294,9 @@ COMMENTs are the schema's documentation).
   Instances refresh on their own timers, so for up to 60 s they differ.
 - A request reaches a tenant other than the implicit one through the request
   entry (T8c, below), so its pools are opened by requests as well as by the
-  per-tenant boot steps and the tick fan-out. `lib/platformDb.js` is
-  unchanged: the sink is the implicit tenant's main pool.
+  per-tenant boot steps and the tick fan-out. The alert sink
+  (`lib/platformDb.js`) is the main pool of its owner, `sinkOwner()` — the
+  implicit tenant.
 
 **Creating a tenant (T8e)** — `services/platform/provisionTenant.js` (the
 steps; its header is the contract), `services/platform/schemaTemplate.js`
@@ -6478,9 +6479,14 @@ the Tenants page's "Schema check", and the daily watch
   kept, or always with `?fresh=1` ("Check now"). A failed comparison is a
   code in a 200, is not kept, and removes what was kept. With more than one
   instance the list shows what THAT instance compared.
-- **Once a day** the watch runs at the end of tenant 1's error sweep
-  (`lib/alerting.js` `_watchSchemaDrift`, as the mail-provider watch does;
-  never in a dry run, never in another tenant's sweep). The state row
+- **Once a day** the watch runs at the end of the error sweep of the alert
+  sink's owner (`lib/alerting.js` `_watchSchemaDrift`, as the mail-provider
+  watch does; never in a dry run, never in another tenant's sweep). It takes
+  TWO handles by name, `run({ reference, sink }, …)`: `reference` is read for
+  its schema and nothing else and is always the implicit tenant's; `sink` is
+  that sweep's own handle and holds the alerts, the state row and the switch
+  `schema_drift_watch`. Today they are the one handle; a call that does not
+  name both does not run. The state row
   `app_settings.schema_drift_watch_state` holds `lease` (one conditional
   UPDATE takes the turn for 30 minutes, so of several instances one
   compares), `at` (written when a run FINISHES — a run that died, or could
@@ -6488,7 +6494,7 @@ the Tenants page's "Schema check", and the daily watch
   and `unread` (since which day, per tenant or `reference`) and `next`
   (the first tenant the 60 s budget did not reach: the next check starts
   there). Not due = three statements. The reference is read ONCE per run.
-  BEHIND raises `schema_drift` on tenant 1 — one row per tenant and UTC day,
+  BEHIND raises `schema_drift` on the sink — one row per tenant and UTC day,
   warning the first day, error after. A schema that cannot be read raises
   `schema_drift_unread` (per tenant, or one `schema_drift:unread:reference`
   and no comparison): error at once for a cause that does not pass
@@ -6819,19 +6825,46 @@ configurable), `lib/masterCredentials.js` (the cipher).
   a fake or a transaction connection for `db` and no ambient now throws.
 - **Platform sink — `lib/platformDb.js`**: `platformDb()` is where faults of
   the APPLICATION are written, whichever tenant's request tripped them: the
-  implicit tenant's main pool until T8. Each caller asks at the moment it
+  main pool of the sink's owner. Each caller asks at the moment it
   alerts — `lib/guestCode.js` too: handed the sink at boot (`setAlertDb`), it
   keeps a resolver, not the handle. Users (exact): `server.js` (the two
-  process guards, and one bare `platformDb()` at load so a pool module that
-  throws stops the boot instead of leaving a revision that answers 500),
-  `startup/init.js` (`guestCode.setAlertDb`, and the alert for a failed boot
-  step), `lib/responseObserver.js` and `lib/errorMiddleware.js` (a 5xx),
-  `lib/alerting.js` (a tenant's held digest, below) and `lib/guestCode.js`.
-  Not for a tenant's own data.
-- **What the sink may be told (T8d-3)** — it is a tenant's database (the
-  implicit one's), so the TEXT of a fault met for any other tenant never goes
-  into it. `platformDb.about(t)` → `{full, tenantId}`: `full` for the implicit
-  tenant, and for "no tenant" while the process has made one tenant object
+  process guards), `startup/init.js` (`guestCode.setAlertDb`, and the alert
+  for a failed boot step), `lib/responseObserver.js` and
+  `lib/errorMiddleware.js` (a 5xx), `lib/alerting.js` (a tenant's held
+  digest, below), `lib/guestCode.js`, and the modules that raise a coded
+  platform fact of their own (`lib/tenantRegistry.js`, `lib/tenantDb.js`,
+  `lib/tickFanOut.js`, `lib/frontDoor.js`, `lib/doorbellTenant.js`,
+  `lib/roGrants.js`). Not for a tenant's own data.
+- **The sink has ONE owner (R2a)** — `platformDb.sinkOwner()`, whose answer is
+  the implicit (environment-wired) tenant. Nothing else says whose database
+  the sink is: `platformDb()` is `tenantDb.getDb(sinkOwner())`, `owns(handle)`
+  and `about(t)` ask it, and the sites that decide by tenant ask
+  `isSinkOwner(t)` — (a) which database the operator's alert is written into
+  (`platformDb()`); (b) is THIS tenant the owner, so its own fault carries
+  the text there instead of a coded row (`about(t).full`, `raise`,
+  `tickFanOut.raiseTenantFailed`, `startup/init.js` `stepFailed`); (c) is
+  this the owner's own sweep or delivery, which does the operator's extras
+  (`lib/alerting.js`: the platform's last-resort slot, the schema drift
+  watch). The owner is asked again at each alert and never kept, so an
+  answer that changes while the process runs is followed. Moving the sink to
+  the platform tenant is a change of that one function (R2c, `ref/plans.md`).
+  NOT the sink, and asked for by another name so they do not move with it —
+  `platformDb.wiredDb()` / `ownsWired()`, the implicit tenant's main pool:
+  `server.js`'s one bare call at load (a pool module that throws stops the
+  boot instead of leaving a revision that answers 500), `lib/healthProbe.js`
+  (the process's default database), `lib/appBuild.js` (`min_client_build` is
+  the operator's SETTING, a row of the wired tenant's until the Platform
+  settings move) and `lib/operatorNotice.js` (R3). The schema drift watch
+  takes two handles for the same reason (below). No code asks `implicit()`
+  for a reason of the sink's: `tests/alertSinkOwner.sweep.test.js` lists
+  every site that names the wired tenant, with its reason, and fails on a
+  new one; `tests/alertSinkOwner.seam.test.js` and `.alerting.test.js` put
+  the platform tenant in the owner's place (wired tenant 3, as production)
+  and show each site following.
+- **What the sink may be told (T8d-3)** — it is a tenant's database (its
+  owner's — the implicit one's), so the TEXT of a fault met for any other tenant never goes
+  into it. `platformDb.about(t)` → `{full, tenantId}`: `full` for the sink's
+  owner, and for "no tenant" while the process has made one tenant object
   (`tenant.soleOrNull()` — a `provisioning` second row already counts);
   anything else gets a CODE. `platformDb.raise(t, full, coded)`: one row with the text on the
   sink when `full` (every alert of production today, byte for byte); otherwise
@@ -6859,7 +6892,8 @@ configurable), `lib/masterCredentials.js` (the cipher).
   nobody handed out: the ambient tenant, else the only tenant, else
   `ALERT_HANDLE_UNOWNED` (the row is still inserted; a critical pages the last
   resort; `runErrorSweep` rejects before any query). The last-resort slot is
-  one for the platform (the implicit tenant's criticals and unowned ones) and
+  one for the platform (the criticals of the sink's owner — the implicit
+  tenant — and unowned ones) and
   one PER other tenant (`fire({reason, tenantId})`), same content-free body.
   Closed hours: a tenant other than the implicit one whose zone is not known
   (`FIRM_TZ_UNSET` / `FIRM_TZ_NOT_LOADED`) has its digest HELD — nothing sent,
@@ -7031,7 +7065,7 @@ host list's time limit are per tenant and unchanged.
   the alert route), its SMS line and list, its mail credentials and
   `email_log`. `asOperator(db, fn)` runs `fn(db, null)` in place for tenant 1
   (unchanged byte for byte) and, for another tenant,
-  `fn(platformDb(), origin)` inside `tenant.run(implicit)`, so every read in
+  `fn(wiredDb(), origin)` inside `tenant.run(implicit)`, so every read in
   `fn` answers for the operator and none of the caller's settings decides
   where the notice goes; `mark(origin, mail)` puts `[tenant <id> <slug>]` in
   the subject and "From tenant <id> (<slug>)." at the top of the body. What is
@@ -7121,11 +7155,13 @@ host list's time limit are per tenant and unchanged.
   closed direction (`tests/frontDoor.tenants.test.js`).
 - **The force-update floor** (`min_client_build`, `lib/appBuild.js`) is a
   platform value: one build, one floor. `refreshMinBuild()` / `getMinBuild()`
-  take no handle (one passed the old way throws) and read `platformDb()`.
+  take no handle (one passed the old way throws) and read `wiredDb()`
+  (`lib/platformDb.js`: the wired tenant's row, by that name — not the alert
+  sink's handle).
 - **The health probe** (`GET /api/healthz`, `lib/healthProbe.js`) answers
   for the database of the host it is asked on: `check(req.db)` — the
-  platform's handle (or none: loopback, the maintenance path) is `SELECT 1`
-  on `platformDb()`; another tenant's handle is probed itself, with its own
+  wired tenant's handle (or none: loopback, the maintenance path) is `SELECT 1`
+  on `platformDb.wiredDb()`; another tenant's handle is probed itself, with its own
   cached answer (a WeakMap by handle), so a tenant's host says `down` when
   ITS database is and never reports another's. No ambient read, bounded 3 s
   (query timeout + race), cached 15 s, one probe in flight per database.
@@ -7275,7 +7311,7 @@ name — or skipped with nothing connected; it drops only what it created).
   for a first transient failure or timeout, an error for a second in a row)
   and does not stop the next. The platform sink gets a CODE and the tenant's
   id; the failure's text is written to that tenant's own database — one row,
-  not two, for the implicit tenant. The answer's top level is the implicit tenant's own result,
+  not two, for the sink's owner (the implicit tenant). The answer's top level is the implicit tenant's own result,
   and a 500 still means ITS claim failed; `tenants: [{id, ok, …}]` is the one
   new key, only when more than one ran, errors as codes. With one tenant
   `plan()` is null before it looks at the request: one pass on `req.db`, no

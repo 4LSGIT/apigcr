@@ -874,8 +874,61 @@ time-limited), never a bypass account.
     slice, none started:
   - **R2 — the alert sink.** Where the operator's alerts are written and
     mailed from, the last-resort slot and the operator's address
-    (`lib/alerting.js`, `lib/alertLastResort.js`, `lib/platformDb.js`).
-    What the platform tenant needs before it can mail an alert, the script
+    (`lib/alerting.js`, `lib/alertLastResort.js`, `lib/platformDb.js`). In
+    three steps:
+    - **R2a — one owner (in the code).** `lib/platformDb.js` `sinkOwner()`
+      answers whose database the sink is, and every site asks it: the handle
+      (`platformDb()`, `owns`), whether a tenant's own fault carries its text
+      there (`about`, `raise`, `isSinkOwner` in `lib/tickFanOut.js` and
+      `startup/init.js`), and whose sweep and criticals are the operator's
+      (`lib/alerting.js`: the last-resort slot, the drift watch). Its answer
+      is the wired tenant, so nothing behaves differently. What is NOT the
+      sink asks for the wired tenant's pool by its own name (`wiredDb()`:
+      the boot's fail-fast call, the health probe, `min_client_build`,
+      operator notices), and the schema drift watch takes its reference
+      schema (always the wired tenant's) and its sink (alerts, state row,
+      switch) as two handles. `tests/alertSinkOwner.sweep.test.js` lists
+      every remaining `implicit()` with its reason.
+    - **R2b — data on tenant 1**, so that it can send mail and be read:
+      `alert_recipients`, a sender (`alert_from_email` or
+      `email_automations`) and the mail credential behind it,
+      `alert_critical_sms_to` and a line if texts are wanted, `app_url` (the
+      digest's links and buttons), an active superuser (the digest's
+      Acknowledge / Resolve buttons are minted as one), the Error Alert Sweep
+      job running on tenant 1 (it rides the tick fan-out), and
+      `firm_timezone`: an owner whose zone is not known has its own digest
+      HELD (`tests/alertSinkOwner.alerting.test.js` pins it).
+    - **R2c — the flip.** `sinkOwner()` answers the platform tenant when env
+      `ALERT_SINK=platform`, and the wired tenant whenever the platform
+      tenant or its database is not available. That fallback is permanent,
+      not a migration aid: the platform tenant's database login is itself a
+      row of the registry, so a registry that cannot be read — the very
+      fault the sink must report — leaves no platform handle. The fallback is
+      decided inside `sinkOwner()`, so `platformDb()`, `owns()` and `about()`
+      agree with one another at every moment. Still to design there: a watchdog
+      on the WIRED tenant's sweep for a platform sweep that has gone stale
+      (the operator's sweep heartbeat is then tenant 1's
+      `alert_last_sweep_at`, and nobody else looks at it); the drift watch's
+      state row and switch are the sink's rows, so they start empty on
+      tenant 1 and a check may run on both stores in a day the owner changes
+      twice; a drift watch that CANNOT RUN only writes a line to the process
+      log and raises nothing — `run()` handed a bad pair of handles answers
+      `reason: 'error'` (`DRIFT_WATCH_HANDLES`), and when the reference
+      handle cannot be had at all (`tenantDb.getDb(implicit())` throws in
+      `lib/alerting.js` `_watchSchemaDrift`) the sweep logs "the schema drift
+      watch did not run". While reference and sink are one handle that cannot
+      happen on a sweep that is running; once they are two it can, every day,
+      unseen, so R2c raises an alert on the sink for it (a warning the first
+      day, an error from the second, as `schema_drift_unread` does);
+      `guestCode.setAlertDb(platformDb())` in `startup/init.js` keeps
+      a resolver only while `owns()` says the handle is the sink's at that
+      moment — true by construction while the fallback is inside
+      `sinkOwner()`. TO BE RULED before R2c: the firm then becomes "another
+      tenant" — its 5xx, failed tick pass and failed boot step reach the
+      operator as a coded row, the text of a 5xx or a tick failure goes to
+      the firm's own System Alerts, and the text of a failed boot step and of
+      a process guard's fault is in the process log alone.
+    For R2b: what the platform tenant needs before it can mail an alert, the script
     that seeds its sweep job (`scripts/tenantAlertSweepSeed.js`) and the
     read-only gate (`scripts/tenantAlertReadiness.js`, GO = it can deliver)
     are in `ref/TENANCY_RUNBOOK.md` "Alert mail on the platform tenant";

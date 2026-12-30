@@ -640,15 +640,15 @@ gated('schema drift on a real engine', () => {
     const err = jest.spyOn(console, 'error').mockImplementation(() => {});
     await inSchema(SRC, ['ALTER TABLE log ADD COLUMN drift_watch_one INT NULL']);
     try {
-      expect(await watch.run(one, { tenants, poolFor: () => two, now: NOW })).toEqual({ ...RAN, checked: 1, behind: 1, raised: 1 });
+      expect(await watch.run({ reference: one, sink: one }, { tenants, poolFor: () => two, now: NOW })).toEqual({ ...RAN, checked: 1, behind: 1, raised: 1 });
       expect(await state()).toEqual({ at: '2026-12-29T12:00:00.000Z', behind: { 2: { since: '2026-12-29' } }, unread: {}, next: null });   // finished: stamped, the lease given back
-      expect(await watch.run(one, { tenants, poolFor: () => two, now: NOW + DAY - 1000 })).toMatchObject({ ran: false, reason: 'not_due' });
+      expect(await watch.run({ reference: one, sink: one }, { tenants, poolFor: () => two, now: NOW + DAY - 1000 })).toMatchObject({ ran: false, reason: 'not_due' });
       // two instances at the same minute of the next day: one compares
-      const both = await Promise.all([watch.run(one, { tenants, poolFor: () => two, now: NOW + DAY }), watch.run(one, { tenants, poolFor: () => two, now: NOW + DAY + 7 })]);
+      const both = await Promise.all([watch.run({ reference: one, sink: one }, { tenants, poolFor: () => two, now: NOW + DAY }), watch.run({ reference: one, sink: one }, { tenants, poolFor: () => two, now: NOW + DAY + 7 })]);
       expect(both.map((r) => r.ran).sort()).toEqual([false, true]);
       // the same day again, the stamp damaged by hand: due, compared — and the day's row is not written twice
       await root.query(`UPDATE \`${SRC}\`.app_settings SET \`value\` = JSON_SET(\`value\`, '$.at', 'damaged') WHERE \`key\` = ?`, [watch.STATE_KEY]);
-      expect(await watch.run(one, { tenants, poolFor: () => two, now: NOW + DAY + 60000 })).toEqual({ ...RAN, checked: 1, behind: 1, raised: 0 });
+      expect(await watch.run({ reference: one, sink: one }, { tenants, poolFor: () => two, now: NOW + DAY + 60000 })).toEqual({ ...RAN, checked: 1, behind: 1, raised: 0 });
       let got = await alerts();
       expect(got.map((a) => [a.source, a.kind, a.group_key, a.severity, a.dedup_key])).toEqual([
         ['app', 'schema_drift', 'schema_drift:2', 'warning', 'schema_drift:2:2026-12-29'],
@@ -660,10 +660,10 @@ gated('schema drift on a real engine', () => {
       // a run that died holds a lease and stamped nothing: inside the half hour nobody compares, after it the check runs the same day
       const T3 = NOW + 2 * DAY + 60000;
       await setState({ ...(await state()), at: iso(NOW), lease: iso(T3 - watch.LEASE_MS + 1000) });
-      expect(await watch.run(one, { tenants, poolFor: () => blind, now: T3 })).toMatchObject({ ran: false, reason: 'not_due' });
+      expect(await watch.run({ reference: one, sink: one }, { tenants, poolFor: () => blind, now: T3 })).toMatchObject({ ran: false, reason: 'not_due' });
       await setState({ ...(await state()), lease: iso(T3 - watch.LEASE_MS) });
       // …and this time the tenant's account cannot see its views: nothing is concluded, what was known stays, and it is an ERROR at once
-      expect(await watch.run(one, { tenants, poolFor: () => blind, now: T3 })).toEqual({ ...RAN, unread: 1, raised: 1 });
+      expect(await watch.run({ reference: one, sink: one }, { tenants, poolFor: () => blind, now: T3 })).toEqual({ ...RAN, unread: 1, raised: 1 });
       expect(await state()).toEqual({ at: iso(T3), behind: { 2: { since: '2026-12-29' } }, unread: { 2: { since: '2026-12-31' } }, next: null });
       got = await alerts();
       expect(got.slice(2).map((a) => [a.kind, a.group_key, a.severity, a.dedup_key, a.message])).toEqual([
@@ -674,14 +674,54 @@ gated('schema drift on a real engine', () => {
 
       // readable and in step the next day: both forgotten; switched off: not even the turn
       await inSchema(SRC, ['ALTER TABLE log DROP COLUMN drift_watch_one']);
-      expect(await watch.run(one, { tenants, poolFor: () => two, now: T3 + DAY })).toEqual({ ...RAN, checked: 1 });
+      expect(await watch.run({ reference: one, sink: one }, { tenants, poolFor: () => two, now: T3 + DAY })).toEqual({ ...RAN, checked: 1 });
       expect(await state()).toEqual({ at: iso(T3 + DAY), behind: {}, unread: {}, next: null });
       await root.query(`INSERT INTO \`${SRC}\`.app_settings (\`key\`, \`value\`, is_secret, is_editable) VALUES (?, '0', 0, 0)`, [watch.SWITCH_KEY]);
-      expect(await watch.run(one, { tenants, poolFor: () => two, now: NOW + 9 * DAY })).toMatchObject({ ran: false, reason: 'switched_off' });
+      expect(await watch.run({ reference: one, sink: one }, { tenants, poolFor: () => two, now: NOW + 9 * DAY })).toMatchObject({ ran: false, reason: 'switched_off' });
       expect((await state()).at).toBe(iso(T3 + DAY));
       expect(await alerts()).toHaveLength(3);
     } finally {
       await root.query(`ALTER TABLE \`${SRC}\`.log DROP COLUMN drift_watch_one`).catch(() => {});
+      err.mockRestore();
+    }
+  });
+
+  // R2a: the reference schema and the operator's database are two handles. Here they are two SCHEMAS: the reference
+  // is tenant 1's, the sink is tenant 3's (any schema holding app_settings and system_alerts will do).
+  test('the watch with reference ≠ sink: the lease, the state row and the alert rows are the SINK\'s; the reference is read for its schema alone — and the switch left off on the reference does not stop it', async () => {
+    const watch = require('../services/platform/schemaDriftWatch');
+    const reference = pool({ database: SRC });
+    const sink = pool({ database: B });
+    const two = pool({ database: A, user: APP.user, password: APP.password });
+    const tenants = [{ id: 2, slug: 'acme' }];
+    const stateIn = async (schema) => (await rows(`SELECT \`value\` FROM \`${schema}\`.app_settings WHERE \`key\` = ?`, [watch.STATE_KEY])).map((r) => JSON.parse(r.value));
+    const alertsIn = (schema) => rows(`SELECT kind, group_key, severity, dedup_key FROM \`${schema}\`.system_alerts WHERE kind LIKE 'schema_drift%' ORDER BY id`);
+    const LATER = NOW + 20 * 24 * 60 * 60 * 1000;
+    const day = new Date(LATER).toISOString().slice(0, 10);
+    const RAN = { ran: true, checked: 0, behind: 0, raised: 0, unread: 0, skipped: 0 };
+    const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const refStateBefore = await stateIn(SRC);
+    const refAlertsBefore = await alertsIn(SRC);
+    expect((await rows(`SELECT \`value\` FROM \`${SRC}\`.app_settings WHERE \`key\` = ?`, [watch.SWITCH_KEY]))[0].value).toBe('0');   // off, on the reference
+    expect(await stateIn(B)).toEqual([]);
+    await inSchema(SRC, ['ALTER TABLE log ADD COLUMN drift_watch_two INT NULL']);
+    try {
+      // compared with the REFERENCE: acme lacks the column the reference gained (the sink's own schema lacks it too)
+      expect(await watch.run({ reference, sink }, { tenants, poolFor: () => two, now: LATER })).toEqual({ ...RAN, checked: 1, behind: 1, raised: 1 });
+      expect(await stateIn(B)).toEqual([{ at: new Date(LATER).toISOString(), behind: { 2: { since: day } }, unread: {}, next: null }]);
+      expect(await alertsIn(B)).toEqual([{ kind: 'schema_drift', group_key: 'schema_drift:2', severity: 'warning', dedup_key: `schema_drift:2:${day}` }]);
+      // the turn is the sink's: the stamp just written there makes the same day not due
+      expect(await watch.run({ reference, sink }, { tenants, poolFor: () => two, now: LATER + 1000 })).toMatchObject({ ran: false, reason: 'not_due' });
+      // nothing of it on the reference: its state row and its alert rows are what they were
+      expect(await stateIn(SRC)).toEqual(refStateBefore);
+      expect(await alertsIn(SRC)).toEqual(refAlertsBefore);
+      // the other way round (reference: the sink's schema, without the column): acme is in step with THAT reference
+      await root.query(`DELETE FROM \`${B}\`.app_settings WHERE \`key\` = ?`, [watch.STATE_KEY]);
+      expect(await watch.run({ reference: sink, sink }, { tenants, poolFor: () => two, now: LATER + 2000 })).toEqual({ ...RAN, checked: 1 });
+    } finally {
+      await root.query(`ALTER TABLE \`${SRC}\`.log DROP COLUMN drift_watch_two`).catch(() => {});
+      await root.query(`DELETE FROM \`${B}\`.app_settings WHERE \`key\` = ?`, [watch.STATE_KEY]).catch(() => {});
+      await root.query(`DELETE FROM \`${B}\`.system_alerts WHERE kind LIKE 'schema_drift%'`).catch(() => {});
       err.mockRestore();
     }
   });

@@ -112,6 +112,7 @@ jest.mock('../lib/tenantDb', () => {
 jest.mock('../lib/platformDb', () => ({
   ...jest.requireActual('../lib/platformDb'),
   platformDb: () => { if (mockState.platformFails) throw new Error(mockState.platformFails); return mockState.platform; },
+  wiredDb: () => { if (mockState.platformFails) throw new Error(mockState.platformFails); return mockState.platform; },
 }));
 jest.mock('../services/emailService', () => ({ sendEmail: jest.fn() }));
 jest.mock('../services/phoneService', () => ({ sendSms: jest.fn() }));

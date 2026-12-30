@@ -34,7 +34,7 @@
 const mockAlerts = [];
 const mockSink = { name: 'platform-sink' };
 jest.mock('../lib/alerting', () => ({ alert: jest.fn((db, o) => { mockAlerts.push({ db, o }); }) }));
-jest.mock('../lib/platformDb', () => ({ platformDb: jest.fn(() => mockSink) }));
+jest.mock('../lib/platformDb', () => ({ platformDb: jest.fn(() => mockSink), isSinkOwner: (t) => t === require('../lib/tenant').implicit() }));
 
 const tenant = require('../lib/tenant');
 const tickFanOut = require('../lib/tickFanOut');

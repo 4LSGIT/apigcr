@@ -35,6 +35,10 @@
 // Every name is made up.
 'use strict';
 
+// R2a: the watch takes its two handles by name. One handle is both in every test here, as it is while the wired
+// tenant owns the alert sink; the two apart: tests/alertSinkOwner.seam.test.js.
+const oneDb = (db) => ({ reference: db, sink: db });
+
 // the recorder writes the row's dedup key where the watch then looks for it, as the real one does
 jest.mock('../lib/alerting', () => ({ alert: jest.fn(async (db, o) => { if (db && db.keys && !db.alertsLost) db.keys.add(o.dedup_key); }) }));
 
@@ -121,7 +125,7 @@ describe('when it compares', () => {
   test('no other tenant: nothing is read, not even the switch', async () => {
     const db = tenantOne();
     for (const tenants of [[], undefined, null, [{ id: 'x', slug: 'acme' }], [{ id: 2 }]]) {
-      expect(await watch.run(db, { tenants, poolFor: () => { throw new Error('never'); }, now: NOW })).toEqual({ ...IDLE, reason: 'no_tenants' });
+      expect(await watch.run(oneDb(db), { tenants, poolFor: () => { throw new Error('never'); }, now: NOW })).toEqual({ ...IDLE, reason: 'no_tenants' });
     }
     expect(db.sql).toEqual([]);
     expect(db.schema.sent).toEqual([]);
@@ -130,27 +134,27 @@ describe('when it compares', () => {
   test('switched off (the setting is 0): the turn is not taken and no schema is read; any other value is on', async () => {
     const off = tenantOne({ [watch.SWITCH_KEY]: ' 0 ' });
     const p = pools({ 2: behindSnap() });
-    expect(await watch.run(off, { tenants: [ACME], poolFor: p.poolFor, now: NOW })).toMatchObject({ ran: false, reason: 'switched_off' });
+    expect(await watch.run(oneDb(off), { tenants: [ACME], poolFor: p.poolFor, now: NOW })).toMatchObject({ ran: false, reason: 'switched_off' });
     expect(off.sql).toHaveLength(1);
     expect(off.settings[STATE]).toBeUndefined();
     expect(off.schema.sent).toEqual([]);
     for (const v of ['', '1', 'off', 'false', '00']) {
-      expect([v, (await watch.run(tenantOne({ [watch.SWITCH_KEY]: v }), { tenants: [ACME], poolFor: p.poolFor, now: NOW })).ran]).toEqual([v, true]);
+      expect([v, (await watch.run(oneDb(tenantOne({ [watch.SWITCH_KEY]: v })), { tenants: [ACME], poolFor: p.poolFor, now: NOW })).ran]).toEqual([v, true]);
     }
   });
 
   test('once in 24 hours: a second run inside the day costs three statements and reads no schema; the next day it compares again', async () => {
     const db = tenantOne();
     const p = pools({ 2: fake.base() });
-    expect(await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW })).toEqual(RAN_ONE());
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW })).toEqual(RAN_ONE());
     expect(stateOf(db)).toEqual({ at: '2026-12-29T12:00:00.000Z', behind: {}, unread: {}, next: null });
     const sent = p.handles[2].sent.length;
     expect([sent, db.schema.sent.length]).toEqual([11, 11]);
     const statements = db.sql.length;
-    expect(await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW + DAY_MS - 1 })).toEqual({ ...IDLE, reason: 'not_due' });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW + DAY_MS - 1 })).toEqual({ ...IDLE, reason: 'not_due' });
     expect(db.sql.length - statements).toBe(3);
     expect([p.handles[2].sent.length, db.schema.sent.length]).toEqual([sent, 11]);
-    expect(await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW + DAY_MS })).toMatchObject({ ran: true, checked: 1 });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW + DAY_MS })).toMatchObject({ ran: true, checked: 1 });
     expect(p.handles[2].sent).toHaveLength(2 * sent);
     expect(watch.CHECK_EVERY_MS).toBe(DAY_MS);
   });
@@ -158,7 +162,7 @@ describe('when it compares', () => {
   test('of two runs at once, one compares', async () => {
     const db = tenantOne();
     const p = pools({ 2: behindSnap() });
-    const both = await Promise.all([watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW }), watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW + 5 })]);
+    const both = await Promise.all([watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW }), watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW + 5 })]);
     expect(both.map((r) => r.ran).sort()).toEqual([false, true]);
     expect(raised()).toHaveLength(1);
   });
@@ -168,14 +172,14 @@ describe('when it compares', () => {
     const p = pools({ 2: behindSnap() });
     // the first run dies while it reads tenant 2: nothing of it is left but its lease
     const dies = (t) => { if (t.id === 2) { db.fail = /./; } return p.poolFor(t); };
-    expect(await watch.run(db, { tenants: [ACME], poolFor: dies, now: NOW })).toMatchObject({ ran: true, reason: 'error' });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: dies, now: NOW })).toMatchObject({ ran: true, reason: 'error' });
     db.fail = null;
     expect(stateOf(db)).toEqual({ lease: '2026-12-29T12:00:00.000Z' });
     // inside the lease nobody else compares
-    expect(await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW + watch.LEASE_MS - 1 })).toEqual({ ...IDLE, reason: 'not_due' });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW + watch.LEASE_MS - 1 })).toEqual({ ...IDLE, reason: 'not_due' });
     // the lease has lapsed: the same day's check runs after all
     const later = NOW + watch.LEASE_MS;
-    expect(await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: later })).toMatchObject({ ran: true, checked: 1, behind: 1, raised: 1 });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: later })).toMatchObject({ ran: true, checked: 1, behind: 1, raised: 1 });
     expect(stateOf(db)).toEqual({ at: new Date(later).toISOString(), behind: { 2: { since: '2026-12-29' } }, unread: {}, next: null });
     expect(watch.LEASE_MS).toBe(30 * 60 * 1000);
     expect(watch.LEASE_MS).toBeGreaterThan(10 * watch.BUDGET_MS);
@@ -191,20 +195,20 @@ describe('when it compares', () => {
     ['no stamp', '{"behind":{}}'],
   ])('a damaged state row (%s) means due, never "checked"', async (_what, value) => {
     const db = tenantOne({ [STATE]: value });
-    expect((await watch.run(db, { tenants: [ACME], poolFor: pools({ 2: fake.base() }).poolFor, now: NOW })).ran).toBe(true);
+    expect((await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({ 2: fake.base() }).poolFor, now: NOW })).ran).toBe(true);
     expect(stateOf(db)).toEqual({ at: '2026-12-29T12:00:00.000Z', behind: {}, unread: {}, next: null });
   });
 
   test.each([['at'], ['lease']])('a stamp a few minutes ahead (another instance\'s clock) in `%s` is a turn just taken', async (k) => {
     const db = tenantOne({ [STATE]: JSON.stringify({ [k]: new Date(NOW + 4 * 60 * 1000).toISOString() }) });
-    expect((await watch.run(db, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).reason).toBe('not_due');
+    expect((await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).reason).toBe('not_due');
   });
 });
 
 describe('what it raises', () => {
   test('a tenant that is behind: ONE alert on tenant 1\'s handle — a warning the first day, deduped by tenant and day; the reference is read once', async () => {
     const db = tenantOne();
-    const out = await watch.run(db, { tenants: [BIRCH, ACME, { id: 4, slug: 'cedar' }], poolFor: pools({ 2: behindSnap(), 3: fake.base(), 4: fake.base() }).poolFor, now: NOW });
+    const out = await watch.run(oneDb(db), { tenants: [BIRCH, ACME, { id: 4, slug: 'cedar' }], poolFor: pools({ 2: behindSnap(), 3: fake.base(), 4: fake.base() }).poolFor, now: NOW });
     expect(out).toEqual({ ...RAN, checked: 3, behind: 1, raised: 1 });
     expect(db.schema.sent).toHaveLength(11);                                 // three tenants, one reading of the reference
     expect(alert).toHaveBeenCalledTimes(1);
@@ -227,37 +231,37 @@ describe('what it raises', () => {
   test('still behind at the next day\'s check: an error, since the first day; in step again: forgotten, and a later lapse starts as a warning', async () => {
     const db = tenantOne();
     let p = pools({ 2: behindSnap() });
-    await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW });
-    await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW + DAY_MS });
-    await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW + 2 * DAY_MS });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW + DAY_MS });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW + 2 * DAY_MS });
     expect(raised().map((o) => [o.severity, o.dedup_key, o.context.since])).toEqual([
       ['warning', 'schema_drift:2:2026-12-29', '2026-12-29'],
       ['error', 'schema_drift:2:2026-12-30', '2026-12-29'],
       ['error', 'schema_drift:2:2026-12-31', '2026-12-29'],
     ]);
     p = pools({ 2: fake.base() });
-    expect(await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW + 3 * DAY_MS })).toMatchObject({ checked: 1, behind: 0, raised: 0 });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW + 3 * DAY_MS })).toMatchObject({ checked: 1, behind: 0, raised: 0 });
     expect(stateOf(db).behind).toEqual({});
     p = pools({ 2: behindSnap() });
-    await watch.run(db, { tenants: [ACME], poolFor: p.poolFor, now: NOW + 4 * DAY_MS });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: p.poolFor, now: NOW + 4 * DAY_MS });
     expect(raised()[3]).toMatchObject({ severity: 'warning', dedup_key: 'schema_drift:2:2027-01-02', context: { since: '2027-01-02' } });
   });
 
   test('`raised` is the rows this run wrote: a row already there for the day is not asked for again, and one the sink lost is not counted', async () => {
     const db = tenantOne();
     db.keys.add('schema_drift:2:2026-12-29');
-    expect(await watch.run(db, { tenants: [ACME, BIRCH], poolFor: pools({ 2: behindSnap(), 3: behindSnap() }).poolFor, now: NOW })).toEqual({ ...RAN, checked: 2, behind: 2, raised: 1 });
+    expect(await watch.run(oneDb(db), { tenants: [ACME, BIRCH], poolFor: pools({ 2: behindSnap(), 3: behindSnap() }).poolFor, now: NOW })).toEqual({ ...RAN, checked: 2, behind: 2, raised: 1 });
     expect(raised().map((o) => o.dedup_key)).toEqual(['schema_drift:3:2026-12-29']);
     const lost = tenantOne();
     lost.alertsLost = true;
     alert.mockClear();
-    expect(await watch.run(lost, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW })).toEqual({ ...RAN, checked: 1, behind: 1, raised: 0 });
+    expect(await watch.run(oneDb(lost), { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW })).toEqual({ ...RAN, checked: 1, behind: 1, raised: 0 });
     expect(alert).toHaveBeenCalledTimes(1);
   });
 
   test('only ahead, a comment, a custom column no field accounts for: nothing is raised, and the tenant is not "behind"', async () => {
     const db = tenantOne({ [STATE]: JSON.stringify({ behind: { 2: { since: '2026-12-20' } } }) });
-    expect(await watch.run(db, { tenants: [ACME], poolFor: pools({ 2: aheadSnap() }).poolFor, now: NOW })).toEqual(RAN_ONE());
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({ 2: aheadSnap() }).poolFor, now: NOW })).toEqual(RAN_ONE());
     expect(alert).not.toHaveBeenCalled();
     expect(stateOf(db).behind).toEqual({});
   });
@@ -268,7 +272,7 @@ describe('what it raises', () => {
     for (let i = 0; i < 14; i += 1) ref.tables[`t_${String(i).padStart(2, '0')}`] = { engine: 'InnoDB', collation: 'utf8mb4_general_ci', comment: '' };
     snap.tables.only_here = ref.tables.t_00;
     const db = tenantOne({}, ref);
-    await watch.run(db, { tenants: [ACME], poolFor: pools({ 2: snap }).poolFor, now: NOW });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({ 2: snap }).poolFor, now: NOW });
     const o = raised()[0];
     expect(o.title).toBe("Tenant acme's schema is behind tenant 1's (14 differences)");
     const lines = o.message.split('\n');
@@ -287,7 +291,7 @@ describe('a schema that could not be read', () => {
   test('a tenant\'s: a code and no text; what was known about it stays; the others are still compared', async () => {
     const db = tenantOne({ [STATE]: JSON.stringify({ behind: { 2: { since: '2026-12-20' }, 3: { since: '2026-12-21' }, 9: { since: '2026-12-01' } } }) });
     const p = pools({ 2: failing('ECONNRESET'), 3: Object.assign(new Error('not a live tenant'), { code: 'TENANT_NOT_LOADED' }), 4: behindSnap() });
-    const out = await watch.run(db, { tenants: [ACME, BIRCH, { id: 4, slug: 'cedar' }], poolFor: p.poolFor, now: NOW });
+    const out = await watch.run(oneDb(db), { tenants: [ACME, BIRCH, { id: 4, slug: 'cedar' }], poolFor: p.poolFor, now: NOW });
     expect(out).toEqual({ ...RAN, checked: 1, behind: 1, raised: 3, unread: 2 });
     expect(raised().map((o) => [o.kind, o.group_key, o.severity, o.dedup_key, o.message.split('\n')[0]])).toEqual([
       ['schema_drift_unread', 'schema_drift:unread:2', 'warning', 'schema_drift:unread:2:2026-12-29', 'ECONNRESET. Nothing is concluded from this. Try: node scripts/tenants.js drift --only acme'],
@@ -306,18 +310,18 @@ describe('a schema that could not be read', () => {
   test('it does not stay a warning: the second day in a row is an error (a warning mails nobody); read again, it is forgotten and starts over', async () => {
     const db = tenantOne();
     const bad = pools({ 2: failing('ECONNRESET') });
-    await watch.run(db, { tenants: [ACME], poolFor: bad.poolFor, now: NOW });
-    await watch.run(db, { tenants: [ACME], poolFor: bad.poolFor, now: NOW + DAY_MS });
-    await watch.run(db, { tenants: [ACME], poolFor: bad.poolFor, now: NOW + 2 * DAY_MS });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: bad.poolFor, now: NOW });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: bad.poolFor, now: NOW + DAY_MS });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: bad.poolFor, now: NOW + 2 * DAY_MS });
     expect(raised().map((o) => [o.severity, o.dedup_key, o.context.since])).toEqual([
       ['warning', 'schema_drift:unread:2:2026-12-29', '2026-12-29'],
       ['error', 'schema_drift:unread:2:2026-12-30', '2026-12-29'],
       ['error', 'schema_drift:unread:2:2026-12-31', '2026-12-29'],
     ]);
     expect(stateOf(db).unread).toEqual({ 2: { since: '2026-12-29' } });
-    expect(await watch.run(db, { tenants: [ACME], poolFor: pools({ 2: fake.base() }).poolFor, now: NOW + 3 * DAY_MS })).toMatchObject({ checked: 1, unread: 0, raised: 0 });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({ 2: fake.base() }).poolFor, now: NOW + 3 * DAY_MS })).toMatchObject({ checked: 1, unread: 0, raised: 0 });
     expect(stateOf(db).unread).toEqual({});
-    await watch.run(db, { tenants: [ACME], poolFor: bad.poolFor, now: NOW + 4 * DAY_MS });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: bad.poolFor, now: NOW + 4 * DAY_MS });
     expect(raised()[3]).toMatchObject({ severity: 'warning', context: { since: '2027-01-02' } });
   });
 
@@ -336,7 +340,7 @@ describe('a schema that could not be read', () => {
     ['ERROR', failing('a code with spaces'), 'warning'],
   ])('on its first day %s is %s', async (code, how, severity) => {
     const db = tenantOne();
-    await watch.run(db, { tenants: [ACME], poolFor: pools({ 2: how }).poolFor, now: NOW });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({ 2: how }).poolFor, now: NOW });
     expect(raised().map((o) => [o.kind, o.context.code, o.severity])).toEqual([['schema_drift_unread', code, severity]]);
     expect(raised()[0].message.startsWith(`${code}. `)).toBe(true);
   });
@@ -345,7 +349,7 @@ describe('a schema that could not be read', () => {
     const db = tenantOne({ [STATE]: JSON.stringify({ behind: { 2: { since: '2026-12-20' } }, unread: { 3: { since: '2026-12-28' } }, next: 3 }) });
     db.schema.query = async () => { throw Object.assign(new Error('x'), { code: 'ER_QUERY_TIMEOUT' }); };
     const p = pools({ 2: fake.base(), 3: fake.base() });
-    const out = await watch.run(db, { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW });
+    const out = await watch.run(oneDb(db), { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW });
     expect(out).toEqual({ ...RAN, raised: 1, reference: 'DRIFT_TIMEOUT' });
     expect(p.handles).toEqual({});                                            // no tenant's pool was asked for
     expect(raised()).toEqual([{
@@ -357,24 +361,24 @@ describe('a schema that could not be read', () => {
     }]);
     // what was known stays, the day is NOT stamped, the lease is left to lapse
     expect(stateOf(db)).toEqual({ lease: '2026-12-29T12:00:00.000Z', behind: { 2: { since: '2026-12-20' } }, unread: { 3: { since: '2026-12-28' }, reference: { since: '2026-12-29' } }, next: 3 });
-    expect((await watch.run(db, { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW + watch.LEASE_MS - 1 })).reason).toBe('not_due');
+    expect((await watch.run(oneDb(db), { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW + watch.LEASE_MS - 1 })).reason).toBe('not_due');
     // half an hour later, still unreadable: tried, and the day's row is not written twice
-    expect(await watch.run(db, { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW + watch.LEASE_MS })).toEqual({ ...RAN, raised: 0, reference: 'DRIFT_TIMEOUT' });
+    expect(await watch.run(oneDb(db), { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW + watch.LEASE_MS })).toEqual({ ...RAN, raised: 0, reference: 'DRIFT_TIMEOUT' });
     expect(alert).toHaveBeenCalledTimes(1);
     // the next day, still: an error
-    await watch.run(db, { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW + DAY_MS });
+    await watch.run(oneDb(db), { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW + DAY_MS });
     expect(raised()[1]).toMatchObject({ severity: 'error', dedup_key: 'schema_drift:unread:reference:2026-12-30', context: { since: '2026-12-29' } });
     // readable again: compared from where the last check was to start, the reference forgotten, tenant 3 read and forgotten too
     delete db.schema.query;
     db.schema.query = fake.handle(fake.base(), { own: 'yc_the_reference_schema' }).query;
-    expect(await watch.run(db, { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW + DAY_MS + watch.LEASE_MS })).toEqual({ ...RAN, checked: 2 });
+    expect(await watch.run(oneDb(db), { tenants: [ACME, BIRCH], poolFor: p.poolFor, now: NOW + DAY_MS + watch.LEASE_MS })).toEqual({ ...RAN, checked: 2 });
     expect(stateOf(db)).toEqual({ at: new Date(NOW + DAY_MS + watch.LEASE_MS).toISOString(), behind: {}, unread: {}, next: null });
   });
 
   test('the reference\'s account cannot see: an error at once', async () => {
     const db = tenantOne();
     db.schema.query = fake.handle(fake.base(), { grants: fake.NO_SIGHT }).query;
-    expect(await watch.run(db, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).toMatchObject({ reference: 'DRIFT_BLIND:triggers', raised: 1 });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).toMatchObject({ reference: 'DRIFT_BLIND:triggers', raised: 1 });
     expect(raised()[0]).toMatchObject({ group_key: 'schema_drift:unread:reference', severity: 'error' });
   });
 });
@@ -389,18 +393,18 @@ describe('the budget, and where the next check starts', () => {
     const p = pools({ 2: fake.base(), 3: behindSnap(), 4: fake.base(), 5: fake.base() });
     const asked = [];
     const slowAfter = (n) => (t) => { asked.push(t.id); const h = p.poolFor(t); if (asked.length === n) at += watch.BUDGET_MS + 1; return h; };
-    expect(await watch.run(db, { tenants: four, poolFor: slowAfter(2), now: NOW })).toEqual({ ...RAN, checked: 2, behind: 1, raised: 1, skipped: 2 });
+    expect(await watch.run(oneDb(db), { tenants: four, poolFor: slowAfter(2), now: NOW })).toEqual({ ...RAN, checked: 2, behind: 1, raised: 1, skipped: 2 });
     expect(asked).toEqual([2, 3]);
     expect(raised().map((o) => o.kind)).toEqual(['schema_drift']);            // not reached is not "could not be read"
     expect(stateOf(db)).toEqual({ at: '2026-12-29T12:00:00.000Z', next: 4, behind: { 3: { since: '2026-12-29' }, 4: { since: '2026-12-20' } }, unread: { 5: { since: '2026-12-21' } } });
     // the next day starts at tenant 4 and goes round: 4, 5, 2 — then the budget again
     asked.length = 0;
-    expect(await watch.run(db, { tenants: four, poolFor: slowAfter(3), now: NOW + DAY_MS })).toMatchObject({ checked: 3, skipped: 1 });
+    expect(await watch.run(oneDb(db), { tenants: four, poolFor: slowAfter(3), now: NOW + DAY_MS })).toMatchObject({ checked: 3, skipped: 1 });
     expect(asked).toEqual([4, 5, 2]);
     expect(stateOf(db)).toMatchObject({ next: 3, behind: { 3: { since: '2026-12-29' } }, unread: {} });
     // everyone reached: from the lowest id again
     asked.length = 0;
-    expect(await watch.run(db, { tenants: four, poolFor: slowAfter(99), now: NOW + 2 * DAY_MS })).toMatchObject({ checked: 4, skipped: 0 });
+    expect(await watch.run(oneDb(db), { tenants: four, poolFor: slowAfter(99), now: NOW + 2 * DAY_MS })).toMatchObject({ checked: 4, skipped: 0 });
     expect(asked).toEqual([3, 4, 5, 2]);
     expect(stateOf(db).next).toBeNull();
   });
@@ -410,7 +414,7 @@ describe('the budget, and where the next check starts', () => {
       const db = tenantOne({ [STATE]: JSON.stringify({ next }) });
       const p = pools({});
       const asked = [];
-      await watch.run(db, { tenants: [{ id: 5, slug: 'dogwood' }, BIRCH, ACME], poolFor: (t) => { asked.push(t.id); return p.poolFor(t); }, now: NOW });
+      await watch.run(oneDb(db), { tenants: [{ id: 5, slug: 'dogwood' }, BIRCH, ACME], poolFor: (t) => { asked.push(t.id); return p.poolFor(t); }, now: NOW });
       expect([next, asked]).toEqual([next, order]);
     }
   });
@@ -419,7 +423,7 @@ describe('the budget, and where the next check starts', () => {
 describe('the state row', () => {
   test('entries that are not the watch\'s own are not believed', async () => {
     const db = tenantOne({ [STATE]: JSON.stringify({ behind: { 2: { since: 'last week' }, x: { since: '2026-12-01' }, 3: 'yes', reference: { since: '2026-12-01' } }, unread: { 2: { since: 5 }, reference: 'yes' } }) });
-    await watch.run(db, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW });
+    await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW });
     expect(raised()[0]).toMatchObject({ severity: 'warning', context: { since: '2026-12-29' } });
     expect(stateOf(db).behind).toEqual({ 2: { since: '2026-12-29' } });
   });
@@ -429,7 +433,7 @@ describe('the state row', () => {
     const p = pools({ 2: behindSnap() });
     const theirs = { lease: '2026-12-29T12:40:00.000Z', behind: { 7: { since: '2026-12-01' } } };
     const poolFor = (t) => { db.settings[STATE] = JSON.stringify(theirs); return p.poolFor(t); };
-    expect(await watch.run(db, { tenants: [ACME], poolFor, now: NOW })).toMatchObject({ ran: true, behind: 1 });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor, now: NOW })).toMatchObject({ ran: true, behind: 1 });
     expect(stateOf(db)).toEqual(theirs);
     expect(raised().map((o) => o.kind)).toEqual(['schema_drift']);            // losing the lease is not a failure to write
   });
@@ -437,7 +441,7 @@ describe('the state row', () => {
   test('a result that could not be written is an alert, not only a log line; the run still answers', async () => {
     const db = tenantOne();
     db.fail = /'\$\.behind'/;
-    const out = await watch.run(db, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW });
+    const out = await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW });
     expect(out).toEqual({ ...RAN, checked: 1, behind: 1, raised: 1 });
     expect(raised().map((o) => [o.kind, o.group_key, o.severity, o.dedup_key, o.context])).toEqual([
       ['schema_drift', 'schema_drift:2', 'warning', 'schema_drift:2:2026-12-29', { tenant_id: 2, behind: 1, ahead: 0, since: '2026-12-29' }],
@@ -457,9 +461,100 @@ describe('it never throws', () => {
   ])('%s: { reason: "error" }, a code in the log and no text', async (_what, fail) => {
     const db = tenantOne();
     db.fail = fail;
-    const out = await watch.run(db, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW });
+    const out = await watch.run(oneDb(db), { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW });
     expect(out.reason).toBe('error');
     expect(errors).toEqual(['[schemaDriftWatch] the check did not finish (ER_LOCK_WAIT_TIMEOUT)']);
+  });
+});
+
+// R2a: the reference schema and the operator's database are two handles, by name.
+describe('two handles: `reference` is read for its schema and nothing else, `sink` holds the alerts, the state and the switch', () => {
+  const apart = (sinkSettings = {}, refSnap = fake.base(), refSettings = {}) => {
+    const reference = tenantOne(refSettings, refSnap);
+    const sink = tenantOne(sinkSettings, fake.base());
+    jest.spyOn(reference.schema, 'query');
+    jest.spyOn(sink.schema, 'query');
+    return { reference, sink };
+  };
+
+  test('a tenant behind: every statement and the alert on the sink; the reference is asked for its schema alone', async () => {
+    const { reference, sink } = apart();
+    const out = await watch.run({ reference, sink }, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW });
+    expect(out).toEqual({ ...RAN, checked: 1, behind: 1, raised: 1 });
+    expect(reference.sql).toEqual([]);
+    expect(reference.settings).toEqual({});
+    expect(reference.keys.size).toBe(0);
+    expect(reference.schema.query).toHaveBeenCalled();
+    expect(sink.schema.query).not.toHaveBeenCalled();
+    expect(sink.sql.length).toBeGreaterThan(3);
+    expect(alert.mock.calls.map(([db]) => db)).toEqual([sink]);
+    expect(stateOf(sink).behind).toEqual({ 2: { since: '2026-12-29' } });
+    expect(stateOf(sink).at).toBe(new Date(NOW).toISOString());
+  });
+
+  test('the schema compared with is the REFERENCE\'s, never the sink\'s own', async () => {
+    // the reference lacks a column, and so does the tenant: in step. (The sink's own schema has it.)
+    const { reference, sink } = apart({}, behindSnap());
+    expect(await watch.run({ reference, sink }, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW })).toEqual(RAN_ONE());
+    expect(raised()).toEqual([]);
+    // and a tenant in step with the SINK's schema is ahead of that reference: still nothing raised, and not "behind"
+    const again = apart({}, behindSnap());
+    expect(await watch.run(again, { tenants: [ACME], poolFor: pools({ 2: fake.base() }).poolFor, now: NOW })).toEqual(RAN_ONE());
+  });
+
+  test('the switch is the sink\'s row: off there is off; off on the reference alone is not', async () => {
+    const off = apart({ [watch.SWITCH_KEY]: '0' });
+    expect(await watch.run(off, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).toMatchObject({ ran: false, reason: 'switched_off' });
+    expect(off.reference.schema.query).not.toHaveBeenCalled();
+    const on = apart({}, fake.base(), { [watch.SWITCH_KEY]: '0' });
+    expect(await watch.run(on, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).toEqual(RAN_ONE());
+    expect(on.reference.sql).toEqual([]);
+  });
+
+  test('the turn is taken on the sink: a lease on the reference\'s row holds nobody back', async () => {
+    const held = apart({}, fake.base(), { [STATE]: JSON.stringify({ lease: new Date(NOW - 1000).toISOString(), at: new Date(NOW - 1000).toISOString() }) });
+    expect(await watch.run(held, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).toEqual(RAN_ONE());
+    const mine = apart({ [STATE]: JSON.stringify({ at: new Date(NOW - 1000).toISOString() }) });
+    expect(await watch.run(mine, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW })).toEqual({ ...IDLE, reason: 'not_due' });
+  });
+
+  test('a reference that cannot be read: ONE alert, on the sink, and what was known is kept there', async () => {
+    const { reference, sink } = apart();
+    reference.schema.query.mockImplementation(async () => { throw Object.assign(new Error('x'), { code: 'ER_QUERY_TIMEOUT' }); });
+    const out = await watch.run({ reference, sink }, { tenants: [ACME, BIRCH], poolFor: pools({}).poolFor, now: NOW });
+    expect(out).toEqual({ ...RAN, raised: 1, reference: 'DRIFT_TIMEOUT' });
+    expect(alert.mock.calls.map(([db, o]) => [db === sink, o.group_key])).toEqual([[true, 'schema_drift:unread:reference']]);
+    expect(stateOf(sink).unread).toEqual({ reference: { since: '2026-12-29' } });
+    expect(reference.sql).toEqual([]);
+  });
+
+  test('a compared tenant that cannot be read: its alert is on the sink, and so is the day it was first unread', async () => {
+    const { reference, sink } = apart();
+    const out = await watch.run({ reference, sink }, { tenants: [ACME], poolFor: pools({ 2: Object.assign(new Error('x'), { code: 'ECONNRESET' }) }).poolFor, now: NOW });
+    expect(out).toEqual({ ...RAN, unread: 1, raised: 1 });
+    expect(alert.mock.calls.map(([db, o]) => [db === sink, o.group_key])).toEqual([[true, 'schema_drift:unread:2']]);
+    expect(stateOf(sink).unread).toEqual({ 2: { since: '2026-12-29' } });
+    expect(reference.sql).toEqual([]);
+  });
+
+  test('a result that cannot be written is said on the sink, where it could not be written', async () => {
+    const { reference, sink } = apart();
+    sink.fail = /'\$\.behind'/;
+    expect(await watch.run({ reference, sink }, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW })).toMatchObject({ ran: true, behind: 1 });
+    expect(alert.mock.calls.map(([db, o]) => [db === sink, o.kind])).toEqual([[true, 'schema_drift'], [true, 'schema_drift_state']]);
+    expect(reference.sql).toEqual([]);
+  });
+
+  test('a call that does not name both handles does not run, and reads nothing', async () => {
+    const db = tenantOne();
+    jest.spyOn(db.schema, 'query');
+    for (const handles of [db, { sink: db }, { reference: db }, { reference: {}, sink: db }, { reference: db, sink: null }, undefined, null]) {
+      expect(await watch.run(handles, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW })).toEqual({ ...IDLE, reason: 'error' });
+    }
+    expect(db.sql).toEqual([]);
+    expect(db.schema.query).not.toHaveBeenCalled();
+    expect(raised()).toEqual([]);
+    expect(errors).toEqual(Array(7).fill('[schemaDriftWatch] the check did not finish (DRIFT_WATCH_HANDLES)'));
   });
 });
 
@@ -479,12 +574,12 @@ describe('the reference is named by the implicit tenant\'s id', () => {
     const said = () => a.mock.calls.map(([, o]) => [o.kind, o.group_key, o.dedup_key, o.title, o.message.split('\n')[0]]);
     // a compared tenant with id 1 (the platform tenant after the renumber) and one that cannot be read
     const db = tenantOne();
-    await w.run(db, { tenants: [{ id: 1, slug: 'platform' }, ACME], poolFor: pools({ 1: behindSnap(), 2: Object.assign(new Error('x'), { code: 'ECONNRESET' }) }).poolFor, now: NOW });
+    await w.run(oneDb(db), { tenants: [{ id: 1, slug: 'platform' }, ACME], poolFor: pools({ 1: behindSnap(), 2: Object.assign(new Error('x'), { code: 'ECONNRESET' }) }).poolFor, now: NOW });
     const first = said();
     a.mockClear();
     const blind = tenantOne();
     blind.schema.query = async () => { throw Object.assign(new Error('x'), { code: 'ER_QUERY_TIMEOUT' }); };
-    await w.run(blind, { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW });
+    await w.run(oneDb(blind), { tenants: [ACME], poolFor: pools({}).poolFor, now: NOW });
     return { text: w.behindText('acme', { behind: 2, ahead: 1 }, []).split('\n')[0], rows: [...first, ...said()], state: stateOf(db) };
   }
   const expected = (n) => ({

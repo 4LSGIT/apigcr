@@ -75,6 +75,8 @@ const STATE = {
   'lib/masterCredentials.js': { state: 'P', key: 'P' },
   // T8d-3: another tenant's budget of operator notices — keyed `t<tenant id>:<kind>`
   'lib/operatorNotice.js': { spent: 'T' },
+  // R2a: a test seam — a function answering in sinkOwner()'s place, null outside a test (tests/alertSinkOwner.seam.test.js); whose database the sink is, is no tenant's own fact
+  'lib/platformDb.js': { ownerForTest: 'P' },
   'lib/portalCardEngine.js': { _alertedCardKeys: 'T' },
   'lib/publicHosts.js': { states: 'T', loadTimeoutMs: 'P', viaTenantDb: 'P', readers: 'T' },
   // looks — when each tenant's read-only pool was last looked at and what was alerted: a WeakMap keyed by that pool

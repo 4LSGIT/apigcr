@@ -2,33 +2,42 @@
 //
 // The platform operator is told when a tenant's schema falls behind the
 // reference schema's (tenancy PC2.5), without anyone remembering to look. Run
-// at the end of the platform tenant's error sweep (lib/alerting.js, every 15
-// minutes); compares at most once in CHECK_EVERY_MS.
+// at the end of the error sweep of the alert sink's owner (lib/alerting.js,
+// every 15 minutes; lib/platformDb.js sinkOwner); compares at most once in
+// CHECK_EVERY_MS.
+//
+// TWO HANDLES, NEVER ONE (tenancy R2a). `reference` is read and nothing else:
+// the schema every tenant's is compared with. `sink` is the operator's
+// database: the alerts, the state row and the switch are there. Today both
+// are the wired tenant's one handle; they are two parameters so that moving
+// the sink cannot move the reference. A call without both does not run.
 //
 // THE REFERENCE in this file's texts is the implicit tenant (lib/tenant.js
-// implicit()), whose handle the caller passes as `db`, said by its id as
+// implicit()), whose handle the caller passes as `reference`, said by its id as
 // schemaDrift.js says it (REFERENCE_NAME: "tenant 1" while that id is 1).
 // Nothing here compares an id with 1, and no key holds the reference's id:
 // its own subject is the word `reference`, every other key is the COMPARED
 // tenant's id. So when the implicit tenant gets another id (ruled: a platform
 // tenant takes id 1) the words follow and no alert row or state entry moves.
 //
-//   run(db, { tenants, poolFor, now }) → { ran, reason?, checked, behind, raised, unread, skipped, reference? }
-//       db        the reference tenant's handle: the reference schema, the
-//                 state row, and the platform's alert sink are all there
+//   run({ reference, sink }, { tenants, poolFor, now }) → { ran, reason?, checked, behind, raised, unread, skipped, reference? }
+//       reference the reference tenant's handle: its schema is read, once
+//       sink      the operator's handle: the alert rows, the state row and
+//                 the switch
 //       tenants   [{ id, slug }] — the ACTIVE tenants other than the reference
 //       poolFor   (tenant) → that tenant's own handle (it may throw)
 //       Never throws. ran = this run took the turn. raised = alert rows this
 //       run WROTE (a row already there for the day is not one). skipped =
 //       tenants the time budget did not reach. reference = the code, when the
 //       reference schema could not be read.
-//       reason: 'no_tenants' | 'switched_off' | 'not_due' | 'error' (ours)
+//       reason: 'no_tenants' | 'switched_off' | 'not_due' | 'error' (ours,
+//       and a call that did not name both handles)
 //
 // THE REFERENCE IS READ ONCE per run and every tenant is compared with that
 // one reading (as `tenants.js drift` does). When it cannot be read nothing is
 // compared and ONE alert says so — never one per tenant.
 //
-// WHAT IS RAISED (system_alerts on the reference tenant, source 'app'; ONE row
+// WHAT IS RAISED (system_alerts on the sink, source 'app'; ONE row
 // per subject and UTC day — dedup_key):
 //   schema_drift         schema_drift:<tenant id>         the tenant is BEHIND
 //       warning on the first day it is found behind, error from the next
@@ -50,7 +59,7 @@
 // columns, raises nothing: the Tenants page and `tenants.js drift` show it.
 //
 // BETWEEN CHECKS nothing is kept in memory. app_settings.schema_drift_watch_state
-// (the reference tenant's row, this file's alone):
+// (a row of the sink's database, this file's alone):
 //   lease   a run in progress: taken by one conditional UPDATE before
 //           anything is read, so of two instances one compares. It lasts
 //           LEASE_MS; a run that dies leaves it to lapse and the next sweep
@@ -66,8 +75,8 @@
 //   next    the tenant id the next check starts from: the first one the time
 //           budget did not reach, so a long list is covered over the days
 //           and its tail is never starved. null = from the lowest id.
-// The setting schema_drift_watch = '0' switches the watch off. A sweep that is
-// not due costs three statements.
+// The setting schema_drift_watch = '0' (the sink's row: the operator's switch)
+// switches the watch off. A sweep that is not due costs three statements.
 //
 // This file opens nothing and names no tenant module: the caller hands in the
 // list and the handles.
@@ -180,9 +189,14 @@ async function raise(db, alert, o) {
 // warning, a later day an error.
 const unreadSeverity = (code, since, today) => (PERMANENT.test(code) || since !== today ? 'error' : 'warning');
 
-async function run(db, { tenants = [], poolFor, now = Date.now() } = {}) {
+const isHandle = (h) => !!h && typeof h.query === 'function';
+
+async function run(handles, { tenants = [], poolFor, now = Date.now() } = {}) {
   const out = { ran: false, checked: 0, behind: 0, raised: 0, unread: 0, skipped: 0 };
   try {
+    // both by name: a bare handle (the call before R2a) or one of the two missing is a caller's bug, and nothing is read
+    const { reference, sink: db } = handles && typeof handles === 'object' ? handles : {};
+    if (!isHandle(reference) || !isHandle(db)) throw Object.assign(new Error('schemaDriftWatch.run takes { reference, sink }'), { code: 'DRIFT_WATCH_HANDLES' });
     const list = (Array.isArray(tenants) ? tenants : []).filter((t) => t && Number.isInteger(t.id) && typeof t.slug === 'string').sort((a, b) => a.id - b.id);
     if (!list.length) return { ...out, reason: 'no_tenants' };
     if (await switchedOff(db)) return { ...out, reason: 'switched_off' };
@@ -212,7 +226,7 @@ async function run(db, { tenants = [], poolFor, now = Date.now() } = {}) {
 
     // the reference, once
     let ref = null;
-    try { ref = await drift.read(db); } catch (e) { out.reference = codeOf(e); }
+    try { ref = await drift.read(reference); } catch (e) { out.reference = codeOf(e); }
     if (ref === null) {
       const since = before.unread[REFERENCE] ? before.unread[REFERENCE].since : today;
       Object.assign(after, { behind: before.behind, unread: { ...before.unread, [REFERENCE]: { since } }, next: before.next });

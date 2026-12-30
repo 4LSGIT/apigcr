@@ -215,6 +215,6 @@ describe('two tenants in the registry', () => {
 
 test('the module is frozen and exports exactly these', () => {
   expect(Object.isFrozen(platform)).toBe(true);
-  expect(Object.keys(platform)).toEqual(['platformDb', 'owns', 'about', 'codeOf', 'raise']);
+  expect(Object.keys(platform)).toEqual(['sinkOwner', 'isSinkOwner', 'platformDb', 'owns', 'wiredDb', 'ownsWired', 'about', 'codeOf', 'raise', '_test']);
   expect(() => { 'use strict'; platform.platformDb = () => ({}); }).toThrow(TypeError);
 });

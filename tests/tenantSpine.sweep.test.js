@@ -598,12 +598,13 @@ test('the no-ambient tally is turned on by server.js alone, at load, before anyt
   // module reads no config: no module-scope cfg() exists)
   expect(srv).toMatch(/const tenant = require\("\.\/lib\/tenant"\);\ntenant\.countNoAmbient\(true\);/);
   const before = srv.slice(0, srv.indexOf('tenant.countNoAmbient(true);')).split('\n').filter((l) => !isCommentLine(l)).join('\n');
-  expect(before).not.toMatch(/app\.use\(|platformDb\(\)|\.prime\(|startup\/init|cfg\(/);
+  expect(before).not.toMatch(/app\.use\(|platformDb\(\)|wiredDb\(\)|\.prime\(|startup\/init|cfg\(/);
 });
 
 test('the build floor is read from lib/platformDb: appBuild takes no handle, and its two callers pass none', () => {
   const ab = codeOf('lib/appBuild.js');
-  expect(ab).toContain('const db = testDb || require("./platformDb").platformDb();');
+  // R2a: by the name wiredDb — the operator's setting is the wired tenant's row, and does not move with the alert sink
+  expect(ab).toContain('const db = testDb || require("./platformDb").wiredDb();');
   expect(ab).toMatch(/function refreshMinBuild\(legacy\) \{\n  refuseHandle\(legacy, 'refreshMinBuild'\);/);
   expect(ab).toMatch(/async function getMinBuild\(legacy\) \{\n  refuseHandle\(legacy, 'getMinBuild'\);/);
   const calls = {};
@@ -615,11 +616,13 @@ test('the build floor is read from lib/platformDb: appBuild takes no handle, and
   expect(calls).toEqual({ 'routes/api.version.js': ['getMinBuild()'], 'server.js': ['refreshMinBuild()'] });
 });
 
-test('lib/platformDb.js names the implicit tenant and reads no ambient', () => {
+test('lib/platformDb.js names the sink\'s owner in ONE function — the implicit tenant — and reads no ambient', () => {
   const src = fs.readFileSync(path.join(ROOT, 'lib/platformDb.js'), 'utf8');
   const code = src.split('\n').filter((l) => !isCommentLine(l)).join('\n');
   expect(code).not.toMatch(/\.(current|must)\s*\(/);
-  expect(code).toMatch(/return tenantDb\.getDb\(tenant\.implicit\(\)\);/);
+  // R2a: the sink's handle is its owner's, and the owner is sinkOwner()'s answer (tests/alertSinkOwner.sweep.test.js)
+  expect(code).toContain('function platformDb() {\n  return tenantDb.getDb(sinkOwner());\n}');
+  expect(code).toContain('function sinkOwner() {\n  if (ownerForTest !== null) return ownerForTest();\n  return tenant.implicit();\n}');
 });
 
 test('lib/tenantDb.js: the getters never read the ambient — the tenant is their argument; only tenantFor() does', () => {
@@ -659,11 +662,12 @@ test('server.js is handed the tenant once (the entry) and enters twice; it reads
   // text, or the coded one; neither guard writes to a tenant's own database, so no platformSink.raise) and ONE bare
   // statement at load, above everything, so a pool module that throws stops
   // the boot (tests/serverBoot.failFast.test.js). Its value is never kept.
-  expect(code.match(/[^\n]*platformDb\(\)[^\n]*/g)).toEqual(['platformDb();', '      alert(platformDb(), who.full ? {', '      alert(platformDb(), who.full ? {']);
+  // R2a: the bare statement asks for the WIRED tenant's pool by name (wiredDb) — the environment's database, whoever owns the sink
+  expect(code.match(/[^\n]*(?:platformDb|wiredDb)\(\)[^\n]*/g)).toEqual(['wiredDb();', '      alert(platformDb(), who.full ? {', '      alert(platformDb(), who.full ? {']);
   expect(code.match(/platformSink\.\w+/g)).toEqual(['platformSink.codeOf', 'platformSink.codeOf', 'platformSink.about', 'platformSink.about']);
-  expect(code.indexOf('\nplatformDb();\n')).toBeGreaterThan(-1);
-  expect(code.indexOf('\nplatformDb();\n')).toBeLessThan(code.indexOf('const app = express();'));
-  expect(code).not.toMatch(/=\s*platformDb\(/);
+  expect(code.indexOf('\nwiredDb();\n')).toBeGreaterThan(-1);
+  expect(code.indexOf('\nwiredDb();\n')).toBeLessThan(code.indexOf('const app = express();'));
+  expect(code).not.toMatch(/=\s*(?:platformDb|wiredDb)\(/);
   expect(code.match(/\.(current|must)\s*\(/g)).toEqual(['.current(', '.current(']);   // T8d-3: the two guards, above
   // req.db: assigned once, from the request's tenant
   expect(code.match(/req\.db\s*=[^;]*;/g)).toEqual(['req.db = tenantDb.getDb(req.tenant);']);

@@ -70,15 +70,16 @@ const passes = (label, err) => require('../lib/dbTransientRetry').isTransient(er
  * instance's first and only attempt, is a warning; anything else an error.
  * Never throws (alert() does not; a sink that cannot be resolved is logged).
  *
- * For a tenant OTHER than the implicit one the line and the alert carry the
+ * For a tenant OTHER than the sink's owner (lib/platformDb.js sinkOwner —
+ * today the implicit tenant) the line and the alert carry the
  * step, the tenant id and the error's CODE (its constructor's name when it
- * has none) — never its message or stack: the platform sink is tenant 1's
+ * has none) — never its message or stack: the platform sink is its owner's
  * database, and a database error's text names the other tenant's account
- * ("Access denied for user …") and can quote its data. Tenant 1's own alert
+ * ("Access denied for user …") and can quote its data. The owner's own alert
  * is what it always was.
  */
 function stepFailed(label, t, err, platformDb) {
-  if (t !== require('../lib/tenant').implicit()) return otherTenantStepFailed(label, t, err, platformDb);
+  if (!require('../lib/platformDb').isSinkOwner(t)) return otherTenantStepFailed(label, t, err, platformDb);
   console.error(`[init] ${label} failed for tenant ${t.id} (${t.slug}):`, err && err.message);
   try {
     const transient = passes(label, err);

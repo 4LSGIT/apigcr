@@ -1750,6 +1750,10 @@ tests/alertDelivery.twoTenants.test.js
 tests/alertLastResort.tenants.test.js
 tests/alertLastResort.test.js
 tests/alertSink.tenant.test.js
+tests/alertSinkOwner.alerting.test.js
+tests/alertSinkOwner.guards.test.js
+tests/alertSinkOwner.seam.test.js
+tests/alertSinkOwner.sweep.test.js
 tests/alertSplit.twoTenants.test.js
 tests/alertTenant1.delivery.capture.test.js
 tests/alertTenant1.sites.capture.test.js

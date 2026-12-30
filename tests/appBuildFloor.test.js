@@ -134,7 +134,7 @@ test('a platform pool that cannot be had fails open too — never a throw out of
   await new Promise((resolve, reject) => {
     jest.isolateModules(() => {
       (async () => {
-        jest.doMock('../lib/platformDb', () => ({ platformDb: () => { throw new Error('no platform database'); } }));
+        jest.doMock('../lib/platformDb', () => ({ wiredDb: () => { throw new Error('no platform database'); } }));
         const ab = require('../lib/appBuild');
         ab._test({ viaPlatformDb: true });
         expect(() => ab.refreshMinBuild()).not.toThrow();

@@ -21,7 +21,7 @@ jest.mock('../startup/dbReport', () => { throw new Error('the report pool is not
 jest.mock('../lib/auth.jwtOrApiKey', () => (req, res, next) => next());
 const mockAlerts = [];
 jest.mock('../lib/alerting', () => ({ alert: jest.fn((db, o) => { mockAlerts.push(o); }) }));
-jest.mock('../lib/platformDb', () => ({ platformDb: () => ({ name: 'sink' }) }));
+jest.mock('../lib/platformDb', () => ({ platformDb: () => ({ name: 'sink' }), isSinkOwner: (t) => t === require('../lib/tenant').implicit() }));
 jest.mock('../lib/tenantDb', () => ({
   ...jest.requireActual('../lib/tenantDb'),
   getDb: (t) => ({ tenantId: t.id }),

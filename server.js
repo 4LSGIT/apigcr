@@ -17,12 +17,14 @@ tenant.countNoAmbient(true);
 // ^ the server counts config reads made outside any tenant (currentOrOnly's
 // tally, one log line per new call site); scripts and tests never do.
 const tenantDb = require("./lib/tenantDb");
-const { platformDb } = require("./lib/platformDb");
+const { platformDb, wiredDb } = require("./lib/platformDb");
 // Fail fast: a main-pool module that throws when it is created must stop the
 // boot HERE, as the require on this line used to, so the revision never goes
 // ready — not let listen() run and every request answer 500. A bare call:
-// the handle is not kept.
-platformDb();
+// the handle is not kept. The WIRED tenant's pool by name (wiredDb), not the
+// alert sink's: this line is about the environment's database, whoever owns
+// the sink.
+wiredDb();
 
 const app = express();
 // exposedHeaders: lets a cross-origin caller read the build headers. Same-origin
@@ -249,7 +251,9 @@ app.use(require("./lib/codeRunGate").middleware());
 // never routes those rejections to error middleware).
 //
 // WHAT THE PLATFORM SINK IS TOLD (T8d-3, lib/platformDb.js about()): a guard
-// runs in whatever tenant the fault surfaced in, or in none. Met in the
+// runs in whatever tenant the fault surfaced in, or in none. ("The implicit
+// tenant" in this note is the sink's owner — about() asks sinkOwner(), which
+// answers the implicit tenant.) Met in the
 // implicit tenant — or in none while the registry holds one tenant — the alert
 // carries the stack, as it always did. Met in any other tenant, or in none
 // while two exist, the sink gets a CODE and that tenant's id, in a group of

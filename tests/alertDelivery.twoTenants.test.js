@@ -349,7 +349,9 @@ describe('runErrorSweep and the schema drift watch', () => {
   test('the platform\'s own sweep hands it tenant 1\'s handle, the other ACTIVE tenants by id and slug, and each one\'s own handle', async () => {
     const out = await alerting.runErrorSweep(platformDb());
     expect(mockDriftRuns).toHaveLength(1);
-    expect(mockDriftRuns[0].db).toBe(platformDb());
+    expect(mockDriftRuns[0].db).toEqual({ reference: platformDb(), sink: platformDb() });
+    expect(mockDriftRuns[0].db.reference).toBe(platformDb());
+    expect(mockDriftRuns[0].db.sink).toBe(platformDb());
     expect(mockDriftRuns[0].o.tenants).toEqual([{ id: 2, slug: T2.slug }]);
     expect(mockDriftRuns[0].o.poolFor({ id: 2, slug: T2.slug })).toBe(mockTwoDb);
     expect(out.schema_drift).toEqual({ ran: true, checked: 1, behind: 0, raised: 0, unread: 0 });
