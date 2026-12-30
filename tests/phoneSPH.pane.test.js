@@ -752,6 +752,75 @@ describe('comms.html — Phone tab', () => {
     expect(doc.getElementById('task-title').value).toBe('Follow up: Plan objection');
   });
 
+  test('T1: the tasks made from a conversation: lines under its head, the list marker, the dialog, and a new one at once', async () => {
+    const T5 = { id: 5, title: EVIL, to: { id: 1, name: 'Stuart' }, status: 'Pending', open: true, due: null };
+    const base = commsHandler();
+    let list = null;
+    const env = await bootComms({ over: {
+      'GET /api/phone-lines/1/conversations': (p) => { list = base('/api/phone-lines/1/conversations', 'GET', p); list.conversations.forEach((c) => { c.task_counts = c.other_party === '3135550001' ? { open: 1, done: 0 } : null; }); return list; },
+      'GET /api/phone-lines/1/conversations/3135550001': (p) => ({ ...base('/api/phone-lines/1/conversations/3135550001', 'GET', p), tasks: [T5] }),
+      'GET /api/phone-lines/1/conversations/22395': () => fresh(MIXED),
+      'POST /api/tasks': () => ({ status: 'success', task_id: 77 }),
+    } });
+    const { doc, window, calls, errors } = env;
+    window.firmData.users = [{ user: 1, user_name: 'Stuart' }];
+    const shown = [];
+    window.showTask = (id) => shown.push(id);
+    await openPhone(env);
+    const row = (p) => doc.querySelector(`#ph-list .msg[data-party="${p}"]`);
+    const mark = (p) => { const k = row(p).querySelector('.r1 .task-mark'); return k && k.getAttribute('aria-label'); };
+    expect([mark('3135550001'), mark('22395')]).toEqual(['1 open task', null]);
+    const slot = doc.getElementById('ph-tasks');
+    const titles = () => [...slot.querySelectorAll('.task-open')].map((b) => b.textContent);
+    expect(slot.hidden).toBe(true);
+    row('3135550001').click();
+    await tick(window, 60);
+    expect([slot.hidden, titles(), slot.querySelector('img')]).toEqual([false, [EVIL], null]);
+    slot.querySelector('.task-open').click();
+    expect(shown).toEqual([5]);
+    doc.getElementById('ph-task').click();
+    expect(doc.getElementById('task-has').textContent).toBe(`Already has: ${EVIL} — Stuart`);
+    doc.getElementById('task-save').click();
+    await tick(window, 40);
+    // made from the newest item the pane showed
+    const newest = window.eval('ph.thread.messages').reduce((a, b) => (Date.parse(b.at) > Date.parse(a.at) || (b.at === a.at && b.id > a.id) ? b : a));
+    expect(calls.find((c) => c.url === '/api/tasks').payload).toMatchObject({ origin_type: 'phone', origin_id: newest.id });
+    expect([titles(), mark('3135550001')]).toEqual([['Follow up: Pat One (texts and calls)', EVIL], '2 open tasks']);
+    // another conversation: its own, none; closed: none
+    row('22395').click();
+    await tick(window, 60);
+    expect([slot.hidden, titles()]).toEqual([true, []]);
+    doc.getElementById('ph-task').click();
+    expect(doc.getElementById('task-has').hidden).toBe(true);
+    // left for another one while the create is on its way: the line goes to the conversation it was made from
+    row('3135550001').click();
+    await tick(window, 60);
+    doc.getElementById('task-save').click();
+    await tick(window, 40);
+    expect(titles()).toEqual([EVIL]);
+    expect([mark('22395'), mark('3135550001')]).toEqual(['1 open task', '2 open tasks']);
+    doc.getElementById('ph-close').click();
+    expect(slot.hidden).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('T1: an earlier page and a failed lookup keep the lines that were there', async () => {
+    const T5 = { id: 5, title: 'Call back', to: { id: 1, name: 'Stuart' }, status: 'Pending', open: true, due: null };
+    let n = 0;
+    const env = await bootComms({ over: { 'GET /api/phone-lines/1/conversations/3135550001': () => (n++ === 0 ? { ...fresh(MIXED), other_party: '3135550001', next_cursor: '30', tasks: [T5] } : { ...fresh(MIXED), other_party: '3135550001', messages: [] }) } });
+    const { doc, window } = env;
+    await openPhone(env);
+    doc.querySelector('#ph-list .msg[data-party="3135550001"]').click();
+    await tick(window, 60);
+    doc.getElementById('ph-older').click();
+    await tick(window, 60);
+    expect(n).toBe(2);
+    expect(doc.getElementById('ph-tasks').textContent).toContain('Call back');
+    await window.eval("openConversation('3135550001', null, { silent: true })");
+    expect(n).toBe(3);
+    expect(doc.getElementById('ph-tasks').textContent).toContain('Call back');
+  });
+
   test('comms-polish-2: Link to case on LOGGED bubbles — the case it is on, or the link; a pick PUTs the log row\'s about-link and the tag updates; unlogged items carry nothing', async () => {
     const puts = [];
     const env = await bootComms({ over: {

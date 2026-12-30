@@ -151,6 +151,8 @@ function cmpDesc(a, b) {
 }
 function cmpAsc(a, b) { return -cmpDesc(a, b); }
 
+const TASKS_OF_MAIL = "SELECT src.mail_id, t.task_id, t.task_title, t.task_status, DATE_FORMAT(t.task_due, '%Y-%m-%d') AS due, t.task_to, u.user_name FROM (SELECT task_id, task_origin_id AS mail_id FROM tasks WHERE task_origin_type = 'email' AND task_origin_id IN (?) UNION SELECT task_id, CAST(task_link_id AS UNSIGNED) FROM tasks WHERE task_link_type = 'email' AND task_link_id IN (?)) src JOIN tasks t ON t.task_id = src.task_id LEFT JOIN users u ON u.user = t.task_to WHERE t.task_status <> 'Deleted'";
+
 function makeWorld() {
   const T = {
     users: [],
@@ -167,6 +169,7 @@ function makeWorld() {
     contact_emails: [],
     case_relate: [],
     mail_sends: [],
+    tasks: [],
   };
   const seq = { channel_grants: 0, inbox_views: 0, log: 0, email_ingest_executions: 0, mail_image_senders: 0, contact_emails: 0, case_relate: 0, mail_sends: 0 };
   const statements = [];
@@ -892,6 +895,21 @@ function makeWorld() {
       const l = logRow(p[2]);
       if (l) { l.log_about_type = p[0]; l.log_about_id = p[1]; }
       return [{ affectedRows: l ? 1 : 0 }];
+    }
+
+    // ── the tasks made from a message (services/taskOriginService.js) ──
+    if (sql === 'SELECT id, message_id FROM mail_messages WHERE message_id IN (?)') {
+      return [T.mail_messages.filter(r => r.message_id && p[0].some(x => ci(r.message_id, x))).map(r => ({ id: r.id, message_id: r.message_id }))];
+    }
+    if (sql === TASKS_OF_MAIL) {
+      const out = [];
+      for (const t of T.tasks.filter(x => x.task_status !== 'Deleted')) {
+        const from = new Set();
+        if (t.task_origin_type === 'email' && p[0].includes(t.task_origin_id)) from.add(t.task_origin_id);
+        if (t.task_link_type === 'email' && p[1].includes(t.task_link_id)) from.add(Number(t.task_link_id));
+        for (const mail_id of from) out.push({ mail_id, task_id: t.task_id, task_title: t.task_title, task_status: t.task_status, due: t.task_due || null, task_to: t.task_to, user_name: (T.users.find(u => u.user === t.task_to) || {}).user_name || null });
+      }
+      return [out];
     }
 
     // ── trusted image senders (per user) ──

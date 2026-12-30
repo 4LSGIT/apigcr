@@ -135,12 +135,15 @@ const USERS = [
   { user: 22, username: 'RENA', user_name: 'Rena', user_auth: 'authorized', roles: 'staff', default_phone: '2489655355' },
 ];
 
+const TASKS_OF_PHONE = "SELECT e.other_party, t.task_id, t.task_title, t.task_status, DATE_FORMAT(t.task_due, '%Y-%m-%d') AS due, t.task_to, u.user_name FROM tasks t JOIN phone_event_log e ON e.id = t.task_origin_id LEFT JOIN users u ON u.user = t.task_to WHERE t.task_origin_type = 'phone' AND t.task_status <> 'Deleted' AND e.line_number IN (?) AND e.other_party IN (?)";
+
 function makeWorld() {
   const T = {
     users: clone(USERS),
     phone_lines: clone(LINES),
     channel_grants: [],
     phone_event_log: [],
+    tasks: [],
     contacts: [],
     contact_phones: [],
     cases: [],
@@ -633,6 +636,19 @@ function makeWorld() {
       const hi = sqlTimeMs(p[2]);
       return [T.comms_media.filter(r => r.kind === 'voicemail' && r.source_table === 'rc_message' && r.party === String(p[0])
         && new Date(r.captured_at).getTime() >= lo && new Date(r.captured_at).getTime() <= hi)];
+    }
+    // the tasks made from a conversation (services/taskOriginService.js), and the event one is made from
+    if (sql === 'SELECT id, line_number, other_party FROM phone_event_log WHERE id = ? AND suppressed = 0 LIMIT 1') {
+      return [T.phone_event_log.filter(e => e.id === Number(p[0]) && Number(e.suppressed) === 0).map(e => ({ id: e.id, line_number: lineOf(e), other_party: e.other_party }))];
+    }
+    if (sql === TASKS_OF_PHONE) {
+      const out = [];
+      for (const t of T.tasks.filter(x => x.task_status !== 'Deleted' && x.task_origin_type === 'phone')) {
+        const e = T.phone_event_log.find(x => x.id === t.task_origin_id);
+        if (!e || !p[0].includes(String(lineOf(e))) || !p[1].includes(String(e.other_party))) continue;
+        out.push({ other_party: e.other_party, task_id: t.task_id, task_title: t.task_title, task_status: t.task_status, due: t.task_due || null, task_to: t.task_to, user_name: (T.users.find(u => u.user === t.task_to) || {}).user_name || null });
+      }
+      return [out];
     }
     if (/FROM comms_transcripts/.test(sql)) {
       throw Object.assign(new Error("Table 'comms_transcripts' doesn't exist"), { code: 'ER_NO_SUCH_TABLE', errno: 1146 });

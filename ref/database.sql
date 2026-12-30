@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-30T20:48:53.065Z
+-- Generated: 2026-12-30T23:04:16.126Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:088ec9240ace614909a6dab358c44650
+-- Fingerprint: sha256:1684ce6bd05f19c66396c6b42dcde584
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3582,6 +3582,27 @@ CREATE TABLE `mcp_grants` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `mcp_item_notices`
+--
+
+DROP TABLE IF EXISTS `mcp_item_notices`;
+CREATE TABLE `mcp_item_notices` (
+  `user_id` tinyint NOT NULL COMMENT 'users.user — the PERSON this row is about: the one who was told, and who flagged. The signed-in caller''s own id, never a value from a request. Not always the item''s owner: a filed snippet also opens for the people its owner named, and each of them has a row of their own',
+  `kind` varchar(8) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'snippet | draft, exactly (ck_mcp_item_notices_kind compares bytes). Says which table item_id names: mcp_snippets or mcp_drafts',
+  `item_id` int NOT NULL COMMENT 'mcp_snippets.id when kind is snippet, mcp_drafts.id when draft. No foreign key. Written only for an item that was waiting for this person at that moment; the row stays when the item is later discarded, sent or closed to them',
+  `noticed_at` datetime DEFAULT NULL COMMENT 'when this person was first told the item arrived (UTC): set once and never changed. NULL: not told yet — the item is NEW to them and is offered once more by GET /api/ai-inbox/new',
+  `flagged_at` datetime DEFAULT NULL COMMENT 'when this person flagged the item (UTC): set once, with flag_reason (ck_mcp_item_notices_flag), and never changed. NULL: not flagged. A flag alerts IT once and discards the item where this person may discard it',
+  `flag_reason` varchar(16) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'why it was flagged, exactly one of (ck_mcp_item_notices_reason compares bytes): not_asked = I did not ask for this | wrong = it is wrong or misleading | other. NULL unless flagged_at is set. A word the person picked, never free text',
+  `alerted_at` datetime DEFAULT NULL COMMENT 'when the alert to IT about this flag was recorded as raised (UTC): written after its row was found stored in system_alerts, the first time kept. NULL while flagged_at is set: no alert was stored, or the look for it failed or gave no answer in time — the same person flagging the item again then raises it once more; nothing else writes it. NULL when not flagged',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when the row was first written (UTC)',
+  CONSTRAINT `ck_mcp_item_notices_flag` CHECK (((`flagged_at` is null) = (`flag_reason` is null))),
+  CONSTRAINT `ck_mcp_item_notices_kind` CHECK ((cast(`kind` as char charset binary) in (_utf8mb4'snippet',_utf8mb4'draft'))),
+  CONSTRAINT `ck_mcp_item_notices_reason` CHECK (((`flag_reason` is null) or (cast(`flag_reason` as char charset binary) in (_utf8mb4'not_asked',_utf8mb4'wrong',_utf8mb4'other'))))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='"From your AI" (ref/MCP_OAUTH_DESIGN.md §16): one row per person and item a connected AI app filed that the person may open — a filed snippet (mcp_snippets) or a message draft (mcp_drafts). It holds when that person was first told the item arrived, whether they flagged it, and when IT was alerted of that flag. Ids and times only: no code, no message text, no recipient, never a secret. No foreign key: item_id names a row of one of two tables, by kind. A row is written by services/aiInbox.js only, and never deleted';
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `mcp_snippet_openers`
 --
 
@@ -4777,6 +4798,8 @@ CREATE TABLE `tasks` (
   `task_link` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `task_link_type` enum('contact','case','appt','bill','event','email') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'What task_link_id names: contact (contacts.contact_id), case (cases.case_id), appt, bill, event, or — comms-polish-2 C2, 2026-11-16 — email (mail_messages.id, the Comms hub''s stored message; the tasks page opens Comms at it). App-validated too (taskService TASK_LINK_TYPES): relaxed sql_mode would store '''' for an unknown value',
   `task_link_id` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `task_origin_type` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'What the task was made FROM in Comms (task_origin_id names it): email or phone. NULL = not made from a message. Separate from task_link_type / task_link_id, which say what the task is about and can be changed; this pair is written once, at the INSERT. App-validated (services/taskOriginService.js)',
+  `task_origin_id` bigint unsigned DEFAULT NULL COMMENT 'email: mail_messages.id. phone: phone_event_log.id of the newest text or call the conversation showed when the task was made; the conversation is that row''s line_number and other_party. No FK: the message may be pruned, and the task stays',
   `task_title` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `task_desc` varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `task_notification` tinyint(1) NOT NULL DEFAULT '0' COMMENT 'notify task assigner upon completion?',
@@ -6433,6 +6456,12 @@ ALTER TABLE `mcp_grants`
   ADD KEY `idx_mcp_grants_client` (`mcp_client_id`);
 
 --
+-- Indexes for table `mcp_item_notices`
+--
+ALTER TABLE `mcp_item_notices`
+  ADD PRIMARY KEY (`user_id`,`kind`,`item_id`);
+
+--
 -- Indexes for table `mcp_snippet_openers`
 --
 ALTER TABLE `mcp_snippet_openers`
@@ -6859,7 +6888,8 @@ ALTER TABLE `tasks`
   ADD KEY `idx_task_link_type_id` (`task_link_type`,`task_link_id`),
   ADD KEY `idx_task_source_dedupe` (`task_source`,`task_dedupe_key`,`task_status`),
   ADD KEY `idx_tasks_session_key` (`task_session_key_id`,`task_date`),
-  ADD KEY `idx_tasks_mcp_grant` (`task_mcp_grant_id`,`task_date`);
+  ADD KEY `idx_tasks_mcp_grant` (`task_mcp_grant_id`,`task_date`),
+  ADD KEY `idx_tasks_origin` (`task_origin_type`,`task_origin_id`);
 
 --
 -- Indexes for table `temp_contacts`

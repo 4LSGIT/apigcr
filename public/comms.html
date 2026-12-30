@@ -302,6 +302,23 @@
   .logline .chip.case { max-width: 220px; }
   .logline .linkish { flex: 0 0 auto; }
   .logline .readby { min-width: 0; overflow-wrap: anywhere; }
+  /* The tasks made from this message or conversation (T1): one line each, the
+     title gives way first (cut with …), the state never. */
+  .tasks-slot { display: flex; flex-direction: column; gap: 2px; padding: 0 10px 4px; font-size: 11px; color: var(--text-muted); min-width: 0; }
+  .tasks-slot:empty, .tasks-slot[hidden] { display: none; }
+  .tasks-slot .linkish.more-tasks { align-self: flex-start; }
+  .taskline { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+  .taskline > i, .taskline .task-state { flex: 0 0 auto; }
+  .taskline .task-open { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+  .taskline .task-who { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .taskline.done .task-open { color: var(--text-muted); }
+  .taskline .task-state.late { color: var(--danger); font-weight: 600; }
+  #ph-tasks { flex: 0 0 auto; max-height: 30vh; overflow-y: auto; padding-top: 4px; border-bottom: 1px solid var(--border); }
+  .msg .task-mark { flex: 0 0 auto; font-size: 11px; color: var(--accent-2); }
+  .msg .task-mark.done { color: var(--text-muted); }
+  #task-has { margin-bottom: 8px; }
+  #task-has[hidden] { display: none; }
+  #task-has .has-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The ⋯ menu: real buttons, Escape closes, one open at a time (D.1).
      Anchored to the button's LEFT edge: the ⋯ sits at the header's left
      (D.1), and a right-anchored menu hung off the thread column's left edge,
@@ -866,6 +883,7 @@
         <button class="btn small" type="button" id="ph-addc" hidden title="Attach this number to a contact, or create a new contact with it"><i class="fa-solid fa-user-plus" aria-hidden="true"></i> Add to contact</button>
         <button class="btn icon close-thread" type="button" id="ph-close" title="Close this conversation" aria-label="Close this conversation"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
+      <div class="tasks-slot" id="ph-tasks" hidden></div>
       <div class="thread-body" id="ph-body">
         <div class="empty">Select a conversation to read it.</div>
       </div>
@@ -956,11 +974,12 @@
   </div>
 </div>
 
-<!-- ── Task from email (S2P §E) — POST /api/tasks, source 'comms' ── -->
+<!-- ── Task from an email or a phone conversation — POST /api/tasks, source 'comms', with the message it is made from ── -->
 <div class="modal-backdrop" id="task-backdrop">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="task-title-h">
     <h3 id="task-title-h">Task from this email</h3>
     <div class="modal-err" id="task-msg" role="alert"></div>
+    <div class="yc-hint" id="task-has" hidden></div>
     <label class="yc-flabel" for="task-title">Title</label>
     <input type="text" id="task-title" maxlength="100" autocomplete="off">
     <span class="yc-hint" id="task-title-n">0/100</span>
@@ -1755,12 +1774,88 @@ function msgRow(m) {
   },
     picking ? h('input', { type: 'checkbox', className: 'selbox', tabindex: '-1', 'aria-hidden': 'true', checked: ticked ? true : null }) : null,
     h('span', { className: 'sr-only sr-state' }, m.unread ? 'Unread. ' : ''),
-    h('div', { className: 'r1' }, h('span', { className: 'from', title: rowWho(m).title }, rowWho(m).text), h('span', { className: 'date' }, listDate(m.date))),
+    h('div', { className: 'r1' }, h('span', { className: 'from', title: rowWho(m).title }, rowWho(m).text), taskMark(m.task_counts), h('span', { className: 'date' }, listDate(m.date))),
     h('div', { className: 'r2' }, h('span', { className: 'subject' }, m.subject || '(no subject)')),
     m.snippet ? h('div', { className: 'snippet' }, m.snippet) : null,
     chips.childNodes.length ? chips : null,
   );
   return multiBox() ? paint(li, m.mailbox_id) : li;
+}
+
+// ── The tasks made from a message (T1) ──────────────────────
+const taskN = (n, what) => `${n} ${what}task${n === 1 ? '' : 's'}`;
+/** A list row's marker: tasks were made from it. Blue while one is open, grey once all are finished. */
+function taskMark(counts) {
+  const open = (counts && counts.open) || 0;
+  const done = (counts && counts.done) || 0;
+  if (!open && !done) return null;
+  const label = open ? taskN(open, 'open ') : `${taskN(done, '')}, none open`;
+  return h('span', { className: 'task-mark' + (open ? '' : ' done'), role: 'img', 'aria-label': label, title: label }, icon('fa-list-check'));
+}
+/** Put a row's marker in step with its counts, in place (the row keeps focus and scroll). */
+function remarkRow(li, counts) {
+  if (!li) return;
+  const old = li.querySelector('.task-mark');
+  if (old) old.remove();
+  const mark = taskMark(counts);
+  if (mark) li.querySelector('.r1 .date').before(mark);
+}
+/** Where a task stands, in a word or two. */
+function taskState(t) {
+  if (!t.open) return { text: t.status === 'Canceled' ? 'Canceled' : 'Done' };
+  if (!t.due) return { text: 'Open' };
+  const today = firmToday();
+  if (t.due < today) return { text: 'Overdue', late: true };
+  if (t.due === today) return { text: 'Due today' };
+  return { text: `Due ${new Date(`${t.due}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' })}` };
+}
+const taskWho = (t) => (t.to && (t.to.name || (t.to.id ? `User #${t.to.id}` : ''))) || 'nobody';
+const TASK_LINES = 3;
+/** The lines themselves, into `slot`. `all` = shown past the first three. */
+function paintTaskLines(slot, tasks, all = false) {
+  const list = tasks || [];
+  const shown = all ? list : list.slice(0, TASK_LINES);
+  const more = list.length - shown.length;
+  slot.replaceChildren(...shown.map((t) => {
+    const st = taskState(t);
+    return h('div', { className: 'taskline' + (t.open ? '' : ' done'), dataset: { task: String(t.id) } },
+      icon('fa-list-check'),
+      h('button', { className: 'linkish task-open', type: 'button', title: `Task: ${t.title}`, onclick: () => openTaskById(t.id) }, t.title),
+      h('span', { className: 'task-who', title: taskWho(t) }, taskWho(t)),
+      h('span', { className: 'task-state' + (st.late ? ' late' : '') }, `· ${st.text}`));
+  }), ...(more > 0 ? [h('button', { className: 'linkish more-tasks', type: 'button', onclick: () => paintTaskLines(slot, list, true) }, `Show ${more} more`)] : []));
+}
+/** The app's own task view (the shell's showTask: the Tasks tab, on that task). */
+function openTaskById(id) {
+  try { P.showTask(id); } catch (_) { toast('Open the Tasks tab from the sidebar'); }
+}
+function paintCardTasks(m, cardIn) {
+  const card = cardIn || E('thread-body').querySelector(`.mcard[data-id="${m.id}"]`);
+  const slot = card && card.querySelector('.tasks-slot');
+  if (slot) paintTaskLines(slot, m.tasks);
+}
+function paintPhoneTasks() {
+  const slot = E('ph-tasks');
+  const tasks = (ph.thread && ph.thread.party === ph.party && ph.thread.tasks) || [];
+  slot.hidden = !tasks.length;
+  paintTaskLines(slot, tasks);
+}
+/** A task just made here joins what is on the screen: the server's shape, once. */
+const withTask = (tasks, t) => [t, ...(tasks || []).filter((x) => x.id !== t.id)];
+const plusOpen = (counts) => ({ open: ((counts && counts.open) || 0) + 1, done: (counts && counts.done) || 0 });
+function mailTaskMade(id, task) {
+  for (const x of busThreadMessages(id)) { x.tasks = withTask(x.tasks, task); paintCardTasks(x); }
+  const row = busListRow(id);
+  if (!row) return;
+  row.task_counts = plusOpen(row.task_counts);
+  remarkRow(E('msg-list').querySelector(`.msg[data-id="${row.id}"]`), row.task_counts);
+}
+function phoneTaskMade(party, task) {
+  if (ph.thread && ph.thread.party === party) { ph.thread.tasks = withTask(ph.thread.tasks, task); paintPhoneTasks(); }
+  const row = ph.view === 'calls' ? null : ph.rows.find((r) => r.other_party === party);
+  if (!row) return;
+  row.task_counts = plusOpen(row.task_counts);
+  remarkRow([...E('ph-list').querySelectorAll('.msg[data-party]')].find((x) => x.dataset.party === party), row.task_counts);
 }
 
 function renderList() {
@@ -2371,8 +2466,9 @@ function messageCard(m, { expanded, anchor }) {
   };
   head.addEventListener('click', toggle);
   head.addEventListener('keydown', (e) => { if (e.key === 'Enter') toggle(e); });
-  card.append(head, h('div', { className: 'mexp logline-slot' }), det, h('div', { className: 'mexp mslot' }));
+  card.append(head, h('div', { className: 'mexp logline-slot' }), h('div', { className: 'mexp tasks-slot' }), det, h('div', { className: 'mexp mslot' }));
   paintLogLine(m, card);
+  paintCardTasks(m, card);
   if (expanded) fillCard(card, m);
   paintCardState(m, card);
   return card;
@@ -3243,7 +3339,9 @@ function paintTaskLinks() {
 /**
  * The task dialog over an email (default) or, with `opts`, over anything else
  * (the phone pane's conversation, A4): { heading, choices, defaultLink, head,
- * body, subject } replace what is read off the message.
+ * body, subject } replace what is read off the message, and { origin, tasks,
+ * made } the message the task is made FROM (T1): { type, id }, the tasks it
+ * already has, and what to do with the new one.
  */
 function openTaskModal(m, opts = {}) {
   closeMenu();
@@ -3255,7 +3353,12 @@ function openTaskModal(m, opts = {}) {
   const def = opts.choices ? (opts.defaultLink || null)
     : msgCase ? choices.find((c) => c.type === 'case' && c.id === String(msgCase.case_id)) || null
       : choices.find((c) => c.type === 'email') || null;   // no case: the task links to the email (C2)
-  state.task = { m, choices, link: def };
+  state.task = {
+    choices, link: def,
+    origin: opts.choices ? (opts.origin || null) : m.id ? { type: 'email', id: m.id } : null,
+    made: opts.made || ((task) => mailTaskMade(m.id, task)),
+  };
+  paintTaskHas(opts.choices ? opts.tasks : m.tasks);
   E('task-title-h').textContent = opts.heading || 'Task from this email';
   E('task-msg').classList.remove('show');
   E('task-title').value = `Follow up: ${subject}`.slice(0, TASK_TITLE_MAX);
@@ -3276,6 +3379,16 @@ function openTaskModal(m, opts = {}) {
   paintTaskLinks();
   E('task-backdrop').classList.add('open');
   E('task-title').focus();
+}
+/** "Already has …": the open tasks made from it. Information only: another one can still be made. */
+function paintTaskHas(tasks) {
+  const open = (tasks || []).filter((t) => t.open);
+  const box = E('task-has');
+  box.hidden = !open.length;
+  box.replaceChildren(...open.slice(0, TASK_LINES).map((t) => {
+    const text = `Already has: ${t.title} — ${taskWho(t)}`;
+    return h('div', { className: 'has-line', title: text }, text);
+  }), ...(open.length > TASK_LINES ? [h('div', { className: 'has-more' }, `and ${taskN(open.length - TASK_LINES, 'more open ')}`)] : []));
 }
 function closeTaskModal() {
   E('task-backdrop').classList.remove('open');
@@ -3298,10 +3411,13 @@ async function saveTask() {
   if (!to) { taskError('Pick who the task is for.'); return; }
   const body = { to, title, desc, due: E('task-due').value || null, source: 'comms' };
   if (t.link) { body.link_type = t.link.type; body.link_id = t.link.id; }
+  if (t.origin) { body.origin_type = t.origin.type; body.origin_id = t.origin.id; }
+  const toName = (E('task-to').selectedOptions[0] || {}).textContent || null;
   E('task-save').disabled = true;
   try {
-    await api('/api/tasks', 'POST', body);
-    closeTaskModal();
+    const out = await api('/api/tasks', 'POST', body);
+    if (state.task === t) closeTaskModal();
+    if (t.origin && out && out.task_id) t.made({ id: Number(out.task_id), title, to: { id: to, name: toName }, status: 'Pending', open: true, due: body.due });
     toast('Task created', 5000, {
       label: 'Open tasks',
       onclick: () => { try { P.openTasksTab(); } catch (_) { toast('Open the Tasks tab from the sidebar'); } },
@@ -4927,6 +5043,7 @@ function convoRow(c) {
   },
     h('div', { className: 'r1' },
       h('span', { className: 'from', title: fmtPhone(c.other_party) }, phWho(c.other_party, c.contact)),
+      taskMark(c.task_counts),
       h('span', { className: 'date' }, listDate(last.at))),
     c.contact ? h('div', { className: 'r2' }, h('span', { className: 'kind' }, fmtPhone(c.other_party))) : null,
     convoSnippet(last, mine),
@@ -5048,6 +5165,7 @@ async function openConversation(party, contact, { silent = false, older = false,
     }
     ph.thread = { party, contact: (data && data.contact) || contact || null, messages, next, line_ids: (data && data.line_ids) || null,
       readBy: older ? (prev && prev.readBy) || null : (readSeq === ph.readSeq && data && data.read_by) || null,
+      tasks: (!older && data && data.tasks) || (prev && prev.tasks) || [],   // an earlier page carries none
       archiveAdmin: !!(data && data.archive_admin), cases: prev ? prev.cases : undefined };   // the contact's cases survive a quiet re-read
     paintHead(party, ph.thread.contact, ph.thread.line_ids);
     paintCompose(party);
@@ -5154,6 +5272,7 @@ function paintHead(party, contact, lineIds) {
   const by = readByText(rb);
   E('ph-title').replaceChildren(...[phWho(party, contact), sub ? h('span', { className: 'who-sub' }, sub) : null,
     by ? h('span', { className: 'who-sub readby', title: rb.name || '' }, by) : null].filter(Boolean));
+  paintPhoneTasks();
   const known = !!(contact && contact.contact_id);
   const b = E('ph-contact');
   b.hidden = !known;
@@ -5391,6 +5510,9 @@ function openPhoneTask() {
     defaultLink: choices.length && choices[0].type === 'case' ? choices[0] : null,
     head: `Texts and calls with ${who} (${fmtPhone(t.party)})${last ? ` — latest ${fullDate(last.at)}` : ''}`,
     body: lines.join('\n'),
+    origin: last ? { type: 'phone', id: last.id } : null,
+    tasks: t.tasks,
+    made: (task) => phoneTaskMade(t.party, task),
   });
 }
 
@@ -6054,6 +6176,7 @@ function closePhoneThread() {
   ph.tseq++;
   E('phone').classList.remove('show-thread');
   E('ph-head').hidden = true;
+  paintPhoneTasks();
   E('ph-compose').hidden = true;
   E('ph-nosend').hidden = true;
   E('ph-body').replaceChildren(h('div', { className: 'empty' }, 'Select a conversation to read it.'));

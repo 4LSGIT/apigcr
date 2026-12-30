@@ -10,9 +10,12 @@
  *             &has_files=1&all_folders=1&from_domain=example.com&q=…
  *             &cursor=<next_cursor>&limit=≤100
  *            Every message carries in_inbox / sent / place (where it sits — S2-L;
- *            "Inbox" = mail_messages.in_inbox, mailReadService INBOX / SENT)
+ *            "Inbox" = mail_messages.in_inbox, mailReadService INBOX / SENT) and
+ *            task_counts {open, done} | null: the tasks made from the email
  *   GET    /api/mail/messages/:id             one message with bodies (threadless mail)
- *   GET    /api/mail/threads/:threadKey       the thread, merged across readable mailboxes (bodies)
+ *   GET    /api/mail/threads/:threadKey       the thread, merged across readable mailboxes (bodies);
+ *                                             both carry, per message, `tasks` made from it
+ *                                             (services/taskOriginService.js)
  *   POST   /api/mail/messages/:id/read        mark read   (idempotent)
  *   DELETE /api/mail/messages/:id/read        mark unread (idempotent)
  *   POST   /api/mail/read                     bulk mark read: {ids:[…≤500]} |
@@ -148,6 +151,7 @@ const send = require('../services/mailbox/mailboxSendService');
 const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 const sched = require('../services/mailbox/mailboxScheduledSendService');
 const optout = require('../services/optoutService');
+const taskOrigin = require('../services/taskOriginService');
 const mbx = require('../services/mailboxService');
 const { closedRefusal } = require('../services/sendGate');
 const { idempotentRequest, sendIdempotencyError, releaseOnRefusalOnly } = require('../lib/requestIdempotency');
@@ -192,6 +196,7 @@ router.get('/api/mail/mailboxes', ...guard, async (req, res) => {
 router.get('/api/mail/messages', ...guard, async (req, res) => {
   try {
     const out = await svc.listMessages(req.db, req.auth.userId, req.query || {});
+    await taskOrigin.countOnMessages(req.db, out.messages);
     res.json({ status: 'success', ...out });
   } catch (err) { sendError(res, 'GET /api/mail/messages', err); }
 });
@@ -200,6 +205,7 @@ router.get('/api/mail/messages', ...guard, async (req, res) => {
 router.get('/api/mail/messages/:id', ...guard, async (req, res) => {
   try {
     const out = await svc.getMessage(req.db, req.auth.userId, req.params.id);
+    await taskOrigin.attachToMessages(req.db, out.messages);
     res.json({ status: 'success', ...out });
   } catch (err) { sendError(res, 'GET /api/mail/messages/:id', err); }
 });
@@ -208,6 +214,7 @@ router.get('/api/mail/messages/:id', ...guard, async (req, res) => {
 router.get('/api/mail/threads/:threadKey', ...guard, async (req, res) => {
   try {
     const out = await svc.getThread(req.db, req.auth.userId, req.params.threadKey);
+    await taskOrigin.attachToMessages(req.db, out.messages);
     res.json({ status: 'success', ...out });
   } catch (err) { sendError(res, 'GET /api/mail/threads/:threadKey', err); }
 });

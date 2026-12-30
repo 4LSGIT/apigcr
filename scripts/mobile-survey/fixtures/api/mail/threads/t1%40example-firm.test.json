@@ -25,6 +25,7 @@
    "attachments": [],
    "unread": false,
    "read_by": { "user": 5, "initials": null, "name": "Alexandria Montgomery-Featherstonehaugh", "at": "2026-11-28T17:47:00.000Z" },
+   "tasks": [],
    "log_id": null,
    "case": null,
    "copies": [
@@ -99,6 +100,12 @@
    ],
    "from_email": "a-really-long-sender-address-for-overflow-checks@opposing-counsel-law-group.test",
    "images_trusted": false,
+   "tasks": [
+    { "id": 904, "title": "Follow up: Re: Re: Fwd: Motion to extend the deadline for filing objections to the amended plan — pls", "to": { "id": 5, "name": "Alexandria Montgomery-Featherstonehaugh" }, "status": "Pending", "open": true, "due": "2026-10-01" },
+    { "id": 903, "title": "Call_the_trustee_about_the_extension_before_the_hearing_with_no_spaces_in_this_title_at_all", "to": { "id": 5, "name": "Alexandria Montgomery-Featherstonehaugh" }, "status": "Pending", "open": true, "due": "2031-12-28" },
+    { "id": 902, "title": "File the amended schedules", "to": { "id": 1, "name": "Alex Admin" }, "status": "Pending", "open": true, "due": null },
+    { "id": 901, "title": "Send the engagement letter", "to": { "id": 1, "name": "Alex Admin" }, "status": "Completed", "open": false, "due": null }
+   ],
    "unread": true,
    "log_id": 9001,
    "case": {

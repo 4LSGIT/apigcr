@@ -7,7 +7,7 @@
  * GET    /api/tasks                  list with filters (incl. ?source=, ?defer=)
  * GET    /api/tasks/:id              single task
  * GET    /api/tasks/:id/history      audit trail (log rows for this task)
- * POST   /api/tasks                  create
+ * POST   /api/tasks                  create (origin_type 'email' | 'phone' + origin_id: the message it was made from)
  * PATCH  /api/tasks/:id              update fields
  * PATCH  /api/tasks/:id/complete     mark Completed
  * PATCH  /api/tasks/:id/delete       soft-delete (status → Deleted)
@@ -19,6 +19,7 @@ const express     = require('express');
 const router      = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const taskService = require('../services/taskService');
+const taskOrigin  = require('../services/taskOriginService');
 const { idempotentRequest, sendIdempotencyError } = require('../lib/requestIdempotency');
 
 /**
@@ -29,15 +30,15 @@ const { idempotentRequest, sendIdempotencyError } = require('../lib/requestIdemp
  * caller's readable mailboxes and alias slices; 404 otherwise, no oracle):
  * an API key or a workflow has no mailbox and cannot make one (403). Both
  * writers of the link run it: POST /api/tasks and PATCH /api/tasks/:id.
- * Resolves to nothing for every other link type.
+ * Resolves to the message for an email link, to null for every other link type.
  */
 async function assertEmailLinkReadable(req, linkType, linkId) {
-  if (linkType !== 'email') return;
+  if (linkType !== 'email') return null;
   if (!req.auth || req.auth.type !== 'jwt' || !req.auth.userId) {
     throw Object.assign(new Error('an email link needs a signed-in reader of that mailbox'), { status: 403 });
   }
   const mailRead = require('../services/mailbox/mailReadService'); // lazy: the mail store is not every task caller's concern
-  await mailRead.loadVisible(req.db, req.auth.userId, linkId);      // throws 404 'Message not found' when the caller cannot read it
+  return mailRead.loadVisible(req.db, req.auth.userId, linkId);      // throws 404 'Message not found' when the caller cannot read it
 }
 
 /**
@@ -176,7 +177,9 @@ router.post('/api/tasks', jwtOrApiKey, async (req, res) => {
   }
 
   try {
-    await assertEmailLinkReadable(req, req.body.link_type, req.body.link_id);
+    const linkedMail = await assertEmailLinkReadable(req, req.body.link_type, req.body.link_id);
+    // the message it was made from: the same check, and the same message when the link is an email
+    const origin = await taskOrigin.resolveOrigin(req.db, req.auth, req.body, linkedMail);
     await runNamesOnlyStaff(req, [req.body.to], req.body.from);
     // Optional `Idempotency-Key` header: a repeat of the same key replays the
     // first create's result instead of making a second task. A caller that
@@ -195,7 +198,7 @@ router.post('/api/tasks', jwtOrApiKey, async (req, res) => {
         link_id:   req.body.link_id   || null,
         source:                req.body.source || null,
         send_assignment_email: req.body.send_assignment_email !== false
-      })
+      }, ...(origin ? [{ origin }] : []))
     );
     // `...result` now spreads { task_id, action_token, action_url } — the action
     // token ships in the response to any authed caller that just created the task.

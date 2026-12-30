@@ -525,7 +525,7 @@ describe('E — Task from email', () => {
     await tick(window, 40);
     const post = calls.find((c) => c.url === '/api/tasks');
     expect(post.method).toBe('POST');
-    expect(post.payload).toMatchObject({ to: 1, title: 'Follow up: Plan objection', source: 'comms', link_type: 'contact', link_id: '500' });
+    expect(post.payload).toMatchObject({ to: 1, title: 'Follow up: Plan objection', source: 'comms', link_type: 'contact', link_id: '500', origin_type: 'email', origin_id: 11 });
     expect(post.payload.due).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(doc.getElementById('task-backdrop').classList.contains('open')).toBe(false);
     const action = doc.querySelector('#toast .linkish');
@@ -542,6 +542,131 @@ describe('E — Task from email', () => {
     btn.click();
     expect(doc.getElementById('task-backdrop').classList.contains('open')).toBe(true);
     expect(HTML).toMatch(/@media \(min-width: 1000px\) \{ \.mhead \.task-btn \{ display: inline-flex; \} \}/);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('T1 — the tasks made from a message', () => {
+  const EVIL = '<img src=x onerror="window.top.__pwned=1">';
+  const task = (id, over = {}) => ({ id, title: `Task ${id}`, to: { id: 1, name: 'Stuart S' }, status: 'Pending', open: true, due: null, ...over });
+  const day = (n) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Detroit' }).format(new Date(Date.now() + n * 86400000));
+  const withTasks = (tasks, over = {}) => ({ 'GET /api/mail/threads/root%40x.test': () => ({ thread_key: 'root@x.test', subject: 'Plan objection', truncated: false, messages: [TMSG({ tasks: fresh(tasks) })] }), ...over });
+  const lines = (doc) => [...doc.querySelectorAll('.mcard .taskline')].map((l) => [l.querySelector('.task-open').textContent, l.querySelector('.task-who').textContent, l.querySelector('.task-state').textContent]);
+  const openDialog = (doc) => { doc.querySelector('.menu-btn').click(); [...doc.querySelectorAll('.mmenu button')].find((b) => b.textContent === 'Task…').click(); };
+
+  test('a line per task: title, whose, where it stands; text only; a click opens it in the app', async () => {
+    const { window, doc, errors } = await boot({ handler: standard(withTasks([
+      task(5, { title: EVIL }), task(4, { due: day(-1) }), task(3, { due: day(0) }),
+    ])) });
+    const shown = [];
+    window.showTask = (id) => shown.push(id);
+    await openThread(window, doc);
+    expect(lines(doc)).toEqual([[EVIL, 'Stuart S', '· Open'], ['Task 4', 'Stuart S', '· Overdue'], ['Task 3', 'Stuart S', '· Due today']]);
+    expect(doc.querySelector('.taskline img')).toBeNull();
+    expect(doc.querySelector('.taskline [data-task], .taskline').dataset.task).toBe('5');
+    expect([...doc.querySelectorAll('.task-state')].map((s) => s.classList.contains('late'))).toEqual([false, true, false]);
+    doc.querySelectorAll('.mcard .task-open')[1].click();
+    expect(shown).toEqual([4]);
+    expect(doc.querySelector('.mcard').classList.contains('collapsed')).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('finished ones say so; past three, the rest behind a button; no name says who', async () => {
+    const { window, doc } = await boot({ handler: standard(withTasks([
+      task(9, { due: '2031-01-05' }), task(8, { status: 'Completed', open: false, due: '2020-01-01' }), task(7, { status: 'Canceled', open: false }),
+      task(6, { to: { id: 200, name: null } }), task(5, { status: 'Completed', open: false }),
+    ])) });
+    await openThread(window, doc);
+    expect(lines(doc).map((l) => l[2])).toEqual(['· Due Jan 5', '· Done', '· Canceled']);
+    expect([...doc.querySelectorAll('.taskline')].map((l) => l.classList.contains('done'))).toEqual([false, true, true]);
+    const more = doc.querySelector('.more-tasks');
+    expect(more.textContent).toBe('Show 2 more');
+    more.click();
+    expect(lines(doc)).toHaveLength(5);
+    expect(lines(doc)[3]).toEqual(['Task 6', 'User #200', '· Open']);
+    expect(doc.querySelector('.more-tasks')).toBeNull();
+  });
+
+  test('no tasks, or none in the answer: no line', async () => {
+    for (const over of [withTasks([]), {}]) {
+      const { window, doc, errors } = await boot({ handler: standard(over) });
+      await openThread(window, doc);
+      expect(doc.querySelector('.mcard .tasks-slot').childNodes).toHaveLength(0);
+      expect(errors).toEqual([]);
+    }
+  });
+
+  test('the list marker: open ones counted; grey when all are finished; none, none', async () => {
+    const rows = [[1, { open: 1, done: 4 }], [2, { open: 2, done: 0 }], [3, { open: 0, done: 1 }], [4, null], [5, undefined]]
+      .map(([id, task_counts]) => ROW({ id, message_id: `m${id}@x.test`, thread_key: `m${id}@x.test`, copies: [], task_counts }));
+    const { doc } = await boot({ handler: standard({ 'GET /api/mail/messages': () => ({ messages: fresh(rows), next_cursor: null }) }) });
+    const marks = [...doc.querySelectorAll('#msg-list .msg')].map((li) => { const k = li.querySelector('.r1 .task-mark'); return k && [k.getAttribute('role'), k.getAttribute('aria-label'), k.classList.contains('done')]; });
+    expect(marks).toEqual([['img', '1 open task', false], ['img', '2 open tasks', false], ['img', '1 task, none open', true], null, null]);
+  });
+
+  test('the dialog says what is there already, and still creates; a finished one is not named', async () => {
+    const { window, doc, calls } = await boot({ handler: standard(withTasks([task(5, { title: EVIL }), task(4, { status: 'Completed', open: false })], { 'POST /api/tasks': () => ({ status: 'success', task_id: 77 }) })) });
+    await openThread(window, doc);
+    openDialog(doc);
+    const has = doc.getElementById('task-has');
+    expect([has.hidden, [...has.children].map((c) => c.textContent)]).toEqual([false, [`Already has: ${EVIL} — Stuart S`]]);
+    expect(has.querySelector('img')).toBeNull();
+    doc.getElementById('task-save').click();
+    await tick(window, 40);
+    expect(calls.filter((c) => c.url === '/api/tasks')).toHaveLength(1);
+    // now two are open; the next message with none says nothing
+    openDialog(doc);
+    expect(has.children).toHaveLength(2);
+    window.openTaskModal({ id: 12, subject: 's', from_addr: 'a@b.test', date: '2026-10-08T13:00:00.000Z', tasks: [task(3, { open: false, status: 'Completed' })] });
+    expect([has.hidden, has.children.length]).toEqual([true, 0]);
+  });
+
+  test('more than three open ones: three named, the rest counted', async () => {
+    const { window, doc } = await boot({ handler: standard(withTasks([1, 2, 3, 4, 5].map((n) => task(n)))) });
+    await openThread(window, doc);
+    openDialog(doc);
+    expect([...doc.getElementById('task-has').children].map((c) => c.textContent)).toEqual(['Already has: Task 1 — Stuart S', 'Already has: Task 2 — Stuart S', 'Already has: Task 3 — Stuart S', 'and 2 more open tasks']);
+  });
+
+  test('a new task is on the message and in the list at once, with no re-read', async () => {
+    const { window, doc, calls, errors } = await boot({ handler: standard({ 'POST /api/tasks': () => ({ status: 'success', task_id: 77 }) }) });
+    await openThread(window, doc);
+    const reads = () => calls.filter((c) => /^\/api\/mail\/(messages|threads)/.test(c.url || '')).length;
+    const before = reads();
+    const row = doc.querySelector('#msg-list .msg');
+    expect(row.querySelector('.task-mark')).toBeNull();
+    openDialog(doc);
+    doc.getElementById('task-to').value = '1';
+    doc.getElementById('task-title').value = 'Call the trustee';
+    doc.getElementById('task-save').click();
+    await tick(window, 40);
+    expect(calls.find((c) => c.url === '/api/tasks').payload).toMatchObject({ origin_type: 'email', origin_id: 11 });
+    expect(lines(doc)).toEqual([['Call the trustee', 'Stuart S', '· Due today']]);
+    expect(doc.querySelector('#msg-list .msg')).toBe(row);                              // the same row, marked in place
+    expect(row.querySelector('.r1 .task-mark').getAttribute('aria-label')).toBe('1 open task');
+    openDialog(doc);
+    doc.getElementById('task-save').click();
+    await tick(window, 40);
+    expect(row.querySelectorAll('.task-mark')).toHaveLength(1);
+    expect(row.querySelector('.task-mark').getAttribute('aria-label')).toBe('2 open tasks');
+    expect(reads()).toBe(before);
+    expect(errors).toEqual([]);
+  });
+
+  test('a refused create changes nothing', async () => {
+    const { window, doc } = await boot({ handler: standard({ 'POST /api/tasks': () => { throw new Error('Message not found'); } }) });
+    await openThread(window, doc);
+    openDialog(doc);
+    doc.getElementById('task-save').click();
+    await tick(window, 40);
+    expect(doc.getElementById('task-msg').textContent).toContain('Message not found');
+    expect([lines(doc), doc.querySelector('.task-mark')]).toEqual([[], null]);
+  });
+
+  test('the title gives way, the state does not; no overflow of its own (the survey measures it at 320)', () => {
+    expect(HTML).toMatch(/\.taskline \{[^}]*min-width: 0/);
+    expect(HTML).toMatch(/\.taskline \.task-open \{[^}]*min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap/);
+    expect(HTML).toMatch(/\.taskline > i, \.taskline \.task-state \{ flex: 0 0 auto; \}/);
   });
 });
 

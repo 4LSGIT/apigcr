@@ -248,7 +248,9 @@ values — `cta/10/executions` for browsing a detail by hand), twelve mailboxes
 (`mailboxes` — one with an overlong address and display name, one per state of a mailbox's sender), and the comms
 hub (`mail/mailboxes`, `mail/messages`, `mail/views`, plus one conversation at
 `mail/threads/t1%40example-firm.test` — the list's first row, one attachment
-filed (its card, scrolled to the attachments, is `dialog:comms-thread-files`;
+filed (its card, scrolled to the attachments, is `dialog:comms-thread-files`) and four
+tasks made from it, overlong and unbroken titles among them (their lines are on
+`dialog:comms-thread-files`, "Already has" in `tab:tabComms:email-task`, the list markers on every list;
 the message that was read, with its "Read by" line, is `dialog:comms-read-by`)
 — and `mail/attachments/preview` behind the File attachments dialog,
 surveyed as `dialog:comms-file-attachments` with the list's select mode as
@@ -256,7 +258,7 @@ surveyed as `dialog:comms-file-attachments` with the list's select mode as
 `dialog:comms-reply-all`), the comms Phone tab
 (`phone-lines/readable`, `phone-lines/1/conversations`, `phone-lines/1/calls`,
 one conversation at `phone-lines/1/conversations/5555550199` — overlong names,
-an unbroken URL, a short code, a "Read by" line in its header — and one with a number no contact holds at
+an unbroken URL, a short code, a "Read by" line in its header, two tasks made from it — and one with a number no contact holds at
 `…/conversations/5555550198` (Add to contact, an attachment-only text, a
 call), and All numbers at `phone-lines/all/{conversations,calls}` +
 `…/all/conversations/5555550199` (line tags, "via" bubbles, the From pickers)

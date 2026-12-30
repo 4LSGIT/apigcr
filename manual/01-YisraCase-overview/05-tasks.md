@@ -58,6 +58,9 @@ A task can be linked to any of the following:
 - **Case** — shows on the case's detail page
 - **Appointment** — shows on the appointment record
 - **Bill** — shows on the billing record *(billing is a future feature)*
+- **Email** — opens the message in Comms
+
+A task made in Comms with **Task…** also stays shown on the email or phone conversation it was made from, whatever it is linked to (see [Mailboxes](../08-Admin-Tools/08-mailboxes.md)). That part is set when the task is made and does not change with the link.
 
 When you open a contact or case, the Tasks tab shows tasks linked to **that exact record** (the case log, by contrast, does expand across the case's related contacts — the task list does not). A task linked to a case appears on the case page; a task linked to the client contact appears on the contact page.
 

@@ -4877,7 +4877,22 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   4. M5b and M5c, below.
   5. E3a, built: shared read state for mail (same document, §4.3), with the "Read by" line.
      E3b, built: the same for the Phone tab (same document, §4.4 "Read state").
-     Next: personal tags and tasks.
+     T1, built: a message and a phone conversation show the tasks made from them (same document,
+     "Task from email"). Next: personal tags (T2), shared tags (T3).
+     Left out of T1: `task_origin_type` / `task_origin_id` are not in `lib/reportSchema/manifest.js`
+     (reports and Casey's `sql.read`): adding them needs the per-tenant regrant
+     (`scripts/reportGrantUserProvision.js`), so it goes with the next slice that runs one.
+     The lines are not live: a task finished on the Tasks page shows as open on the message until it
+     is opened again (no task write is announced on the sync bus).
+     Known limits of T1, left as they are:
+     (a) "Already has" in the Task window is per message: a task made from an earlier message of the
+     same conversation is not mentioned when the window is opened from a later one.
+     (b) An origin refused at Create (the message's row re-keyed or deleted, or access revoked, while
+     the window was open) refuses the whole task with a 404. A row re-keyed after the task was made
+     leaves the stored origin id naming no message.
+     (c) The list marker can count a new task twice until the next refresh, when a refresh lands
+     between the commit and the response.
+     (d) Follow-ups' "Make task" sets no origin: its task is not shown on the message.
      Idea, not planned: a mark made by one person, on mail or phone, reaches another person's open Comms page
      only at its next refresh or when they open the conversation. The sync bus joins the
      tabs of one browser, so showing it live needs the server to say it — a light "what

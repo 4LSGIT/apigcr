@@ -5,6 +5,7 @@
  "conversations": [
   {
    "other_party": "5555550199",
+   "task_counts": { "open": 1, "done": 1 },
    "count": 14,
    "last_id": 40,
    "last": {

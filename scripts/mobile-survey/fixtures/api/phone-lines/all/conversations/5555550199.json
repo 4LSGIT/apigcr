@@ -9,6 +9,10 @@
   "at": "2026-10-11T09:15:00.000Z"
  },
  "next_cursor": "1760000000000.20",
+ "tasks": [
+  { "id": 906, "title": "Follow up: Bartholomew Maximilian Featherstonehaugh-Worthington III (texts and calls)", "to": { "id": 5, "name": "Alexandria Montgomery-Featherstonehaugh" }, "status": "Pending", "open": true, "due": "2026-10-13" },
+  { "id": 905, "title": "Upload the paystubs", "to": { "id": 1, "name": "Alex Admin" }, "status": "Completed", "open": false, "due": null }
+ ],
  "contact": {
   "contact_id": 9001,
   "name": "Bartholomew Maximilian Featherstonehaugh-Worthington III"

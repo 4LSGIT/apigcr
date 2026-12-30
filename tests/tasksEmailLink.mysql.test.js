@@ -37,7 +37,7 @@ maybe('tasks email link on real MySQL', () => {
   const mig = require('../scripts/commsPolish2TasksEmailLink');
   let pool; let conn;
   const q = async (sql, p) => (await pool.query(sql, p))[0];
-  const TASK = 980001; const TASK_GONE = 980002; const MAIL = 4470001;
+  const TASK = 980001; const TASK_GONE = 980002; const MAIL = 4470001; const FILLER = 400;
 
   beforeAll(async () => {
     const cfg = { ...TWIN.config, timezone: 'Z' };
@@ -47,7 +47,7 @@ maybe('tasks email link on real MySQL', () => {
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
     jest.spyOn(console, 'log').mockImplementation(() => {});
     await q('DELETE FROM tasks WHERE task_id IN (?)', [[TASK, TASK_GONE]]);
-    await q('DELETE FROM mail_messages WHERE id = ?', [MAIL]);
+    await q('DELETE FROM mail_messages WHERE id BETWEEN ? AND ?', [MAIL, MAIL + FILLER]);
     await q('DELETE FROM users WHERE user = 6');
     await q(`INSERT INTO users (user, username, user_type, user_name, user_fname, user_lname, user_initials, user_auth, ringcentral, roles)
              VALUES (6, 'u6', 1, 'IT', 'f', 'l', 'xx', 'authorized', 0, 'it,admin,su')`);
@@ -55,7 +55,7 @@ maybe('tasks email link on real MySQL', () => {
   afterAll(async () => {
     if (pool) {
       await q('DELETE FROM tasks WHERE task_id IN (?)', [[TASK, TASK_GONE]]).catch(() => {});
-      await q('DELETE FROM mail_messages WHERE id = ?', [MAIL]).catch(() => {});
+      await q('DELETE FROM mail_messages WHERE id BETWEEN ? AND ?', [MAIL, MAIL + FILLER]).catch(() => {});
       await pool.end();
     }
     if (conn) await conn.end();
@@ -94,7 +94,11 @@ maybe('tasks email link on real MySQL', () => {
     expect(gone.link).toEqual({ type: 'email', id: '4479999', title: 'Email #4479999' });
     const one = await taskService.getTask(pool, TASK);
     expect(one.link).toEqual({ type: 'email', id: String(MAIL), title: 'Plan objection' });
-    // the plan: mail_messages is reached by its PRIMARY KEY per task row (eq_ref), never scanned
+    // the plan: mail_messages is reached by its PRIMARY KEY per task row (eq_ref), never scanned —
+    // asked over a few hundred messages, since a table of one row is read whole whatever its keys
+    const filler = Array.from({ length: FILLER }, (_, i) => [MAIL + 1 + i, 1, 'INBOX', MAIL + 1 + i, `f${i}@x.test`, `f${i}@x.test`, 'a@b.test', 'filler', '2026-11-16 00:00:00', 'x', '[]']);
+    await q('INSERT INTO mail_messages (id, mailbox_id, folder, uid, message_id, thread_key, from_addr, subject, date, body_text, attachments) VALUES ?', [filler]);
+    await q('ANALYZE TABLE mail_messages');
     const rows = recorded.find(([sql]) => /SELECT\s+t\.\*/.test(sql));
     expect(rows).toBeTruthy();
     const plan = await q(`EXPLAIN ${rows[0]}`, rows[1]);

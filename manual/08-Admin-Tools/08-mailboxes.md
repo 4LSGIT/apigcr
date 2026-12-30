@@ -983,6 +983,17 @@ Comms](#phone-lines--comms), below).
   confirmation jumps to the Tasks tab. **Link** also offers **This email**
   (the task then opens this message from the Tasks page); it is the default
   when the email is on no case. **Assign to** lists active staff only.
+  Whatever the link is, the task is **shown on the email it was made from**,
+  under the line that says where the email stands with the log: its title,
+  whose it is, and where it stands (**Open**, **Due today**, **Overdue**, a
+  due date, **Done**). Everyone who can open the email sees it, so two people do
+  not make the same task; with a copy in another mailbox, it shows there too.
+  Click the title to open the task. Three are shown, open ones first; **Show N
+  more** lists the rest. A deleted task is not shown. In the list, a small
+  checklist icon marks an email with tasks — blue while one is open, grey when
+  all are finished. When the email already has an open task, the window says
+  **Already has: …** and still lets you make another. A colleague's change to
+  a task shows the next time you open the email.
 - **In this conversation** (under the subject) starts as one line — the
   first person and their case, with **+N ▸** to open the full strip: every
   contact in the conversation — sender first — with the cases
@@ -1328,6 +1339,10 @@ lines alike (design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.4, slice S-PH).
   conversation's header creates a task from it, like the Email tab's: the
   title and description start from the latest texts and calls, **Link**
   offers the cases its items are on (the newest pre-picked) and the contact.
+  The tasks made from a conversation are listed under its header, with the
+  same icon in the list, as on the Email tab. A conversation is one of our
+  numbers with one outside number: under **All numbers** you see the tasks
+  made on every number you can read.
   **×** at the top right of an open conversation closes it (not while a
   text is still sending); on a phone, **←** goes back to the list.
 - **Texts** is the same list for texts only: a number that only ever called

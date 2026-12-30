@@ -76,7 +76,7 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'ai', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 71, byId: 48, staff: 17, person: 28, ai: 4, flags: 9, never: 13 };
+const CLASS_COUNTS = { who: 73, byId: 48, staff: 17, person: 28, ai: 4, flags: 9, never: 13 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
 const SQL_COUNT = 32;
 const JS_COUNT = 26;
@@ -424,6 +424,7 @@ const INVENTORY = {
   'services/sendGate.js': [
     ['person', "notAiSql("],
   ],
+  'services/taskOriginService.js': [['who'], ['who']],   // whose the tasks made from a message are
   'services/taskService.js': [
     ['byId'],
     ['byId'],

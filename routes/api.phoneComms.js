@@ -28,6 +28,9 @@
  *   the pane POSTs when it opens one). A thread's newest page carries
  *   `unread` and `read_by` {user, initials, name, at} — who last marked it
  *   read, null while it is unread; a page reached by cursor does not.
+ *   TASKS (services/taskOriginService.js): a conversation in the lists carries
+ *   `task_counts` {open, done} | null, a thread's newest page `tasks`: those made
+ *   from it, on the lines the caller can read.
  *   GET    /api/phone-lines/all/conversations        every READABLE line at once ("All numbers"):
  *                                                    one row per OUTSIDE number, newest first,
  *                                                    line_ids + last.line_id ?kind=&q=&cursor=&limit=
@@ -119,6 +122,7 @@ const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_message
 const archiveView = require('../services/commsArchiveView');
 const { idempotentRequest, sendIdempotencyError, releaseOnRefusalOnly } = require('../lib/requestIdempotency');
 const optout = require('../services/optoutService');
+const taskOrigin = require('../services/taskOriginService');
 
 const TOOL = 'phone_lines';
 const SEND_TOOL = 'phone_send';
@@ -291,7 +295,9 @@ router.get('/api/phone-lines/first-seen', jwtOrApiKey, requireJwt, async (req, r
 // caller's readable lines (resolved inside the service, not resolveRead).
 router.get('/api/phone-lines/all/conversations', jwtOrApiKey, requireJwt, async (req, res) => {
   try {
-    res.json({ status: 'success', all: true, ...(await phone.listAllConversations(req.db, req.auth.userId, req.query || {})) });
+    const out = await phone.listAllConversations(req.db, req.auth.userId, req.query || {});
+    if (out.conversations.length) await taskOrigin.countOnConversations(req.db, (await phone.readableScope(req.db, req.auth.userId)).numbers, out.conversations);
+    res.json({ status: 'success', all: true, ...out });
   } catch (err) {
     sendError(res, 'GET /api/phone-lines/all/conversations', err);
   }
@@ -303,6 +309,7 @@ router.get('/api/phone-lines/all/conversations/:party', jwtOrApiKey, requireJwt,
     if (!(req.query || {}).cursor) {
       const { numbers } = await phone.readableScope(req.db, req.auth.userId);
       Object.assign(out, await phone.threadState(req.db, numbers, out.other_party));
+      await taskOrigin.attachToConversation(req.db, numbers, out);
     }
     await archiveView.decorate(req.db, req.auth, out);
     auditSummaryViews(req, out);
@@ -456,6 +463,7 @@ router.get('/api/phone-lines/:id/conversations', jwtOrApiKey, requireJwt, async 
     if (lineIdOf(req, res) == null) return;
     const { line } = await phone.resolveRead(req.db, req.auth.userId, req.params.id);
     const out = await phone.listConversations(req.db, line, req.query || {}, { withUnread: true });
+    await taskOrigin.countOnConversations(req.db, [line.phone_number], out.conversations);
     res.json({ status: 'success', line_id: line.id, ...out });
   } catch (err) {
     sendError(res, 'GET /api/phone-lines/:id/conversations', err);
@@ -468,7 +476,10 @@ router.get('/api/phone-lines/:id/conversations/:party', jwtOrApiKey, requireJwt,
     if (lineIdOf(req, res) == null) return;
     const { line } = await phone.resolveRead(req.db, req.auth.userId, req.params.id);
     const out = await phone.listMessages(req.db, line, req.params.party, req.query || {});
-    if (!(req.query || {}).cursor) Object.assign(out, await phone.threadState(req.db, [line.phone_number], out.other_party));
+    if (!(req.query || {}).cursor) {
+      Object.assign(out, await phone.threadState(req.db, [line.phone_number], out.other_party));
+      await taskOrigin.attachToConversation(req.db, [line.phone_number], out);
+    }
     await archiveView.decorate(req.db, req.auth, out, { lineId: line.id });
     auditSummaryViews(req, out);
     res.json({ status: 'success', line_id: line.id, ...out });

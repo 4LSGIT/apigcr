@@ -87,6 +87,12 @@
  *   it after the INSERT. On a schema without it (the migration not yet run)
  *   those statements fail and nothing is created or shown.
  *
+ * Made from a message (migadu-native T1, services/taskOriginService.js):
+ *   tasks.task_origin_type / task_origin_id say which email or phone
+ *   conversation the task was made from. Written by createTask's `internal`
+ *   argument { origin }, which POST /api/tasks alone passes, after its own
+ *   read check; updateTask refuses both. The INSERT names them only then.
+ *
  * HTML escaping:
  *   Every user/machine-supplied value interpolated into the email builders
  *   below goes through htmlEscape(). MIME subject headers do NOT (escaping a
@@ -690,16 +696,21 @@ function buildDigestEmail(user, overdue, dueToday, pending, dayName) {
 
 /**
  * Write a task event to the log table.
- * Links to the task's contact or case if available.
+ * Links to what the task is linked to, except an email: a task's email link is
+ * a stored message's id, a log row's is an ADDRESS (logService refuses anything
+ * else), so that row has no link and names the task in its data only. Every
+ * event comes through here: create, update, complete, delete, reopen, transfer,
+ * and the one-click /t/ complete and delete.
  */
 async function logTaskEvent(db, taskId, actingUserId, action, extra = {}) {
   const task = await getTask(db, taskId);
   if (!task) return;
+  const link = task.link && task.link.type !== 'email' ? task.link : null;
 
   await logService.createLogEntry(db, {
     type:      'task',
-    link_type: task.link?.type || null,
-    link_id:   task.link?.id   || null,
+    link_type: link?.type || null,
+    link_id:   link?.id   || null,
     by:        actingUserId || 0,
     data:      { action, task_id: taskId, task_title: task.title, ...extra }
   });
@@ -1295,7 +1306,10 @@ async function getTaskHistory(db, taskId) {
  *                                               passed by eventService.spawnReminderTask and by
  *                                               nobody else: the task is an event's reminder
  *                                               (alertHiddenAiRefusal). Anything but that exact
- *                                               value is ignored.
+ *                                               value is ignored. { origin: { type, id } } is
+ *                                               passed by POST /api/tasks: the message the task
+ *                                               was made from, already checked by
+ *                                               taskOriginService.resolveOrigin.
  *
  * @returns {Promise<{task_id:number, action_token:string, action_url:string}>}
  *
@@ -1392,12 +1406,15 @@ async function createTask(db, {
   // anything else would be stored as 0 or NULL without an error — a task nobody owns, or the wrong owner.
   const granted = mcp_grant_id != null;
   if (granted && !(Number.isSafeInteger(mcp_grant_id) && mcp_grant_id > 0)) throw new TypeError('createTask: mcp_grant_id must be a grant id');
+  // T1: the same for the message it was made from.
+  const origin = (internal && typeof internal === 'object' && internal.origin) || null;
+  if (origin && !(['email', 'phone'].includes(origin.type) && Number.isSafeInteger(origin.id) && origin.id > 0)) throw new TypeError('createTask: origin must be { type, id }');
   const [result] = await db.query(
     `INSERT INTO tasks
        (task_from, task_to, task_title, task_desc, task_start, task_due,
         task_notification, task_source, task_status, task_date, task_last_update,
-        task_link, task_link_type, task_link_id, task_action_token${keyed ? ', task_session_key_id' : ''}${granted ? ', task_mcp_grant_id' : ''})
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?, ?, ?, ?${keyed ? ', ?' : ''}${granted ? ', ?' : ''})`,
+        task_link, task_link_type, task_link_id, task_action_token${keyed ? ', task_session_key_id' : ''}${granted ? ', task_mcp_grant_id' : ''}${origin ? ', task_origin_type, task_origin_id' : ''})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?, ?, ?, ?${keyed ? ', ?' : ''}${granted ? ', ?' : ''}${origin ? ', ?, ?' : ''})`,
     [
       fromId, toId, title, desc,
       start || null, due || null,
@@ -1409,7 +1426,8 @@ async function createTask(db, {
       link_id != null ? String(link_id) : null,
       actionToken,
       ...(keyed ? [session_key_id] : []),
-      ...(granted ? [mcp_grant_id] : [])
+      ...(granted ? [mcp_grant_id] : []),
+      ...(origin ? [origin.type, origin.id] : [])
     ]
   );
 

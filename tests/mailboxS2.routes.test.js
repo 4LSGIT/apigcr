@@ -282,7 +282,7 @@ describe('the list carries no bodies', () => {
     expect(listSql[0].sql).not.toMatch(/\bOFFSET\b/i);
     expect(Object.keys(r.json.messages[0]).sort()).toEqual([
       'attachment_count', 'case', 'cc_addrs', 'copies', 'date', 'folder', 'from_addr', 'id', 'in_inbox', 'log_id',
-      'log_status', 'mailbox_address', 'mailbox_id', 'message_id', 'place', 'sent', 'snippet', 'subject', 'thread_key', 'to_addrs', 'unread',
+      'log_status', 'mailbox_address', 'mailbox_id', 'message_id', 'place', 'sent', 'snippet', 'subject', 'task_counts', 'thread_key', 'to_addrs', 'unread',
     ]); // S2P added message_id (the merge key), copies and log_status
     expect(r.text).not.toMatch(/gmail_labels/); // the snapshot itself stays server-side (S2-L)
   });

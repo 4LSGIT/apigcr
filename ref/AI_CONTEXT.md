@@ -550,7 +550,27 @@ body. Governing migrations in `ref/migrations/`.*
   **This email** chip (default when the message is on no case); the Tasks page opens
   it via `openCommsMessage(id)` (index.html) → `ycOpenMessage` (comms.html)
   or the workspace rest `email~m<id>`. Design §4.4 "Body search + the task's
-  email link"; manual 08.
+  email link"; manual 08. Every event of a task linked to an email (create,
+  update, complete, delete, reopen, transfer, the one-click `/t/` complete and
+  delete: all `taskService.logTaskEvent`) is logged with no link (a log row's
+  `email` link is an address, a task's a message id).
+- **The tasks made from a message (migadu-native T1, 12-30):**
+  `tasks.task_origin_type` + `task_origin_id` (`email` = `mail_messages.id`,
+  `phone` = `phone_event_log.id`; index `idx_tasks_origin`; migration
+  `2026-12-30_task_origin.sql`), apart from the task's link and written once,
+  by `POST /api/tasks` alone (`createTask`'s `internal.origin`), after the
+  email link's read check or the line's (`services/taskOriginService.js`
+  `resolveOrigin`). Who: a signed-in person, and through the same route a
+  sealed code run and an AI connection holding the write level, each limited
+  to what its person can read (no superuser bypass for a connection); no read
+  404; 403 for the internal API key, a connection with the read level only and
+  a read-only View-as (a live one is judged as the person viewed). The mail
+  and phone routes
+  attach `tasks` (open message / conversation) and `task_counts` (lists), best
+  effort; an email link counts as an origin, and every stored copy of an email
+  counts. A new way to make a task from a message passes the origin through
+  `resolveOrigin`. Not in the report manifest. Design §4.4 "Task from email";
+  manual 08.
 - **Trigger + ingest code bodies open to all staff (11-15, Fred's ruling):**
   `lib/triggerCodeGate.js` (trigger rule POST/PUT, `test-draft`) and
   `lib/ingestCodeGate.js` (email/phone ingest rule + suppression writes,

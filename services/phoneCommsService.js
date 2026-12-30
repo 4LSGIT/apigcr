@@ -1032,6 +1032,19 @@ async function readableScope(db, userId) {
   return { numbers: [...idOf.keys()], idOf };
 }
 
+/**
+ * One text or call by id, if the caller can read its line: { id, line_number,
+ * other_party }, else 404, the same whether it is another line's, on no line,
+ * hidden (suppressed), without an outside number, or not there.
+ */
+async function loadVisibleEvent(db, userId, eventId) {
+  const id = toId(eventId, 'event id');
+  const [[row]] = await db.query('SELECT id, line_number, other_party FROM phone_event_log WHERE id = ? AND suppressed = 0 LIMIT 1', [id]);
+  const ok = row && row.other_party != null && (await readableScope(db, userId)).numbers.includes(String(row.line_number));
+  if (!ok) throw httpError(404, 'Conversation not found');
+  return { id, line_number: String(row.line_number), other_party: String(row.other_party) };
+}
+
 const lineIdsOf = (csv, idOf) => [...new Set(String(csv || '').split(',').map(n => idOf.get(n)).filter(Boolean))].sort((a, b) => a - b);
 
 /**
@@ -1226,6 +1239,7 @@ async function sendSms(db, line, body = {}, { sentBy } = {}) {
 module.exports = {
   loadLine,
   resolveRead,
+  loadVisibleEvent, // T1: the event a task was made from
   staffSendGate,
   listConversations,
   listMessages,
