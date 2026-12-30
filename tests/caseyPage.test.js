@@ -509,6 +509,19 @@ const CARD = (o) => ({ id: 5, chat_id: 8, user_id: 6, tool_use_id: 'tu', tier: 1
 const cardTurn = (card) => (body) => ndjson([{ type: 'chat', id: body.chat_id || 8, title: 'q', model: 'claude-sonnet-5-5', created: !body.chat_id }, { type: 'tool_call', id: 'tu', name: 'api_write', input: { summary: card.summary } }, { type: 'tool_result', id: 'tu', name: 'api_write', ok: true, code: null, ms: 3 }, { type: 'card', card }, { type: 'final', body: { chat_id: body.chat_id || 8, text: '', calls: 1, cost_cents: 0.2, ms: 900, limited: false, stopped: false, card_id: card.id } }]);
 const answer = (text) => (body) => ndjson([{ type: 'chat', id: body.chat_id, title: 'q', model: 'claude-sonnet-5-5', created: false }, { type: 'delta', text }, { type: 'final', body: { chat_id: body.chat_id, text, calls: 0, cost_cents: 0.1, ms: 500, limited: false, stopped: false, card_id: null } }]);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// A bounded wait for something to become true, instead of a fixed sleep: a fixed sleep is too short on a loaded
+// machine, and enough of them in one test reach jest's 5 s limit by themselves. Fails when the time runs out.
+const until = async (fn, ms = 8000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('until: not true after ' + ms + ' ms: ' + String(fn));
+    await wait(10);
+  }
+};
+const approveBtn = (q) => { const c = q.d.querySelector('.card'); return c && [...c.querySelectorAll('.actions button')].find((b) => b.textContent === 'Approve'); };
+const resumes = (q) => q.calls.filter((c) => c.p === '/api/casey/turn/resume').length;
 
 test('S3b a card arrives: T1 renders collapsed (summary, badge, step line, purpose, Details with the content and the exact JSON), no empty answer bubble, Approve / Decline live once the stream closes; T2 shows the content open with a warning; T3 is labelled Superuser action', async () => {
   const card = CARD();
@@ -854,9 +867,9 @@ test('S3b B1: a request with NO answer (a network failure, no status) is NOT set
   const c1 = CARD({ id: 30, steps: [STEP({ idempotency_key: 'casey:30:1' }), STEP({ step_no: 2, path: '/api/events', idempotency_key: 'casey:30:2' })] });
   const p = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(c1), cardsApi: { 30: c1 }, resume: answer('I cannot tell whether it landed.'),
     routes: { '/api/tasks': () => ({ __throw: { message: 'Failed to fetch' } }), '/api/events': () => { throw new Error('must not run'); } } });
-  p.E('text').value = 'go'; p.E('send').click(); await wait(250);
+  p.E('text').value = 'go'; p.E('send').click(); await until(() => approveBtn(p));
   const el = p.d.querySelector('.card');
-  [...el.querySelectorAll('.actions button')].find((b) => b.textContent === 'Approve').click(); await wait(400);
+  approveBtn(p).click(); await until(() => resumes(p) === 1 && !p.E('send').disabled); await wait(30);
   expect(p.calls.filter((c) => /cards\/30\/settle/.test(c.p)).length).toBe(0);                 // never settled: unknown, not failed
   expect(p.calls.filter((c) => /cards\/30\/claim/.test(c.p)).map((c) => c.body.step)).toEqual([1]);
   expect(c1.steps[0].status).toBe('claimed');
@@ -867,8 +880,8 @@ test('S3b B1: a request with NO answer (a network failure, no status) is NOT set
   for (const [status, settled] of [[502, 0], [504, 0], [500, 1], [422, 1]]) {
     const c = CARD({ id: 40 + status, steps: [STEP({ idempotency_key: `casey:${40 + status}:1` })] });
     const q = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(c), cardsApi: { [40 + status]: c }, resume: answer('ok'), routes: { '/api/tasks': () => ({ __throw: { status, message: 'x', body: { message: 'x' } } }) } });
-    q.E('text').value = 'go'; q.E('send').click(); await wait(250);
-    [...q.d.querySelector('.card').querySelectorAll('.actions button')].find((b) => b.textContent === 'Approve').click(); await wait(300);
+    q.E('text').value = 'go'; q.E('send').click(); await until(() => approveBtn(q));
+    approveBtn(q).click(); await until(() => resumes(q) === 1 && !q.E('send').disabled); await wait(30);
     expect([status, q.calls.filter((x) => /settle/.test(x.p)).length]).toEqual([status, settled]);
     if (settled) expect(q.calls.find((x) => /settle/.test(x.p)).body).toMatchObject({ status: 'failed', http_status: status });
   }
@@ -876,19 +889,18 @@ test('S3b B1: a request with NO answer (a network failure, no status) is NOT set
   const c2 = CARD({ id: 31, steps: [STEP({ method: 'DELETE', path: '/api/tasks/5', body: null, idempotency_key: 'casey:31:1' })] });
   let settleFails = 1; let sendDisabledMidRun = null;
   const p2 = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(c2), cardsApi: { 31: c2 }, resume: answer('Deleted.'),
-    routes: { '/api/tasks/5': async () => { await wait(120); return null; } } });
+    routes: { '/api/tasks/5': async () => { sendDisabledMidRun = p2.E('send').disabled; await wait(20); return null; } } });
   const realSend = p2.w.__parent.apiSend;
   p2.w.__parent.apiSend = async (path, method, body, headers, opts) => { if (/settle/.test(path) && settleFails-- > 0) { const e = new Error('blip'); throw e; } return realSend(path, method, body, headers, opts); };
-  p2.E('text').value = 'go'; p2.E('send').click(); await wait(250);
-  [...p2.d.querySelector('.card').querySelectorAll('.actions button')].find((b) => b.textContent === 'Approve').click();
-  await wait(60); sendDisabledMidRun = p2.E('send').disabled;
-  await wait(500);
+  p2.E('text').value = 'go'; p2.E('send').click(); await until(() => approveBtn(p2));
+  approveBtn(p2).click();                        // the route itself reads the composer while the step is in flight
+  await until(() => resumes(p2) === 1 && !p2.E('send').disabled); await wait(30);
   expect(sendDisabledMidRun).toBe(true);
   expect(p2.calls.filter((c) => /cards\/31\/settle/.test(c.p)).length).toBe(1);                 // the recorded one (the failed attempt threw before the fake recorded it)
   expect(p2.calls.find((c) => /cards\/31\/settle/.test(c.p)).body).toMatchObject({ status: 'applied', http_status: 204, result: null });
   expect(p2.calls.filter((c) => c.p === '/api/casey/turn/resume').length).toBe(1);
   expect(p2.E('send').disabled).toBe(false);
-});
+}, 30000);
 
 test('S3b N5/N6/N7: a plain turn the server refuses leaves an open card untouched; a preamble streamed before the card is kept as the answer above it; the outcome note is keyed by the row\'s meta, not by its text', async () => {
   // N5: the 409 arrives before any `chat` line → the card keeps its buttons.
