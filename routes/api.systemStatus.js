@@ -26,7 +26,7 @@ const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 
 // Thresholds (hardcoded by design — settings rows would be overkill for these):
 const HEARTBEAT_STALE_MIN = 30;  // poller runs every ~1-5 min; wide margin
-const SWEEP_STALE_MIN     = 150; // sweep is hourly; 2.5h = one missed run + margin
+const SWEEP_STALE_MIN     = 45;  // the sweep runs every 15 min and stamps only a clean run: three missed (the readiness gate and the sink watchdog use the same figure)
 
 async function getSetting(db, key) {
   const [rows] = await db.query(

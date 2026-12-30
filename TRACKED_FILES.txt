@@ -2992,6 +2992,7 @@ tests/storageSeamD5c2e4Functions.test.js
 tests/storageService.putStream.tenant.test.js
 tests/su.stepup.test.js
 tests/systemAlertStatusFn.test.js
+tests/systemStatus.sweepStale.test.js
 tests/taskCreate.badInput400.test.js
 tests/taskCreate.scheduleReminders.test.js
 tests/taskEmailMode.mysql.test.js
