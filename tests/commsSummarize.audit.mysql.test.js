@@ -28,7 +28,7 @@ if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
 }
 const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['phone_lines', 'phone_event_log', 'log', 'users', 'system_alerts', 'alert_state', 'app_settings',
+const TABLES = ['phone_lines', 'phone_event_log', 'phone_read_state', 'log', 'users', 'system_alerts', 'alert_state', 'app_settings',
   'scheduled_jobs', 'job_results', 'admin_audit_log', 'jwt_api_audit_log', 'channel_grants', 'contacts', 'contact_phones'];
 const P = '3135550001';
 const L1 = '2485592400';

@@ -510,19 +510,24 @@ body. Governing migrations in `ref/migrations/`.*
   contact's cases), the head gets **All communications** and **Task…**
   (`openTaskModal(m, opts)`).
 - **Comms polish bundle B — phone read state (comms-polish-2, 11-16):** table
-  `phone_read_state` (per user, per (line, outside number); migration
-  `2026-11-16_phone_read_state.sql`, applied live 11-16 with 8 global
-  baselines at MAX(id) 14092). Unread = the newest INCOMING text or
-  missed/unanswered incoming call id > the user's read-through: own row (0 =
+  `phone_read_state` (migration `2026-11-16_phone_read_state.sql`), SHARED
+  like mail's: the rows with `user` = -1 (`SHARED_READER`) decide per (line,
+  outside number) for everyone who reads the line; a person's own rows are
+  history. Unread = the newest INCOMING text or
+  missed/unanswered incoming call id > the shared read-through: the
+  conversation's row (0 =
   marked unread by hand, beats baselines) else max(line baseline '*', global
-  '*'/'*'). Lists carry `unread` (per-line only with `{ userId }` —
-  automation gets null and never touches the table); `GET
+  '*'/'*'). Lists carry `unread` (per-line only with `{ withUnread }` —
+  automation gets null and never touches the table), a thread's newest page
+  `unread` + `read_by` (`threadState`); `GET
   /api/phone-lines/readable` carries per-line `unread` + `unread_total`, and lists
   apart, in `managed_lines`, the lines the caller manages but does not read;
   writes `POST/DELETE …/conversations/:party/read`, `POST …/:id/read`, and
-  `all/` forms (humans only). Pane: lines read at boot for the Phone tab
+  `all/` forms (humans only), each writing the person's own row then the shared
+  one in one transaction, one write at a time (they lock the shared global
+  row); a read never lowers a shared value. Pane: lines read at boot for the Phone tab
   badge, open → POST read, Mark unread, Mark all read, counts re-read after
-  every write; the shell's Comms badge = mail + phone (both the pane's
+  every write; Mark all read confirms (it is everyone's); the shell's Comms badge = mail + phone (both the pane's
   `commsBadgePush` and index.html's `commsBadgeRefresh`). Design §4.4 "Read
   state"; manual 08 "Phone lines — Comms". The badge total counts NUMBERS
   (`unreadCounts` → `{ byLine, distinct }`); a read write touches only the
@@ -866,8 +871,8 @@ body. Governing migrations in `ref/migrations/`.*
     a person's own row is only history ("Read by"). Bind the constant wherever a
     query decides unread, never the caller; write through `mailReadService`
     (`setRead` / `markRead`), never the table. A grant to mark mail read is
-    therefore a grant to clear it for everyone. Phone is still per person
-    (`phone_read_state`). Design §4.3.
+    therefore a grant to clear it for everyone. Phone is the same
+    (`phone_read_state`, `phoneCommsService` "READ STATE"; bundle B above). Design §4.3, §4.4.
   - **`users.roles` 'attorney' = READ on every mailbox** (`mailboxService.roleBypass`,
     DB-sourced). READ only: `getAccess` keeps `su:false` and send/manage from
     the grants — routes that test `access.su` still mean SU.

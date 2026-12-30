@@ -543,7 +543,7 @@ maybe('S-PH phone reads on real MySQL', () => {
     {
       const recorded = [];
       const rec = { query: (sql, p) => { recorded.push([sql, p]); return pool.query(sql, p); } };
-      await phone.unreadCounts(rec, 6, lines);
+      await phone.unreadCounts(rec, lines);
       const walk = recorded.find(([sql]) => /FORCE INDEX \(idx_phone_event_line\)/.test(sql));
       expect(walk).toBeTruthy();
       const plan = await q(`EXPLAIN ${walk[0]}`, walk[1]);
@@ -565,19 +565,23 @@ maybe('S-PH phone reads on real MySQL', () => {
     expect(Number((await q("SELECT COUNT(*) AS n FROM phone_read_state WHERE user = 8"))[0].n)).toBe(0);
     // the world mirrors the seed
     W.T.phone_read_state = b1.map(r => ({ user: Number(r.user), line_number: '*', other_party: '*', read_through_id: Number(r.read_through_id), read_at: new Date() }));
+    // those are the people's own; the shared one is what scripts/phoneSharedReadBackfill.js makes of them
+    expect((await phone.unreadCounts(pool, lines)).byLine.size).toBeGreaterThan(0);
+    await q("INSERT INTO phone_read_state VALUES (-1, '*', '*', ?, UTC_TIMESTAMP())", [Number(max_id)]);
+    W.T.phone_read_state.push({ user: -1, line_number: '*', other_party: '*', read_through_id: Number(max_id), read_at: new Date() });
 
     const L = [{ id: 1, phone_number: S.L1 }, { id: 3, phone_number: S.L3 }, { id: 6, phone_number: S.L6 }];
     const users = [6, 1, 22];
     const cmp = async (label, fn) => expect([label, await fn(pool)]).toEqual([label, await fn(W.db)]);
     const sweep = async (label) => {
       for (const u of users) {
-        await cmp(`${label} counts u${u}`, (db) => phone.unreadCounts(db, u, lines).then(r => [[...r.byLine.entries()].sort(), r.distinct]));
-        for (const ln of L) await cmp(`${label} convos u${u} l${ln.id}`, (db) => phone.listConversations(db, ln, {}, { userId: u }).then(r => r.conversations.map(c => [c.other_party, c.unread])));
+        await cmp(`${label} counts u${u}`, (db) => phone.unreadCounts(db, lines).then(r => [[...r.byLine.entries()].sort(), r.distinct]));
+        for (const ln of L) await cmp(`${label} convos u${u} l${ln.id}`, (db) => phone.listConversations(db, ln, {}, { withUnread: true }).then(r => r.conversations.map(c => [c.other_party, c.unread])));
         await cmp(`${label} all u${u}`, (db) => phone.listAllConversations(db, u, {}).then(r => r.conversations.map(c => [c.other_party, c.unread])));
       }
     };
     await sweep('baseline');                                          // everything read: the baseline is MAX(id)
-    expect((await phone.unreadCounts(pool, 6, lines)).byLine.size).toBe(0);
+    expect((await phone.unreadCounts(pool, lines)).byLine.size).toBe(0);
     // new activity, inserted on both sides
     const ins = async (id) => {
       const e = W.T.phone_event_log.find(x => x.id === id);
@@ -595,18 +599,18 @@ maybe('S-PH phone reads on real MySQL', () => {
     await fresh(W.sms(S.L1, '22395', 'outgoing', { body: 'ours', id: ++nextId }));                                                   // ours: never
     await fresh(W.sms(S.L6, S.P4, 'incoming', { body: 'B: suppressed', suppressed: 1, id: ++nextId }));                              // suppressed: never
     await sweep('new activity');
-    const c6 = await phone.unreadCounts(pool, 6, lines);
+    const c6 = await phone.unreadCounts(pool, lines);
     expect([[...c6.byLine.entries()].sort(), c6.distinct]).toEqual([[[S.L6, 1], [S.L1, 1]], 2]);   // string order: 2484… before 2485…
     // the writes, compared, then everything again
     await cmp('read P1 on L1 (u6)', (db) => phone.setConversationRead(db, 6, [S.L1], S.P1, true));
-    await cmp('unread 22395 on L1 (u6, by hand — its own row at 0 beats the baseline)', (db) => phone.setConversationRead(db, 6, [S.L1], '22395', false));
+    await cmp('unread 22395 on L1 (u6, by hand — its row at 0 beats the baseline)', (db) => phone.setConversationRead(db, 6, [S.L1], '22395', false));
     await cmp('read P2 everywhere (u1)', (db) => phone.setConversationRead(db, 1, lines, S.P2, true));
     await sweep('after marks');
-    expect((await phone.listConversations(pool, L[0], {}, { userId: 6 })).conversations.find(c => c.other_party === '22395').unread).toBe(true);
+    expect((await phone.listConversations(pool, L[0], {}, { withUnread: true })).conversations.find(c => c.other_party === '22395').unread).toBe(true);
     await cmp('all read L6 (u6)', (db) => phone.setLinesRead(db, 6, [S.L6]));
     await cmp('all read every line (u22)', (db) => phone.setLinesRead(db, 22, lines));
     await sweep('after sweeps');
-    expect((await phone.unreadCounts(pool, 22, lines)).byLine.size).toBe(0);
+    expect((await phone.unreadCounts(pool, lines)).byLine.size).toBe(0);
     // the rows themselves agree (read_at aside)
     const pick = (r) => [Number(r.user), String(r.line_number), String(r.other_party), Number(r.read_through_id)];
     const sortRows = (a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b));

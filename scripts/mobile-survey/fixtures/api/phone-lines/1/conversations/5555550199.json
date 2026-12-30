@@ -2,6 +2,13 @@
  "status": "success",
  "line_id": 1,
  "other_party": "5555550199",
+ "unread": false,
+ "read_by": {
+  "user": 5,
+  "initials": null,
+  "name": "Alexandria Montgomery-Featherstonehaugh",
+  "at": "2026-10-11T09:15:00.000Z"
+ },
  "next_cursor": "1760000000000.20",
  "contact": {
   "contact_id": 9001,

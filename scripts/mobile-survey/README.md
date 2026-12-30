@@ -256,7 +256,7 @@ surveyed as `dialog:comms-file-attachments` with the list's select mode as
 `dialog:comms-reply-all`), the comms Phone tab
 (`phone-lines/readable`, `phone-lines/1/conversations`, `phone-lines/1/calls`,
 one conversation at `phone-lines/1/conversations/5555550199` — overlong names,
-an unbroken URL, a short code — and one with a number no contact holds at
+an unbroken URL, a short code, a "Read by" line in its header — and one with a number no contact holds at
 `…/conversations/5555550198` (Add to contact, an attachment-only text, a
 call), and All numbers at `phone-lines/all/{conversations,calls}` +
 `…/all/conversations/5555550199` (line tags, "via" bubbles, the From pickers)

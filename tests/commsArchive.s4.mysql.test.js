@@ -46,7 +46,7 @@ if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
 }
 const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['phone_lines', 'phone_event_log', 'log', 'users', 'user_secrets', 'system_alerts', 'alert_state', 'app_settings',
+const TABLES = ['phone_lines', 'phone_event_log', 'phone_read_state', 'log', 'users', 'user_secrets', 'system_alerts', 'alert_state', 'app_settings',
   'scheduled_jobs', 'job_results', 'admin_audit_log', 'jwt_api_audit_log', 'channel_grants', 'contacts', 'contact_phones'];
 
 // S2's tables are made by S2's own migration runner (scripts/commsTranscribeS2Migrate.js

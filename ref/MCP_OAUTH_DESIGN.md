@@ -3217,7 +3217,8 @@ Three groups in the code.
 lines, in three groups; the five staff task routes are among them, above).
 
 - A person's own lists and marks and staff-only bookkeeping: saved queries,
-  alerts acknowledged, read marks, mail views, notes in the log, a follow-up
+  alerts acknowledged, read marks (shared: mail and phone, for everyone on the
+  mailbox or line), mail views, notes in the log, a follow-up
   closed or snoozed, a vote.
 - Case, contact, calendar and document records that no message is addressed
   by and no outside page shows: postal addresses, relations, roles, a docket

@@ -72,7 +72,9 @@ const RS_COUNTS = "SELECT line_number, other_party, MAX(id) AS last_in_id FROM p
 const RS_UPSERT = "INSERT INTO phone_read_state (user, line_number, other_party, read_through_id, read_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE read_through_id = ?, read_at = UTC_TIMESTAMP()";
 const RS_MAX_PARTY = "SELECT MAX(id) AS m FROM phone_event_log WHERE other_party = ? AND line_number IN (?) AND suppressed = 0";
 const RS_MAX_LINES = "SELECT MAX(id) AS m FROM phone_event_log WHERE line_number IN (?) AND suppressed = 0";
-const RS_DELETE = "DELETE FROM phone_read_state WHERE user = ? AND line_number IN (?) AND other_party <> ?";
+const RS_DELETE = "DELETE FROM phone_read_state WHERE user = ? AND line_number IN (?) AND other_party <> ? AND read_through_id <= ?";
+const RS_LOCK = "INSERT INTO phone_read_state (user, line_number, other_party, read_through_id, read_at) VALUES (?, '*', '*', 0, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE read_through_id = read_through_id";
+const RS_MARKS = "SELECT rs.user, rs.line_number, rs.other_party, rs.read_through_id, rs.read_at, u.user_name, u.user_initials FROM phone_read_state rs LEFT JOIN users u ON u.user = rs.user WHERE rs.user > 0 AND rs.line_number IN (?) AND rs.other_party IN (?) ORDER BY rs.read_at DESC, rs.user DESC";
 // comms-polish-2 A4: the case a logged item is about (one probe per thread page; phoneCommsService.caseTagsFor)
 const CASE_TAGS = "SELECT l.log_id, l.log_about_id AS case_id, c.case_number, c.case_number_full FROM log l LEFT JOIN cases c ON c.case_id = l.log_about_id WHERE l.log_id IN (?) AND l.log_about_type = 'case'";
 // Search (slice PS): the list reads' predicate (its three params follow the
@@ -340,6 +342,18 @@ function makeWorld() {
       T.phone_read_state.push({ user, line_number: line, other_party: party, read_through_id: through, read_at: new Date(clock) });
       return [{ affectedRows: 1 }];
     }
+    if (sql === RS_LOCK) {
+      if (T.phone_read_state.some(r => r.user === Number(p[0]) && r.line_number === '*' && r.other_party === '*')) return [{ affectedRows: 0 }];
+      T.phone_read_state.push({ user: Number(p[0]), line_number: '*', other_party: '*', read_through_id: 0, read_at: new Date(clock) });
+      return [{ affectedRows: 1 }];
+    }
+    if (sql === RS_MARKS) {
+      const lines = new Set(p[0].map(String));
+      const parties = new Set(p[1].map(String));
+      return [T.phone_read_state.filter(r => r.user > 0 && lines.has(String(r.line_number)) && parties.has(String(r.other_party)))
+        .sort((a, b) => new Date(b.read_at) - new Date(a.read_at) || b.user - a.user)
+        .map(r => { const u = T.users.find(x => x.user === r.user); return { user: r.user, line_number: r.line_number, other_party: r.other_party, read_through_id: r.read_through_id, read_at: r.read_at, user_name: u && u.user_name != null ? u.user_name : null, user_initials: u && u.user_initials != null ? u.user_initials : null }; })];
+    }
     if (sql === RS_MAX_PARTY) {
       const lines = new Set(p[1].map(String));
       const ids = T.phone_event_log.filter(e => e.other_party === String(p[0]) && lineOf(e) != null && lines.has(String(lineOf(e))) && Number(e.suppressed) === 0).map(e => e.id);
@@ -353,7 +367,7 @@ function makeWorld() {
     if (sql === RS_DELETE) {
       const lines = new Set(p[1].map(String));
       const before = T.phone_read_state.length;
-      T.phone_read_state = T.phone_read_state.filter(r => !(r.user === Number(p[0]) && lines.has(String(r.line_number)) && r.other_party !== String(p[2])));
+      T.phone_read_state = T.phone_read_state.filter(r => !(r.user === Number(p[0]) && lines.has(String(r.line_number)) && r.other_party !== String(p[2]) && r.read_through_id <= Number(p[3])));
       return [{ affectedRows: before - T.phone_read_state.length }];
     }
 
@@ -630,7 +644,17 @@ function makeWorld() {
     throw new Error(`phoneSPHWorld: unscripted statement: ${sql}`);
   }
 
-  W.db = { query };
+  // one connection at a time is all these suites need: a rolled-back transaction puts every phone_read_state row back
+  let snapshot = null;
+  const conn = {
+    query,
+    async beginTransaction() { snapshot = T.phone_read_state.map(r => ({ ...r })); },
+    async commit() { snapshot = null; },
+    async rollback() { if (snapshot) { T.phone_read_state = snapshot; snapshot = null; } },
+    release() {},
+    destroy() {},
+  };
+  W.db = { query, getConnection: async () => conn };
   return W;
 }
 

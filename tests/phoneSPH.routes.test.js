@@ -539,7 +539,10 @@ describe('All numbers — /api/phone-lines/all/*', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ─────────────────────────────────────────────────────────────────────────────
-describe('read state — comms-polish-2 B (phone_read_state, per user)', () => {
+describe('read state (phone_read_state, shared: user -1 decides, a person\'s own rows are history)', () => {
+  const SHARED = -1;
+  // the rows but the shared global one every write locks (0 here: these firms have no baseline)
+  const rowsOf = (u) => W.T.phone_read_state.filter((x) => x.user === u && x.line_number !== '*').map((x) => [x.line_number, x.other_party, x.read_through_id]);
   // SPH_SEED's unread-making events (an incoming text, a missed / unanswered incoming call), with no read-state rows:
   //   line 1: P1 (texts 1, 13), P2 (text 4; call 3 is answered), 22395 (text 9)   → 3 conversations
   //   line 3: L1 (text 8, the line-to-line copy)                                   → 1
@@ -566,52 +569,61 @@ describe('read state — comms-polish-2 B (phone_read_state, per user)', () => {
     expect(r).toMatchObject({ status: 'success', line_id: 6, other_party: S.P1, unread: false });
     expect((await flags(T.su(), 6))[S.P1]).toBe(false);
     expect((await readable(T.su()))[0][6]).toBe(0);
-    expect(W.T.phone_read_state).toEqual([{ user: 6, line_number: S.L6, other_party: S.P1, read_through_id: 10, read_at: expect.any(Date) }]);
+    expect([rowsOf(SHARED), rowsOf(SU)]).toEqual([[[S.L6, S.P1, 10]], [[S.L6, S.P1, 10]]]);
     W.sms(S.L6, S.P1, 'outgoing', { body: 'we answer' });                            // ours: still read
     expect((await flags(T.su(), 6))[S.P1]).toBe(false);
     const again = W.sms(S.L6, S.P1, 'incoming', { body: 'they answer' });
     expect((await flags(T.su(), 6))[S.P1]).toBe(true);
     // read through what the pane SHOWED (through_id): the newer text keeps it unread; never past the newest
     const partial = (await call('POST', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.su(), body: { through_id: 10 } })).json;
-    expect([partial.unread, W.T.phone_read_state[0].read_through_id]).toEqual([true, 10]);
+    expect([partial.unread, rowsOf(SHARED)]).toEqual([true, [[S.L6, S.P1, 10]]]);
     expect((await call('POST', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.su(), body: { through_id: 999999 } })).json.unread).toBe(false);
-    expect(W.T.phone_read_state[0].read_through_id).toBe(again);                      // clamped to the newest
+    expect(rowsOf(SHARED)).toEqual([[S.L6, S.P1, again]]);                            // clamped to the newest
     // read again, plain: through the newest event (the new text)
     await call('POST', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.su() });
-    expect(W.T.phone_read_state[0].read_through_id).toBe(again);
+    expect(rowsOf(SHARED)).toEqual([[S.L6, S.P1, again]]);
     // by hand: unread (its own row at 0 — beats any baseline)
     const d = (await call('DELETE', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.su() })).json;
     expect(d).toMatchObject({ other_party: S.P1, unread: true });
-    expect(W.T.phone_read_state[0].read_through_id).toBe(0);
+    expect([rowsOf(SHARED), rowsOf(SU)]).toEqual([[[S.L6, S.P1, 0]], [[S.L6, S.P1, 0]]]);
     expect((await readable(T.su()))[0][6]).toBe(1);
-    // per USER: Stuart's view of line 6 is untouched by the SU's rows (attorney read bypass on the seed? no — grant him)
+    // SHARED: Stuart sees what the SU did, and what he does the SU sees; each keeps a row of their own
     W.grant(1, 6, { can_read: 1 });
     expect((await flags(T.ss(), 6))[S.P1]).toBe(true);
-    expect(W.T.phone_read_state.filter((x) => x.user === 1)).toEqual([]);
+    await call('POST', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.ss() });
+    expect((await flags(T.su(), 6))[S.P1]).toBe(false);
+    const thread = async (t) => (await call('GET', `/api/phone-lines/6/conversations/${S.P1}`, { t })).json;
+    expect(await thread(T.su())).toMatchObject({ unread: false, read_by: { user: SS } });
+    await call('DELETE', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.su() });
+    expect(await thread(T.ss())).toMatchObject({ unread: true, read_by: null });
+    expect([rowsOf(SHARED), rowsOf(SU), rowsOf(SS)]).toEqual([[[S.L6, S.P1, 0]], [[S.L6, S.P1, 0]], [[S.L6, S.P1, again]]]);
+    for (const bad of [[10], true, 'x', -3]) expect([bad, (await call('POST', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.su(), body: { through_id: bad } })).status]).toEqual([bad, 400]);
     // a bad party is a 400 before any write; nobody is a 404 (no oracle); an API key is refused (humans only)
     expect((await call('POST', '/api/phone-lines/6/conversations/abc/read', { t: T.su() })).status).toBe(400);
     expect((await call('POST', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.nobody() })).status).toBe(404);
     expect((await call('POST', `/api/phone-lines/6/conversations/${S.P1}/read`, { apiKey: 'yci_phone_sph_internal' })).status).toBe(403);
   });
 
-  test('Mark all read on a line: a baseline row at the line\'s newest event, the user\'s conversation rows on it gone; only later activity counts; the global baseline the same for every line', async () => {
+  test('Mark all read on a line: a baseline row at the line\'s newest event, the shared conversation rows on it gone, the people\'s kept; only later activity counts; the global baseline the same for every line', async () => {
     const S = SPH_SEED(W);
     await call('DELETE', `/api/phone-lines/1/conversations/${S.P2}/read`, { t: T.su() });   // a hand-marked unread row the sweep must clear
     const r = (await call('POST', '/api/phone-lines/1/read', { t: T.su() })).json;
     expect(r).toMatchObject({ status: 'success', line_id: 1, lines: 1 });
-    expect(W.T.phone_read_state).toEqual([{ user: 6, line_number: S.L1, other_party: '*', read_through_id: r.read_through_id, read_at: expect.any(Date) }]);
+    expect([rowsOf(SHARED), rowsOf(SU)]).toEqual([[[S.L1, '*', r.read_through_id]], [[S.L1, S.P2, 0], [S.L1, '*', r.read_through_id]]]);
     expect(await readable(T.su())).toEqual([{ 1: 0, 2: 0, 3: 1, 4: 0, 6: 1, 7: 0 }, 2]);
     const n = W.sms(S.L1, S.P2, 'incoming', { body: 'new' });
     expect(await flags(T.su(), 1)).toEqual({ [S.P2]: true, [S.P1]: false, '22395': false, [S.L3]: false });
     expect(n).toBeGreaterThan(r.read_through_id);
-    // the global baseline (the migration's seed): everything up to it read, on every line, for that user only
+    // a person's own global baseline (the 2026-11-16 seed) decides nothing; the shared one: everything up to it read, on every line
     W.T.phone_read_state.push({ user: 1, line_number: '*', other_party: '*', read_through_id: n, read_at: new Date() });
+    expect(await readable(T.ss())).toEqual([{ 1: 1, 2: 0, 3: 1, 4: 0, 6: 1, 7: 0 }, 3]);
+    W.T.phone_read_state.find((x) => x.user === SHARED && x.line_number === '*').read_through_id = n;
     W.grant(1, 1, { can_read: 1 }); W.grant(1, 6, { can_read: 1 });
     expect(await readable(T.ss())).toEqual([{ 1: 0, 2: 0, 3: 0, 4: 0, 6: 0, 7: 0 }, 0]);   // Stuart: the attorney READ bypass sees every line
     W.sms(S.L6, S.P1, 'incoming', { body: 'after the baseline' });
     expect(await readable(T.ss())).toEqual([{ 1: 0, 2: 0, 3: 0, 4: 0, 6: 1, 7: 0 }, 1]);
-    expect((await readable(T.su()))[0][1]).toBe(1);                                   // the SU still sees P2's new text
-    // a hand-marked unread (its own row at 0) beats the baseline, even when the baseline is past every event
+    expect(await readable(T.su())).toEqual(await readable(T.ss()));
+    // a hand-marked unread (its row at 0) beats the baseline, even when the baseline is past every event
     await call('POST', '/api/phone-lines/all/read', { t: T.ss() });
     expect(await readable(T.ss())).toEqual([{ 1: 0, 2: 0, 3: 0, 4: 0, 6: 0, 7: 0 }, 0]);
     expect((await call('DELETE', `/api/phone-lines/6/conversations/${S.P1}/read`, { t: T.ss() })).json).toMatchObject({ unread: true });
@@ -628,7 +640,7 @@ describe('read state — comms-polish-2 B (phone_read_state, per user)', () => {
     const r = (await call('POST', `/api/phone-lines/all/conversations/${S.P1}/read`, { t: T.su() })).json;
     expect(r).toMatchObject({ all: true, other_party: S.P1, unread: false, lines: 2 });
     // rows only where the number appears (lines 1 and 6) — never one per readable line
-    expect(W.T.phone_read_state.filter((x) => x.other_party === S.P1).map((x) => x.line_number).sort()).toEqual([S.L1, S.L6].sort());
+    for (const u of [SHARED, SU]) expect(rowsOf(u).map((x) => x.slice(0, 2)).sort()).toEqual([[S.L1, S.P1], [S.L6, S.P1]].sort());
     // a number with nothing on the lines writes nothing
     expect((await call('POST', '/api/phone-lines/all/conversations/3139999999/read', { t: T.su() })).json).toMatchObject({ unread: false, lines: 0 });
     expect(W.T.phone_read_state.some((x) => x.other_party === '3139999999')).toBe(false);
@@ -638,13 +650,13 @@ describe('read state — comms-polish-2 B (phone_read_state, per user)', () => {
     const sweep = (await call('POST', '/api/phone-lines/all/read', { t: T.su() })).json;
     expect(sweep).toMatchObject({ all: true, lines: W.T.phone_lines.length });
     expect(await readable(T.su())).toEqual([{ 1: 0, 2: 0, 3: 0, 4: 0, 6: 0, 7: 0 }, 0]);
-    expect(W.T.phone_read_state.every((x) => x.other_party === '*')).toBe(true);
+    expect(rowsOf(SHARED).every((x) => x[1] === '*')).toBe(true);
     // nobody: 404 on the all/ conversation writes; the all/ sweep over no lines writes nothing
     expect((await call('POST', `/api/phone-lines/all/conversations/${S.P1}/read`, { t: T.nobody() })).status).toBe(404);
     expect((await call('POST', '/api/phone-lines/all/read', { t: T.nobody() })).json).toMatchObject({ lines: 0 });
   });
 
-  test('automation reads carry no read state: the service without a userId answers unread: null and never touches phone_read_state; the SQL predicate names exactly MISSED_STATUSES', async () => {
+  test('automation reads carry no read state: the service answers unread: null unless asked and never touches phone_read_state; the SQL predicate names exactly MISSED_STATUSES', async () => {
     const S = SPH_SEED(W);
     const before = W.statements.length;
     const c = await phone.listConversations(W.db, { id: 1, phone_number: S.L1 }, {});

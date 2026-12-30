@@ -843,6 +843,117 @@ describe('comms.html — Phone tab', () => {
     expect(calls.filter((c) => c.url === '/api/phone-lines/readable').length).toBe(n + 1);
   });
 
+  describe('read state is shared: what the pane says and shows', () => {
+    const BY = { user: 5, initials: 'RR', name: 'Rena Reader', at: '2026-10-08T15:00:00.000Z' };
+    const thread = (over) => ({ 'GET /api/phone-lines/1/conversations/3135550001': () => ({ ...fresh(MSGS), ...over() }) });
+    const byText = (doc) => { const el = doc.querySelector('#ph-title .readby'); return el && [el.textContent.replace(/\d{1,2}:\d{2}.*$/, 'TIME'), el.title]; };
+    const reads = (calls) => calls.filter((c) => /\/read$/.test(c.url)).map((c) => `${c.method} ${c.url}`);
+    const row = (doc) => doc.querySelector('#ph-list .msg[data-party="3135550001"]');
+
+    test('a colleague read it since the list loaded: the row follows the thread, nothing is posted, "Read by" shows; Mark unread takes it away', async () => {
+      const env = await bootComms({ over: thread(() => ({ unread: false, read_by: BY })) });
+      await openPhone(env);
+      const { doc, window, calls } = env;
+      expect(row(doc).classList.contains('unread')).toBe(true);
+      row(doc).click(); await tick(window, 80);
+      expect([row(doc).classList.contains('unread'), reads(calls)]).toEqual([false, []]);
+      expect(calls.filter((c) => c.url === '/api/phone-lines/readable')).toHaveLength(2);
+      expect(byText(doc)).toEqual(['Read by RR, Oct 8, 2026, TIME', 'Rena Reader']);
+      doc.getElementById('ph-unread').click(); await tick(window, 80);
+      expect([byText(doc), row(doc).classList.contains('unread')]).toEqual([null, true]);
+    });
+
+    test('a colleague marked it unread since: opening it marks it read; an older page keeps the line, a quiet re-read takes the server\'s', async () => {
+      let state = { unread: true, read_by: null };
+      const env = await bootComms({ over: thread(() => state) });
+      await openPhone(env);
+      const { doc, window, calls } = env;
+      row(doc).click(); await tick(window, 80);
+      expect([reads(calls), row(doc).classList.contains('unread'), byText(doc)]).toEqual([['POST /api/phone-lines/1/conversations/3135550001/read'], false, null]);
+      doc.getElementById('ph-back').click();
+      row(doc).click(); await tick(window, 80);                                 // the row said read, the server unread
+      expect([reads(calls).length, row(doc).classList.contains('unread')]).toEqual([2, false]);
+      state = { unread: false, read_by: { ...BY, initials: null } };
+      window.openConversation('3135550001', null, { silent: true }); await tick(window, 80);
+      expect(byText(doc)[0]).toBe('Read by Rena Reader, Oct 8, 2026, TIME');
+      state = {};
+      window.openConversation('3135550001', null, { older: true }); await tick(window, 80);
+      expect(byText(doc)[0]).toBe('Read by Rena Reader, Oct 8, 2026, TIME');
+      state = { unread: false, read_by: { user: 5, initials: null, name: null, at: BY.at } };
+      window.openConversation('3135550001', null, { silent: true }); await tick(window, 80);
+      expect(byText(doc)).toEqual(['Read Oct 8, 2026, TIME', '']);
+      // a quiet re-read that finds it unread flags the row and marks nothing
+      const n = reads(calls).length;
+      state = { unread: true, read_by: null };
+      window.openConversation('3135550001', null, { silent: true }); await tick(window, 80);
+      expect([row(doc).classList.contains('unread'), byText(doc), reads(calls).length]).toEqual([true, null, n]);
+    });
+
+    test('a thread read that began before a mark made here says nothing about it', async () => {
+      let hold = false; let release = null;
+      const env = await bootComms({ over: { 'GET /api/phone-lines/1/conversations/3135550001': () => {
+        const answer = { ...fresh(MSGS), unread: false, read_by: BY };
+        return hold ? new Promise((r) => { release = () => r(answer); }) : answer;
+      } } });
+      await openPhone(env);
+      const { doc, window } = env;
+      row(doc).click(); await tick(window, 80);
+      hold = true;
+      window.openConversation('3135550001', null, { silent: true }); await tick(window, 20);
+      doc.getElementById('ph-unread').click(); await tick(window, 40);
+      release(); await tick(window, 80);
+      expect([row(doc).classList.contains('unread'), byText(doc)]).toEqual([true, null]);
+    });
+
+    test('the call log\'s rows carry no unread: opening one flags nothing, counts nothing, posts nothing', async () => {
+      const env = await bootComms({ over: thread(() => ({ unread: false, read_by: BY })) });
+      await openPhone(env);
+      const { doc, window, calls } = env;
+      doc.getElementById('ph-v-calls').click(); await tick(window, 80);
+      const n = calls.filter((c) => c.url === '/api/phone-lines/readable').length;
+      doc.querySelector('#ph-list .msg').click(); await tick(window, 80);
+      expect([calls.filter((c) => c.url === '/api/phone-lines/readable').length, reads(calls), doc.querySelectorAll('#ph-list .unread').length]).toEqual([n, [], 0]);
+      expect(byText(doc)[1]).toBe('Rena Reader');
+    });
+
+    test('Mark all read asks first: it says it is for everyone and names the lines, or counts them past three; No writes nothing', async () => {
+      const asked = [];
+      let answer = false;
+      const env = await bootComms({ before: (w) => { w.confirm = (t) => { asked.push(t); return answer; }; } });
+      await openPhone(env);
+      const { doc, window, calls } = env;
+      const click = async () => { doc.getElementById('ph-readall').click(); await tick(window, 80); return asked[asked.length - 1]; };
+      const name = LINES[0].display_name;
+      expect(await click()).toBe(`Mark every conversation on ${name} as read, including any this list does not show?\n\nThis is for everyone, not only you: whoever can read ${name} will see these conversations as read. It cannot be undone.`);
+      expect([reads(calls), row(doc).classList.contains('unread')]).toEqual([[], true]);
+      window.selectLine('all'); await tick(window, 80);
+      expect(await click()).toContain('whoever can read Stuart, Rena or retired will see');
+      window.eval("ph.lines = ph.lines.concat({ id: 9, phone_number: '2480000009', display_name: 'Fourth', active: true })");
+      expect(await click()).toContain('whoever can read these 4 lines will see');
+      expect(reads(calls)).toEqual([]);
+      answer = true;
+      await click();
+      expect(reads(calls)).toEqual(['POST /api/phone-lines/all/read']);
+    });
+
+    test('Mark all read failed: the list and the counts are read again', async () => {
+      const env = await bootComms({ over: { 'POST /api/phone-lines/1/read': () => { throw new Error('lost'); } } });
+      await openPhone(env);
+      const { doc, window, calls } = env;
+      const count = (u) => calls.filter((c) => c.url === u).length;
+      const before = [count('/api/phone-lines/readable'), count('/api/phone-lines/1/conversations')];
+      doc.getElementById('ph-readall').click(); await tick(window, 80);
+      expect([count('/api/phone-lines/readable'), count('/api/phone-lines/1/conversations')]).toEqual(before.map((n) => n + 1));
+      expect([row(doc).classList.contains('unread'), doc.getElementById('ph-readall').disabled]).toEqual([true, false]);
+    });
+
+    test('no control says read state is one person\'s', () => {
+      const phoneMarkup = COMMS.slice(COMMS.indexOf('id="ph-readall"'), COMMS.indexOf('id="ph-readall"') + 200) + COMMS.slice(COMMS.indexOf('id="ph-unread"'), COMMS.indexOf('id="ph-unread"') + 200);
+      expect(phoneMarkup.match(/for everyone who can read/g)).toHaveLength(2);
+      expect(COMMS).not.toMatch(/yours alone|on this line, for you/);
+    });
+  });
+
   test('comms-polish-2 B: a failed boot-time lines read leaves no badge; the first open reads again and explains a second failure', async () => {
     let fail = true;
     const env = await bootComms({ over: { 'GET /api/phone-lines/readable': () => { if (fail) throw new Error('down'); return { viewer: { su: false }, lines: fresh(LINES), unread_total: 1 }; } } });

@@ -3285,7 +3285,7 @@ Active surfaces with known next steps.
 
 - **Comms polish — after S2P (2026-10-13; design §4.4 "As built (S2P)").** Left out on purpose:
   - **Phone unread counts walk** (comms-polish-2 B review nit, 2026-11-16): `phoneCommsService.unreadCounts` walks every unread-making row of the readable lines (FORCE idx_phone_event_line; 58 ms over all 20 lines live, 3.2K rows) on every `GET /api/phone-lines/readable` — the hub at boot and after every write, the shell every 5 minutes. The group result depends only on the line set, not the user: a 15–30 s cache keyed by the line set removes most of it if it grows (10× ≈ 0.5 s per call).
-  - **Shared-inbox assignment / "done"** — design doc FIRST (coordinate with phone read state: both are "conversation state", per-user vs per-box semantics must be decided together). OQ4's attribution (mail_sends) is built; assignment is not. RECOMMENDED SKIP 2026-11-16 (Claude's recommendation in comms-polish-2, awaiting Fred's word; Fred asked "skip or do it?"): 13 hub sends in five weeks, ONE sender, 2 users with any read state — nobody else works the shared box yet. Revisit when a second person sends from the hub (`SELECT COUNT(DISTINCT user) FROM mail_sends` > 1) or a double reply happens.
+  - **Shared-inbox assignment / "done"** — design doc FIRST (coordinate with read state, which is shared for mail and phone: both are "conversation state"). OQ4's attribution (mail_sends) is built; assignment is not. RECOMMENDED SKIP 2026-11-16 (Claude's recommendation in comms-polish-2, awaiting Fred's word; Fred asked "skip or do it?"): 13 hub sends in five weeks, ONE sender, 2 users with any read state — nobody else works the shared box yet. Revisit when a second person sends from the hub (`SELECT COUNT(DISTINCT user) FROM mail_sends` > 1) or a double reply happens.
 - **Comms phone tab — after v1 (S-PH, 2026-10-12; design §4.4 "As built (S-PH)").** Left out of v1 on purpose:
   - **MMS send** (lines with `mms_capable`), **per-line / per-user send budgets** (only the per-user 30 / 10 min limiter exists, per instance), **outgoing calls**, the **phonebook** add-in (S-PB).
   - **A credential slot on RC voicemail rows if a second RC credential ever appears** (comms archive S1c, 2026-10-14). RC voicemails (`comms_media.source_table 'rc_message'`) have no call row, so the media sweep fetches them with THE one RC credential in `phone_lines`; with two it parks them and alerts "ambiguous" (`services/commsArchiveMediaSweep.js`) rather than guess. The fix then is to record the listing credential on the row at discovery (a column, or a per-credential source_table).
@@ -4831,12 +4831,22 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      sender" (E2d-2), phone lines (E2c), senders (E2d-1).
   4. M5b and M5c, below.
   5. E3a, built: shared read state for mail (same document, §4.3), with the "Read by" line.
-     Next, E3b: the same for the Phone tab (`phone_read_state` is still per person, per line
-     and number). Then personal tags and tasks.
-     Idea, not planned: a mark made by one person reaches another person's open Comms page
+     E3b, built: the same for the Phone tab (same document, §4.4 "Read state").
+     Next: personal tags and tasks.
+     Idea, not planned: a mark made by one person, on mail or phone, reaches another person's open Comms page
      only at its next refresh or when they open the conversation. The sync bus joins the
      tabs of one browser, so showing it live needs the server to say it — a light "what
      changed" number the page asks for, or a push.
+     Known limits of the Phone tab's shared read state (E3b), left as they are:
+     (a) Mark all read has no "what I was shown" bound: a text that lands while its confirm
+     is open is cleared unseen, now for everyone. The fix is a `through_id` for Mark all.
+     (b) "Read by" finds people's marks by a PRIMARY range over `user > 0`: 64 ms at 50
+     people × 3,000 conversations. An index leading with (`line_number`, `other_party`) is
+     the fix when it matters.
+     (c) Mark all's `MAX(id)` is a full scan inside the write lock: 52 ms at 60,000 events.
+     (d) The page's `readSeq` is one number for the whole page: when the read mark of one
+     conversation returns while another's thread is loading, that other one's list-row
+     correction and "Read by" are skipped for that opening.
 - **Known effects of Everyone, left as they are** (ruled with E1a).
   A mailbox opened to Everyone for Send joins every staff member's From list in Comms,
   and a new Compose starts from the first box they can send as (real boxes before

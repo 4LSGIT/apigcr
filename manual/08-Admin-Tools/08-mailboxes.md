@@ -1272,25 +1272,31 @@ lines alike (design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.4, slice S-PH).
 
 - **Lines.** On a wide screen the lines are listed on the left (with your
   access: **R** read · **S** send · **M** manage, and the number of
-  conversations on the line you have not read); on a narrow one pick the
+  unread conversations on the line); on a narrow one pick the
   line in the bar. Your last line is remembered in this browser.
-- **Read / unread is yours alone** (unlike Email, where it is shared). A conversation is unread
-  for you when it has an incoming text, or a missed or unanswered incoming
-  call, newer than the last time you opened it — an answered call, or
-  anything the firm sent, never makes it unread. Unread rows stand out in
-  the list (a blue dot, bold); opening one marks it read for you, not for
-  the other people on the line; **Mark unread** in the conversation's header
-  puts it back. **Mark all read** (in the status line, when there is
-  anything to clear) marks every conversation on the list's lines read for
-  you — the one line, or every line you can read under **All numbers**. The
-  **Phone** tab shows your unread total, each line its own, and the
-  sidebar's Comms badge adds it to your unread mail. When the feature
-  arrived (2026-11-16) everything already there counted as read, so only
-  what came in afterwards shows as unread; a user given phone access later
-  starts with every conversation unread — **Mark all read**
-  under **All numbers** clears the history in one go. The badge counts
-  numbers, not lines: a number that texted two of your lines is one unread
-  conversation.
+- **Read / unread is shared**, as it is for Email: a conversation somebody
+  has opened is read for everyone who can read that line, and any of them
+  can put it back with **Mark unread** in the conversation's header. It is
+  unread when it has an incoming text, or a missed or unanswered incoming
+  call, newer than the last one read — an answered call, or anything the
+  firm sent, never makes it unread. Unread rows stand out in the list (a
+  blue dot, bold); opening one marks it read. The header of a conversation
+  that is read says **Read by SS** and a time: who last marked it read, by
+  opening it while it was unread or with Mark all read (rest on it for the full
+  name; it shows nothing for what was already there when unread marks arrived
+  on 2026-11-16). **Mark all read** (in the status line, when there is
+  anything to clear) marks every conversation on the list's lines read, for
+  everyone who can read them, the ones a search or the Texts view leaves out
+  too — the one line, or every line you can read under **All numbers**; it
+  asks first, naming the lines, and cannot be undone. What a colleague does
+  shows on your page at the next refresh, or when you open the conversation.
+  A Comms page open since before this change still says "for you", but its
+  Mark all read already acts for everyone; reload it.
+  The **Phone** tab shows the unread total of the lines you can read, each
+  line its own, and the sidebar's Comms badge adds it to the unread mail. The
+  badge counts numbers, not lines: a number that texted two of your lines is
+  one unread conversation, unread until both are read. Somebody who reads
+  only one of those lines clears only that one.
 - **All numbers** (first in the list when you can read more than one line)
   shows every line at once: one row per number, tagged with the lines it
   used. Opening it shows its texts and calls on all of them together, each
@@ -1402,7 +1408,6 @@ lines alike (design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.4, slice S-PH).
   line to that hook's list too. Until then its texts file under the wrong
   line: a RingCentral text under the first number it was sent to, a Quo
   group text under its first recipient.
-- No unread counts on phone yet.
 
 ### The lines — Admin → Channels → Phone lines
 

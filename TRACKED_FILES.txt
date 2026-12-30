@@ -910,6 +910,7 @@ ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
 ref/migrations/2026-12-30_mail_shared_read_comments.sql
 ref/migrations/2026-12-30_mcp_drafts_d1.sql
 ref/migrations/2026-12-30_mcp_drafts_d2_send_started.sql
+ref/migrations/2026-12-30_phone_shared_read_comments.sql
 ref/migrations/2026-12-30_yc_master_storage_buckets.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1392,6 +1393,8 @@ scripts/mobile-survey/wsurl.js
 scripts/optoutContactColumnsDrop.js
 scripts/pagesHostPathDrop.js
 scripts/phoneDeliveryS1DeliveryColumns.js
+scripts/phoneSharedReadBackfill.js
+scripts/phoneSharedReadComments.js
 scripts/platformTenantsAdminTile.snippet.js
 scripts/probe-db-connect.js
 scripts/readonlyQueryLogGrant.js
@@ -2806,6 +2809,7 @@ tests/phoneSPH.mysql.test.js
 tests/phoneSPH.pane.test.js
 tests/phoneSPH.routes.test.js
 tests/phoneSPH.search.test.js
+tests/phoneSharedRead.mysql.test.js
 tests/phoneingestservice.dedup.test.js
 tests/pipelineAdminService.test.js
 tests/pipelineBoard.test.js

@@ -7,14 +7,15 @@
  *   GET    /api/phone-lines/readable                 lines the caller can READ (SU: all;
  *                                                    attorney: all, send/manage from grants;
  *                                                    others: can_read grants) — the pane's rail;
- *                                                    each line carries `unread` (the caller's
- *                                                    unread conversations on it), the page
+ *                                                    each line carries `unread` (its
+ *                                                    unread conversations), the page
  *                                                    `unread_total` (comms-polish-2 B).
  *                                                    grant_count / grant_everyone on a line the
  *                                                    caller manages (SU: all); managed_lines =
  *                                                    those they manage but cannot read, which
  *                                                    `lines` and the unread counts leave out
- *   READ STATE (comms-polish-2 B, per user — phoneCommsService "READ STATE"):
+ *   READ STATE (shared: for everyone who can read the line — phoneCommsService
+ *   "READ STATE"). Whoever can read a line may mark on it, unread included:
  *   POST   /api/phone-lines/all/read                 mark every readable line all read
  *   POST   /api/phone-lines/all/conversations/:party/read    mark the number read on every
  *   DELETE /api/phone-lines/all/conversations/:party/read    readable line / unread
@@ -24,7 +25,9 @@
  *                                                    what the pane showed, never past the
  *                                                    newest) / unread
  *   The conversation lists carry `unread` per row (a GET never writes it:
- *   the pane POSTs when it opens one).
+ *   the pane POSTs when it opens one). A thread's newest page carries
+ *   `unread` and `read_by` {user, initials, name, at} — who last marked it
+ *   read, null while it is unread; a page reached by cursor does not.
  *   GET    /api/phone-lines/all/conversations        every READABLE line at once ("All numbers"):
  *                                                    one row per OUTSIDE number, newest first,
  *                                                    line_ids + last.line_id ?kind=&q=&cursor=&limit=
@@ -262,7 +265,7 @@ router.get('/api/phone-lines/readable', jwtOrApiKey, requireJwt, async (req, res
   try {
     const uid = req.auth.userId;
     const { su, lines, managed } = await mbx.listLinesFor(req.db, uid);
-    const counts = await phone.unreadCounts(req.db, uid, lines.map((l) => l.phone_number));
+    const counts = await phone.unreadCounts(req.db, lines.map((l) => l.phone_number));
     // unread_total counts NUMBERS (one per conversation, however many lines it used), as All numbers lists them
     const out = lines.map((l) => ({ ...l, unread: counts.byLine.get(String(l.phone_number)) || 0 }));
     res.json({ status: 'success', viewer: { su }, lines: out, unread_total: counts.distinct, managed_lines: managed });
@@ -297,6 +300,10 @@ router.get('/api/phone-lines/all/conversations', jwtOrApiKey, requireJwt, async 
 router.get('/api/phone-lines/all/conversations/:party', jwtOrApiKey, requireJwt, async (req, res) => {
   try {
     const out = await phone.listAllMessages(req.db, req.auth.userId, req.params.party, req.query || {});
+    if (!(req.query || {}).cursor) {
+      const { numbers } = await phone.readableScope(req.db, req.auth.userId);
+      Object.assign(out, await phone.threadState(req.db, numbers, out.other_party));
+    }
     await archiveView.decorate(req.db, req.auth, out);
     auditSummaryViews(req, out);
     res.json({ status: 'success', all: true, ...out });
@@ -448,7 +455,7 @@ router.get('/api/phone-lines/:id/conversations', jwtOrApiKey, requireJwt, async 
   try {
     if (lineIdOf(req, res) == null) return;
     const { line } = await phone.resolveRead(req.db, req.auth.userId, req.params.id);
-    const out = await phone.listConversations(req.db, line, req.query || {}, { userId: req.auth.userId });
+    const out = await phone.listConversations(req.db, line, req.query || {}, { withUnread: true });
     res.json({ status: 'success', line_id: line.id, ...out });
   } catch (err) {
     sendError(res, 'GET /api/phone-lines/:id/conversations', err);
@@ -461,6 +468,7 @@ router.get('/api/phone-lines/:id/conversations/:party', jwtOrApiKey, requireJwt,
     if (lineIdOf(req, res) == null) return;
     const { line } = await phone.resolveRead(req.db, req.auth.userId, req.params.id);
     const out = await phone.listMessages(req.db, line, req.params.party, req.query || {});
+    if (!(req.query || {}).cursor) Object.assign(out, await phone.threadState(req.db, [line.phone_number], out.other_party));
     await archiveView.decorate(req.db, req.auth, out, { lineId: line.id });
     auditSummaryViews(req, out);
     res.json({ status: 'success', line_id: line.id, ...out });

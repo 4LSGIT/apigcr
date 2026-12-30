@@ -38,24 +38,44 @@
  * SUPPRESSED EVENTS (phone_event_log.suppressed = 1: spam / noise the
  * suppression layer kept off the log) are excluded from every read.
  *
- * READ STATE (comms-polish-2 B, 2026-11-16; table phone_read_state, migration
- * 2026-11-16_phone_read_state.sql). PER USER, per conversation = (line,
- * outside number) — the same number on two lines is two conversations, as the
- * per-line lists show them; the All-numbers row is unread when ANY of its
- * lines is. A conversation is UNREAD when its newest UNREAD-MAKING event — an
- * incoming text, or a missed / unanswered incoming call (MISSED_STATUSES; an
- * answered call and anything outgoing never make it unread) — has an id above
- * the user's read-through for it: the conversation's own row when one exists
- * (0 in it = marked unread by hand, so it beats every baseline), else the
- * larger of the line's "Mark all read" baseline (other_party '*') and the
- * user's global baseline (line '*', party '*' — seeded at the migration to
- * that day's MAX(id), so launch showed no backlog), else 0. Opening a
- * conversation marks it read through the newest event it has NOW (the route,
- * on the pane's POST — never a GET side effect). Counts (the badges) walk
- * the readable lines' unread-making rows grouped by (line, party) — one
- * statement over idx_phone_event_line, ~3K rows live — and compare in JS.
- * The list reads take { userId } in opts; without it they carry no `unread`
- * (null), so an automation read never touches the table.
+ * READ STATE (table phone_read_state). SHARED (Fred, 2026-12-30): a
+ * conversation is read or unread for everyone who can read the line, and any of
+ * them may mark it unread again. The rows whose `user` is SHARED_READER
+ * (lib/mailReadState.js, the constant mail uses) are the state; every
+ * statement that decides unread binds it, never the caller.
+ * A conversation = (line, outside number) — the same number on two lines is two
+ * conversations, as the per-line lists show them; the All-numbers row is
+ * unread when ANY of the lines the viewer can read is. A conversation is
+ * UNREAD when its newest UNREAD-MAKING event — an incoming text, or a missed /
+ * unanswered incoming call (MISSED_STATUSES; an answered call and anything
+ * outgoing never make it unread) — has an id above the shared read-through:
+ * the conversation's shared row when one exists (0 in it = marked unread by
+ * hand, so it beats every baseline), else the larger of the line's "Mark all
+ * read" baseline (other_party '*') and the global baseline (line '*', party
+ * '*' — what scripts/phoneSharedReadBackfill.js carried over), else 0.
+ *   Mark read    raises the shared conversation row through the newest event
+ *                it has NOW, or through what the pane showed; it never lowers
+ *                it, so an older pane cannot undo a colleague's read.
+ *   Mark unread  sets the shared conversation row to 0.
+ *   Mark all     raises the lines' shared baselines and removes their shared
+ *                conversation rows, hand-marked unread ones included.
+ * Opening a conversation marks it read by the pane's POST, never by a GET.
+ * A PERSON'S OWN ROWS (user > 0) are history and decide nothing: what that
+ * person last did and when, written in the same transaction as the shared rows.
+ * Read = their conversation row at the id THEY read through, which is below the
+ * shared one when a colleague had read further; unread = that row at 0; Mark
+ * all = their line row ('*') at the newest event it covered, their conversation
+ * rows left as they are. Nobody's own row is ever deleted, nor written by
+ * another's action.
+ * They feed one thing, the open conversation's "Read by" (threadState).
+ * WRITE ORDER. Every write first locks the shared global row, so they run one
+ * at a time, and writes the own row before the shared one, so an own row is
+ * never newer than the shared row it went with: scripts/phoneSharedReadBackfill.js
+ * tells a mark this code never saw from one it did by exactly that.
+ * Counts (the badges) walk the readable lines' unread-making rows grouped by
+ * (line, party) — one statement over idx_phone_event_line, ~3K rows live —
+ * and compare in JS. The per-line list takes { withUnread } in opts; without
+ * it rows carry no `unread` (null) and the table is not touched.
  *
  * ACCESS is resolved by the ROUTE through mailboxService (getAccess /
  * listReadable / listSendable — D6 enforcement seat); this service takes an
@@ -86,6 +106,8 @@ const mbx = require('./mailboxService');
 const phoneService = require('./phoneService');
 const { utcToLocal } = require('./timezoneService');
 const { escapeLike } = require('../lib/escapeLike');
+const { SHARED_READER } = require('../lib/mailReadState');   // the shared rows' `user`, phone and mail alike
+const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 100;
@@ -627,26 +649,24 @@ function keysetOf(query, params) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Read state (header "READ STATE") — phone_read_state, per user
+// Read state (header "READ STATE") — phone_read_state, shared
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The user's rows over some lines (+ the global baseline): Map "line|party" → read_through_id. */
-async function readRows(db, userId, lineNumbers) {
-  const uid = Number(userId);
-  if (!Number.isInteger(uid) || uid < 0) return new Map();
+/** The shared rows over some lines (+ the global baseline): Map "line|party" → read_through_id. */
+async function readRows(db, lineNumbers) {
   const [rows] = await db.query(
     `SELECT line_number, other_party, read_through_id FROM phone_read_state
       WHERE user = ? AND (line_number IN (?) OR line_number = '*')`,
-    [uid, lineNumbers.length ? lineNumbers : ['']]
+    [SHARED_READER, lineNumbers.length ? lineNumbers : ['']]
   );
   const m = new Map();
   for (const r of rows) m.set(`${r.line_number}|${r.other_party}`, Number(r.read_through_id) || 0);
   return m;
 }
-/** The id a conversation is read through for the user: its own row, else the larger baseline, else 0. */
+/** The id a conversation is read through: its own shared row, else the larger baseline, else 0. */
 function readThrough(rows, line, party) {
-  const own = rows.get(`${line}|${party}`);
-  if (own != null) return own;
+  const row = rows.get(`${line}|${party}`);
+  if (row != null) return row;
   return Math.max(rows.get(`${line}|${READ_ALL}`) || 0, rows.get(`${READ_ALL}|${READ_ALL}`) || 0);
 }
 /** Newest unread-making event id per (line, party), for the given parties on the given lines: Map "line|party" → id. */
@@ -666,10 +686,10 @@ const isUnread = (rows, lastIn, line, party) => {
   const id = lastIn.get(`${line}|${party}`);
   return id != null && id > readThrough(rows, line, party);
 };
-/** `unread` per page row for a per-line list; null throughout when no userId. */
-async function unreadOfPage(db, userId, lineNumber, parties) {
-  if (userId == null) return () => null;
-  const [rows, lastIn] = await Promise.all([readRows(db, userId, [lineNumber]), lastIncoming(db, [lineNumber], parties)]);
+/** `unread` per page row for a per-line list; null throughout when not asked for. */
+async function unreadOfPage(db, withUnread, lineNumber, parties) {
+  if (!withUnread) return () => null;
+  const [rows, lastIn] = await Promise.all([readRows(db, [lineNumber]), lastIncoming(db, [lineNumber], parties)]);
   return (party) => isUnread(rows, lastIn, lineNumber, party);
 }
 
@@ -681,13 +701,13 @@ async function unreadOfPage(db, userId, lineNumber, parties) {
  * of the lines' unread-making rows grouped by (line, party) — FORCE
  * idx_phone_event_line like the list walks (tests/phoneSPH.mysql.test.js
  * pins the plan; ~58 ms over all 20 lines live, 2026-11-16) — compared in
- * JS with the user's rows.
+ * JS with the shared rows. The caller passes only lines the viewer can read.
  */
-async function unreadCounts(db, userId, lineNumbers) {
+async function unreadCounts(db, lineNumbers) {
   const out = new Map();
   const parties = new Set();
   if (!lineNumbers.length) return { byLine: out, distinct: 0 };
-  const rows = await readRows(db, userId, lineNumbers);
+  const rows = await readRows(db, lineNumbers);
   const [groups] = await db.query(
     `SELECT line_number, other_party, MAX(id) AS last_in_id
        FROM phone_event_log FORCE INDEX (idx_phone_event_line)
@@ -705,63 +725,150 @@ async function unreadCounts(db, userId, lineNumbers) {
   return { byLine: out, distinct: parties.size };
 }
 
-async function upsertRead(db, userId, lineNumber, party, through) {
-  await db.query(
+/**
+ * One open conversation's state for its reader: { unread, read_by }. `read_by`
+ * = { user, initials, name, at }, who last marked it read: the newest own row,
+ * the conversation's or its line's Mark all read, that itself covers its newest
+ * unread-making event. A person's Mark all read does not count for a
+ * conversation they marked by itself later. Null while any of the lines is unread, when nothing ever
+ * made it unread, and when no person's mark covers it (it is read by the
+ * carried-over global baseline alone). A deleted user leaves the names null.
+ * The history read is a scan of the people's rows (no index leads with the
+ * line): one conversation at a time, never per list row.
+ */
+async function threadState(db, lineNumbers, party) {
+  const p = String(party);
+  const [rows, lastIn] = await Promise.all([readRows(db, lineNumbers), lastIncoming(db, lineNumbers, [p])]);
+  const lines = lineNumbers.filter((n) => lastIn.has(`${n}|${p}`));
+  const unread = lines.some((n) => isUnread(rows, lastIn, n, p));
+  if (unread || !lines.length) return { unread, read_by: null };
+  const [marks] = await db.query(
+    `SELECT rs.user, rs.line_number, rs.other_party, rs.read_through_id, rs.read_at, u.user_name, u.user_initials
+       FROM phone_read_state rs
+       LEFT JOIN users u ON u.user = rs.user
+      WHERE rs.user > 0 AND rs.line_number IN (?) AND rs.other_party IN (?)
+      ORDER BY rs.read_at DESC, rs.user DESC`,
+    [lines, [p, READ_ALL]]
+  );
+  const since = new Map(marks.filter((m) => m.other_party === p).map((m) => [`${m.user}|${m.line_number}`, new Date(m.read_at).getTime()]));
+  const outdated = (m) => m.other_party === READ_ALL && since.get(`${m.user}|${m.line_number}`) > new Date(m.read_at).getTime();
+  const last = marks.find((m) => !outdated(m) && Number(m.read_through_id) >= lastIn.get(`${m.line_number}|${p}`));
+  const text = (v) => (v == null || String(v).trim() === '' ? null : String(v).trim());
+  return {
+    unread,
+    read_by: last ? { user: Number(last.user), initials: text(last.user_initials), name: text(last.user_name), at: toDate(last.read_at) } : null,
+  };
+}
+
+async function upsertRead(conn, user, lineNumber, party, through) {
+  await conn.query(
     `INSERT INTO phone_read_state (user, line_number, other_party, read_through_id, read_at)
      VALUES (?, ?, ?, ?, UTC_TIMESTAMP())
      ON DUPLICATE KEY UPDATE read_through_id = ?, read_at = UTC_TIMESTAMP()`,
-    [Number(userId), lineNumber, party, through, through]
+    [user, lineNumber, party, through, through]
   );
 }
 
 /**
- * Mark one conversation read or unread for the user, on the given lines the
+ * One transaction per mark: the shared rows and the person's own commit
+ * together or not at all. Its first statement locks the shared global row
+ * (made at 0 when a firm has none, which reads as no row), so marks run one
+ * after another and each decides on the rows the one before it committed.
+ */
+function writeRead(db, fn) {
+  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+    await conn.query(
+      `INSERT INTO phone_read_state (user, line_number, other_party, read_through_id, read_at)
+       VALUES (?, '*', '*', 0, UTC_TIMESTAMP())
+       ON DUPLICATE KEY UPDATE read_through_id = read_through_id`,
+      [SHARED_READER]
+    );
+    return fn(conn);
+  }));
+}
+
+/** Who is marking: a person's id. The shared rows are never written as anybody's own. */
+function actorOf(userId) {
+  const uid = typeof userId === 'number' || typeof userId === 'string' ? Number(userId) : NaN;
+  if (!Number.isSafeInteger(uid) || uid <= 0) throw httpError(403, 'Marking read needs a signed-in user');
+  return uid;
+}
+
+/** The pane's through_id: absent = the newest event; anything but a positive whole number is a 400. */
+function throughOf(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = typeof v === 'number' || (typeof v === 'string' && /^\d{1,15}$/.test(v)) ? Number(v) : NaN;
+  if (!Number.isSafeInteger(n) || n <= 0) throw httpError(400, 'through_id must be a positive integer');
+  return n;
+}
+
+/**
+ * Mark one conversation read or unread for everyone, on the given lines the
  * number actually appears on (never a row for a line it never used — All
- * numbers passes every readable line). Read = through the newest event the
- * conversation has NOW, or through `throughId` when the pane says what it
- * showed (a text landing between the pane's read and this write stays
- * unread), never past the newest; unread = 0 (its own row, so it beats the
- * baselines). Returns { other_party, unread, lines } as the lists would now
- * show it.
+ * numbers passes every line the caller can read, and no other line is
+ * touched). Read = through the newest event the conversation has NOW, or
+ * through `throughId` when the pane says what it showed (a text landing
+ * between the pane's read and this write stays unread), never past the newest
+ * and never below what is read already; unread = 0 (its own shared row, so it
+ * beats the baselines). Returns { other_party, unread, lines } as the lists
+ * would now show it.
  */
 async function setConversationRead(db, userId, lineNumbers, party, read, { throughId = null } = {}) {
-  if (!PARTY_RE.test(String(party || ''))) throw httpError(400, 'conversation must be a phone number (digits)');
+  if (typeof party !== 'string' || !PARTY_RE.test(party)) throw httpError(400, 'conversation must be a phone number (digits)');
+  const uid = actorOf(userId);
+  const shown = read ? throughOf(throughId) : null;
   const [used] = await db.query(
     'SELECT DISTINCT line_number FROM phone_event_log WHERE other_party = ? AND line_number IN (?) AND suppressed = 0',
-    [String(party), lineNumbers.length ? lineNumbers : ['']]
+    [party, lineNumbers.length ? lineNumbers : ['']]
   );
   const lines = used.map((r) => String(r.line_number)).filter((n) => lineNumbers.includes(n));
-  if (!lines.length) return { other_party: String(party), unread: false, lines: 0 };
-  let through = 0;
-  if (read) {
-    const [[r]] = await db.query(
-      'SELECT MAX(id) AS m FROM phone_event_log WHERE other_party = ? AND line_number IN (?) AND suppressed = 0',
-      [String(party), lines]
-    );
-    const max = Number(r && r.m) || 0;
-    const t = throughId == null || throughId === '' ? null : Number(throughId);
-    through = Number.isInteger(t) && t > 0 ? Math.min(t, max) : max;
-  }
-  for (const n of lines) await upsertRead(db, userId, n, String(party), through);
-  const [rows, lastIn] = await Promise.all([readRows(db, userId, lines), lastIncoming(db, lines, [String(party)])]);
-  return { other_party: String(party), unread: lines.some((n) => isUnread(rows, lastIn, n, String(party))), lines: lines.length };
+  if (!lines.length) return { other_party: party, unread: false, lines: 0 };
+  await writeRead(db, async (conn) => {
+    let through = 0;
+    let rows = null;
+    if (read) {
+      const [[r]] = await conn.query(
+        'SELECT MAX(id) AS m FROM phone_event_log WHERE other_party = ? AND line_number IN (?) AND suppressed = 0',
+        [party, lines]
+      );
+      const max = Number(r && r.m) || 0;
+      through = shown == null ? max : Math.min(shown, max);
+      rows = await readRows(conn, lines);
+    }
+    for (const n of lines) {
+      await upsertRead(conn, uid, n, party, through);         // what THEY read; own first: WRITE ORDER, header
+      await upsertRead(conn, SHARED_READER, n, party, read ? Math.max(through, readThrough(rows, n, party)) : 0);
+    }
+  });
+  const [rows, lastIn] = await Promise.all([readRows(db, lines), lastIncoming(db, lines, [party])]);
+  return { other_party: party, unread: lines.some((n) => isUnread(rows, lastIn, n, party)), lines: lines.length };
 }
 
 /**
- * "Mark all read" on lines: each line's baseline moves to the newest event on
- * it now, and the user's per-conversation rows on it go (a hand-marked
- * unread would otherwise outlive the sweep). Baseline first, rows after: a
- * failure between leaves conversations read or unread, never lost.
+ * "Mark all read" on lines, for everyone who reads them: each line's shared
+ * baseline moves up to the newest event on them now, and the shared
+ * per-conversation rows it covers go (a hand-marked unread would otherwise
+ * outlive the sweep). One past it stays: All numbers writes one id to every
+ * line a number used, so a row can be past its own line's newest event. The caller's own line rows
+ * record it; nobody's own rows are removed.
  */
 async function setLinesRead(db, userId, lineNumbers) {
+  const uid = actorOf(userId);
   if (!lineNumbers.length) return { lines: 0 };
-  const [[r]] = await db.query('SELECT MAX(id) AS m FROM phone_event_log WHERE line_number IN (?) AND suppressed = 0', [lineNumbers]);
-  const through = Number(r && r.m) || 0;
-  for (const n of lineNumbers) await upsertRead(db, userId, n, READ_ALL, through);
-  await db.query(
-    'DELETE FROM phone_read_state WHERE user = ? AND line_number IN (?) AND other_party <> ?',
-    [Number(userId), lineNumbers, READ_ALL]
-  );
+  const through = await writeRead(db, async (conn) => {
+    const [[r]] = await conn.query('SELECT MAX(id) AS m FROM phone_event_log WHERE line_number IN (?) AND suppressed = 0', [lineNumbers]);
+    const max = Number(r && r.m) || 0;
+    const rows = await readRows(conn, lineNumbers);
+    for (const n of lineNumbers) {
+      await upsertRead(conn, uid, n, READ_ALL, max);
+      await upsertRead(conn, SHARED_READER, n, READ_ALL, Math.max(max, rows.get(`${n}|${READ_ALL}`) || 0));
+    }
+    await conn.query(
+      'DELETE FROM phone_read_state WHERE user = ? AND line_number IN (?) AND other_party <> ? AND read_through_id <= ?',
+      [SHARED_READER, lineNumbers, READ_ALL, max]
+    );
+    return max;
+  });
   return { lines: lineNumbers.length, read_through_id: through };
 }
 
@@ -778,7 +885,7 @@ async function setLinesRead(db, userId, lineNumbers) {
  * ref/plans.md has the threshold note.
  * @returns {{conversations:[{other_party, count, last_id, last, contact}], next_cursor}}
  */
-async function listConversations(db, line, query = {}, { userId = null } = {}) {
+async function listConversations(db, line, query = {}, { withUnread = false } = {}) {
   const limit = pageLimit(query.limit);
   const before = convoCursor(query);
   const kind = convoKind(query);
@@ -806,7 +913,7 @@ async function listConversations(db, line, query = {}, { userId = null } = {}) {
     for (const r of rows) latest.set(Number(r.id), r);
   }
   const names = await contactsFor(db, page.map(g => String(g.other_party)));
-  const unreadOf = await unreadOfPage(db, userId, line.phone_number, page.map(g => String(g.other_party)));
+  const unreadOf = await unreadOfPage(db, withUnread, line.phone_number, page.map(g => String(g.other_party)));
   return {
     conversations: page.map((g) => {
       const r = latest.get(Number(g.last_id));
@@ -966,7 +1073,7 @@ async function listAllConversations(db, userId, query = {}) {
   }
   const names = await contactsFor(db, page.map(g => String(g.other_party)));
   const parties = page.map(g => String(g.other_party));
-  const [rsRows, lastIn] = await Promise.all([readRows(db, userId, numbers), lastIncoming(db, numbers, parties)]);
+  const [rsRows, lastIn] = await Promise.all([readRows(db, numbers), lastIncoming(db, numbers, parties)]);
   const unreadOf = (g) => String(g.line_numbers || '').split(',').filter(Boolean).some((n) => isUnread(rsRows, lastIn, n, String(g.other_party)));
   return {
     conversations: page.map((g) => {
@@ -1130,9 +1237,10 @@ module.exports = {
   sendSms,
   contactsFor,
   caseTagsFor,
-  // read state (comms-polish-2 B)
+  // read state (shared)
   readableScope,
   unreadCounts,
+  threadState,
   setConversationRead,
   setLinesRead,
   UNREAD_EVENT_SQL,

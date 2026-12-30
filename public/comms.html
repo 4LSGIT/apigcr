@@ -564,8 +564,7 @@
   /* ── Phone tab (S-PH): the firm's phone lines — texts + call log ──────
      The Email tab's three columns, line-shaped: lines (rail ≥1000px, else a
      picker in the bar) | conversations or calls | one conversation as
-     bubbles. Read from phone_event_log through /api/phone-lines/*; no unread
-     tracking in v1. */
+     bubbles. Read from phone_event_log through /api/phone-lines/*. */
   .phone { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(300px, 40%) 1fr; }
   .phone .vitem .nm .sub { display: block; font-size: 11px; font-weight: 400; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
   .phone .vitem.on .nm .sub { color: var(--accent-on-soft); }
@@ -846,7 +845,7 @@
         <span class="brk" aria-hidden="true"></span>
         <input type="search" id="ph-q" placeholder="Number, name, case number or #ref" aria-label="Search texts and calls by phone number, contact name, case number or #reference number" maxlength="100" autocomplete="off">
       </div>
-      <div class="status-line"><span id="ph-status"></span><button class="btn small" type="button" id="ph-readall" hidden title="Mark every conversation on this list's lines read, for you">Mark all read</button></div>
+      <div class="status-line"><span id="ph-status"></span><button class="btn small" type="button" id="ph-readall" hidden title="Mark every conversation on this list's lines read, for everyone who can read them">Mark all read</button></div>
       <div id="ph-error"></div>
       <ul class="msg-list" id="ph-list" aria-live="polite"></ul>
       <!-- comms archive S6 fills this ("In call transcripts"); it listens for the ph-search event on #phone -->
@@ -862,7 +861,7 @@
           <button class="btn small" type="button" id="ph-contact" hidden><i class="fa-solid fa-user" aria-hidden="true"></i> Open contact</button>
           <button class="btn small" type="button" id="ph-allc" hidden title="All communications with this contact — email, texts and calls (their Communications tab)"><i class="fa-solid fa-comments" aria-hidden="true"></i> All communications</button>
           <button class="btn small" type="button" id="ph-task" hidden title="Create a task from this conversation"><i class="fa-solid fa-list-check" aria-hidden="true"></i> Task…</button>
-          <button class="btn small" type="button" id="ph-unread" hidden title="Mark this conversation unread (read state is yours alone)"><i class="fa-regular fa-envelope" aria-hidden="true"></i> Mark unread</button>
+          <button class="btn small" type="button" id="ph-unread" hidden title="Mark this conversation unread for everyone who can read the line"><i class="fa-regular fa-envelope" aria-hidden="true"></i> Mark unread</button>
         </span>
         <button class="btn small" type="button" id="ph-addc" hidden title="Attach this number to a contact, or create a new contact with it"><i class="fa-solid fa-user-plus" aria-hidden="true"></i> Add to contact</button>
         <button class="btn icon close-thread" type="button" id="ph-close" title="Close this conversation" aria-label="Close this conversation"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
@@ -4523,12 +4522,13 @@ window.ycBecameVisible = () => {
 // /api/phone-lines/:id/sms) is offered only where the line grants can_send
 // and is active; the provider's webhook echo then lands the copy in
 // phone_event_log, so an open conversation is re-read a few times after a
-// send. Read state (comms-polish-2 B): per user, per (line, number) — the
+// send. Read state is shared by everyone who can read the line, per (line, number) — the
 // server's `unread` on each list row (phoneCommsService "READ STATE"), the
 // lines' counts and the tab badge from GET /api/phone-lines/readable (read at
 // boot for the badge, reused by the tab's first open); opening a conversation
 // POSTs …/read, Mark unread DELETEs it, Mark all read POSTs …/read on the
-// list's lines; every write re-reads the counts. Every body / name / number is TEXT (h()).
+// list's lines, after a confirm; every write re-reads the counts. Nothing pushes
+// a colleague's mark: a re-read shows it (phSyncRow). Every body / name / number is TEXT (h()).
 const PH_LINE_KEY = 'yc-comms-phone-line';
 var PH_RECHECK_MS = [3000, 10000, 30000];
 const PH_MAX = 1000; // the server's SMS_MAX_CHARS
@@ -4553,6 +4553,7 @@ const ph = {
   timers: [],
   sending: false,
   unreadTotal: 0,     // GET /api/phone-lines/readable unread_total (the tab badge; the shell's Comms badge adds it to mail's)
+  readSeq: 0,         // bumped by every read / unread this page marks: a thread read that began before one says nothing about it
   linesLoaded: false, // readable fetched at boot (badge) — phoneBoot reuses it once
 };
 
@@ -4654,7 +4655,7 @@ function announceTab(which) { document.dispatchEvent(new CustomEvent('comms-tab'
 const phoneShown = () => !E('phone').hidden;
 
 /**
- * The readable lines with the caller's unread counts: the rail's numbers, the
+ * The readable lines with their unread counts: the rail's numbers, the
  * Phone tab badge and the shell's Comms badge (mail + phone). Read once at
  * boot (the badge shows before the tab is opened), again after every read
  * write and on Refresh. Returns false when the read failed.
@@ -4735,7 +4736,7 @@ function renderPhoneLines() {
       // "inactive" rides the sub-line: a long name's ellipsis would hide it
       h('span', { className: 'nm' }, phLineName(l),
         (l.display_name || !l.active) ? h('span', { className: 'sub' }, [l.display_name ? fmtPhone(l.phone_number) : '', l.active ? '' : 'inactive'].filter(Boolean).join(' · ')) : null),
-      l.unread ? h('span', { className: 'cnt', title: 'Unread conversations on this line, for you' }, String(l.unread)) : null,
+      l.unread ? h('span', { className: 'cnt', title: 'Unread conversations on this line' }, String(l.unread)) : null,
       h('span', { className: 'acc', title: 'Your access: R read · S send · M manage' }, accessLabel(l)));
   }));
   E('ph-readall').hidden = !(allOn ? ph.unreadTotal : (phLine() && phLine().unread));
@@ -5028,6 +5029,7 @@ async function openConversation(party, contact, { silent = false, older = false,
   }
   try {
     const params = older && ph.thread && ph.thread.next ? { cursor: ph.thread.next } : null;
+    const readSeq = ph.readSeq;
     const data = await api(`/api/phone-lines/${scope}/conversations/${encodeURIComponent(party)}`, 'GET', params);
     if (seq !== ph.tseq || ph.party !== party) return;
     const msgs = Array.isArray(data && data.messages) ? data.messages : [];
@@ -5045,11 +5047,13 @@ async function openConversation(party, contact, { silent = false, older = false,
       next = prev.next;
     }
     ph.thread = { party, contact: (data && data.contact) || contact || null, messages, next, line_ids: (data && data.line_ids) || null,
+      readBy: older ? (prev && prev.readBy) || null : (readSeq === ph.readSeq && data && data.read_by) || null,
       archiveAdmin: !!(data && data.archive_admin), cases: prev ? prev.cases : undefined };   // the contact's cases survive a quiet re-read
     paintHead(party, ph.thread.contact, ph.thread.line_ids);
     paintCompose(party);
     renderPhoneThread({ keepScroll: older, quiet: silent && !!prev });
     phJumpStep();
+    if (!older && readSeq === ph.readSeq && data && typeof data.unread === 'boolean') phSyncRow(party, data.unread);
     if (!older && !silent) phMarkRead(party, scope);
   } catch (err) {
     if (seq !== ph.tseq) return;
@@ -5064,7 +5068,25 @@ function phFlagRow(party, unread) {
   const li = [...E('ph-list').querySelectorAll('.msg[data-party]')].find((x) => x.dataset.party === party) || null;
   if (li) li.classList.toggle('unread', !!unread);
 }
-/** Opened: read through its newest event now, for you. Quiet on failure — the next open tries again. */
+/**
+ * The list row of the conversation just read, as the server answered it: a
+ * colleague may have read it, or marked it unread again, since the list loaded.
+ */
+function phSyncRow(party, unread) {
+  const row = ph.rows.find((r) => r.other_party === party);
+  if (!row || typeof row.unread !== 'boolean' || row.unread === unread) return; // the call log's rows carry no unread
+  phFlagRow(party, unread);
+  phCountsRefresh();
+}
+/** This page changed the read state: the open conversation's "Read by" no longer holds. */
+function phReadChanged() {
+  ph.readSeq++;
+  if (!ph.thread) return;
+  ph.thread.readBy = null;
+  const el = E('ph-title').querySelector('.readby');
+  if (el) el.remove();
+}
+/** Opened: read through its newest event now, for everyone. Quiet on failure — the next open tries again. */
 async function phMarkRead(party, scope) {
   const row = ph.rows.find((r) => r.other_party === party);
   if (!row || !row.unread) return; // nothing to write
@@ -5072,6 +5094,7 @@ async function phMarkRead(party, scope) {
   const shown = ph.thread && ph.thread.party === party ? ph.thread.messages.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) : 0;
   try {
     const out = await api(`/api/phone-lines/${scope}/conversations/${encodeURIComponent(party)}/read`, 'POST', shown ? { through_id: shown } : null);
+    phReadChanged();
     phFlagRow(party, !!(out && out.unread));
     phCountsRefresh();
   } catch (_) { /* the dot stays; the next open tries again */ }
@@ -5081,6 +5104,7 @@ async function phMarkUnread(party) {
   if (scope == null) return;
   try {
     const out = await api(`/api/phone-lines/${scope}/conversations/${encodeURIComponent(party)}/read`, 'DELETE');
+    phReadChanged();
     phFlagRow(party, out && out.unread !== undefined ? !!out.unread : true);
     phCountsRefresh();
     toast('Marked unread');
@@ -5088,31 +5112,48 @@ async function phMarkUnread(party) {
     toast(`Couldn't mark it unread: ${err.message}`);
   }
 }
-/** Mark all read on the list's lines (one line, or every readable line under All numbers). */
+/** Whose lines "Mark all read" clears: their names, or how many past three. */
+function phLinesText() {
+  const names = (phIsAll() ? ph.lines : [phLine()]).filter(Boolean).map(phLineName);
+  if (names.length > 3) return `these ${names.length} lines`;
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
+/**
+ * Mark all read on the list's lines (one line, or every readable line under All
+ * numbers) — the whole lines, whatever the list's search or view shows. Read
+ * state is shared and this has no undo, hence the confirm.
+ */
 async function phMarkAllRead() {
   const scope = phScope();
   if (scope == null) return;
+  if (!window.confirm(`Mark every conversation on ${phLinesText()} as read, including any this list does not show?\n\nThis is for everyone, not only you: whoever can read ${phLinesText()} will see these conversations as read. It cannot be undone.`)) return;
   const b = E('ph-readall');
   b.disabled = true;
   try {
     await api(`/api/phone-lines/${scope}/read`, 'POST');
-    for (const r of ph.rows) r.unread = false;
+    phReadChanged();
+    for (const r of ph.rows) if (r.unread) r.unread = false;
     for (const li of E('ph-list').querySelectorAll('.msg.unread')) li.classList.remove('unread');
     await phCountsRefresh();
     toast('All read');
   } catch (err) {
     toast(`Couldn't mark all read: ${err.message}`);
+    phCountsRefresh();              // the answer may be all that was lost: show what is true now
+    phoneLoad({ silent: true });
   } finally {
     b.disabled = false;
   }
 }
 
-/** Title (name over number, or the number alone; All numbers adds the lines) + Open contact / Add to contact. */
+/** Title (name over number, or the number alone; All numbers adds the lines; who last marked it read) + Open contact / Add to contact. */
 function paintHead(party, contact, lineIds) {
   const named = !!(contact && contact.name);
   const lines = phIsAll() && lineIds && lineIds.length ? lineIds.map(phLineShort).join(', ') : '';
   const sub = [named ? fmtPhone(party) : '', lines].filter(Boolean).join(' · ');
-  E('ph-title').replaceChildren(...[phWho(party, contact), sub ? h('span', { className: 'who-sub' }, sub) : null].filter(Boolean));
+  const rb = ph.thread && ph.thread.party === party ? ph.thread.readBy : null;
+  const by = readByText(rb);
+  E('ph-title').replaceChildren(...[phWho(party, contact), sub ? h('span', { className: 'who-sub' }, sub) : null,
+    by ? h('span', { className: 'who-sub readby', title: rb.name || '' }, by) : null].filter(Boolean));
   const known = !!(contact && contact.contact_id);
   const b = E('ph-contact');
   b.hidden = !known;
