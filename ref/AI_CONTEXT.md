@@ -1819,6 +1819,7 @@ person, both counted in the table under the person's named lock, with the
 transaction on the connection that holds it (one pooled connection per
 filing); the call log holds no text or recipient, in `args` or in `error`.
 `ref/MCP_OAUTH_DESIGN.md` §15 (§15.2 is the view).
+"From your AI" — one list of the filed snippets and drafts waiting for a person, with a once-only notice and a flag that alerts IT: the server half only (`routes/api.aiInbox.js`, `services/aiInbox.js`, table `mcp_item_notices`), no page yet — `ref/MCP_OAUTH_DESIGN.md` §16.
 
 **The snippet link and view (snippet box S2b):** `/?snippet=<digits>` opens
 ONE view for the snippet's owner or a person the owner named (`public/js/ycSnippetView.js`, called from

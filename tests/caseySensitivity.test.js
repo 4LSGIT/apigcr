@@ -173,7 +173,7 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
       '^\\S+ \\/hooks(\\/|$)', '^\\S+ \\/webhooks(\\/|$)', '^\\S+ \\/auth(\\/|$)',
       '^\\S+ \\/login$', '^\\S+ \\/api\\/auth(\\/|$)', '^\\S+ \\/api\\/impersonation(\\/|$)',
       '^\\S+ \\/api\\/assistant(\\/|$)', '^\\S+ \\/api\\/casey(\\/|$)', '^\\S+ \\/api\\/readonly(\\/|$)',
-      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-login$', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-password$', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-(stop-receiving|receive)$', '^\\S+ \\/api\\/mail-provider\\/domains\\/[^/]+\\/mailboxes\\/[^/]+\\/add$', '^\\S+ \\/api\\/mail-provider\\/mailboxes$', '^\\S+ \\/api\\/code-box(\\/|$)', '^\\S+ \\/api\\/mcp-drafts(\\/|$)', '^\\S+ \\/api\\/admin\\/platform(\\/|$)', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
+      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-login$', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-password$', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-(stop-receiving|receive)$', '^\\S+ \\/api\\/mail-provider\\/domains\\/[^/]+\\/mailboxes\\/[^/]+\\/add$', '^\\S+ \\/api\\/mail-provider\\/mailboxes$', '^\\S+ \\/api\\/code-box(\\/|$)', '^\\S+ \\/api\\/mcp-drafts(\\/|$)', '^\\S+ \\/api\\/ai-inbox(\\/|$)', '^\\S+ \\/api\\/admin\\/platform(\\/|$)', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
     ]);
   });
   test('secret returning', () => {

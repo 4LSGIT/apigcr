@@ -5658,10 +5658,10 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
 
 `ref/MCP_OAUTH_DESIGN.md` §15.3 is the list; the reasons and the shapes:
 
-- **A list of a person's drafts, and a notice that one is waiting.** A draft
-  is reached by its link only. A list (More, or the AI connections page) is
-  one owner-only read over `idx_mcp_drafts_user`; a toast or badge needs a
-  poll or a place in the sign-in boot.
+- **A list of a person's drafts, and a notice that one is waiting.** In the
+  app a draft is reached by its link only. The routes are built ("From your
+  AI" slice A, `ref/MCP_OAUTH_DESIGN.md` §16.1); the page and the notice are
+  slice B, under "From your AI" below.
 - **The mark of a started send is never released, and the tick is the
   person's word.** `mcp_drafts.send_starts` counts every started send and
   is never lowered; each page knows only the count of its own latest start.
@@ -5702,3 +5702,49 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
   **saving the person's changes** to the draft.
 - **The contact shown for a recipient is the active holder only.** An ended
   address or number reads "not a contact in YisraCase".
+
+## From your AI — slice B and what slice A left (2026-12-30) — deferred
+
+`ref/MCP_OAUTH_DESIGN.md` §16. Slice A built the table `mcp_item_notices`
+and the four `/api/ai-inbox` routes; nothing calls them yet.
+
+- **Slice B: the list page and the one-time notice.** A page that reads
+  `GET /api/ai-inbox`, opens an item by its own link (`/?snippet=` /
+  `/?draft=`), discards it by the item's own route where `may_discard` is
+  true, and flags it; and a notice in the shell, fed by
+  `GET /api/ai-inbox/new` and answered with `POST /api/ai-inbox/noticed`, so
+  a person is told once per item. Titles and app names are the filing AI's
+  own words: the page writes them as text. A snippet with `runnable: false`
+  (its connection is no longer live) is listed and not announced; the page
+  has to show that state. A flag answers `alerted` (the alert's row is stored); when
+  it is false the page says the report was recorded and IT was not reached,
+  and the same flag pressed again raises the alert (`repeated`). A double
+  press can also be answered `repeated`, with `alerted: true`: the page
+  treats `repeated` as success, not as an error. The notice needs a poll
+  or a place in the sign-in boot; `new` costs about six statements a call
+  plus up to a few per candidate snippet, so a poll is minutes apart, not
+  seconds.
+  Whether the header's Log Out should reload the page is a separate question
+  and is not part of this.
+- **Run `scripts/mcpItemNoticesMigrate.js --apply` on every tenant** before
+  slice B ships. Until then the routes answer with nothing remembered and a
+  flag is a 503.
+- **A person the owner named can flag a snippet and cannot discard it**, so
+  a flagged item stays in their list. Slice B has to show that state; letting
+  a named person hide an item for themselves alone would be a column on
+  `mcp_item_notices`, not a withdraw.
+- **A replaced version of a snippet that was not withdrawn still lists.**
+  Whether the list should show only the newest version of a chain is a
+  ruling for slice B.
+- **`count` in `new` stops at 20** and the two limits (120 calls a minute,
+  20 flags an hour, per person) are in memory, per instance.
+- **No cleanup** of notice rows for items long discarded or sent.
+- **A draft that was already sent has no flag path.** Only a waiting item
+  can be flagged, so a person who finds that a draft they sent was wrong or
+  not asked for cannot report it here. Whether a sent draft should be
+  flaggable (no discard, alert only) is a ruling for slice B.
+- **A flag alert that was not stored is raised again only when the person
+  flags again.** No job sweeps `mcp_item_notices` for a flagged row with
+  `alerted_at` NULL (§16.1). A sweep that raises the alert of each such row
+  whose key is not in `system_alerts`, and records the ones that are, would
+  close it.

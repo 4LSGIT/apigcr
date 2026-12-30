@@ -60,6 +60,9 @@ const OPENERS_MAX = 20;           // people one owner may name
 const ACTIVE_STAFF = `u.user_auth LIKE 'authorized%' AND ${require('../lib/userKind').personSql('u')}`;
 // What a reader of one snippet is handed: readOwned and readFor select the same columns.
 const READ_COLUMNS = 'id, user_id, grant_id, client_name, title, purpose, code, code_sha256, OCTET_LENGTH(code) AS bytes, replaces_id, created_at, withdrawn_at';
+// What a LIST of snippets is handed about each (services/aiInbox.js): never the code, never the AI's own account of it.
+// openFor takes these in place of READ_COLUMNS; it is the same rule over fewer columns.
+const LIST_COLUMNS = 'id, user_id, grant_id, client_name, title, created_at, withdrawn_at';
 
 /** SHA-256 (hex) of the code's UTF-8 bytes. */
 const sha256Of = (code) => crypto.createHash('sha256').update(Buffer.from(code, 'utf8')).digest('hex');
@@ -268,11 +271,14 @@ async function openOwnerOf(db, row) {
  * Anyone else, and a missing id: null — one answer. ownerId, ai and problem are openOwnerOf's (for 'owner':
  * the caller, null, null).
  */
-async function openFor(db, id, userId, { named = true } = {}) {
+async function openFor(db, id, userId, { named = true, columns = READ_COLUMNS } = {}) {
   if (!isId(id) || !isId(userId)) return null;
-  const own = await readOwned(db, id, userId);
+  // The columns are one of this file's two lists, never a caller's text. The rule below is the same for both.
+  if (columns !== READ_COLUMNS && columns !== LIST_COLUMNS) throw new Error(`${TABLE}: openFor reads READ_COLUMNS or LIST_COLUMNS`);
+  const own = columns === READ_COLUMNS ? await readOwned(db, id, userId)
+    : (await db.query(`SELECT ${columns} FROM ${TABLE} WHERE id = ? AND user_id = ? LIMIT 1`, [id, userId]))[0][0] || null;
   if (own) return { row: own, as: 'owner', ownerId: userId, ai: null, problem: null };
-  const [[row]] = await db.query(`SELECT ${READ_COLUMNS}
+  const [[row]] = await db.query(`SELECT ${columns}
        FROM ${TABLE} WHERE id = ? LIMIT 1`, [id]);
   if (!row) return null;
   const who = await openOwnerOf(db, row);
@@ -443,7 +449,35 @@ async function withdraw(db, { id, userId, grantId }) {
   return row && row.withdrawn_at != null ? row : null;
 }
 
+/**
+ * WHOSE snippets, beside their own, MAY open for `userId` — for a caller that lists (services/aiInbox.js):
+ * → { owners: [user id…], grants: [grant id…] }
+ *   owners   the people who named `userId` (mcp_snippet_openers; no table: none)
+ *   grants   the connections of AI users that `userId` approved, or that one of those people approved — matched
+ *            here on the grant rows read whole, as openOwnerOf reads them, so no statement names the approver's
+ *            column (mcpOauthTokens.approverOf)
+ * It says where to LOOK and decides nothing: a snippet found through it opens only if openFor says so, asked
+ * per snippet. It may name more than opens (a named person who is no longer active staff, a list held under an
+ * id that is not a person's), never less.
+ */
+async function openScopeFor(db, userId) {
+  if (!isId(userId)) return { owners: [], grants: [] };
+  let owners = [];
+  try {
+    const [rows] = await db.query(`SELECT o.owner_user_id FROM ${OPENERS_TABLE} o WHERE o.opener_user_id = ? ORDER BY o.owner_user_id LIMIT 500`, [userId]);
+    owners = rows.map((r) => Number(r.owner_user_id)).filter((v) => isId(v) && v !== userId);
+  } catch (e) {
+    if (!openersTableMissing(e)) throw e;
+  }
+  const tokens = require('./mcpOauthTokens');   // lazy require (convention)
+  const [all] = await db.query(`SELECT g.* FROM mcp_grants g JOIN users u ON u.user = g.user_id WHERE ${require('../lib/userKind').aiSql('u')} ORDER BY g.id`);   // lazy require (convention)
+  const by = new Set([userId, ...owners]);
+  const grants = all.filter((g) => by.has(tokens.approverOf(g))).map((g) => Number(g.id)).filter(isId);
+  return { owners, grants };
+}
+
 module.exports = {
+  LIST_COLUMNS, openScopeFor,
   TABLE, TITLE_MAX, PURPOSE_MAX, CODE_MAX_BYTES, HELD_MAX, DAY_LIMIT, ENABLED_SETTING,
   REVIEW_FINAL, REVIEW_STALE_S, REVIEW_RETRY_S, REVIEW_HOUR_LIMIT, reviewColumnsMissing, reviewOf, claimReview, storeReview, reviewsLastHour, reviewsLastHourForApprover,
   sha256Of, enabled, isRunnable, whyNotRunnable, grantOf, tableMissing, versionsOf, ownedBy, readOwned, newerOf, withdrawOwned, heldBy, filedToday, file, listFiledBy, withdraw,

@@ -4815,8 +4815,9 @@ filed snippet's view (§13.3) and keeps its rules; what differs is said here.
 
 ### 15.3 Not built
 
-- **A list** of a person's drafts, and any notice (a toast, a badge) that
-  one is waiting: a draft is reached by its link only.
+- **A page that lists** a person's drafts, and any notice (a toast, a badge)
+  that one is waiting: in the app a draft is reached by its link only. The
+  routes such a page will read are built (§16.1); nothing calls them yet.
 - **A status tool**: a connection cannot ask what became of a draft, or list
   or withdraw one.
 - **Cleanup**: no job discards or removes an old draft.
@@ -4844,3 +4845,194 @@ do: the door, hostile text, the exact requests, every outcome of a send,
 the ticked key, the mark, two real views on one stand-in server, the two
 questions through the shell's real `apiSend`) and `tests/draftView.browser.test.js` (real Chrome at 375x667:
 after a failed send the status line is inside the visible column).
+
+## 16. From your AI
+
+One place for what a person's connected AI apps filed for them and is still
+waiting: filed snippets (§13) and message drafts (§15). The person opens,
+discards and flags an item there, and is told once per item that something
+new arrived. Slice A, the server half, is built (§16.1). The page and the
+notice are not (§16.2).
+
+### 16.1 Slice A — the table and the routes (built)
+
+No page calls these routes yet, and this slice changes nothing a person
+sees. The migration is a script that the commit does not run:
+`scripts/mcpItemNoticesMigrate.js` (CHECK by default, `--apply`, re-runnable,
+`lock_wait_timeout` 5, one GO / NO-GO line; the statement is kept in
+`ref/migrations/2026-12-30_mcp_item_notices.sql`). The code is safe to deploy
+before it runs (below).
+
+**The table `mcp_item_notices`.** One row per person and item, made the first
+time that person is told about the item or flags it: `user_id`, `kind`
+(`snippet` | `draft`), `item_id`, `noticed_at`, `flagged_at`, `flag_reason`
+(`not_asked` | `wrong` | `other`), `alerted_at` (when the alert of that flag was found stored in
+`system_alerts`; NULL on a flagged row means it was not recorded as stored),
+`created_at`. Primary key (`user_id`, `kind`, `item_id`). Three CHECK constraints: the kind and the reason are one
+of their words byte for byte, and a flag time and a reason are set together
+or not at all. No foreign key: `item_id` names a row of `mcp_snippets` or of
+`mcp_drafts` by `kind`, so no single key can hold it, and a notice row must
+never block or follow a change to either item table. No row is deleted. It
+is in `lib/sqlGuard`'s sensitive tier with the two item tables: it holds no
+content, and it says who flagged which item and why.
+
+**Waiting.** A snippet waits for a person when it opens for them by the rule
+the snippet routes use and it is not withdrawn. That rule is
+`services/mcpSnippets.js` `openFor`, and `services/aiInbox.js` writes no
+second one: the candidates are the snippets stored under the caller's own id
+and those found through `openScopeFor`, which says where to look (the people
+who named the caller, and the AI users' connections approved by the caller or
+by one of those people) and decides nothing; each candidate is then asked of
+`openFor`, one by one. A candidate it refuses is left out. So the list holds an owner's own snippets, an AI user's snippets
+for the superuser who approved that connection (§14.12), and both for the
+people either named (§13.6). A draft waits for its owner while it is neither
+sent nor discarded (the test `mcpDrafts.heldBy` uses). An earlier version of
+a snippet that was replaced and not withdrawn still waits.
+
+**The routes** (`routes/api.aiInbox.js`), each `requireAuth({ audience:
+'staff' })` and each a person's own. The gate answers first: no session is a
+401, a connection's token is refused there with 403 `mcp_grant_refused`, and
+a POST from a read-only View-as session is a 403. The handler is the second
+layer: a View-as session on either side, a connection's token and an AI user
+are answered one 404 (`Not found`) before the body is read. They are in `NEVER_PROPOSABLE` (`lib/caseySensitivity.js`:
+no Casey card, no connection's `api_get` / `api_write`) and refused to a
+sealed code run (`lib/codeRunRules.js`, rule `ai-inbox`). 120 calls a minute
+per person, in memory.
+
+| Route | Answer |
+|---|---|
+| `GET /api/ai-inbox` | `{ items, more }`: at most 100 waiting items, newest first across both kinds. An item is `kind`, `id`, `title` (a text draft reads "Text message"), `app` (the name the filing app gave itself), `filed_at`, `channel` (drafts), `review_status` (snippets: the one word of Casey's read that the snippet's own view shows, §13.5), `runnable` (snippets: the snippet view's own `runnable`, by the same function, `routes/api.codeBox.js` `whyNot`; false says the connection that filed it is no longer live; null for a draft), `noticed`, `flagged`, `may_discard`. Never a snippet's code or the AI's account of it, never a draft's text or a recipient. |
+| `GET /api/ai-inbox/new` | `{ count, items: [{ kind, id, title, app }], more }`: the waiting items this person was never told about, at most 20. A snippet that is not `runnable` is not announced here; it stays in the list. `count` is the number of items in the answer, so it stops at 20; `more` says there are others. |
+| `POST /api/ai-inbox/noticed` | Body `{ items: [{ kind, id }, …] }`, 1 to 50. Sets `noticed_at` once (the first time is kept) for each item that is waiting for the caller; any other is skipped without a word. Answers `{ noticed }`, the number of items named that were waiting, which the caller's own list already shows. |
+| `POST /api/ai-inbox/flag` | Body `{ kind, id, reason }`. For an item waiting for the caller that they have not flagged. Answers `{ kind, id, flagged: true, dismissed, alerted }`; a draft adds `send_starts` and `send_started_at`, as the draft's own discard route answers them; a flag whose alert is raised again adds `repeated: true` (below). |
+
+A kind whose setting is off (`mcp_snippets_enabled`, `mcp_drafts_enabled`,
+each exactly `1`) or whose table is not there contributes nothing and is not
+mentioned. Every value is typed before a statement reads it: `kind` and
+`reason` are one of the fixed words as text, `id` is a whole number above
+zero given as a number, `items` is a real list. Anything else is a 400 that
+depends on nothing stored.
+
+**A flag** is written once per person and item, by one conditional UPDATE
+(`… WHERE flagged_at IS NULL`), so of two calls at once exactly one writes.
+In the same transaction the item is discarded by its own service function
+(`mcpSnippets.withdrawOwned`, `mcpDrafts.discardOwned`) where this person
+may discard it: their own draft, their own snippet, an AI user's snippet
+whose connection they approved. A person the owner named cannot discard
+(`POST /api/code-box/snippets/:id/withdraw` is the owner's and the
+approver's alone, unchanged): their flag is recorded and alerted, the answer
+says `dismissed: false`, and the item stays in their list marked flagged. A
+draft that was sent between the look and the write is not discarded and not
+flagged. A flag also sets `noticed_at`. The call that wrote the flag raises
+ONE alert through `lib/alerting` (`kind` `ai_inbox_flag`, severity `error`:
+a person's deliberate report, not transient; `group_key` and `dedup_key` are
+both `ai_inbox:flag:<kind>:<id>:<user>`, so no other flag is folded into
+it). The message holds the kind, the item's id and table, the connection's
+id, the person's user id, the reason word, whether the item was discarded,
+for a draft the number of sends started from it before the flag, and last
+the name the app gave itself: every character outside printable ASCII and
+each of `<`, `>`, `&` replaced by `?`, cut to 80 characters and quoted. It
+holds no code, title, subject, text or recipient. Any item that is not
+waiting for the caller, or that they flagged before and whose alert is
+recorded, is the item routes' own 404 byte for byte (`SNIPPET_404` /
+`DRAFT_404`, by the kind named). 20 flags an hour per person, in memory,
+counted for every well-formed call.
+
+**The alert is kept.** The flag is committed before the alert is raised, so
+an alert can be lost after it. `alerted` means the alert's row is STORED,
+not that the helper answered: `lib/alerting`'s `alert` never throws and
+answers the same when its INSERT failed, so after it answers the route looks
+for the row in `system_alerts` by the alert's `dedup_key`
+(`services/aiInbox.js` `alertStored`; the key is unique there, and a
+repeated key is a no-op in the helper). The route waits at most 5 seconds
+for the alert and the look together. Stored: `alerted_at` is set (the first
+time is kept) and the answer says `alerted: true`. Not stored, the look
+failed, the helper threw, or no answer in time: it is logged with the
+alert's key and an error code, nothing of the item, `alerted_at` stays NULL
+and the answer says `alerted: false`. Stored is not mailed: at severity
+`error` the alert digest mails the row later.
+
+A flag call by the same person on an item they flagged whose `alerted_at`
+is NULL answers 200 with `repeated: true`: nothing is discarded a second
+time, and the flag's time and reason are not changed. This holds although
+their own flag usually discarded the item: it is keyed on the caller's own
+notice row (their user id, flagged, `alerted_at` NULL), never on the item
+waiting, and only while the kind's setting is on. It first looks for the
+stored alert. Found (the first call's alert was stored after that call
+stopped waiting, or was stored and could not be recorded): nothing is
+raised, `alerted_at` is set and the answer says `alerted: true`. Not found:
+it raises the alert under the same key and looks again, as above.
+`alerted_at` is written by one statement only, and only after the stored
+row was seen. Nobody else's call reads that row or looks for that alert: a
+caller with no unalerted flag of their own gets the same 404 bytes whether
+or not anyone flagged the item. Once `alerted_at` is recorded the item is
+the 404 for its flagger too.
+
+A repeat's `dismissed` says how the item stands for the caller now: their
+own draft's row, or what `openFor` answers for them for a snippet (open or
+withdrawn). A snippet that no longer opens for them (they were taken off
+the owner's list, the approver changed) is not described: the answer has no
+`dismissed`, and the alert says "The item is no longer open to them." For
+that alert alone the connection's id and the app's name are read by the
+snippet's id; nothing of that read is in the answer.
+
+What follows from this, and what remains:
+
+- Several calls by the same person at once (a double press, or repeats at
+  once) are each answered 200, all but the first with `repeated: true`.
+  There is still one flag and one stored alert: the key is unique in
+  `system_alerts`, so every further ask of the helper writes nothing.
+- A `markAlerted` that fails leaves `alerted_at` NULL over a stored alert.
+  The person's next flag finds the alert, records it and raises nothing; if
+  they never flag again the row understates.
+- No job looks for flagged rows with `alerted_at` NULL: an alert that was
+  not stored is raised again only when the person flags again.
+
+**Before the migration runs** nothing is remembered: the list answers with
+nothing noticed or flagged, `new` answers nothing (a notice could never be
+recorded as seen), `noticed` writes nothing and answers 0, and a flag is a
+503 that discards nothing and alerts nobody.
+
+**What it costs.** `new` and the list are about six small statements (two
+settings, two for the scope, one per kind), plus up to a few statements per
+candidate snippet (`openFor`, and the connection's state for `runnable`).
+Slice B's poll of `new` must therefore be slow: minutes, not seconds.
+
+**Tests.** `tests/mcpItemNotices.migrate.test.js` (the script on a scripted
+connection), `tests/aiInbox.routes.test.js` (the four routes on a scripted
+database: who is refused, typed values, the two 404s, the settings, the
+limits, what the alert holds and does not, a helper that answers and stores
+nothing, that throws or gives no answer, a look that fails or gives no
+answer, the repeat of each and a repeat that finds the alert stored, a
+database fault that is a 500 and never an empty answer, a snippet whose connection is not live, and that Casey, a
+connection and a sealed run reach none of them) and `tests/aiInbox.mysql.test.js` (real
+MySQL, gated on `YC_TEST_MYSQL_URL`: the migration and its constraints; for
+every person and snippet the list holds it exactly when
+`GET /api/code-box/snippets/:id` opens it for them and it is not withdrawn;
+noticed once; a flag with its discard in one transaction; many flags at once
+are one flag and one stored alert; an alert that was not stored, raised
+again by the same person only, one stored row among many calls at once;
+another person's unalerted flag on the same snippet and draft, a row that
+is only noticed, a kind switched off, a snippet that no longer opens for
+the caller; one flow on
+the real `lib/alerting` with the real `system_alerts` and `alert_state`, the
+table renamed away and back; a draft's started
+sends in the answer and the alert; a snippet whose connection is not live,
+against the snippet view's own `runnable`; a flag against the record of a
+send; the notice table dropped). Apart from that one flow `lib/alerting`'s `alert` is a
+recorder that stores its row as the helper does; how an alert is mailed is
+not tested here.
+
+### 16.2 Not built
+
+- **The page** that lists these items, and **the one-time notice** in the
+  shell that something new arrived (slice B). Until then nothing calls the
+  routes and a person reaches an item by its link only.
+- **Cleanup**: no job removes a notice row, and an item that is discarded or
+  sent keeps its row.
+- **A named person cannot discard** a snippet they flag; only its owner or
+  approver can. Changing that is a ruling on §13.6, not part of this list.
+- **The limits are per instance**: both are in memory and are lost on a
+  restart.
+- **A draft that was already sent has no flag path**: only a waiting item
+  can be flagged, and a sent draft no longer waits.

@@ -741,3 +741,5 @@ module.exports.NOT_RUNNABLE = NOT_RUNNABLE;
 module.exports.REVIEW_ACK_NEEDED = REVIEW_ACK_NEEDED;
 module.exports.REVIEW_OFF = REVIEW_OFF;
 module.exports.REVIEW_LIMIT = REVIEW_LIMIT;
+module.exports.whyNot = whyNot;             // 'withdrawn' | 'connection' | null for openFor's answer: the list of "From your AI" says `runnable` by this one function
+module.exports.shownReview = shownReview;   // what a reader is shown of a row's review columns: the list of "From your AI" (routes/api.aiInbox.js) shows its status by this one function

@@ -76,9 +76,9 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'ai', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 71, byId: 48, staff: 17, person: 28, ai: 3, flags: 9, never: 13 };
+const CLASS_COUNTS = { who: 71, byId: 48, staff: 17, person: 28, ai: 4, flags: 9, never: 13 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
-const SQL_COUNT = 31;
+const SQL_COUNT = 32;
 const JS_COUNT = 26;
 
 const INVENTORY = {
@@ -403,6 +403,7 @@ const INVENTORY = {
     ['person', "ACTIVE_STAFF"],
     ['flags', "isAi("],                           // openOwnerOf (AI user B2): the row's own user, a person or an AI user — an AI user's snippet opens for its grant's approver, or for nobody
     ['flags', "isAi("],                           // replaceable (AI user B2): the calling grant's own user decides which `replaces` rule applies
+    ['ai', "aiSql("],                             // openScopeFor ("From your AI"): the AI users' connections, to find those this person — or a person who named them — approved
   ],
   'services/optoutService.js': [
     ['who'],

@@ -78,7 +78,7 @@ describe('lib/sqlGuard — two tiers', () => {
       'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages', 'comm_consent_events',
       'followup_items', 'followup_events', 'cta_links', 'cta_executions',
       'mcp_grants', 'mcp_grant_levels', 'mcp_call_log', 'mcp_snippets', 'code_run_confirms',
-      'mcp_snippet_openers', 'page_visit_salts', 'mcp_drafts',
+      'mcp_snippet_openers', 'page_visit_salts', 'mcp_drafts', 'mcp_item_notices',
     ]);
   });
 

@@ -95,6 +95,11 @@ const EXEMPT = {
     'route under test (an exhausted queue throws "api script exhausted"); the ' +
     'DB stub matches on SQL text and the casey store is an in-memory mock, ' +
     'neither with a script array.',
+  'aiInbox.routes.test.js':
+    'p.shift() reads the bound PARAMETERS of one statement in order (p is a ' +
+    'copy of that call\'s params), not scripted DB rows: the stub is a model ' +
+    'that matches on SQL text, answers from an in-memory world and throws on ' +
+    'any statement it does not know, so an added query cannot shift fixture data.',
   'unsubService.deadlockRetry.test.js':
     'db.__fail.shift() is a FAILURE-INJECTION queue for the mocked ' +
     'withTransaction — the error each attempt throws, not DB rows: an empty ' +

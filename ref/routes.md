@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-30T07:14:31.746Z_  
-_942 routes total — DELETE: 73, GET: 391, PATCH: 61, POST: 370, PUT: 45, _ALL: 2_
+_Generated 2026-12-30T21:10:22.658Z_  
+_946 routes total — DELETE: 73, GET: 393, PATCH: 61, POST: 372, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -66,6 +66,10 @@ _942 routes total — DELETE: 73, GET: 391, PATCH: 61, POST: 370, PUT: 45, _ALL:
 | POST | `/api/admin/users/:id/disable` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/api/admin/users/:id/enable` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/api/admin/users/:id/set-password` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
+| GET | `/api/ai-inbox` | `staffAuth` | — |
+| POST | `/api/ai-inbox/flag` | `staffAuth` | — |
+| GET | `/api/ai-inbox/new` | `staffAuth` | — |
+| POST | `/api/ai-inbox/noticed` | `staffAuth` | — |
 | POST | `/api/ai/file` | `jwtOrApiKey`, `uploadSingle` | — |
 | POST | `/api/alert/it` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
 | GET | `/api/api-keys` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
@@ -1207,4 +1211,4 @@ _942 routes total — DELETE: 73, GET: 391, PATCH: 61, POST: 370, PUT: 45, _ALL:
 
 ---
 
-_942 routes total — DELETE: 73, GET: 391, PATCH: 61, POST: 370, PUT: 45, _ALL: 2_
+_946 routes total — DELETE: 73, GET: 393, PATCH: 61, POST: 372, PUT: 45, _ALL: 2_
