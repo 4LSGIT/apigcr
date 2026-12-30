@@ -88,7 +88,11 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
   const count = async (sql, params) => Number((await rows(sql, params))[0].n);
   const READ = /^\s*(SELECT|SHOW)\b/i;
   const BASE = 'node scripts/tenants.js';
-  const NO_ENV = '  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant 1\'s here — confirm tenant 1\'s bucket by hand: it must not be this name';
+  // the three env names that hold the wired tenant's buckets; the line names each one a shell lacks (the verbs of the other two kinds print the same)
+  const noEnv = (names) => `  ! WARNING: this shell has no ${names.join(', ')}, so the name cannot be compared with tenant 1's ${names.length === 1 ? 'bucket of that kind' : 'buckets of those kinds'} here — confirm by hand: it must be none of them`;
+  const NO_ENV = noEnv(['DOC_BUCKET', 'GCS_BUCKET', 'COMMS_ARCHIVE_BUCKET']);
+  const FULL_ENV = { DOC_BUCKET: 'lsg-yc-docs-one', GCS_BUCKET: 'uploads.one.example.test', COMMS_ARCHIVE_BUCKET: 'archive-one' };
+  const HELD = (key) => `that name is the bucket this environment holds for tenant 1 (${key}) — one bucket has one holder and one kind`;
   const TAIL = ` --master ${MASTER}`;
   const envBefore = { database: process.env.database, DOC_BUCKET: process.env.DOC_BUCKET, MASTER_DATABASE: process.env.MASTER_DATABASE, MASTER_CREDENTIALS_KEY: process.env.MASTER_CREDENTIALS_KEY, TENANT_SLUG: process.env.TENANT_SLUG };
 
@@ -98,7 +102,15 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
     if (master.ddl(m)[0][1].split(master.TENANT_ID_COMMENT).length !== 2) throw new Error('tenantsBefore: the id COMMENT is not there once');
     const now = master.ddl(m)[0][1].replace(master.TENANT_ID_COMMENT, master.TENANT_ID_COMMENT_BEFORE);
     const cut = (text, re) => { if ((text.match(re) || []).length !== 1) throw new Error(`tenantsBefore: ${re} is not there once`); return text.replace(re, ''); };
-    let old = cut(now, /\n {2}`doc_bucket` varchar\(63\)[^\n]*/);
+    // first what came AFTER the column (the uploads and comms-archive columns: tests/tenantStorageBuckets.mysql.test.js);
+    // a CHECK is cut from the last one back, each with the comma before it
+    let old = cut(now, /,\n {2}CONSTRAINT `chk_tenants_buckets_distinct` CHECK \([^\n]*/);
+    for (const c of ['archive_bucket', 'uploads_bucket']) {
+      old = cut(old, new RegExp(`\\n {2}\`${c}\` varchar\\(222\\)[^\\n]*`));
+      old = cut(old, new RegExp(`\\n {2}UNIQUE KEY \`uq_tenants_${c}\` \\(\`${c}\`\\),`));
+      old = cut(old, new RegExp(`,\\n {2}CONSTRAINT \`chk_tenants_${c}\` CHECK \\([^\\n]*`));
+    }
+    old = cut(old, /\n {2}`doc_bucket` varchar\(63\)[^\n]*/);
     old = cut(old, /\n {2}UNIQUE KEY `uq_tenants_doc_bucket` \(`doc_bucket`\),/);
     old = cut(old, /,\n {2}CONSTRAINT `chk_tenants_doc_bucket` CHECK \([^\n]*/);
     return old;
@@ -223,15 +235,16 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
     test('scripts/ycMasterCreate.js builds the rest of it and does NOT call the missing column drift: GO, the table left alone, the next command is the migration', async () => {
       const before = await createTable();
       const o = await script(master, { apply: true, masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
-      expect(o.last).toMatch(new RegExp(`^GO — ${MASTER} is as this script made it \\(\\d+ statement\\(s\\) ran, end state verified\\) and has NO tenants\\.doc_bucket column and NO tenant_migrations table yet\\. Next: node scripts/ycMasterDocBucket\\.js --database ${MASTER}, then: node scripts/ycMasterMigrationsLedger\\.js --database ${MASTER}$`));
-      expect(o.r).toMatchObject({ ok: true, pending: 0, owed: ['scripts/ycMasterDocBucket.js', 'scripts/ycMasterMigrationsLedger.js'] });
+      expect(o.last).toMatch(new RegExp(`^GO — ${MASTER} is as this script made it \\(\\d+ statement\\(s\\) ran, end state verified\\) and has NO tenants\\.doc_bucket column and NO tenants\\.uploads_bucket / archive_bucket columns and NO tenant_migrations table yet\\. Next: node scripts/ycMasterDocBucket\\.js --database ${MASTER}, then: node scripts/ycMasterStorageBuckets\\.js --database ${MASTER}, then: node scripts/ycMasterMigrationsLedger\\.js --database ${MASTER}$`));
+      expect(o.r).toMatchObject({ ok: true, pending: 0, owed: ['scripts/ycMasterDocBucket.js', 'scripts/ycMasterStorageBuckets.js', 'scripts/ycMasterMigrationsLedger.js'] });
+      expect(o.text).toContain(`note: table ${MASTER}.tenants was made before its uploads_bucket and archive_bucket columns — not altered here; add them, after doc_bucket, with: node scripts/ycMasterStorageBuckets.js --database ${MASTER}`);
       expect(o.text).toContain(`note: table ${MASTER}.tenants was made before its doc_bucket column — not altered here; add it with: node scripts/ycMasterDocBucket.js --database ${MASTER}`);
       expect(o.sent.filter((s) => /^(ALTER|DROP)\b/i.test(s))).toEqual([]);
       expect(await createTable()).toBe(before);
       expect(await count(`SELECT COUNT(*) AS n FROM \`${MASTER}\`.tenants`)).toBe(1);
       // the CHECK of the same state: never "complete", by reads only
       const c = await script(master, { masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
-      expect(c.last).toBe(`GO — ${MASTER} is as this script made it (nothing to do) and has NO tenants.doc_bucket column and NO tenant_migrations table yet. Next: node scripts/ycMasterDocBucket.js --database ${MASTER}, then: node scripts/ycMasterMigrationsLedger.js --database ${MASTER}`);
+      expect(c.last).toBe(`GO — ${MASTER} is as this script made it (nothing to do) and has NO tenants.doc_bucket column and NO tenants.uploads_bucket / archive_bucket columns and NO tenant_migrations table yet. Next: node scripts/ycMasterDocBucket.js --database ${MASTER}, then: node scripts/ycMasterStorageBuckets.js --database ${MASTER}, then: node scripts/ycMasterMigrationsLedger.js --database ${MASTER}`);
       expect(c.sent.filter((s) => !READ.test(s))).toEqual([]);
       if (!(await ledger.run(root, { apply: true, masterDb: MASTER, log: () => {} })).ok) throw new Error('the ledger was not created');
     });
@@ -292,7 +305,7 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       expect(await reg.refresh()).toBe(true);
       expect(sent).toEqual([reg.SNAPSHOT_SQL, reg.HOSTS_SQL, reg.BUCKET_COLUMN_SQL, reg.TENANTS_SQL_NO_BUCKET, reg.CREDENTIALS_SQL, reg.COMMIT_SQL]);
       expect(tenant.all().map((t) => t.id)).toEqual([1, 2]);
-      expect(tenant.record(tenant.byId(2))).toEqual({ dbName: A, status: 'active', credentialRef: null, docBucket: null, hosts: [] });
+      expect(tenant.record(tenant.byId(2))).toEqual({ dbName: A, status: 'active', credentialRef: null, docBucket: null, uploadsBucket: null, archiveBucket: null, hosts: [] });
       expect(tenant.record(tenant.implicit()).docBucket).toBe(ONES);
       expect(alerts()).toEqual([{ kind: 'tenant_registry_no_doc_bucket_column', severity: 'warning', context: { code: 'doc_bucket_column_absent' } }]);
       // what the engine says to the read that DOES name the column, on this registry: the failure the question avoids
@@ -375,7 +388,8 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       const rowsBefore = await rows(`SELECT id, slug, db_name, status, credential_ref, schema_version, created_at FROM \`${MASTER}\`.tenants ORDER BY id`);
       await other.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');     // a registry load that has read nothing yet
       const o = await script(mig, { apply: true, masterDb: MASTER });
-      expect(o.last).toBe(`GO — ${MASTER}.tenants.doc_bucket is complete (1 statement ran, end state verified). Next: node scripts/tenants.js list --master ${MASTER}`);
+      // the registry is one made before the two columns that come after this one: the next command is their script
+      expect(o.last).toBe(`GO — ${MASTER}.tenants.doc_bucket is complete (1 statement ran, end state verified). Next: node scripts/ycMasterStorageBuckets.js --database ${MASTER} (the uploads and comms-archive bucket columns)`);
       expect(o.r).toEqual({ ok: true, applied: 1, pending: 0 });
       const writes = o.sent.filter((s) => !/^SELECT\b/i.test(s) || /_LOCK\(/.test(s));
       expect(writes.map((s) => s.split('\n')[0])).toEqual(['SELECT GET_LOCK(?, 0) AS got', 'SET SESSION lock_wait_timeout = 3', `ALTER TABLE \`${MASTER}\`.\`tenants\``, 'SELECT RELEASE_LOCK(?)']);
@@ -384,10 +398,10 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       await expect(other.query(`SELECT id FROM \`${MASTER}\`.tenants`)).rejects.toMatchObject({ code: 'ER_TABLE_DEF_CHANGED' });
       await other.query('ROLLBACK');
       expect((await other.query(`SELECT id FROM \`${MASTER}\`.tenants`))[0]).toHaveLength(2);
-      expect(await columns()).toEqual(master.COLUMNS.tenants);
-      expect(await master.shapeFaults(root, MASTER, 'tenants')).toEqual([]);
+      expect(await columns()).toEqual(master.BEFORE_STORAGE_BUCKETS.columns);
+      expect(await master.shapeFaults(root, MASTER, 'tenants', master.BEFORE_STORAGE_BUCKETS.shape)).toEqual([]);
       const [col] = await rows("SELECT column_type AS t, is_nullable AS n, column_default AS d, column_comment AS c FROM information_schema.columns WHERE table_schema = ? AND table_name = 'tenants' AND column_name = 'doc_bucket'", [MASTER]);
-      expect(col).toEqual({ t: 'varchar(63)', n: 'YES', d: null, c: master.DOC_BUCKET.comment.replace(/''/g, "'") });
+      expect(col).toEqual({ t: 'varchar(63)', n: 'YES', d: null, c: master.DOC_BUCKET.commentFirst.replace(/''/g, "'") });   // the comment its filed record holds; scripts/ycMasterStorageBuckets.js writes today's
       expect(await rows(`SELECT id, slug, db_name, status, credential_ref, schema_version, created_at FROM \`${MASTER}\`.tenants ORDER BY id`)).toEqual(rowsBefore);
       expect(await rows(`SELECT id, doc_bucket FROM \`${MASTER}\`.tenants ORDER BY id`)).toEqual([{ id: 1, doc_bucket: null }, { id: 2, doc_bucket: null }]);
       expect(await count(`SELECT COUNT(*) AS n FROM \`${MASTER}\`.tenant_hosts`)).toBe(2);       // the tables that point at it still do
@@ -398,22 +412,34 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       for (const apply of [false, true]) {
         const o = await script(mig, { apply, masterDb: MASTER });
         expect(o.text).toContain(`  = the column ${MASTER}.tenants.doc_bucket is ALREADY THERE, with its unique key and its CHECK`);
-        expect(o.last).toBe(`GO — ${MASTER}.tenants.doc_bucket is complete (nothing to do). Next: node scripts/tenants.js list --master ${MASTER}`);
+        expect(o.last).toBe(`GO — ${MASTER}.tenants.doc_bucket is complete (nothing to do). Next: node scripts/ycMasterStorageBuckets.js --database ${MASTER} (the uploads and comms-archive bucket columns)`);
         expect(o.r).toEqual({ ok: true, applied: 0, pending: 0 });
         expect(o.sent.filter((s) => !/^SELECT\b/i.test(s) || /_LOCK\(/.test(s))).toEqual([]);
       }
       expect(await createTable()).toBe(before);
     });
 
-    test('the table it leaves IS the table a registry made today has: the two SHOW CREATE TABLE texts are the same; scripts/ycMasterCreate.js no longer says the column is owed (the migration ledger, a later table, still is)', async () => {
+    test('the table it leaves, with the two statements filed since, IS the table a registry made today has: the two SHOW CREATE TABLE texts are the same; scripts/ycMasterCreate.js no longer says the column is owed (the migration ledger, a later table, still is)', async () => {
       const made = await script(master, { apply: true, masterDb: FRESH, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
       expect(made.last).toMatch(new RegExp(`^GO — ${FRESH} is complete \\(`));
       expect(await columns(FRESH)).toEqual(master.COLUMNS.tenants);
-      // one more statement stands between a registry made then and one made today: the COMMENT of tenants.id
+      // two more statements stand between a registry made then and one made today: the COMMENT of tenants.id
       // (tenancy R0, ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql — scripts/ycMasterRenumber.js runs it)
+      // and the uploads and comms-archive bucket columns (scripts/ycMasterStorageBuckets.js — its own twin is
+      // tests/tenantStorageBuckets.mysql.test.js); the create script says so until the second has run
       expect(await createTable(MASTER)).not.toBe(await createTable(FRESH));
       await root.query(require('../scripts/ycMasterRenumber').commentSql(`\`${MASTER}\``));
+      expect(await createTable(MASTER)).not.toBe(await createTable(FRESH));
+      const owes = await script(master, { masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
+      expect(owes.last).toBe(`GO — ${MASTER} is as this script made it (nothing to do) and has NO tenants.uploads_bucket / archive_bucket columns and NO tenant_migrations table yet. Next: node scripts/ycMasterStorageBuckets.js --database ${MASTER}, then: node scripts/ycMasterMigrationsLedger.js --database ${MASTER}`);
+      expect(owes.text).toContain(`note: table ${MASTER}.tenants was made before its uploads_bucket and archive_bucket columns — not altered here; add them with: node scripts/ycMasterStorageBuckets.js --database ${MASTER}`);
+      const later = await script(require('../scripts/ycMasterStorageBuckets'), { apply: true, masterDb: MASTER });
+      expect(later.r).toEqual({ ok: true, applied: 1, pending: 0 });
       expect(await createTable(MASTER)).toBe(await createTable(FRESH));
+      expect(await columns()).toEqual(master.COLUMNS.tenants);
+      expect(await master.shapeFaults(root, MASTER, 'tenants')).toEqual([]);
+      // and this script, asked again, now points at the registry's ordinary next command
+      expect((await script(mig, { masterDb: MASTER })).last).toBe(`GO — ${MASTER}.tenants.doc_bucket is complete (nothing to do). Next: node scripts/tenants.js list --master ${MASTER}`);
       const o = await script(master, { masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE });
       expect(o.last).toBe(`GO — ${MASTER} is as this script made it (nothing to do) and has NO tenant_migrations table yet. Next: node scripts/ycMasterMigrationsLedger.js --database ${MASTER}`);
       expect(o.r.owed).toEqual(['scripts/ycMasterMigrationsLedger.js']);
@@ -488,9 +514,18 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       // a name is given and this shell has no DOC_BUCKET: the line set-doc-bucket prints, right under the header — and the verdict is what it was
       expect(lines.slice(0, 2)).toEqual([`provision — CHECK (read-only); registry schema ${MASTER}`, NO_ENV]);
       expect(plan.last).toBe(`GO — 6 step(s) to run, nothing changed yet. Next: ${BASE} provision --slug birch --db ${B} --app-host birch.platform.example.test --timezone America/Chicago --doc-bucket ${BIRCH}${TAIL} --apply`);
-      for (const [env, extra, warned] of [[{ DOC_BUCKET: ONES }, ['--doc-bucket', BIRCH], false], [{ DOC_BUCKET: ' ' }, ['--doc-bucket', BIRCH], true], [{}, [], false]]) {
+      for (const [env, extra, warned] of [[FULL_ENV, ['--doc-bucket', BIRCH], []], [{ ...FULL_ENV, DOC_BUCKET: ' ' }, ['--doc-bucket', BIRCH], [noEnv(['DOC_BUCKET'])]], [{ DOC_BUCKET: ONES }, ['--doc-bucket', BIRCH], [noEnv(['GCS_BUCKET', 'COMMS_ARCHIVE_BUCKET'])]], [{}, [], []]]) {
         await run(provisionArgs('birch', B, extra), { env });
-        expect([env, extra, lines.filter((l) => /WARNING/.test(l))]).toEqual([env, extra, warned ? [NO_ENV] : []]);
+        expect([env, extra, lines.filter((l) => /WARNING/.test(l))]).toEqual([env, extra, warned]);
+      }
+      // a name this shell's environment holds for the wired tenant — for ANY kind, as typed or lower-cased — is refused before anything is asked of the registry
+      for (const [key, value] of [['DOC_BUCKET', BIRCH], ['GCS_BUCKET', BIRCH], ['COMMS_ARCHIVE_BUCKET', ` ${BIRCH} `], ['GCS_BUCKET', BIRCH.toUpperCase()]]) {
+        for (const mode of [[], ['--apply']]) {
+          const no = await run(provisionArgs('birch', B, ['--doc-bucket', BIRCH, ...mode]), { env: { ...FULL_ENV, [key]: value } });
+          expect([key, value, no.last]).toEqual([key, value, `NO-GO — ${HELD(key)}. Nothing was changed. Next: ${BASE} list${TAIL}`]);
+          expect(no.sent).toEqual([]);
+          expect(lines.filter((l) => /WARNING/.test(l))).toEqual([]);
+        }
       }
       expect(await count(`SELECT COUNT(*) AS n FROM \`${MASTER}\`.tenants`)).toBe(2);
       const o = await run(provisionArgs('birch', B, ['--doc-bucket', BIRCH, '--apply']));
@@ -562,9 +597,24 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       expect(o.last).toBe(`GO — 1 change to make, nothing changed yet. Next: ${BASE} set-doc-bucket acme --doc-bucket ${ACME} --apply${TAIL}`);
       // the line is about THIS shell: with a DOC_BUCKET here (set, not blank) it is not printed; a blank one is none
       for (const [value, warned] of [[ONES, false], ['  ', true], ['', true]]) {
-        await run(['set-doc-bucket', 'acme', '--doc-bucket', ACME], { env: { DOC_BUCKET: value } });
-        expect(lines.includes(NO_ENV)).toBe(warned);
+        await run(['set-doc-bucket', 'acme', '--doc-bucket', ACME], { env: { ...FULL_ENV, DOC_BUCKET: value } });
+        expect(lines.filter((l) => /WARNING/.test(l))).toEqual(warned ? [noEnv(['DOC_BUCKET'])] : []);
       }
+      await run(['set-doc-bucket', 'acme', '--doc-bucket', ACME], { env: { DOC_BUCKET: ONES, GCS_BUCKET: '' } });
+      expect(lines.filter((l) => /WARNING/.test(l))).toEqual([noEnv(['GCS_BUCKET', 'COMMS_ARCHIVE_BUCKET'])]);
+      // a name this shell's environment holds for the wired tenant, for ANY of the three kinds (as typed, trimmed or lower-cased): refused, CHECK
+      // and --apply alike, with nothing asked of the registry but the reads every verb starts with — the loader would refuse the row, so a GO here would leave the tenant with no bucket
+      for (const [key, value] of [['DOC_BUCKET', ACME], ['GCS_BUCKET', ACME], ['COMMS_ARCHIVE_BUCKET', `  ${ACME} `], ['DOC_BUCKET', ACME.toUpperCase()]]) {
+        for (const mode of [[], ['--apply']]) {
+          const no = await run(['set-doc-bucket', 'acme', '--doc-bucket', ACME, ...mode], { env: { ...FULL_ENV, [key]: value } });
+          expect([key, value, no.last]).toEqual([key, value, `NO-GO — ${HELD(key)}; nothing was changed. Next: ${BASE} status acme${TAIL}`]);
+          expect(no.sent.filter((q) => !/^SELECT\b/i.test(q) || /_LOCK\(/.test(q))).toEqual([]);
+          expect(lines.filter((l) => /WARNING/.test(l))).toEqual([]);
+          expect(lines.filter((l) => /would|will/.test(l))).toEqual([]);
+        }
+      }
+      // taking a name away compares nothing, whatever the shell holds
+      expect((await run(['set-doc-bucket', 'birch', '--clear'], { env: { ...FULL_ENV, DOC_BUCKET: BIRCH } })).last).toMatch(/^GO — 1 change to make/);
       // taking a name away compares nothing: no such line (tenant 3 holds a name)
       await run(['set-doc-bucket', 'birch', '--clear']);
       expect(lines.filter((l) => /WARNING/.test(l))).toEqual([]);
@@ -699,9 +749,9 @@ gated('a tenant\'s document bucket on the registry, on a real engine', () => {
       const { tenant, reg, sent } = loader();
       sent.length = 0;
       expect(await reg.refresh()).toBe(true);
-      expect(sent).toEqual([reg.SNAPSHOT_SQL, reg.HOSTS_SQL, reg.BUCKET_COLUMN_SQL, reg.TENANTS_SQL, reg.CREDENTIALS_SQL, reg.COMMIT_SQL]);
+      expect(sent).toEqual([reg.SNAPSHOT_SQL, reg.HOSTS_SQL, reg.BUCKET_COLUMN_SQL, reg.STORAGE_COLUMNS_SQL, reg.TENANTS_SQL_STORAGE, reg.CREDENTIALS_SQL, reg.COMMIT_SQL]);
       expect(tenant.all().map((t) => t.id)).toEqual([1, 2, 3]);
-      expect(tenant.record(tenant.byId(2))).toEqual({ dbName: A, status: 'active', credentialRef: null, docBucket: ACME, hosts: [] });
+      expect(tenant.record(tenant.byId(2))).toEqual({ dbName: A, status: 'active', credentialRef: null, docBucket: ACME, uploadsBucket: null, archiveBucket: null, hosts: [] });
       expect(tenant.record(tenant.byId(3)).docBucket).toBe(BIRCH);
       expect(tenant.record(tenant.implicit()).docBucket).toBe(ONES);
       expect(alerts()).toEqual([]);

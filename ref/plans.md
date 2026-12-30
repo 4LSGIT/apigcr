@@ -787,11 +787,12 @@ time-limited), never a bypass account.
   `tenantDb.docBucketFor(db, what)` — the accessor to a tenant's document
   bucket — has its one caller, the Google document provider
   (`services/gcsDocumentProvider.js`, not registered: no firm runs on it),
-  and the `storage_gcs_bucket` setting is gone. Tenant 1's `DOC_BUCKET` is
+  and the `storage_gcs_bucket` setting is gone. The wired tenant's `DOC_BUCKET` is
   set on the service, so the load-time rule that keeps a row from naming
-  tenant 1's bucket (`doc_bucket_is_implicit`) has the name to compare
-  with. That rule sees only the SERVICE's environment: `set-doc-bucket` and
-  `provision --doc-bucket`, run in a shell without `DOC_BUCKET`, still
+  the wired tenant's bucket (`doc_bucket_is_implicit`) has the name to compare
+  with. That rule sees only the SERVICE's environment: the four verbs that
+  give a row a bucket name refuse one equal to an env bucket name of their
+  own shell, and in a shell without one of the three they
   cannot compare and print a reminder to confirm by hand (runbook P8).
   The registry's other CHECK patterns (slug, database name, host
   name) end on `$`, which the engine also matches before a line end that
@@ -5272,6 +5273,23 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
   (`app_settings` is denied to every key: SU console). A sweep by the storage client's
   `.bucket(` on 2026-12-30 found no reader of a bucket name beyond these four files and
   the document provider, which already reads the registry; run it again then.
+- **The registry half exists** (tenancy TB1): `yc_master.tenants.uploads_bucket` and
+  `archive_bucket` (`scripts/ycMasterStorageBuckets.js`, applied on production only when
+  its record in `ref/migrations/` says so), `record().uploadsBucket` / `.archiveBucket`,
+  `tenantDb.uploadsBucketFor(db, what)` / `archiveBucketFor(db, what)` (the name or
+  null, strict tenant, `docBucketFor`'s contract), and `scripts/tenants.js
+  set-uploads-bucket` / `set-archive-bucket`. No reader was changed. One name has one
+  holder and one kind across all three bucket columns and the wired tenant's three env
+  names; a name that breaks that is on NO record. **Precondition of the reader slice,
+  for the wired tenant:** today a non-empty `gcs_bucket` / `comms_archive_bucket` row
+  wins over env; after the move the record's name is env `GCS_BUCKET` /
+  `COMMS_ARCHIVE_BUCKET` and the row is not read. So before that slice deploys, the
+  firm's `gcs_bucket` row must equal the service's `GCS_BUCKET`, and it must hold no
+  `comms_archive_bucket` row that differs from `COMMS_ARCHIVE_BUCKET` — checked on
+  2026-12-30: the `gcs_bucket` row equals env and there is no `comms_archive_bucket`
+  row; check again then, since a superuser can edit both. Every other tenant needs its
+  names written with the set verbs BEFORE the readers move, or it has no bucket (null
+  is a refusal for the reader to make, never a fall-back to a setting).
 
 ## From the storage-seam arc — D5c-2d client uploads by key (2026-12-29) — deferred
 

@@ -64,7 +64,7 @@ jest.mock('../startup/dbMaster', () => {
     if (mockMaster.fail) throw mockMaster.fail;
     if (/^START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY$|^COMMIT$/.test(arg.sql)) return [{}, undefined];
     if (/FROM tenant_hosts ORDER BY hostname$/.test(arg.sql)) return [mockMaster.hosts.map((r) => ({ ...r })), []];
-    if (/^SELECT COUNT\(\*\) AS n FROM information_schema\.columns WHERE /.test(arg.sql)) return [[{ n: 1 }], []];   // the doc_bucket column is there
+    if (/^SELECT COUNT\(\*\) AS n FROM information_schema\.columns WHERE /.test(arg.sql)) return [[{ n: / IN \(/.test(arg.sql) ? 2 : 1 }], []];   // the doc_bucket column is there, and so are the uploads and comms-archive bucket columns
     if (/FROM tenants ORDER BY id$/.test(arg.sql)) return [mockMaster.tenants.map((r) => ({ ...r })), []];
     if (/FROM tenant_credentials ORDER BY tenant_id, role$/.test(arg.sql)) return [mockMaster.credentials.map((r) => ({ ...r })), []];
     throw new Error('unscripted registry statement');
@@ -180,7 +180,8 @@ test('switch set, registry = tenant 1: listen() waits for the load; one snapshot
     { sql: 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY', timeout: s.reg.QUERY_TIMEOUT_MS },
     { sql: s.reg.HOSTS_SQL, timeout: s.reg.QUERY_TIMEOUT_MS },
     { sql: s.reg.BUCKET_COLUMN_SQL, timeout: s.reg.QUERY_TIMEOUT_MS },
-    { sql: s.reg.TENANTS_SQL, timeout: s.reg.QUERY_TIMEOUT_MS },
+    { sql: s.reg.STORAGE_COLUMNS_SQL, timeout: s.reg.QUERY_TIMEOUT_MS },
+    { sql: s.reg.TENANTS_SQL_STORAGE, timeout: s.reg.QUERY_TIMEOUT_MS },
     { sql: s.reg.CREDENTIALS_SQL, timeout: s.reg.QUERY_TIMEOUT_MS },
     { sql: 'COMMIT', timeout: s.reg.QUERY_TIMEOUT_MS },
   ]);

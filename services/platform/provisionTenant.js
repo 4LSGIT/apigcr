@@ -64,7 +64,11 @@
  * and enables it (ledger step `operator_login`); setDocBucket() writes or
  * clears the NAME of a tenant's document bucket on its registry row (ledger
  * step `doc_bucket`) — the one writer of `tenants.doc_bucket` besides the
- * registry step, which writes it when the request names one.
+ * registry step, which writes it when the request names one;
+ * setUploadsBucket() and setArchiveBucket() do the same for
+ * `tenants.uploads_bucket` and `tenants.archive_bucket` (ledger steps of
+ * those names), and are their ONLY writers — the registry step takes no name
+ * for either. All three are setBucket() with the kind fixed.
  *
  * Never: ALTER or DROP, a statement without a time limit, a secret in the
  * ledger or in a log line (the ledger's `detail` is built from counts, ids
@@ -98,6 +102,8 @@ const OPERATOR_PASSWORD_MAX_BYTES = 72;
 const BCRYPT_ROUNDS = 12;                // the cost of every staff password: routes/auth.password.js, routes/admin.users.js
 const OPERATOR_STEP = 'operator_login';
 const DOC_BUCKET_STEP = 'doc_bucket';
+const UPLOADS_BUCKET_STEP = 'uploads_bucket';
+const ARCHIVE_BUCKET_STEP = 'archive_bucket';
 const NO_BUCKET_COLUMN = (masterDb) => `the registry ${masterDb} has no tenants.doc_bucket column — add it first: node scripts/ycMasterDocBucket.js${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`;
 const ACCOUNT_RE = /^[A-Za-z0-9_]{1,32}$/;
 const ACCOUNT_HOST_RE = /^[A-Za-z0-9_.%~-]{1,255}$/;
@@ -177,10 +183,51 @@ async function bucketColumnThere(ctx) {
   return Number(r.n) === 1;
 }
 
-/** The tenant other than `tenantId` whose row holds this bucket name, or null. Asked only when the column is there. */
-async function bucketHolder(ctx, name, tenantId) {
-  const [r] = await ctx.send(`SELECT id FROM ${ctx.m}.\`tenants\` WHERE doc_bucket = ? AND id <> ?`, [name, tenantId == null ? 0 : tenantId]);
-  return r ? Number(r.id) : null;
+/** Is `name` a storage bucket name by Google's own rule (lib/tenant.js rules.isBucketName — the shape of the uploads and comms-archive buckets)? */
+const isStorageBucketName = (name) => rules.isBucketName(name);
+const BAD_STORAGE_BUCKET_NAME = (noun) => `the ${noun} name is not a bucket name Google Cloud Storage accepts (lib/tenant.js BUCKET_NAME_RE: 3 to 63 lower-case letters, digits, hyphens and underscores, or such parts joined by dots, 222 characters at most; starting and ending with a letter or digit; not goog…; not an IP address)`;
+const NO_STORAGE_COLUMNS = (masterDb) => `the registry ${masterDb} has no tenants.uploads_bucket / archive_bucket columns — add them first: node scripts/ycMasterStorageBuckets.js${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`;
+/**
+ * The three kinds of bucket a registry row names, by the key the set verbs use. `env` is the name the service's
+ * environment holds the WIRED tenant's under; `stays` is why a name is never swapped in one step.
+ */
+const BUCKETS = Object.freeze({
+  doc: Object.freeze({ column: 'doc_bucket', step: DOC_BUCKET_STEP, noun: 'document bucket', flag: '--doc-bucket', env: 'DOC_BUCKET', stays: 'its documents stay where they are', isName: isBucketName, badName: BAD_BUCKET_NAME, noColumn: NO_BUCKET_COLUMN }),
+  uploads: Object.freeze({ column: 'uploads_bucket', step: UPLOADS_BUCKET_STEP, noun: 'uploads bucket', flag: '--uploads-bucket', env: 'GCS_BUCKET', stays: 'the files in it stay where they are', isName: isStorageBucketName, badName: BAD_STORAGE_BUCKET_NAME('uploads bucket'), noColumn: NO_STORAGE_COLUMNS }),
+  archive: Object.freeze({ column: 'archive_bucket', step: ARCHIVE_BUCKET_STEP, noun: 'comms-archive bucket', flag: '--archive-bucket', env: 'COMMS_ARCHIVE_BUCKET', stays: 'the recordings and mail in it stay where they are', isName: isStorageBucketName, badName: BAD_STORAGE_BUCKET_NAME('comms-archive bucket'), noColumn: NO_STORAGE_COLUMNS }),
+});
+const BUCKET_COLUMNS = Object.freeze(Object.values(BUCKETS).map((k) => k.column));
+// The columns a kind's set verb needs: the uploads and comms-archive columns arrive in ONE statement, so a registry
+// holding one of the two is not one that script made — neither is written (as the loader, status and the overview read neither).
+const STORAGE_PAIR = Object.freeze([BUCKETS.uploads.column, BUCKETS.archive.column]);
+const columnsNeeded = (kind) => (kind === 'doc' ? [BUCKETS.doc.column] : STORAGE_PAIR);
+
+/** Which of the bucket columns the registry's `tenants` table has (a registry made before one lacks it). Read-only. */
+async function bucketColumnsThere(ctx) {
+  const rows = await ctx.send('SELECT column_name AS c FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND column_name IN (?)', [ctx.masterDb, 'tenants', BUCKET_COLUMNS]);
+  const have = rows.map((r) => String(r.c));
+  return BUCKET_COLUMNS.filter((c) => have.includes(c));
+}
+
+/**
+ * ONE NAME, ONE HOLDER, ONE KIND: why `name` cannot become tenant `tenantId`'s bucket of this kind — a row that
+ * holds it already, in the kind's own column (another tenant's) or in ANOTHER bucket column (any tenant's, this
+ * one's included) — or null. The kind's own column is asked first, so two tenants after one name read as before.
+ * A registry made before a column is not asked for it.
+ */
+async function bucketHeld(ctx, kind, name, tenantId) {
+  const k = BUCKETS[kind];
+  const there = await bucketColumnsThere(ctx);
+  if (there.includes(k.column)) {
+    const [r] = await ctx.send(`SELECT id FROM ${ctx.m}.\`tenants\` WHERE ${k.column} = ? AND id <> ?`, [name, tenantId == null ? 0 : tenantId]);
+    if (r) return `the ${k.noun} ${name} already belongs to tenant ${Number(r.id)} — no two tenants share a bucket`;
+  }
+  for (const other of Object.values(BUCKETS)) {
+    if (other.column === k.column || !there.includes(other.column)) continue;
+    const [r] = await ctx.send(`SELECT id FROM ${ctx.m}.\`tenants\` WHERE ${other.column} = ? ORDER BY id LIMIT 1`, [name]);
+    if (r) return `the name ${name} is already the ${other.noun} of tenant ${Number(r.id)} — one bucket has one holder and one kind, so it cannot be a ${k.noun} too`;
+  }
+  return null;
 }
 
 /** The host of a URL, lower-cased and without a trailing dot; null when the value is not a URL (nothing to compare). */
@@ -550,8 +597,8 @@ const STEPS = Object.freeze([
       if (ownHost) return { state: 'problem', text: ownHost };
       if (request.docBucket !== null) {
         // the validate step has seen the column; the UNIQUE key is what holds at the write
-        const holder = await bucketHolder(ctx, request.docBucket, mine ? Number(mine.id) : null);
-        if (holder !== null) return { state: 'problem', text: `the document bucket ${request.docBucket} already belongs to tenant ${holder} — no two tenants share a bucket` };
+        const held = await bucketHeld(ctx, 'doc', request.docBucket, mine ? Number(mine.id) : null);
+        if (held !== null) return { state: 'problem', text: held };
         if (mine) {
           const [row] = await ctx.send(`SELECT doc_bucket FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [Number(mine.id)]);
           if (!row || row.doc_bucket !== request.docBucket) {
@@ -1276,81 +1323,114 @@ async function operatorLogin(conn, { slug, password, apply = false, masterDb = D
 }
 
 /**
- * Write the NAME of a tenant's document bucket on its registry row, or — with
- * `clear` — take it away. CHECK by default (SELECTs only). The bucket itself
- * is made elsewhere (the storage runbook); this records which one is the
- * tenant's, where the tenant's own superuser cannot write. Never tenant 1 (its
- * bucket is the service's DOC_BUCKET; its row's column is not read). Refused:
- * a name that is not the provider's shape, a name another tenant's row holds
- * (the UNIQUE key holds it at the write), a NAME for a tenant whose ledger
- * says `abandoned` (clearing one is allowed: it frees the name), a registry
- * without the column, and a CHANGE from one name to
- * another — the documents stay in the bucket they are in, so the old name is
- * cleared first, in its own run, by someone who has read that. Clearing is
- * never implied: it takes `clear`, and `clear` takes no name.
+ * Write the NAME of one of a tenant's buckets on its registry row, or — with
+ * `clear` — take it away. `kind` is a key of BUCKETS: doc (the document
+ * bucket), uploads, archive (the comms-archive bucket); setDocBucket,
+ * setUploadsBucket and setArchiveBucket below are this function with the kind
+ * fixed. CHECK by default (SELECTs only). The bucket itself is made elsewhere
+ * (the storage runbooks); this records which one is the tenant's, where the
+ * tenant's own superuser cannot write. Never the environment-wired tenant
+ * (its bucket is the service's env name; its row's column is not read).
+ * Refused: a name that is not the kind's shape, a name ANY row holds in ANY
+ * of the bucket columns — one bucket has one holder and one kind (the UNIQUE
+ * key holds one column at the write, the CHECK one row; two rows in two
+ * columns is held here and by lib/tenant.js at every load) — a NAME for a
+ * tenant whose ledger says `abandoned` (clearing one is allowed: it frees the
+ * name), a registry without the column, and a CHANGE from one name to
+ * another — what is in a bucket stays in it, so the old name is cleared
+ * first, in its own run, by someone who has read that. Clearing is never
+ * implied: it takes `clear`, and `clear` takes no name.
  * An apply holds the registry's lock, writes ONE row only while it still
- * holds what the check read, reads it back and records ledger step
- * `doc_bucket` (a record, no step of the build). The service reads the row at
- * its next registry load — within about a minute on every instance.
+ * holds what the check read, reads it back and records the kind's ledger
+ * step (`doc_bucket`, `uploads_bucket`, `archive_bucket` — a record, no step
+ * of the build). The service reads the row at its next registry load —
+ * within about a minute on every instance.
  * → { ok, changed, problem, tenantId, pending }
  */
-async function setDocBucket(conn, { slug, docBucket, clear = false, apply = false, masterDb = DEFAULT_MASTER, log = console.log } = {}) {
+async function setBucket(conn, kind, { slug, name, clear = false, apply = false, masterDb = DEFAULT_MASTER, log = console.log } = {}) {
+  const k = BUCKETS[kind];
+  if (!k) throw failure('NO_BUCKET_KIND', 'setBucket: the kind is doc, uploads or archive');
+  const col = k.column;
   const ctx = context(conn, { masterDb, log });
   const t = await tenantBySlug(ctx, String(slug || ''));
   if (!t) return { ok: false, changed: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
   const no = (problem) => ({ ok: false, changed: false, problem, tenantId: t.id });
-  if (t.id === rules.IMPLICIT_ID) return no(`tenant ${rules.IMPLICIT_ID}'s document bucket is the service's DOC_BUCKET (its environment) — its registry row is not read for it`);
-  const named = docBucket !== undefined && docBucket !== null;
-  if (clear && named) return no('--clear takes no name: give --doc-bucket <name> to set one, or --clear alone to take the bucket away');
-  if (!clear && !named) return no('no bucket name: give --doc-bucket <name>, or --clear to take the tenant\'s bucket away (never implied)');
-  if (named && !isBucketName(docBucket)) return no(BAD_BUCKET_NAME);
+  if (t.id === rules.IMPLICIT_ID) return no(`tenant ${rules.IMPLICIT_ID}'s ${k.noun} is the service's ${k.env} (its environment) — its registry row is not read for it`);
+  const named = name !== undefined && name !== null;
+  if (clear && named) return no(`--clear takes no name: give ${k.flag} <name> to set one, or --clear alone to take the bucket away`);
+  if (!clear && !named) return no(`no bucket name: give ${k.flag} <name>, or --clear to take the tenant's bucket away (never implied)`);
+  if (named && !k.isName(name)) return no(k.badName);
   ctx.tenantId = t.id;
-  if (!await bucketColumnThere(ctx)) return no(NO_BUCKET_COLUMN(masterDb));
+  const there = await bucketColumnsThere(ctx);
+  if (!columnsNeeded(kind).every((c) => there.includes(c))) return no(k.noColumn(masterDb));
   // an abandoned tenant is given nothing; a name it still holds can be taken away, so that the name is free again
   if (!clear && (await ledgerRows(ctx)).has('abandoned')) return no(`tenant ${t.id} was abandoned (its ledger says so)`);
-  const want = clear ? null : docBucket;
-  const [row] = await ctx.send(`SELECT doc_bucket FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [t.id]);
-  const have = row && row.doc_bucket != null ? String(row.doc_bucket) : null;
+  const want = clear ? null : name;
+  const [row] = await ctx.send(`SELECT ${col} FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [t.id]);
+  const have = row && row[col] != null ? String(row[col]) : null;
   if (have === want) {
-    log(`  = ${want === null ? 'no document bucket already' : `the document bucket is ${want} already`}`);
+    log(`  = ${want === null ? `no ${k.noun} already` : `the ${k.noun} is ${want} already`}`);
     return { ok: true, changed: false, problem: null, tenantId: t.id, pending: 0 };
   }
-  if (have !== null && want !== null) return no(`tenant ${t.id} (${t.slug}) holds the document bucket ${have}: a bucket is never swapped for another in one step — its documents stay where they are. Clear it first (--clear), then set the new name`);
+  if (have !== null && want !== null) return no(`tenant ${t.id} (${t.slug}) holds the ${k.noun} ${have}: a bucket is never swapped for another in one step — ${k.stays}. Clear it first (--clear), then set the new name`);
   if (want !== null) {
-    const holder = await bucketHolder(ctx, want, t.id);
-    if (holder !== null) return no(`the document bucket ${want} already belongs to tenant ${holder} — no two tenants share a bucket`);
+    const held = await bucketHeld(ctx, kind, want, t.id);
+    if (held !== null) return no(held);
   }
   const will = apply ? 'will' : 'would';
-  if (want === null) log(`  ${will}: CLEAR the document bucket of tenant ${t.id} (${t.slug}), now ${have} — the bucket and what is in it are not touched; the tenant (${t.status}) has no document bucket until a name is set again`);
-  else log(`  ${will}: set the document bucket of tenant ${t.id} (${t.slug}) to ${want}`);
+  if (want === null) log(`  ${will}: CLEAR the ${k.noun} of tenant ${t.id} (${t.slug}), now ${have} — the bucket and what is in it are not touched; the tenant (${t.status}) has no ${k.noun} until a name is set again`);
+  else log(`  ${will}: set the ${k.noun} of tenant ${t.id} (${t.slug}) to ${want}`);
   if (!apply) return { ok: true, changed: false, problem: null, tenantId: t.id, pending: 1 };
   const codeOf = (err) => (err && err.code ? String(err.code).slice(0, 64) : 'ERROR');
+  // a failed set records its code and NO bucket: the row's detail is merged, and a name an earlier run wrote there is not this run's
+  const failed = (code) => mark(ctx, k.step, 'failed', { code, bucket: null, cleared: null }).catch(() => {});
   const held = await withLock(ctx, async () => {
     await ctx.send(`SET SESSION lock_wait_timeout = ${LOCK_WAIT_S}`);
-    await mark(ctx, DOC_BUCKET_STEP, 'running');
+    await mark(ctx, k.step, 'running');
     let touched;
     try {
+      // under the lock, asked again: a name another run gave to another column of another row since the check is one no key refuses
+      if (want !== null) {
+        const taken = await bucketHeld(ctx, kind, want, t.id);
+        if (taken !== null) {
+          await failed('NAME_TAKEN');
+          return no(`not written (NAME_TAKEN): ${taken}`);
+        }
+      }
       // only while the row still holds what the check read (<=> compares NULL as a value)
-      const r = await ctx.send(`UPDATE ${ctx.m}.\`tenants\` SET doc_bucket = ? WHERE id = ? AND doc_bucket <=> ?`, [want, t.id, have]);
+      const r = await ctx.send(`UPDATE ${ctx.m}.\`tenants\` SET ${col} = ? WHERE id = ? AND ${col} <=> ?`, [want, t.id, have]);
       touched = Number(r.affectedRows);
     } catch (err) {
-      await mark(ctx, DOC_BUCKET_STEP, 'failed', { code: codeOf(err) }).catch(() => {});
-      if (err && err.code === 'ER_DUP_ENTRY') return no(`not written (ER_DUP_ENTRY): another tenant took the document bucket ${want} while this ran`);
+      await failed(codeOf(err));
+      if (err && err.code === 'ER_DUP_ENTRY') return no(`not written (ER_DUP_ENTRY): another tenant took the ${k.noun} ${want} while this ran`);
       return no(`not written (${codeOf(err)})`);
     }
-    const [now] = await ctx.send(`SELECT doc_bucket FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [t.id]);
-    const stored = now && now.doc_bucket != null ? String(now.doc_bucket) : null;
+    const [now] = await ctx.send(`SELECT ${col} FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [t.id]);
+    const stored = now && now[col] != null ? String(now[col]) : null;
     if (touched !== 1 || stored !== want) {
-      await mark(ctx, DOC_BUCKET_STEP, 'failed', { code: touched === 1 ? 'READ_BACK' : 'ROW_CHANGED' }).catch(() => {});
-      if (touched !== 1) return no('not written (ROW_CHANGED): the row\'s document bucket changed while this ran');
+      await failed(touched === 1 ? 'READ_BACK' : 'ROW_CHANGED');
+      if (touched !== 1) return no(`not written (ROW_CHANGED): the row's ${k.noun} changed while this ran`);
       return { ok: false, changed: true, problem: 'the row WAS written and does not read back as what was given', tenantId: t.id };
     }
-    await mark(ctx, DOC_BUCKET_STEP, 'done', { bucket: want, cleared: want === null, code: null });
-    log(`  ✓ ${want === null ? 'the document bucket is cleared' : `the document bucket is ${want}`} (written and read back)`);
+    await mark(ctx, k.step, 'done', { bucket: want, cleared: want === null, code: null });
+    log(`  ✓ ${want === null ? `the ${k.noun} is cleared` : `the ${k.noun} is ${want}`} (written and read back)`);
     log(`  tenant ${t.id} (${t.slug}) is ${t.status} — the service reads the row at its next registry load, within about a minute on every instance`);
     return { ok: true, changed: true, problem: null, tenantId: t.id, pending: 0 };
   });
   return held.locked ? { ok: false, changed: false, problem: LOCKED, tenantId: t.id } : held.value;
+}
+
+/** The document bucket: setBucket with the kind fixed (the name arrives as `docBucket`, as it always did). */
+function setDocBucket(conn, { docBucket, ...rest } = {}) {
+  return setBucket(conn, 'doc', { ...rest, name: docBucket });
+}
+/** The uploads bucket (`tenants.uploads_bucket`, ledger step `uploads_bucket`). */
+function setUploadsBucket(conn, { uploadsBucket, ...rest } = {}) {
+  return setBucket(conn, 'uploads', { ...rest, name: uploadsBucket });
+}
+/** The comms-archive bucket (`tenants.archive_bucket`, ledger step `archive_bucket`). */
+function setArchiveBucket(conn, { archiveBucket, ...rest } = {}) {
+  return setBucket(conn, 'archive', { ...rest, name: archiveBucket });
 }
 
 /** Every tenant row with its host count. Read-only. */
@@ -1366,6 +1446,7 @@ async function list(conn, { masterDb = DEFAULT_MASTER } = {}) {
 /**
  * One tenant: its row, hosts, ledger and which credential roles are stored (never a value). Read-only.
  * `docBucket` is the row's bucket name or null; `docBucketColumn` false = this registry has no such column yet.
+ * `uploadsBucket` / `archiveBucket` and `storageBucketColumns` say the same of the two columns added after it.
  */
 async function status(conn, { slug, masterDb = DEFAULT_MASTER, seedNotes = false } = {}) {
   const ctx = context(conn, { masterDb });
@@ -1376,12 +1457,22 @@ async function status(conn, { slug, masterDb = DEFAULT_MASTER, seedNotes = false
   const led = await ledgerRows(ctx);
   const steps = [...STEP_NAMES, 'credentials', 'activate'].map((name) => ({ name, status: led.has(name) ? led.get(name).status : 'not started' }));
   // ledger rows that are a record and no step of the build: shown when there, waited on by nothing
-  const records = [OPERATOR_STEP, DOC_BUCKET_STEP].filter((name) => led.has(name)).map((name) => ({ name, status: led.get(name).status }));
+  const records = [OPERATOR_STEP, DOC_BUCKET_STEP, UPLOADS_BUCKET_STEP, ARCHIVE_BUCKET_STEP].filter((name) => led.has(name)).map((name) => ({ name, status: led.get(name).status }));
   const docBucketColumn = await bucketColumnThere(ctx);
   let docBucket = null;
   if (docBucketColumn) {
     const [row] = await ctx.send(`SELECT doc_bucket FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [t.id]);
     docBucket = row && row.doc_bucket != null ? String(row.doc_bucket) : null;
+  }
+  // the uploads and comms-archive buckets: both columns or neither (scripts/ycMasterStorageBuckets.js adds them together)
+  const there = await bucketColumnsThere(ctx);
+  const storageBucketColumns = there.includes(BUCKETS.uploads.column) && there.includes(BUCKETS.archive.column);
+  let uploadsBucket = null;
+  let archiveBucket = null;
+  if (storageBucketColumns) {
+    const [row] = await ctx.send(`SELECT uploads_bucket, archive_bucket FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [t.id]);
+    uploadsBucket = row && row.uploads_bucket != null ? String(row.uploads_bucket) : null;
+    archiveBucket = row && row.archive_bucket != null ? String(row.archive_bucket) : null;
   }
   // the seeded users rows of the tenant's own schema, where there is one to read: said, never a fault (seedUserNotes).
   // Only when ASKED (the status verb): every other verb reads this status too, and some must not read a tenant's schema.
@@ -1394,10 +1485,10 @@ async function status(conn, { slug, masterDb = DEFAULT_MASTER, seedNotes = false
       if (Number(there.n) === 1) notes = seedUserNotes(await ctx.send(`SELECT \`user\` AS u, username, user_type FROM ${q(t.db_name)}.\`users\` WHERE \`user\` IN (?)`, [SEED_USERS.map((u) => u.user)]));
     } catch (_err) { notes = []; }
   }
-  return { tenant: t, hosts, steps, records, credentialRoles: await credentialRoles(ctx, t.id), docBucket, docBucketColumn, notes };
+  return { tenant: t, hosts, steps, records, credentialRoles: await credentialRoles(ctx, t.id), docBucket, docBucketColumn, uploadsBucket, archiveBucket, storageBucketColumns, notes };
 }
 
 module.exports = Object.freeze({
-  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, operatorLogin, setDocBucket, list, status, registryUnseen, wiredTenantProblem,
-  STEPS, STEP_NAMES, CREDENTIAL_ROLES, LEDGER, DEFAULT_MASTER, SECOND_ROW_WARNING, SEED_USERS, OPERATOR_USER, OPERATOR_USERNAME, OPERATOR_STEP, DOC_BUCKET_STEP, kindOf,
+  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, operatorLogin, setDocBucket, setUploadsBucket, setArchiveBucket, list, status, registryUnseen, wiredTenantProblem,
+  STEPS, STEP_NAMES, CREDENTIAL_ROLES, LEDGER, DEFAULT_MASTER, SECOND_ROW_WARNING, SEED_USERS, OPERATOR_USER, OPERATOR_USERNAME, OPERATOR_STEP, DOC_BUCKET_STEP, UPLOADS_BUCKET_STEP, ARCHIVE_BUCKET_STEP, BUCKETS, kindOf,
 });

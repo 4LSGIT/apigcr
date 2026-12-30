@@ -65,6 +65,12 @@
  * the statement runs) or exactly the table with it (then there is nothing to
  * do). Anything else — the column there without its key or its CHECK, another
  * column — is a NO-GO to read.
+ *
+ * "The table with it" is one of two: with the uploads and comms-archive
+ * bucket columns that came after doc_bucket (the table a new registry is
+ * made with), or still without them — then this script's GO line names the
+ * script that adds those (scripts/ycMasterStorageBuckets.js), which runs
+ * only on a registry that has doc_bucket.
  */
 'use strict';
 
@@ -83,13 +89,13 @@ const q = (name) => '`' + String(name).replace(/`/g, '``') + '`';
 /** The ALTER TABLE. `m` is the back-quoted registry schema name. */
 function ddl(m) {
   return `ALTER TABLE ${m}.\`${TABLE}\`
-  ADD COLUMN \`${DOC_BUCKET.column}\` varchar(63) DEFAULT NULL COMMENT '${DOC_BUCKET.comment}' AFTER \`${DOC_BUCKET.after}\`,
+  ADD COLUMN \`${DOC_BUCKET.column}\` varchar(63) DEFAULT NULL COMMENT '${DOC_BUCKET.commentFirst}' AFTER \`${DOC_BUCKET.after}\`,
   ADD UNIQUE KEY \`${DOC_BUCKET.index}\` (\`${DOC_BUCKET.column}\`),
   ADD CONSTRAINT \`${DOC_BUCKET.check}\` CHECK (regexp_like(\`${DOC_BUCKET.column}\`, '${DOC_BUCKET.pattern}', 'c')),
   ALGORITHM=COPY, LOCK=SHARED`;
 }
 
-/** Read-only. → { problems: [text], action: { what, sql } | null } */
+/** Read-only. → { problems: [text], action: { what, sql } | null, owesStorage: the table still lacks the two columns added after this one } */
 async function inspect(conn, { masterDb }) {
   if (!SCHEMA_RE.test(String(masterDb))) return { problems: [`the schema name "${masterDb}" is not lower-case [a-z0-9_] (1-64)`], action: null };
   const [cols] = await conn.query(
@@ -107,6 +113,11 @@ async function inspect(conn, { masterDb }) {
     if (faults.length) return { problems: faults.map((f) => `table ${masterDb}.${TABLE}: ${f}${never}`), action: null };
     return { problems: [], action: { what: `add column ${TABLE}.${DOC_BUCKET.column} (varchar(63), NULL = no bucket), its unique key ${DOC_BUCKET.index} and its CHECK ${DOC_BUCKET.check}`, sql: ddl(q(masterDb)) } };
   }
+  if (have.join(',') === master.BEFORE_STORAGE_BUCKETS.columns.join(',')) {
+    // with doc_bucket, before the two columns that came after it: this script's end state
+    const faults = await master.shapeFaults(conn, masterDb, TABLE, master.BEFORE_STORAGE_BUCKETS.shape);
+    return { problems: faults.map((f) => `table ${masterDb}.${TABLE} has the column ${DOC_BUCKET.column}, and: ${f}${never}`), action: null, owesStorage: true };
+  }
   if (have.join(',') === master.COLUMNS[TABLE].join(',')) {
     const faults = await master.shapeFaults(conn, masterDb, TABLE);
     return { problems: faults.map((f) => `table ${masterDb}.${TABLE} has the column ${DOC_BUCKET.column}, and: ${f}${never}`), action: null };
@@ -118,7 +129,9 @@ async function inspect(conn, { masterDb }) {
 async function run(conn, { apply = false, masterDb = master.DEFAULT_MASTER, log = console.log } = {}) {
   const tail = masterDb === master.DEFAULT_MASTER ? '' : ` --database ${masterDb}`;
   const rerun = `node scripts/ycMasterDocBucket.js${tail}`;
-  const next = `node scripts/tenants.js list${masterDb === master.DEFAULT_MASTER ? '' : ` --master ${masterDb}`}`;
+  const list = `node scripts/tenants.js list${masterDb === master.DEFAULT_MASTER ? '' : ` --master ${masterDb}`}`;
+  // a registry that has doc_bucket and not yet the two columns added after it: the next thing to run is their script
+  const nextOf = (st) => (st.owesStorage ? `node ${master.STORAGE_BUCKETS.script}${tail} (the uploads and comms-archive bucket columns)` : list);
   log(`document bucket column — ${apply ? 'APPLY' : 'CHECK (read-only)'}; registry schema ${masterDb}`);
   let state = await inspect(conn, { masterDb });
   if (state.problems.length) {
@@ -128,7 +141,7 @@ async function run(conn, { apply = false, masterDb = master.DEFAULT_MASTER, log 
   }
   if (!state.action) {
     log(`  = the column ${masterDb}.${TABLE}.${DOC_BUCKET.column} is ALREADY THERE, with its unique key and its CHECK`);
-    log(`\nGO — ${masterDb}.${TABLE}.${DOC_BUCKET.column} is complete (nothing to do). Next: ${next}`);
+    log(`\nGO — ${masterDb}.${TABLE}.${DOC_BUCKET.column} is complete (nothing to do). Next: ${nextOf(state)}`);
     return { ok: true, applied: 0, pending: 0 };
   }
   log(`  ${apply ? 'will' : 'would'}: ${state.action.what}`);
@@ -157,7 +170,7 @@ async function run(conn, { apply = false, masterDb = master.DEFAULT_MASTER, log 
     log(`\nNO-GO — ${code !== null && state.action && !state.problems.length ? 'the statement failed and the table is as it was: nothing was changed' : 'the end state is not what was written'}. Run again: ${rerun} --apply`);
     return { ok: false, applied: code === null ? 1 : 0, pending: state.action ? 1 : 0 };
   }
-  log(`\nGO — ${masterDb}.${TABLE}.${DOC_BUCKET.column} is complete (${code === null ? '1 statement ran' : 'the statement reported a failure and the column is there'}, end state verified). Next: ${next}`);
+  log(`\nGO — ${masterDb}.${TABLE}.${DOC_BUCKET.column} is complete (${code === null ? '1 statement ran' : 'the statement reported a failure and the column is there'}, end state verified). Next: ${nextOf(state)}`);
   return { ok: true, applied: 1, pending: 0 };
 }
 

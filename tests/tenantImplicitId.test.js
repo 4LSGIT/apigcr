@@ -19,7 +19,7 @@
  */
 'use strict';
 
-const KEYS = ['IMPLICIT_TENANT_ID', 'TENANT_SLUG', 'database', 'JWT_VERSION', 'JWT_SECRET', 'MASTER_DATABASE'];
+const KEYS = ['IMPLICIT_TENANT_ID', 'TENANT_SLUG', 'database', 'JWT_VERSION', 'JWT_SECRET', 'MASTER_DATABASE', 'DOC_BUCKET', 'GCS_BUCKET', 'COMMS_ARCHIVE_BUCKET'];
 const saved = {};
 beforeAll(() => { for (const k of KEYS) saved[k] = process.env[k]; });
 afterEach(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } jest.resetModules(); });
@@ -99,10 +99,32 @@ describe('the registry rules are keyed on the wired tenant\'s id, and row 1 is a
     const res = tenant.claimRegistry().apply({ tenants: [row(1, 'platform', 'yc_plat', 'active', 'ref-1'), ...AFTER.slice(1)], hosts: HOSTS });
     expect(res.quarantined).toEqual([]);
     expect(tenant.all().map((t) => [t.id, t.slug])).toEqual([[1, 'platform'], [2, 'demo'], [3, '4lsg']]);
-    expect(tenant.record(tenant.byId(1))).toEqual({ dbName: 'yc_plat', status: 'active', credentialRef: 'ref-1', docBucket: null, hosts: [{ hostname: 'admin.example.test', role: 'app', kind: 'custom' }] });
+    expect(tenant.record(tenant.byId(1))).toEqual({ dbName: 'yc_plat', status: 'active', credentialRef: 'ref-1', docBucket: null, uploadsBucket: null, archiveBucket: null, hosts: [{ hostname: 'admin.example.test', role: 'app', kind: 'custom' }] });
     expect(tenant.ownerOfHost('admin.example.test')).toEqual({ kind: 'tenant', tenant: tenant.byId(1) });
     expect(tenant.ownerOfHost('demo.example.test')).toEqual({ kind: 'tenant', tenant: tenant.byId(2) });
     expect(tenant.ownerOfHost('firm.example.test')).toEqual({ kind: 'none' });
+  });
+
+  test('the uploads and comms-archive buckets: the WIRED tenant\'s (3) are its environment\'s and its row is not read; row 1 is an ordinary row and holds its own; a row naming an env name does not get it', () => {
+    const names = (tenant, id) => { const r = tenant.record(tenant.byId(id)); return [r.uploadsBucket, r.archiveBucket]; };
+    const rows = [
+      { ...row(1, 'platform', 'yc_plat'), uploads_bucket: 'uploads.platform.example.test', archive_bucket: 'platform-comms-archive' },
+      { ...row(2, 'demo', 'yc_demo'), uploads_bucket: 'uploads.firm.example.test', archive_bucket: 'demo-comms-archive' },
+      { ...row(3, '4lsg', 'yc_firm'), uploads_bucket: 'in-the-wired-row', archive_bucket: 'platform-comms-archive' },
+    ];
+    let tenant = world({ ...W3, GCS_BUCKET: 'uploads.firm.example.test', COMMS_ARCHIVE_BUCKET: 'firm-comms-archive' })('../lib/tenant');
+    expect(names(tenant, 3)).toEqual(['uploads.firm.example.test', 'firm-comms-archive']);            // before any load
+    let res = tenant.claimRegistry().apply({ tenants: rows, hosts: HOSTS });
+    expect(names(tenant, 3)).toEqual(['uploads.firm.example.test', 'firm-comms-archive']);
+    expect(names(tenant, 1)).toEqual(['uploads.platform.example.test', 'platform-comms-archive']);    // the wired row's copy of its name is not a second holder
+    expect(names(tenant, 2)).toEqual([null, 'demo-comms-archive']);
+    expect(res.storageBucketFaults).toEqual([{ id: 2, column: 'uploads_bucket', rule: 'uploads_bucket_is_implicit' }]);
+    // the environment at fault: the fault is the wired tenant's, by its id — never tenant 1's
+    tenant = world({ ...W3, GCS_BUCKET: 'Not/A-Bucket' })('../lib/tenant');
+    res = tenant.claimRegistry().apply({ tenants: rows, hosts: HOSTS });
+    expect(names(tenant, 3)).toEqual([null, null]);
+    expect(names(tenant, 1)).toEqual(['uploads.platform.example.test', 'platform-comms-archive']);
+    expect(res.storageBucketFaults).toEqual([{ id: 3, column: 'uploads_bucket', rule: 'bad_uploads_bucket_env' }]);
   });
 
   test('a fault of row 1 sets only tenant 1 aside; a fault of row 3 refuses the whole load', () => {

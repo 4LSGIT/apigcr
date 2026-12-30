@@ -130,6 +130,8 @@ gated('the tenant overview on a real engine', () => {
     if (!made.ok) throw new Error('the registry was not created');
     if (!(await provLedger.run(root, { apply: true, masterDb: MASTER, log: () => {} })).ok) throw new Error('the provisioning ledger was not created');
     await root.query(`INSERT INTO \`${MASTER}\`.tenants (id, slug, db_name, status, doc_bucket) VALUES (3, 'birch', ?, 'suspended', NULL), (4, 'elm', ?, 'provisioning', NULL), (2, 'acme', ?, 'active', 'lsg-yc-docs-acme')`, [B, db('c'), A]);
+    await root.query(`UPDATE \`${MASTER}\`.tenants SET uploads_bucket = 'uploads.acme.example.test', archive_bucket = 'acme-comms-archive' WHERE id = 2`);
+    await root.query(`UPDATE \`${MASTER}\`.tenants SET archive_bucket = 'birch-comms-archive' WHERE id = 3`);
     await root.query(`INSERT INTO \`${MASTER}\`.tenant_hosts (hostname, tenant_id, role, kind, status) VALUES ('acme.platform.example.test', 2, 'app', 'platform', 'active'), ('www.acme.example.test', 2, 'public', 'custom', 'pending')`);
     masterPool = mysql.createPool({ ...server, database: MASTER, connectionLimit: 2 });
   });
@@ -178,10 +180,10 @@ gated('the tenant overview on a real engine', () => {
 
   test('the overview: every value as the registry and each tenant\'s own schema hold it', async () => {
     const o = await make().overview();
-    expect(o).toMatchObject({ asOf: '2026-12-29T12:00:00.000Z', registry: HEALTH, ledgerTable: true, provisioningTable: true, docBucketColumn: true });
+    expect(o).toMatchObject({ asOf: '2026-12-29T12:00:00.000Z', registry: HEALTH, ledgerTable: true, provisioningTable: true, docBucketColumn: true, storageBucketColumns: true });
     expect(o.tenants.map((t) => ({ ...t, createdAt: typeof t.createdAt }))).toEqual([
       {
-        id: 1, slug: '4lsg', status: 'active', isImplicit: true, dbName: SRC, docBucket: null, createdAt: 'string',
+        id: 1, slug: '4lsg', status: 'active', isImplicit: true, dbName: SRC, docBucket: null, uploadsBucket: null, archiveBucket: null, createdAt: 'string',
         hosts: [{ hostname: 'one.platform.example.test', role: 'app', kind: 'platform', status: 'active', verifiedAt: null }],
         credentialRoles: [], provisioning: null,
         migrations: { recorded: 2, walked: true, behind: [] },
@@ -189,7 +191,7 @@ gated('the tenant overview on a real engine', () => {
         drift: null,                                                   // the reference itself: never compared
       },
       {
-        id: 2, slug: 'acme', status: 'active', isImplicit: false, dbName: A, docBucket: 'lsg-yc-docs-acme', createdAt: 'string',
+        id: 2, slug: 'acme', status: 'active', isImplicit: false, dbName: A, docBucket: 'lsg-yc-docs-acme', uploadsBucket: 'uploads.acme.example.test', archiveBucket: 'acme-comms-archive', createdAt: 'string',
         hosts: [
           { hostname: 'acme.platform.example.test', role: 'app', kind: 'platform', status: 'active', verifiedAt: null },
           { hostname: 'www.acme.example.test', role: 'public', kind: 'custom', status: 'pending', verifiedAt: null },
@@ -201,13 +203,13 @@ gated('the tenant overview on a real engine', () => {
         drift: null,                                                   // the list never computes: nothing is kept yet (PC2.5)
       },
       {
-        id: 3, slug: 'birch', status: 'suspended', isImplicit: false, dbName: B, docBucket: null, createdAt: 'string',
+        id: 3, slug: 'birch', status: 'suspended', isImplicit: false, dbName: B, docBucket: null, uploadsBucket: null, archiveBucket: 'birch-comms-archive', createdAt: 'string',
         hosts: [], credentialRoles: ['app'], provisioning: null,
         migrations: { recorded: 0, walked: true, behind: ['scripts/a.js', 'scripts/b.js'] },
         health: null, drift: null,
       },
       {
-        id: 4, slug: 'elm', status: 'provisioning', isImplicit: false, dbName: db('c'), docBucket: null, createdAt: 'string',
+        id: 4, slug: 'elm', status: 'provisioning', isImplicit: false, dbName: db('c'), docBucket: null, uploadsBucket: null, archiveBucket: null, createdAt: 'string',
         hosts: [], credentialRoles: [],
         provisioning: { lastStep: 'schema', lastStatus: 'running', at: '2026-12-03T02:00:00.000Z' },
         migrations: { recorded: 0, walked: false, behind: [] },
@@ -372,7 +374,24 @@ gated('the tenant overview on a real engine', () => {
     const wired = { query: async (arg) => { sent.push(arg.sql); return masterPool.query(arg); } };
     await svc.create({ masterPool: wired, tenantPoolFor: (row) => poolOn(SCHEMA_OF[row.id]), now: () => NOW }).overview();
     expect(sent.every((s) => /^SELECT /.test(s))).toBe(true);
-    expect(sent).toHaveLength(8);
+    expect(sent).toHaveLength(9);                                       // one more since the uploads and comms-archive columns: are both there
+  });
+
+  test('a registry made before the uploads and comms-archive bucket columns: the same read, without them — the document bucket still read', async () => {
+    const before = await make().detail('acme');
+    expect([before.storageBucketColumns, before.tenant.uploadsBucket, before.tenant.archiveBucket]).toEqual([true, 'uploads.acme.example.test', 'acme-comms-archive']);
+    await root.query(`ALTER TABLE \`${MASTER}\`.tenants DROP CHECK chk_tenants_buckets_distinct, DROP CHECK chk_tenants_uploads_bucket, DROP CHECK chk_tenants_archive_bucket`);
+    await root.query(`ALTER TABLE \`${MASTER}\`.tenants DROP COLUMN archive_bucket`);
+    // one of the two is none of them: the pair is read together or not at all
+    let o = await make().overview();
+    expect([o.docBucketColumn, o.storageBucketColumns]).toEqual([true, false]);
+    expect(o.tenants.map((t) => [t.slug, t.docBucket, t.uploadsBucket, t.archiveBucket])).toEqual([['4lsg', null, null, null], ['acme', 'lsg-yc-docs-acme', null, null], ['birch', null, null, null], ['elm', null, null, null]]);
+    await root.query(`ALTER TABLE \`${MASTER}\`.tenants DROP COLUMN uploads_bucket`);
+    o = await make().overview();
+    expect([o.docBucketColumn, o.storageBucketColumns]).toEqual([true, false]);
+    expect(o.tenants.map((t) => [t.docBucket, t.uploadsBucket, t.archiveBucket])).toEqual([[null, null, null], ['lsg-yc-docs-acme', null, null], [null, null, null], [null, null, null]]);
+    const dt = await make().detail('acme');
+    expect([dt.docBucketColumn, dt.storageBucketColumns, dt.tenant.docBucket, dt.tenant.uploadsBucket, dt.tenant.archiveBucket]).toEqual([true, false, 'lsg-yc-docs-acme', null, null]);
   });
 
   test('a registry made before tenant_migrations and before doc_bucket: the same read, without them', async () => {
@@ -381,7 +400,7 @@ gated('the tenant overview on a real engine', () => {
     await root.query(`ALTER TABLE \`${MASTER}\`.tenants DROP COLUMN doc_bucket`);
     const s = make();
     const o = await s.overview();
-    expect([o.ledgerTable, o.docBucketColumn, o.provisioningTable]).toEqual([false, false, true]);
+    expect([o.ledgerTable, o.docBucketColumn, o.storageBucketColumns, o.provisioningTable]).toEqual([false, false, false, true]);
     expect(o.tenants.map((t) => [t.slug, t.docBucket, t.migrations])).toEqual([['4lsg', null, null], ['acme', null, null], ['birch', null, null], ['elm', null, null]]);
     expect(o.tenants[1].credentialRoles).toEqual(['app', 'ro', 'report']);
     const dt = await s.detail('acme');

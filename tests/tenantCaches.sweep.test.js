@@ -78,7 +78,7 @@ describe('lib/tenantDb.tenantFor', () => {
       'lib/hookCredentialHeaders.js': ["const t = require('./tenantDb').tenantFor(db, 'hookCredentialHeaders.configuredHeaderNames', { tenant, caller: configuredHeaderNames });"],
       'lib/internal_functions/db.js': ["return require('../tenantDb').tenantFor(db, fnName, { caller });"],
       'lib/portalCardEngine.js': ["try { slot = `${require('./tenantDb').tenantFor(db, 'portalCardEngine.fireRefusalAlert').id}:${cardKey}`; }"],
-      'lib/tenantDb.js': ['function tenantFor(handle, what, opts) {', 'const rec = tenants.record(tenantFor(handle, what, { strict: true }));'],   // docBucketFor: the tenant whose bucket is asked for
+      'lib/tenantDb.js': ['function tenantFor(handle, what, opts) {', 'const rec = tenants.record(tenantFor(handle, what, { strict: true }));'],   // bucketFor (docBucketFor, uploadsBucketFor, archiveBucketFor): the tenant whose bucket is asked for
       'routes/admin.apiKeys.js': ["const t = require('../lib/tenantDb').tenantFor(db, 'admin.apiKeys.rotateInternal', { tenant: forTenant });"],
       'routes/admin.apiTester.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'admin.apiTester.ensureSchema').id;"],
       'routes/admin.dbConsole.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'admin.dbConsole.ensureSchema').id;"],
@@ -110,7 +110,7 @@ describe('lib/tenantDb.tenantFor', () => {
     expect(fn.indexOf('tenantFor(')).toBeLessThan(fn.indexOf('(async () =>'));       // never inside the single-flight loader
   });
 
-  test('only strict callers skip the one-tenant answer: tenantDb.js (docBucketFor) and reportService.js', () => {
+  test('only strict callers skip the one-tenant answer: tenantDb.js (bucketFor, under its three getters) and reportService.js', () => {
     expect(Object.keys(callers(/tenantFor\([^\n]*strict:\s*true/))).toEqual(['lib/tenantDb.js', 'services/reportService.js']);
   });
 
@@ -119,6 +119,18 @@ describe('lib/tenantDb.tenantFor', () => {
     expect(callers(/docBucketFor\(/)).toEqual({
       'lib/tenantDb.js': ['function docBucketFor(handle, what) {'],
       'services/gcsDocumentProvider.js': ["const name = require('../lib/tenantDb').docBucketFor(db, 'gcsDocumentProvider.bucket');"],
+    });
+  });
+
+  test('uploadsBucketFor and archiveBucketFor (the registry\'s names, tenancy TB1) have NO caller yet: the uploads and comms-archive readers still read their settings', () => {
+    // The slice that moves a reader (services/storageService.js, routes/api.assets.js, routes/api.videos.js,
+    // services/commsArchiveService.js) lists it here — one line per reader, before the first await of the call.
+    expect(callers(/(?:uploads|archive)BucketFor\(/)).toEqual({
+      'lib/tenantDb.js': ['function uploadsBucketFor(handle, what) {', 'function archiveBucketFor(handle, what) {'],
+    });
+    // all three answer through ONE strict read of the record
+    expect(callers(/\bbucketFor\(/)).toEqual({
+      'lib/tenantDb.js': ['function bucketFor(handle, what, field) {', "return bucketFor(handle, what, 'docBucket');", "return bucketFor(handle, what, 'uploadsBucket');", "return bucketFor(handle, what, 'archiveBucket');"],
     });
   });
 });

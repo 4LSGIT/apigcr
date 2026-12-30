@@ -1386,7 +1386,7 @@ gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at pa
       expect(tenant.all().map((t) => [t.id, t.slug])).toEqual([[1, '4lsg'], [2, 'acme']]);
       expect(tenant.active().map((t) => t.id)).toEqual([1, 2]);
       expect(tenant.record(tenant.byId(2))).toEqual({
-        dbName: A, status: 'active', credentialRef: null, docBucket: null,
+        dbName: A, status: 'active', credentialRef: null, docBucket: null, uploadsBucket: null, archiveBucket: null,
         hosts: [{ hostname: 'acme.platform.example.test', role: 'app', kind: 'platform' }, { hostname: 'www.acme.example.test', role: 'public', kind: 'custom' }],
       });
       expect(tenant.byId(3)).toBeNull();                       // provisioning: an object, not live

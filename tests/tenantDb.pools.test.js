@@ -132,7 +132,7 @@ function stubDb(state) {
         calls.push(arg.sql);
         if (/^START TRANSACTION|^COMMIT$/.test(arg.sql)) return [{}, undefined];
         if (/FROM tenant_hosts ORDER BY hostname$/.test(arg.sql)) return [state.hosts.map((r) => ({ ...r })), []];
-        if (/^SELECT COUNT\(\*\) AS n FROM information_schema\.columns WHERE /.test(arg.sql)) return [[{ n: 1 }], []];   // the doc_bucket column is there
+        if (/^SELECT COUNT\(\*\) AS n FROM information_schema\.columns WHERE /.test(arg.sql)) return [[{ n: / IN \(/.test(arg.sql) ? 2 : 1 }], []];   // the doc_bucket column is there, and so are the uploads and comms-archive bucket columns
         if (/FROM tenants ORDER BY id$/.test(arg.sql)) return [state.tenants.map((r) => ({ ...r })), []];
         if (/^SELECT tenant_id, role, username, password_enc FROM tenant_credentials ORDER BY tenant_id, role$/.test(arg.sql)) return [state.credentials.map((r) => ({ ...r })), []];
         throw new Error('unscripted statement');
@@ -238,7 +238,7 @@ describe('a tenant with its three credential rows', () => {
     await s.load();
     s.tenantDb.getDb(s.T2());
     const rec = JSON.stringify(s.tenant.record(s.T2()));
-    expect(Object.keys(s.tenant.record(s.T2())).sort()).toEqual(['credentialRef', 'dbName', 'docBucket', 'hosts', 'status']);
+    expect(Object.keys(s.tenant.record(s.T2())).sort()).toEqual(['archiveBucket', 'credentialRef', 'dbName', 'docBucket', 'hosts', 'status', 'uploadsBucket']);
     for (const v of secrets) expect(rec).not.toContain(v);
     expect(lines.filter((l) => /tenant 2/.test(l))).toEqual(['[tenantRegistry] tenant 2 added']);
     // a pool's own log lines say WHOSE pool, by tenant id (tenant 1's say '[db]', as they always did)

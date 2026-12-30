@@ -97,6 +97,10 @@ const TABLES_SQL = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ tab
 const BUCKET_COLUMN_SQL = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'tenants' AND column_name = 'doc_bucket'`;
 const TENANTS_SQL = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ id, slug, db_name, status, created_at, doc_bucket FROM tenants ORDER BY id`;
 const TENANTS_SQL_NO_BUCKET = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ id, slug, db_name, status, created_at FROM tenants ORDER BY id`;
+// The uploads and comms-archive bucket columns (scripts/ycMasterStorageBuckets.js adds both, to a registry that has doc_bucket):
+// asked only when doc_bucket is there, and read only when the answer is exactly two — as lib/tenantRegistry.js asks.
+const STORAGE_COLUMNS_SQL = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'tenants' AND column_name IN ('uploads_bucket', 'archive_bucket')`;
+const TENANTS_SQL_STORAGE = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ id, slug, db_name, status, created_at, doc_bucket, uploads_bucket, archive_bucket FROM tenants ORDER BY id`;
 const HOSTS_SQL = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ hostname, tenant_id, role, kind, status, verified_at FROM tenant_hosts ORDER BY hostname`;
 const CREDENTIAL_ROLES_SQL = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ tenant_id, role FROM tenant_credentials ORDER BY tenant_id, role`;
 const STEPS_SQL = `SELECT /*+ MAX_EXECUTION_TIME(${STATEMENT_SERVER_MS}) */ tenant_id, step, status, started_at, finished_at FROM tenant_provisioning_steps ORDER BY tenant_id, step`;
@@ -208,14 +212,16 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
     return out;
   }
 
-  // The registry, read whole. → { ledgerTable, provisioningTable, docBucketColumn, rows: [the tenant records, without health] }
+  // The registry, read whole. → { ledgerTable, provisioningTable, docBucketColumn, storageBucketColumns, rows: [the tenant records, without health] }
   async function registry(ctl) {
     const tables = (await read(ctl, TABLES_SQL)).map((r) => String(r.t));
     const provisioningTable = tables.includes('tenant_provisioning_steps');
     const ledgerTable = tables.includes('tenant_migrations');
     const column = await read(ctl, BUCKET_COLUMN_SQL);
     const docBucketColumn = column.length === 1 && Number(column[0] && column[0].n) === 1;
-    const tenantRows = await read(ctl, docBucketColumn ? TENANTS_SQL : TENANTS_SQL_NO_BUCKET);
+    const two = docBucketColumn ? await read(ctl, STORAGE_COLUMNS_SQL) : [];
+    const storageBucketColumns = two.length === 1 && Number(two[0] && two[0].n) === 2;
+    const tenantRows = await read(ctl, storageBucketColumns ? TENANTS_SQL_STORAGE : docBucketColumn ? TENANTS_SQL : TENANTS_SQL_NO_BUCKET);
     const hostRows = await read(ctl, HOSTS_SQL);
     const credentialRows = await read(ctl, CREDENTIAL_ROLES_SQL);
     const stepRows = provisioningTable ? await read(ctl, STEPS_SQL) : [];
@@ -238,6 +244,9 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
         isImplicit: id === implicitId,
         dbName: String(t.db_name),
         docBucket: docBucketColumn && t.doc_bucket != null ? String(t.doc_bucket) : null,
+        // the row's names, as doc_bucket is: for the implicit tenant the service reads its environment, not these
+        uploadsBucket: storageBucketColumns && t.uploads_bucket != null ? String(t.uploads_bucket) : null,
+        archiveBucket: storageBucketColumns && t.archive_bucket != null ? String(t.archive_bucket) : null,
         createdAt: iso(t.created_at),
         hosts: hostRows.filter((h) => Number(h.tenant_id) === id).map((h) => ({ hostname: String(h.hostname), role: String(h.role), kind: String(h.kind), status: String(h.status), verifiedAt: iso(h.verified_at) })),
         credentialRoles: CREDENTIAL_ROLES.filter((role) => credentialRows.some((c) => Number(c.tenant_id) === id && c.role === role)),
@@ -247,7 +256,7 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
           : null,
       };
     });
-    return { ledgerTable, provisioningTable, docBucketColumn, rows };
+    return { ledgerTable, provisioningTable, docBucketColumn, storageBucketColumns, rows };
   }
 
   const withHealth = async (row) => ({ ...row, health: row.status === 'active' ? await healthOf(row) : null });
@@ -296,7 +305,7 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
     const reg = await bounded(() => registry(ctl), REGISTRY_READ_MS, 'REGISTRY_TIMEOUT', () => { ctl.stopped = true; });
     // the list never computes drift: what is kept, or null
     const tenants = (await Promise.all(reg.rows.map(withHealth))).map((t) => ({ ...t, drift: driftable(t) ? driftCounts(keptDrift(t)) : null }));
-    return { asOf: iso(Number(now())), registry: registryHealth(), ledgerTable: reg.ledgerTable, provisioningTable: reg.provisioningTable, docBucketColumn: reg.docBucketColumn, tenants };
+    return { asOf: iso(Number(now())), registry: registryHealth(), ledgerTable: reg.ledgerTable, provisioningTable: reg.provisioningTable, docBucketColumn: reg.docBucketColumn, storageBucketColumns: reg.storageBucketColumns, tenants };
   }
 
   /**
@@ -324,6 +333,7 @@ function create({ masterPool, tenantPoolFor, now = Date.now, registryHealth = ()
       ledgerTable: reg.ledgerTable,
       provisioningTable: reg.provisioningTable,
       docBucketColumn: reg.docBucketColumn,
+      storageBucketColumns: reg.storageBucketColumns,
       tenant: {
         ...(await withHealth(row)),
         drift,
@@ -346,5 +356,5 @@ function _test({ resetDrift } = {}) {
 
 module.exports = Object.freeze({
   create, isSlug, scrubDetail, codeOf, _test, DRIFT_TTL_MS, DRIFT_CACHE_MAX, DRIFT_FINDINGS_MAX, SLUG_RE, STATEMENT_MS, STATEMENT_SERVER_MS, REGISTRY_READ_MS, HEALTH_MS, HEALTH_SERVER_MS, RECENT_MIGRATIONS, HEARTBEAT_KEY, SWEEP_KEY, CREDENTIAL_ROLES,
-  TABLES_SQL, BUCKET_COLUMN_SQL, TENANTS_SQL, TENANTS_SQL_NO_BUCKET, HOSTS_SQL, CREDENTIAL_ROLES_SQL, STEPS_SQL, STEPS_DETAIL_SQL, MIGRATIONS_LATEST_SQL, MIGRATIONS_COUNT_SQL, MIGRATIONS_RECENT_SQL, HEALTH_SQL,
+  TABLES_SQL, BUCKET_COLUMN_SQL, STORAGE_COLUMNS_SQL, TENANTS_SQL, TENANTS_SQL_NO_BUCKET, TENANTS_SQL_STORAGE, HOSTS_SQL, CREDENTIAL_ROLES_SQL, STEPS_SQL, STEPS_DETAIL_SQL, MIGRATIONS_LATEST_SQL, MIGRATIONS_COUNT_SQL, MIGRATIONS_RECENT_SQL, HEALTH_SQL,
 });

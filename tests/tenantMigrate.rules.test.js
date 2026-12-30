@@ -183,7 +183,7 @@ describe('which script may be run', () => {
   test('every script of this repository that the list refuses is one, and no other file of scripts/ is named like them', () => {
     const all = fs.readdirSync(path.join(REPO, 'scripts')).filter((f) => f.endsWith('.js'));
     const refused = all.filter((f) => M.DENIED_SCRIPTS.some((re) => re.test(f))).sort();
-    expect(refused).toEqual(['dump-schema.js', 'frontDoor.js', 'frontDoorAccountProvision.js', 'reportGrantUserProvision.js', 'roGrantsProvision.js', 'tenants.js', 'updateRoutes.js', 'ycMasterCreate.js', 'ycMasterDocBucket.js', 'ycMasterMigrationsLedger.js', 'ycMasterProvisioningLedger.js', 'ycMasterRenumber.js']);
+    expect(refused).toEqual(['dump-schema.js', 'frontDoor.js', 'frontDoorAccountProvision.js', 'reportGrantUserProvision.js', 'roGrantsProvision.js', 'tenants.js', 'updateRoutes.js', 'ycMasterCreate.js', 'ycMasterDocBucket.js', 'ycMasterMigrationsLedger.js', 'ycMasterProvisioningLedger.js', 'ycMasterRenumber.js', 'ycMasterStorageBuckets.js']);
   });
 
   test('letter case: a refused script is refused under every spelling, and an ordinary one runs only under the name its directory gives it', () => {

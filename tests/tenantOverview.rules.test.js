@@ -70,6 +70,12 @@ function master(state) {
     switch (arg.sql) {
       case svc.TABLES_SQL: return [state.tables.map((t) => ({ t })), []];
       case svc.BUCKET_COLUMN_SQL: return [[{ n: state.bucketColumn ? 1 : 0 }], []];
+      case svc.STORAGE_COLUMNS_SQL:
+        if (!state.bucketColumn) throw new Error('the second question is asked only of a registry that has doc_bucket');
+        return [[{ n: state.storageColumns === undefined ? 2 : state.storageColumns }], []];
+      case svc.TENANTS_SQL_STORAGE:
+        if (!state.bucketColumn || (state.storageColumns !== undefined && state.storageColumns !== 2)) throw Object.assign(new Error("Unknown column 'uploads_bucket'"), { code: 'ER_BAD_FIELD_ERROR' });
+        return [state.tenants.map((r) => ({ uploads_bucket: null, archive_bucket: null, ...r })), []];
       case svc.TENANTS_SQL:
         if (!state.bucketColumn) throw Object.assign(new Error("Unknown column 'doc_bucket'"), { code: 'ER_BAD_FIELD_ERROR' });
         return [state.tenants.map((r) => ({ ...r })), []];
@@ -160,7 +166,7 @@ describe('the overview', () => {
     expect([o.ledgerTable, o.provisioningTable, o.docBucketColumn]).toEqual([true, true, true]);
     expect(o.tenants).toEqual([
       {
-        id: 1, slug: '4lsg', status: 'active', isImplicit: true, dbName: 'yc_one', docBucket: null, createdAt: '2026-01-01T00:00:00.000Z',
+        id: 1, slug: '4lsg', status: 'active', isImplicit: true, dbName: 'yc_one', docBucket: null, uploadsBucket: null, archiveBucket: null, createdAt: '2026-01-01T00:00:00.000Z',
         hosts: [{ hostname: 'one.example.test', role: 'app', kind: 'custom', status: 'active', verifiedAt: '2026-02-01T00:00:00.000Z' }],
         credentialRoles: [], provisioning: null,
         migrations: { recorded: 2, walked: true, behind: [] },
@@ -168,7 +174,7 @@ describe('the overview', () => {
         drift: null,                                                    // tenant 1 is what the others are compared with
       },
       {
-        id: 2, slug: 'acme', status: 'active', isImplicit: false, dbName: 'yc_acme', docBucket: 'acme-docs', createdAt: '2026-12-01T00:00:00.000Z',
+        id: 2, slug: 'acme', status: 'active', isImplicit: false, dbName: 'yc_acme', docBucket: 'acme-docs', uploadsBucket: null, archiveBucket: null, createdAt: '2026-12-01T00:00:00.000Z',
         hosts: [
           { hostname: 'acme.platform.example.test', role: 'app', kind: 'platform', status: 'active', verifiedAt: null },
           { hostname: 'www.acme.example.test', role: 'public', kind: 'custom', status: 'pending', verifiedAt: null },
@@ -180,14 +186,14 @@ describe('the overview', () => {
         drift: null,                                                    // the list never computes it: nothing is kept yet
       },
       {
-        id: 3, slug: 'birch', status: 'suspended', isImplicit: false, dbName: 'yc_birch', docBucket: null, createdAt: '2026-12-02T00:00:00.000Z',
+        id: 3, slug: 'birch', status: 'suspended', isImplicit: false, dbName: 'yc_birch', docBucket: null, uploadsBucket: null, archiveBucket: null, createdAt: '2026-12-02T00:00:00.000Z',
         hosts: [], credentialRoles: ['app', 'report'], provisioning: null,
         migrations: { recorded: 0, walked: true, behind: ['scripts/a.js', 'scripts/b.js'] },
         health: null,                                                   // suspended: migrations still walk it, its database is not asked
         drift: null,
       },
       {
-        id: 4, slug: 'elm', status: 'provisioning', isImplicit: false, dbName: 'yc_elm', docBucket: null, createdAt: '2026-12-03T00:00:00.000Z',
+        id: 4, slug: 'elm', status: 'provisioning', isImplicit: false, dbName: 'yc_elm', docBucket: null, uploadsBucket: null, archiveBucket: null, createdAt: '2026-12-03T00:00:00.000Z',
         hosts: [], credentialRoles: [],
         provisioning: { lastStep: 'schema', lastStatus: 'running', at: '2026-12-03T02:00:00.000Z' },
         migrations: { recorded: 0, walked: false, behind: [] },
@@ -200,7 +206,7 @@ describe('the overview', () => {
   test('the registry statements: fixed texts, each an object with the time limit, none with a value', async () => {
     const { s, m } = make();
     await s.overview();
-    expect(m.sent).toEqual([svc.TABLES_SQL, svc.BUCKET_COLUMN_SQL, svc.TENANTS_SQL, svc.HOSTS_SQL, svc.CREDENTIAL_ROLES_SQL, svc.STEPS_SQL, svc.MIGRATIONS_LATEST_SQL, svc.MIGRATIONS_COUNT_SQL].map((sql) => ({ sql, values: [], timeout: svc.STATEMENT_MS })));
+    expect(m.sent).toEqual([svc.TABLES_SQL, svc.BUCKET_COLUMN_SQL, svc.STORAGE_COLUMNS_SQL, svc.TENANTS_SQL_STORAGE, svc.HOSTS_SQL, svc.CREDENTIAL_ROLES_SQL, svc.STEPS_SQL, svc.MIGRATIONS_LATEST_SQL, svc.MIGRATIONS_COUNT_SQL].map((sql) => ({ sql, values: [], timeout: svc.STATEMENT_MS })));
     expect(svc.STATEMENT_MS).toBe(5000);
   });
 
@@ -373,7 +379,7 @@ describe('a registry read that was given up on sends nothing more', () => {
 
   test('every registry statement is ended by the server itself, inside the driver\'s own limit', () => {
     const reg = Object.entries(svc).filter(([k]) => /_SQL(_|$)/.test(k) && k !== 'HEALTH_SQL');
-    expect(reg).toHaveLength(11);
+    expect(reg).toHaveLength(13);
     for (const [k, sql] of reg) expect([k, sql.startsWith('SELECT /*+ MAX_EXECUTION_TIME(4000) */ ')]).toEqual([k, true]);
     expect([svc.STATEMENT_SERVER_MS, svc.STATEMENT_SERVER_MS < svc.STATEMENT_MS]).toEqual([4000, true]);
   });
@@ -663,7 +669,7 @@ describe('the source: what is never read', () => {
   });
 
   test('no SELECT *, no statement built from a value, no schema named, no pool made, no masterCredentials', () => {
-    expect(statements).toHaveLength(12);
+    expect(statements).toHaveLength(14);
     for (const [k, sql] of statements) {
       expect([k, /\*/.test(sql.replace('COUNT(*)', '').replace(/^SELECT \/\*\+ MAX_EXECUTION_TIME\(\d+\) \*\/ /, 'SELECT '))]).toEqual([k, false]);
       expect([k, /^SELECT /.test(sql)]).toEqual([k, true]);
@@ -673,7 +679,7 @@ describe('the source: what is never read', () => {
     expect(code.match(/\.query\(/g)).toHaveLength(2);
     expect(code).toContain('masterPool.query({ sql, values: values || [], timeout: STATEMENT_MS })');
     expect(code).toContain('.then(() => pool.query({ sql: HEALTH_SQL, values: [HEARTBEAT_KEY, SWEEP_KEY], timeout: HEALTH_MS }))');
-    expect(code.match(/\bread\(ctl, (?!TABLES_SQL|BUCKET_COLUMN_SQL|docBucketColumn \? TENANTS_SQL : TENANTS_SQL_NO_BUCKET|HOSTS_SQL|CREDENTIAL_ROLES_SQL|STEPS_SQL|MIGRATIONS_LATEST_SQL|MIGRATIONS_COUNT_SQL|STEPS_DETAIL_SQL, \[row\.id\]|MIGRATIONS_RECENT_SQL, \[row\.id\])/g)).toBeNull();
+    expect(code.match(/\bread\(ctl, (?!TABLES_SQL|BUCKET_COLUMN_SQL|STORAGE_COLUMNS_SQL|storageBucketColumns \? TENANTS_SQL_STORAGE : docBucketColumn \? TENANTS_SQL : TENANTS_SQL_NO_BUCKET|HOSTS_SQL|CREDENTIAL_ROLES_SQL|STEPS_SQL|MIGRATIONS_LATEST_SQL|MIGRATIONS_COUNT_SQL|STEPS_DETAIL_SQL, \[row\.id\]|MIGRATIONS_RECENT_SQL, \[row\.id\])/g)).toBeNull();
     expect(code).not.toMatch(/createPool|createConnection|masterCredentials|startup\/|INSERT|UPDATE|DELETE|ALTER|DROP /);
     expect(code.match(/require\(/g)).toHaveLength(3);
     expect(code).toContain("implicitId = require('../../lib/tenant').rules.IMPLICIT_ID");     // R0: the default of who the implicit tenant is — a number, no pool

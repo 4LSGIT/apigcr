@@ -907,6 +907,7 @@ ref/migrations/2026-12-29_yc_master_tenant_id_comment.sql
 ref/migrations/2026-12-29_yc_master_tenant_migrations.sql
 ref/migrations/2026-12-30_mcp_drafts_d1.sql
 ref/migrations/2026-12-30_mcp_drafts_d2_send_started.sql
+ref/migrations/2026-12-30_yc_master_storage_buckets.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1450,6 +1451,7 @@ scripts/ycMasterDocBucket.js
 scripts/ycMasterMigrationsLedger.js
 scripts/ycMasterProvisioningLedger.js
 scripts/ycMasterRenumber.js
+scripts/ycMasterStorageBuckets.js
 scripts/yisramailC1Migrate.js
 scripts/yisramailC2Migrate.js
 scripts/yisramailC3Migrate.js
@@ -3038,6 +3040,8 @@ tests/tenantSpine.sweep.test.js
 tests/tenantStarter.mysql.test.js
 tests/tenantStarter.test.js
 tests/tenantState.sweep.test.js
+tests/tenantStorageBuckets.mysql.test.js
+tests/tenantStorageBuckets.rules.test.js
 tests/tenantTemplateFidelity.mysql.test.js
 tests/tenantTemplateFidelityFix.rules.test.js
 tests/tenantTicks.chain.test.js

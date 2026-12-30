@@ -97,7 +97,7 @@ describe('validateRequest and lib/tenant.js apply() judge a row alike', () => {
   test('it reads the loader\'s own rule objects, not copies', () => {
     jest.resetModules();
     const tenant = require('../lib/tenant');
-    expect(Object.keys(tenant.rules).sort()).toEqual(['DB_NAME_MAX', 'DB_NAME_RE', 'HOST_KINDS', 'HOST_RE', 'HOST_ROLES', 'HOST_STATUSES', 'IMPLICIT_ID', 'LIVE_STATUSES', 'PLATFORM_ID', 'PLATFORM_SLUG', 'RESERVED_SLUGS', 'RESERVED_SLUG_SUFFIX', 'SLUG_RE', 'STATUSES', 'isReservedSlug']);
+    expect(Object.keys(tenant.rules).sort()).toEqual(['BUCKET_KINDS', 'BUCKET_NAME_MAX', 'BUCKET_NAME_RE', 'DB_NAME_MAX', 'DB_NAME_RE', 'HOST_KINDS', 'HOST_RE', 'HOST_ROLES', 'HOST_STATUSES', 'IMPLICIT_ID', 'LIVE_STATUSES', 'PLATFORM_ID', 'PLATFORM_SLUG', 'RESERVED_SLUGS', 'RESERVED_SLUG_SUFFIX', 'SLUG_RE', 'STATUSES', 'isBucketName', 'isReservedSlug']);
     expect(Object.isFrozen(tenant.rules)).toBe(true);
     const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'platform', 'provisionTenant.js'), 'utf8');
     // no rule is spelt again in the service: no slug / schema / host pattern of its own
@@ -151,11 +151,11 @@ describe('scripts/tenants.js reads its arguments', () => {
     expect(cli.parseArgs(['provision', '--slug', 'acme', '--host', 'a.example.test:public', '--host', 'b.example.test:portal', '--apply'])).toEqual({
       verb: 'provision', positional: [], flags: { '--slug': ['acme'], '--host': ['a.example.test:public', 'b.example.test:portal'], '--apply': [true] } });
     expect(cli.parseArgs(['status', 'acme'])).toEqual({ verb: 'status', positional: ['acme'], flags: {} });
-    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'migrate', 'migrations', 'drift']);
+    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'set-uploads-bucket', 'set-archive-bucket', 'migrate', 'migrations', 'drift']);
   });
 
   test.each([
-    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend, operator-login, set-doc-bucket, migrate, migrations, drift\. Nothing was changed\.$/],
+    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend, operator-login, set-doc-bucket, set-uploads-bucket, set-archive-bucket, migrate, migrations, drift\. Nothing was changed\.$/],
     [[], /^\nNO-GO — the verb must be one of/],
     [['store-credentials', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],
     [['operator-login', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],
@@ -647,41 +647,73 @@ describe('the seeded users: the Automations row is no person', () => {
   });
 });
 
-describe('provision --doc-bucket says what set-doc-bucket says when this shell has no DOC_BUCKET', () => {
+describe('provision --doc-bucket compares the name with this shell\'s three env bucket names, as every bucket verb does', () => {
   const cli = require('../scripts/tenants');
   const dead = { query() { throw new Error('a refused request must not reach the database'); } };
-  const NO_ENV = '  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant 1\'s here — confirm tenant 1\'s bucket by hand: it must not be this name';
+  const WIRED = { DOC_BUCKET: 'lsg-yc-docs-one', GCS_BUCKET: 'uploads.one.example.test', COMMS_ARCHIVE_BUCKET: 'archive-one' };
+  const noEnv = (names) => `  ! WARNING: this shell has no ${names.join(', ')}, so the name cannot be compared with tenant 1's ${names.length === 1 ? 'bucket of that kind' : 'buckets of those kinds'} here — confirm by hand: it must be none of them`;
   // a request refused before anything is read (no time zone, no platform zone): what is printed ahead of the refusal is what is looked at
   const ARGS = ['provision', '--slug', 'acme', '--db', 'yc_acme', '--app-host', 'acme.platform.example.test'];
-  const run = async (extra, env) => {
+  const call = async (extra, env) => {
     const lines = [];
     const r = await cli.main([...ARGS, ...extra], { conn: dead, log: (l) => lines.push(String(l)), env });
     expect(r).toEqual({ ok: false });
+    return lines;
+  };
+  const run = async (extra, env) => {
+    const lines = await call(extra, env);
     expect(lines[lines.length - 1]).toMatch(/^\nNO-GO — \d problem\(s\) in the request \(above\); nothing was changed\. Fix it, then: node scripts\/tenants\.js provision /);
     return lines;
   };
 
-  test.each([[[]], [['--apply']]])('a name given, no DOC_BUCKET here (unset or blank): the line, right under the header — %j', async (mode) => {
-    for (const env of [{}, { DOC_BUCKET: '' }, { DOC_BUCKET: '   ' }]) {
+  test.each([[[]], [['--apply']]])('a name given and an env name missing here (unset or blank): one line naming each, right under the header — %j', async (mode) => {
+    const header = `provision — ${mode.length ? 'APPLY' : 'CHECK (read-only)'}; registry schema yc_master`;
+    for (const env of [{}, { DOC_BUCKET: '', GCS_BUCKET: '  ' }]) {
       const lines = await run(['--doc-bucket', 'lsg-yc-docs-acme', ...mode], env);
-      expect(lines.slice(0, 2)).toEqual([`provision — ${mode.length ? 'APPLY' : 'CHECK (read-only)'}; registry schema yc_master`, NO_ENV]);
-      expect(lines.filter((l) => /WARNING/.test(l))).toEqual([NO_ENV]);
+      expect(lines.slice(0, 2)).toEqual([header, noEnv(['DOC_BUCKET', 'GCS_BUCKET', 'COMMS_ARCHIVE_BUCKET'])]);
+      expect(lines.filter((l) => /WARNING/.test(l))).toHaveLength(1);
+    }
+    for (const key of Object.keys(WIRED)) {
+      const lines = await run(['--doc-bucket', 'lsg-yc-docs-acme', ...mode], { ...WIRED, [key]: ' ' });
+      expect(lines.slice(0, 2)).toEqual([header, noEnv([key])]);
     }
   });
 
-  test('a DOC_BUCKET here, or no name given: no such line', async () => {
+  test('all three here, or no name given: no such line', async () => {
     for (const mode of [[], ['--apply']]) {
-      expect((await run(['--doc-bucket', 'lsg-yc-docs-acme', ...mode], { DOC_BUCKET: 'lsg-yc-docs-one' })).filter((l) => /WARNING/.test(l))).toEqual([]);
+      expect((await run(['--doc-bucket', 'lsg-yc-docs-acme', ...mode], WIRED)).filter((l) => /WARNING/.test(l))).toEqual([]);
       expect((await run(mode, {})).filter((l) => /WARNING/.test(l))).toEqual([]);
     }
   });
 
-  test('one wording, one condition: the text is written once and the shell\'s DOC_BUCKET is read in one function, which both verbs call', () => {
+  test('a name this shell\'s environment holds for the wired tenant, for ANY kind, is refused before anything is read — as typed, trimmed, or lower-cased', async () => {
+    for (const mode of [[], ['--apply']]) {
+      for (const [key, value, name] of [
+        ['DOC_BUCKET', 'lsg-yc-docs-one', 'lsg-yc-docs-one'],
+        ['GCS_BUCKET', 'lsg-yc-docs-acme', 'lsg-yc-docs-acme'],
+        ['COMMS_ARCHIVE_BUCKET', '  lsg-yc-docs-acme ', 'lsg-yc-docs-acme'],
+        ['DOC_BUCKET', 'LSG-yc-Docs-Acme', 'lsg-yc-docs-acme'],
+      ]) {
+        const lines = await call(['--doc-bucket', name, ...mode], { ...WIRED, [key]: value });
+        expect(lines).toEqual([
+          `provision — ${mode.length ? 'APPLY' : 'CHECK (read-only)'}; registry schema yc_master`,
+          `\nNO-GO — that name is the bucket this environment holds for tenant 1 (${key}) — one bucket has one holder and one kind. Nothing was changed. Next: node scripts/tenants.js list`,
+        ]);
+      }
+      // refused is refused: no reminder about the env names this shell lacks rides along with it
+      expect(await call(['--doc-bucket', 'lsg-yc-docs-acme', ...mode], { GCS_BUCKET: 'lsg-yc-docs-acme' })).toEqual([
+        `provision — ${mode.length ? 'APPLY' : 'CHECK (read-only)'}; registry schema yc_master`,
+        '\nNO-GO — that name is the bucket this environment holds for tenant 1 (GCS_BUCKET) — one bucket has one holder and one kind. Nothing was changed. Next: node scripts/tenants.js list',
+      ]);
+    }
+  });
+
+  test('one wording, one function: every verb that gives a row a bucket name calls it, and the env names are read nowhere else', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tenants.js'), 'utf8');
-    expect(src.split('this shell has no DOC_BUCKET, so').length - 1).toBe(1);
-    expect((src.match(/env\.DOC_BUCKET/g) || []).length).toBe(2);                 // both in warnNoEnvBucket's one condition
-    expect((src.match(/log\(noEnvBucketWarning\(\)\)/g) || []).length).toBe(1);        // R0: the text names the implicit tenant's id, so it is built when it is said
-    expect((src.match(/\bwarnNoEnvBucket\(env, log\)/g) || []).length).toBe(3);   // the function, provision, set-doc-bucket
+    expect(src.split('so the name cannot be compared with').length - 1).toBe(1);
+    expect((src.match(/\bwiredBucketProblem\(env, /g) || []).length).toBe(4);    // the function, provision, set-doc-bucket, the two storage verbs' one branch
+    expect((src.match(/\bwiredBucketNames\(env, /g) || []).length).toBe(2);      // the function and its one caller
+    expect(src).not.toMatch(/env\.(DOC_BUCKET|GCS_BUCKET|COMMS_ARCHIVE_BUCKET)/);  // read by name from WIRED_BUCKET_ENV only
   });
 });
 

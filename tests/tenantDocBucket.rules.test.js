@@ -92,7 +92,9 @@ function stubDb(state) {
       if (state.columnFails) throw state.columnFails;
       return [state.columnAnswer !== undefined ? state.columnAnswer : [{ n: state.noBucketColumn ? 0 : 1 }], []];
     }
-    if (sql === 'SELECT id, slug, db_name, status, credential_ref, doc_bucket FROM tenants ORDER BY id') {
+    // the second question (tests/tenantStorageBuckets.rules.test.js is its suite): here the two later columns are there, and empty
+    if (sql === "SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'tenants' AND column_name IN ('uploads_bucket', 'archive_bucket')") return [[{ n: 2 }], []];
+    if (sql === 'SELECT id, slug, db_name, status, credential_ref, doc_bucket FROM tenants ORDER BY id' || sql === 'SELECT id, slug, db_name, status, credential_ref, doc_bucket, uploads_bucket, archive_bucket FROM tenants ORDER BY id') {
       // what the engine says to a column that is not there
       if (state.noBucketColumn) throw Object.assign(new Error("Unknown column 'doc_bucket' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR' });
       return [state.tenants.map((r) => ({ ...r })), []];
@@ -131,12 +133,14 @@ describe('the shape has one source', () => {
   test('a new registry is created with the column, where the migration puts it; the two statements spell it alike', () => {
     const create = master.ddl('`m`')[0][1];
     const line = "  `doc_bucket` varchar(63) DEFAULT NULL COMMENT '" + master.DOC_BUCKET.comment + "'";
-    expect(create).toContain(`${line},\n  \`created_at\``);
+    // this script still writes the comment it wrote on 2026-12-28 (its filed record); scripts/ycMasterStorageBuckets.js corrects it
+    const first = "  `doc_bucket` varchar(63) DEFAULT NULL COMMENT '" + master.DOC_BUCKET.commentFirst + "'";
+    expect(create).toContain(`${line},\n  \`uploads_bucket\``);                  // the two columns added after it (tests/tenantStorageBuckets.rules.test.js) come next
     expect(create).toContain("COMMENT 'Reserved for the migration runner: the last migration applied to this tenant''s schema. NULL = not recorded. Read by nothing yet',\n  `doc_bucket`");
     expect(create).toContain('UNIQUE KEY `uq_tenants_doc_bucket` (`doc_bucket`),');
     expect(create).toContain(`CONSTRAINT \`chk_tenants_doc_bucket\` CHECK (regexp_like(\`doc_bucket\`, '${SQL_SHAPE}', 'c'))`);
     const alter = mig.ddl('`m`');
-    expect(alter).toContain(`ADD COLUMN${line.slice(1)} AFTER \`schema_version\`,`);
+    expect(alter).toContain(`ADD COLUMN${first.slice(1)} AFTER \`schema_version\`,`);
     expect(alter).toContain('ADD UNIQUE KEY `uq_tenants_doc_bucket` (`doc_bucket`),');
     expect(alter).toContain(`ADD CONSTRAINT \`chk_tenants_doc_bucket\` CHECK (regexp_like(\`doc_bucket\`, '${SQL_SHAPE}', 'c')),`);
     expect(alter.endsWith('ALGORITHM=COPY, LOCK=SHARED')).toBe(true);
@@ -144,16 +148,19 @@ describe('the shape has one source', () => {
     // the comment says what it is and who writes it; a doubled quote is the only quote in it
     expect(master.DOC_BUCKET.comment).toMatch(/document bucket/);
     expect(master.DOC_BUCKET.comment).toMatch(/Written ONLY by scripts\/tenants\.js/);
-    expect(master.DOC_BUCKET.comment).toMatch(/For tenant 1 the column is NOT read/);
+    expect(master.DOC_BUCKET.comment).toMatch(/For the environment-wired tenant the column is NOT read/);
+    expect(master.DOC_BUCKET.comment).not.toMatch(/tenant 1/);
+    expect(master.DOC_BUCKET.commentFirst).toBe(master.DOC_BUCKET.comment.replace('For the environment-wired tenant the column', 'For tenant 1 the column'));
+    expect(master.DOC_BUCKET.commentFirst).not.toBe(master.DOC_BUCKET.comment);
     expect(master.DOC_BUCKET.comment.replace(/''/g, '')).not.toMatch(/['\\]/);
-    expect(master.COLUMNS.tenants).toEqual(['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'doc_bucket', 'created_at', 'updated_at']);
+    expect(master.COLUMNS.tenants).toEqual(['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'doc_bucket', 'uploads_bucket', 'archive_bucket', 'created_at', 'updated_at']);
   });
 
   test('the table as it was before the column: the same columns and shape, less the column, its key and its CHECK', () => {
     expect(master.BEFORE_DOC_BUCKET.columns).toEqual(['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'created_at', 'updated_at']);
     expect(Object.keys(master.BEFORE_DOC_BUCKET.shape.checks)).toEqual(['chk_tenants_slug', 'chk_tenants_db_name', 'chk_tenants_status']);
     expect(Object.keys(master.BEFORE_DOC_BUCKET.shape.indexes)).toEqual(['PRIMARY', 'uq_tenants_slug', 'uq_tenants_db_name']);
-    expect(master.BEFORE_DOC_BUCKET.shape.exprs).toEqual(master.SHAPE.tenants.exprs);
+    expect(master.BEFORE_DOC_BUCKET.shape.exprs).toEqual({ chk_tenants_id: '(`id`>=1)' });     // and not the CHECK that came with the two later bucket columns
   });
 
   test('the filed record is the statement the script runs, and names no row', () => {
@@ -213,7 +220,7 @@ describe('tenant 1: env DOC_BUCKET', () => {
     let s = fresh();
     s.reg._test({ db: stubDb({ tenants: [row(1, '4lsg', 'yc_one', 'lsg-yc-docs-in-the-row')] }) });
     expect(await s.reg.refresh()).toBe(true);
-    expect(s.tenant.record(s.tenant.implicit())).toEqual({ dbName: 'yc_one', status: 'active', credentialRef: null, docBucket: ONES, hosts: [] });
+    expect(s.tenant.record(s.tenant.implicit())).toEqual({ dbName: 'yc_one', status: 'active', credentialRef: null, docBucket: ONES, uploadsBucket: null, archiveBucket: null, hosts: [] });
     expect(alerts()).toEqual([]);
 
     delete process.env.DOC_BUCKET;                                        // unset: null, whatever the row says
@@ -244,7 +251,7 @@ describe('every other tenant: the registry row', () => {
     s.reg._test({ db: stubDb(state) });
     expect(await s.reg.refresh()).toBe(true);
     const [acme, birch] = [s.tenant.byId(2), s.tenant.byId(3)];
-    expect(s.tenant.record(acme)).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: GOOD, hosts: [] });
+    expect(s.tenant.record(acme)).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: GOOD, uploadsBucket: null, archiveBucket: null, hosts: [] });
     expect(s.tenant.record(birch).docBucket).toBeNull();
     expect(s.tenant.record(s.tenant.implicit()).docBucket).toBeNull();
     expect(() => { s.tenant.record(acme).docBucket = 'x'; }).toThrow(TypeError);
@@ -267,7 +274,7 @@ describe('every other tenant: the registry row', () => {
     expect(await s.reg.refresh()).toBe(true);
     expect(await s.reg.refresh()).toBe(true);                             // the same rule: not alerted again
     expect(s.tenant.all().map((t) => t.id)).toEqual([1, 2, 3]);
-    expect(s.tenant.record(s.tenant.byId(2))).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: null, hosts: [] });
+    expect(s.tenant.record(s.tenant.byId(2))).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: null, uploadsBucket: null, archiveBucket: null, hosts: [] });
     expect(s.tenant.record(s.tenant.byId(3)).docBucket).toBe(OTHER);
     expect(alerts()).toEqual([{ kind: 'tenant_registry_bad_doc_bucket', severity: 'error', group_key: 'tenant_registry_bad_doc_bucket:2', context: { code: 'bad_doc_bucket', tenant_id: 2 } }]);
     expect(mockAlert.mock.calls[0][1].message).toMatch(/until its registry row is corrected/);
@@ -350,13 +357,13 @@ describe('a registry made before the column', () => {
     expect(db.sent.slice(0, 6)).toEqual([s.reg.SNAPSHOT_SQL, s.reg.HOSTS_SQL, s.reg.BUCKET_COLUMN_SQL, s.reg.TENANTS_SQL_NO_BUCKET, s.reg.CREDENTIALS_SQL, s.reg.COMMIT_SQL]);
     expect(db.sent).not.toContain(s.reg.TENANTS_SQL);
     expect(s.tenant.all().map((t) => t.id)).toEqual([1, 2]);
-    expect(s.tenant.record(s.tenant.byId(2))).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: null, hosts: [] });
+    expect(s.tenant.record(s.tenant.byId(2))).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: null, uploadsBucket: null, archiveBucket: null, hosts: [] });
     expect(alerts()).toEqual([{ kind: 'tenant_registry_no_doc_bucket_column', severity: 'warning', group_key: 'tenant_registry_no_doc_bucket_column', context: { code: 'doc_bucket_column_absent' } }]);
     expect(mockAlert.mock.calls[0][1].message).toMatch(/node scripts\/ycMasterDocBucket\.js --apply/);
     // the column arrives (the migration ran): the next load reads it, with no restart and no further alert
     state.noBucketColumn = false;
     expect(await s.reg.refresh()).toBe(true);
-    expect(db.sent.slice(-4)).toEqual([s.reg.BUCKET_COLUMN_SQL, s.reg.TENANTS_SQL, s.reg.CREDENTIALS_SQL, s.reg.COMMIT_SQL]);
+    expect(db.sent.slice(-5)).toEqual([s.reg.BUCKET_COLUMN_SQL, s.reg.STORAGE_COLUMNS_SQL, s.reg.TENANTS_SQL_STORAGE, s.reg.CREDENTIALS_SQL, s.reg.COMMIT_SQL]);
     expect(s.tenant.record(s.tenant.byId(2)).docBucket).toBe(GOOD);
     expect(alerts()).toHaveLength(1);
     // and gone again (a registry restored from before it): the warning is armed again, once

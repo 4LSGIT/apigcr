@@ -6131,7 +6131,8 @@ COMMENTs are the schema's documentation).
   changes or goes away, so identity (`=== implicit()`, WeakMap keys, `t.id`
   cache keys) survives every reload. The mutable part is `tenant.record(t)`:
   a frozen snapshot `{dbName, status, credentialRef, docBucket,
-  hosts:[{hostname, role, kind}]}`, new per load, null once the row is gone
+  uploadsBucket, archiveBucket, hosts:[{hostname, role, kind}]}`, new per
+  load, null once the row is gone
   or set aside. It never
   carries a credential. Its ONE production reader is `lib/tenantDb.js` (is
   the tenant live; which database is its own; which document bucket —
@@ -6142,7 +6143,8 @@ COMMENTs are the schema's documentation).
   bucket or null (it has none). It is `yc_master.tenants.doc_bucket`
   (varchar(63), unique, CHECK), written only by `scripts/tenants.js` as root
   (`provision --doc-bucket`, `set-doc-bucket`) — on the registry and not a
-  setting, because a firm's superuser can write its own settings. TENANT 1's
+  setting, because a firm's superuser can write its own settings. The
+  ENVIRONMENT-WIRED tenant's (`tenant.implicit()`; tenant 3 in production)
   is env `DOC_BUCKET` (unset or blank = null) and its row's column is not
   read. The shape is `services/gcsDocumentProvider.js` `BUCKET_SHAPE`,
   required when a record is built; the table's CHECK is that pattern ending
@@ -6151,7 +6153,7 @@ COMMENTs are the schema's documentation).
   a tenant aside: the tenant stays live with `docBucket` null and one error
   alert `tenant_registry_bad_doc_bucket` per tenant and rule
   (`bad_doc_bucket`, `duplicate_doc_bucket` — neither holder gets it,
-  `doc_bucket_is_implicit` — the name tenant 1's environment holds,
+  `doc_bucket_is_implicit` — a name the wired tenant's environment holds,
   `bad_doc_bucket_env`, `doc_bucket_shape_unread`). The loader asks
   information_schema whether the column exists before it reads it, so the
   code and `scripts/ycMasterDocBucket.js` reach production in either order;
@@ -6159,10 +6161,44 @@ COMMENTs are the schema's documentation).
   `tenant_registry_no_doc_bucket_column` names the script. The storage
   code asks `tenantDb.docBucketFor(db, what)` — the name or null, for the
   tenant strict `tenantFor()` answers (its refusals, `TENANT_MISMATCH` and
-  `NO_TENANT`; never the one-tenant answer), read at each call; nothing
-  calls it yet (`tests/tenantCaches.sweep.test.js` lists its callers).
+  `NO_TENANT`; never the one-tenant answer), read at each call; its one
+  caller is `services/gcsDocumentProvider.js` (`tests/tenantCaches.sweep.test.js` lists its callers).
   `tenantFor()` itself returns the tenant OBJECT (`{id, slug}`), which has
   no such field.
+- **The uploads and comms-archive buckets.** `uploadsBucket` and
+  `archiveBucket` are held the same way: `yc_master.tenants.uploads_bucket`
+  / `archive_bucket` (varchar(222), each unique, each a CHECK), written only
+  by `scripts/tenants.js` (`set-uploads-bucket`, `set-archive-bucket`); the
+  WIRED tenant's are env `GCS_BUCKET` / `COMMS_ARCHIVE_BUCKET`, read once at
+  load, its row's columns not read. The shape is Google's own rule for a
+  bucket name, `lib/tenant.js` `BUCKET_NAME_RE` (linear; the CHECK is that
+  rule as the engine spells it, pinned in
+  `tests/tenantStorageBuckets.rules.test.js`). **One name, one holder, one
+  kind, across the three bucket columns and the wired tenant's three env
+  names**: a name two cells carry — two rows, two columns of one row, or
+  one row's document bucket and another's uploads bucket — is kept for
+  NEITHER (`duplicate_<column>`); a row naming any env name, as typed or
+  lower-cased, does not get it
+  (`<column>_is_implicit`); an env name typed for two kinds is kept for
+  neither (`duplicate_<column>_env`, the document bucket's included). The
+  table can hold only part of that (a unique key per column, a CHECK per
+  row), so the load and the set verbs hold the rest. A fault costs that
+  bucket only: one error alert `tenant_registry_bad_bucket` per tenant,
+  column and rule (group key `…:<column>:<id>`; the document bucket keeps
+  its own kind). The two columns are asked for as one question, after
+  `doc_bucket` is known to be there; absent, the records carry null and one
+  warning `tenant_registry_no_bucket_column` names
+  `scripts/ycMasterStorageBuckets.js`. Two limits, known and left: the
+  CHECKs hold a name's shape, not its greatest length, so under the relaxed
+  sql_mode a value past 222 characters written by hand is cut by the engine
+  rather than refused (`scripts/tenants.js`, the one writer, judges the
+  whole name first); and a process WITHOUT a registry raises no alert for
+  an env name it cannot keep — `lib/tenant.js` says it once on
+  `console.error` at load, and the alert is the registry loader's.
+  `tenantDb.uploadsBucketFor(db, what)`
+  and `archiveBucketFor(db, what)` have `docBucketFor`'s contract and NO
+  caller yet: the four readers still read the settings `gcs_bucket` and
+  `comms_archive_bucket` (`ref/plans.md`).
 - **Live.** `active` and `suspended` rows are live (`all()`, `byId()`);
   `active()` drops the suspended — the tick fan-out uses it, so a suspended
   firm's jobs do not run. `provisioning`, a row that is gone, or a row set
@@ -6265,7 +6301,7 @@ COMMENTs are the schema's documentation).
 steps; its header is the contract), `services/platform/schemaTemplate.js`
 (the schema a new tenant gets), `scripts/tenants.js` (the command line: `list`,
 `status`, `provision`, `store-credentials`, `activate`, `suspend`,
-`operator-login`, `set-doc-bucket`, `drift`, and `migrate` / `migrations`, below), the ledger
+`operator-login`, `set-doc-bucket`, `set-uploads-bucket`, `set-archive-bucket`, `drift`, and `migrate` / `migrations`, below), the ledger
 `yc_master.tenant_provisioning_steps` (`scripts/ycMasterProvisioningLedger.js`;
 DDL in `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`). Who
 runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
@@ -6330,7 +6366,8 @@ route here writes anything. Operator's steps: `ref/TENANCY_RUNBOOK.md`,
   `tenantRegistry.masterDb()` — `startup/dbMaster.js` is still required by the
   loader alone. Fixed statements, each with a time limit; tables a registry
   may lack (`tenant_migrations`, `tenant_provisioning_steps`, the
-  `tenants.doc_bucket` column) are looked up first and answered as `null`,
+  `tenants.doc_bucket` column, the `uploads_bucket` and `archive_bucket`
+  columns) are looked up first and answered as `null`,
   never as an error. Who is behind is `migrateTenants.behindOf`, the
   command line's own rule. The pool has two connections and the loader needs
   one: every statement carries `MAX_EXECUTION_TIME` (4 s, the server ends

@@ -628,7 +628,7 @@ test('lib/tenantDb.js: the getters never read the ambient — the tenant is thei
   expect(getters).not.toMatch(/\.(current|must|currentOrOnly)\s*\(/);
   // T8b: byId / record — is this tenant live, and which database is its own (the registry's answer, never a caller's)
   expect(getters.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.record', 'tenants.record', 'tenants.record']);
-  // + one record: docBucketFor — the document bucket of the tenant tenantFor() answers, strictly
+  // + one record: bucketFor — a bucket (document, uploads, comms-archive) of the tenant tenantFor() answers, strictly
   expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.current', 'tenants.currentOrOnly', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.isTenant', 'tenants.must', 'tenants.record', 'tenants.record', 'tenants.record', 'tenants.record']);
 });
 

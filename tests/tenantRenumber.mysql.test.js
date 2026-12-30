@@ -277,10 +277,10 @@ gated('renumbering a tenant, and the cutover to a platform tenant, on a real eng
       OLD_SQL = R.commentSql(M).replace(master.TENANT_ID_COMMENT, OLD);
       if (OLD_SQL === R.commentSql(M)) throw new Error('the statement does not hold the new COMMENT');
       await root.query(ledger.ddl(M));
-      await root.query(`INSERT INTO ${M}.tenants (id, slug, db_name, status, credential_ref, schema_version, doc_bucket, created_at, updated_at) VALUES
-        (1, '4lsg', 'firm_one', 'active', NULL, 'v7', 'lsg-yc-docs-one', '2026-01-02 03:04:05', '2026-02-03 04:05:06'),
-        (2, 'demo', 'firm_two', 'suspended', NULL, NULL, 'lsg-yc-docs-two', '2026-03-04 05:06:07', NULL),
-        (5, 'elm', 'firm_five', 'provisioning', NULL, NULL, NULL, '2026-04-05 06:07:08', NULL)`);
+      await root.query(`INSERT INTO ${M}.tenants (id, slug, db_name, status, credential_ref, schema_version, doc_bucket, uploads_bucket, archive_bucket, created_at, updated_at) VALUES
+        (1, '4lsg', 'firm_one', 'active', NULL, 'v7', 'lsg-yc-docs-one', 'uploads.one.example.test', 'one-comms-archive', '2026-01-02 03:04:05', '2026-02-03 04:05:06'),
+        (2, 'demo', 'firm_two', 'suspended', NULL, NULL, 'lsg-yc-docs-two', 'uploads.two.example.test', NULL, '2026-03-04 05:06:07', NULL),
+        (5, 'elm', 'firm_five', 'provisioning', NULL, NULL, NULL, NULL, NULL, '2026-04-05 06:07:08', NULL)`);
       await root.query(`INSERT INTO ${M}.tenant_hosts (hostname, tenant_id, role, kind, status, verified_at, created_at, updated_at) VALUES
         ('one.example.test', 1, 'app', 'custom', 'active', '2026-01-03 00:00:00', '2026-01-02 03:04:05', '2026-01-09 09:09:09'),
         ('old.one.example.test', 1, 'public', 'custom', 'off', NULL, '2026-01-02 03:04:06', NULL),

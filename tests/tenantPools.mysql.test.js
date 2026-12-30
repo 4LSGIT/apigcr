@@ -181,7 +181,7 @@ d('a tenant\'s own pools on real MySQL', () => {
     expect(tenantDb._test()).toEqual({ open: [], retiring: 0, timer: false, noKey: false });
     expect(mockAlert).not.toHaveBeenCalled();
     expect(lines.join('\n')).not.toMatch(/yc_t8b_[ab]_/);
-    expect(tenant.record(T(2))).toEqual({ dbName: DB[2], status: 'active', credentialRef: null, docBucket: BUCKET_2, hosts: [] });
+    expect(tenant.record(T(2))).toEqual({ dbName: DB[2], status: 'active', credentialRef: null, docBucket: BUCKET_2, uploadsBucket: null, archiveBucket: null, hosts: [] });
   });
 
   test('six handles: each is its own account on its own schema', async () => {

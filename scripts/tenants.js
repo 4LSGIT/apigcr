@@ -11,7 +11,8 @@
  * ── VERBS ────────────────────────────────────────────────────────────────────
  *   list                                 every tenant row
  *   status <slug>                        one tenant: row, hosts, ledger, its
- *                                        document bucket, which credentials are
+ *                                        document, uploads and comms-archive
+ *                                        buckets, which credentials are
  *                                        stored (never a value); a `note:` line
  *                                        for a seeded users row whose user_type
  *                                        is not the seed's (said, never changed);
@@ -63,16 +64,44 @@
  *                                        the implicit tenant (its bucket is the service's
  *                                        DOC_BUCKET), a name another tenant
  *                                        holds, and a swap of one name for
- *                                        another (clear first). A name is never
- *                                        compared with the implicit one's bucket
- *                                        here (it is not on the registry): one
- *                                        `!` line says so when this shell has
- *                                        no DOC_BUCKET. `--clear` also works
- *                                        on an abandoned tenant. `provision
- *                                        --doc-bucket` writes it with a NEW
- *                                        tenant's row, and never changes a row
- *                                        that exists; it prints the same `!`
- *                                        line under the same condition.
+ *                                        another (clear first). The implicit
+ *                                        tenant's three buckets are not on the
+ *                                        registry: a name equal to one of the
+ *                                        three bucket names THIS shell's
+ *                                        environment holds (DOC_BUCKET,
+ *                                        GCS_BUCKET, COMMS_ARCHIVE_BUCKET) is
+ *                                        refused, and one `!` line names each
+ *                                        of the three it does not hold.
+ *                                        `--clear` also works on an abandoned
+ *                                        tenant. `provision --doc-bucket`
+ *                                        writes it with a NEW tenant's row, and
+ *                                        never changes a row that exists; it
+ *                                        refuses and warns the same way.
+ *   set-uploads-bucket <slug> --uploads-bucket <name> [--apply]
+ *   set-uploads-bucket <slug> --clear [--apply]
+ *   set-archive-bucket <slug> --archive-bucket <name> [--apply]
+ *   set-archive-bucket <slug> --clear [--apply]
+ *                                        the same for the tenant's uploads
+ *                                        bucket and its comms-archive bucket
+ *                                        (tenants.uploads_bucket,
+ *                                        tenants.archive_bucket — added by
+ *                                        scripts/ycMasterStorageBuckets.js).
+ *                                        The name is any bucket name Google
+ *                                        Cloud Storage accepts, not the
+ *                                        document bucket's prefix. One bucket
+ *                                        has ONE holder and ONE kind: a name
+ *                                        any row holds in any of the three
+ *                                        bucket columns is refused (and by
+ *                                        set-doc-bucket too). The implicit
+ *                                        tenant's are the service's GCS_BUCKET
+ *                                        and COMMS_ARCHIVE_BUCKET; a name
+ *                                        equal to one of the three bucket
+ *                                        names THIS shell's environment holds
+ *                                        is refused, and one `!` line names
+ *                                        each of the three it does not hold
+ *                                        (this shell is not the service).
+ *                                        Whether the bucket exists is not
+ *                                        asked: it is made first, by hand.
  *   migrate <script> [--only <slug> | --from <slug>] [--timeout <s>] [--apply]
  *           [-- <arguments handed on to the script>]
  *                                        runs ONE migration script (a file
@@ -165,8 +194,8 @@
 
 const path = require('path');
 
-const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'migrate', 'migrations', 'drift'];
-const FLAGS = { '--only': 1, '--from': 1, '--timeout': 1, '--script': 1, '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--doc-bucket': 1, '--apply': 0, '--json': 0, '--i-know-second-row': 0, '--stdin': 0, '--clear': 0 };
+const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend', 'operator-login', 'set-doc-bucket', 'set-uploads-bucket', 'set-archive-bucket', 'migrate', 'migrations', 'drift'];
+const FLAGS = { '--only': 1, '--from': 1, '--timeout': 1, '--script': 1, '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--doc-bucket': 1, '--uploads-bucket': 1, '--archive-bucket': 1, '--apply': 0, '--json': 0, '--i-know-second-row': 0, '--stdin': 0, '--clear': 0 };
 const SHOWN = /^[A-Za-z0-9_.:,@/+-]*$/;       // an argument is echoed in a "Next:" line only when it is plain
 
 /**
@@ -244,13 +273,27 @@ function connectLogin({ host, port } = {}) {
  */
 // The id of the tenant this process's environment is wired to (lib/tenant.js: env IMPLICIT_TENANT_ID, unset = 1).
 const implicitTenantId = () => require('../lib/tenant').rules.IMPLICIT_ID;       // lazy require: `.env` is loaded first
-const noEnvBucketWarning = () => `  ! WARNING: this shell has no DOC_BUCKET, so the name cannot be compared with tenant ${implicitTenantId()}'s here — confirm tenant ${implicitTenantId()}'s bucket by hand: it must not be this name`;
-// The name the implicit tenant holds is not on the registry, so no check here can see it. The service refuses a
-// row that names it only where ITS environment has DOC_BUCKET; this shell's environment is not the service's.
-// Every verb that gives a tenant a bucket name says so through this one function.
-function warnNoEnvBucket(env, log) {
-  if (env.DOC_BUCKET === undefined || String(env.DOC_BUCKET).trim() === '') log(noEnvBucketWarning());
+// Every verb that gives a tenant a bucket name, of any kind (provision --doc-bucket, set-doc-bucket,
+// set-uploads-bucket, set-archive-bucket): the three env names that hold the implicit tenant's buckets, as THIS shell
+// has them. A name equal to one — as typed or lower-cased, as lib/tenant.js reserves them — is refused (problem);
+// each one this shell lacks is said (missing): the name is not on the registry, so no check here can see it, and the
+// service refuses a row that names it only where ITS environment holds it. This shell's environment is not the service's.
+const WIRED_BUCKET_ENV = Object.freeze(['DOC_BUCKET', 'GCS_BUCKET', 'COMMS_ARCHIVE_BUCKET']);
+function wiredBucketNames(env, name) {
+  const held = WIRED_BUCKET_ENV.map((k) => [k, env[k] === undefined || String(env[k]).trim() === '' ? null : String(env[k]).trim()]);
+  const same = held.find(([, v]) => v !== null && (v === name || v.toLowerCase() === name));
+  return {
+    problem: same ? `that name is the bucket this environment holds for tenant ${implicitTenantId()} (${same[0]}) — one bucket has one holder and one kind` : null,
+    missing: held.filter(([, v]) => v === null).map(([k]) => k),
+  };
 }
+// → the problem (a NO-GO: nothing is asked of the registry), or null after saying what could not be compared
+function wiredBucketProblem(env, name, log) {
+  const wired = wiredBucketNames(env, String(name));
+  if (wired.problem === null && wired.missing.length) log(noEnvStorageWarning(wired.missing));
+  return wired.problem;
+}
+const noEnvStorageWarning = (missing) => `  ! WARNING: this shell has no ${missing.join(', ')}, so the name cannot be compared with tenant ${implicitTenantId()}'s ${missing.length === 1 ? 'bucket of that kind' : 'buckets of those kinds'} here — confirm by hand: it must be none of them`;
 
 async function main(argv, io) {
   const { conn, log, env = {} } = io;
@@ -306,7 +349,10 @@ async function main(argv, io) {
     }
     const rerun = again.join(' ');
     log(`provision — ${apply ? 'APPLY' : 'CHECK (read-only)'}; registry schema ${masterDb}`);
-    if (request.docBucket !== undefined && String(request.docBucket).trim() !== '') warnNoEnvBucket(env, log);
+    if (request.docBucket !== undefined && String(request.docBucket).trim() !== '') {
+      const wired = wiredBucketProblem(env, request.docBucket, log);
+      if (wired) return noGo(`${wired}. Nothing was changed. Next: ${base} list${tail}`);
+    }
     const r = await provisioning.provision(conn, request, {
       apply, masterDb, log,
       platformZone: String(env.PLATFORM_APP_ZONE || '').trim().toLowerCase() || null,
@@ -427,6 +473,10 @@ async function main(argv, io) {
     for (const n of st.notes || []) log(`  note: ${n}`);
     if (st.tenant.id === implicitId) log(`  document bucket: the service's DOC_BUCKET (tenant ${implicitId}'s row is not read for it)`);
     else log(`  document bucket: ${st.docBucketColumn ? (st.docBucket === null ? 'none' : st.docBucket) : 'none — this registry has no doc_bucket column yet (node scripts/ycMasterDocBucket.js)'}`);
+    for (const [noun, envName, value] of [['uploads bucket', 'GCS_BUCKET', st.uploadsBucket], ['comms-archive bucket', 'COMMS_ARCHIVE_BUCKET', st.archiveBucket]]) {
+      if (st.tenant.id === implicitId) log(`  ${noun}: the service's ${envName} (tenant ${implicitId}'s row is not read for it)`);
+      else log(`  ${noun}: ${st.storageBucketColumns ? (value === null || value === undefined ? 'none' : value) : 'none — this registry has no uploads_bucket / archive_bucket columns yet (node scripts/ycMasterStorageBuckets.js)'}`);
+    }
     log(`  credentials stored for: ${st.credentialRoles.length ? st.credentialRoles.join(', ') : 'none'}`);
     // the tenant's last migration ledger rows: a courtesy like the notes above — a read that fails gives no section
     const led = await require('../services/platform/migrateTenants').recent(conn, { tenantId: st.tenant.id, masterDb });
@@ -464,11 +514,32 @@ async function main(argv, io) {
     const name = one(flags, '--doc-bucket');
     const again = `${base} set-doc-bucket ${st.tenant.slug}${clear ? ' --clear' : ` --doc-bucket ${name === undefined ? '<name>' : show(name)}`}`;
     log(`set-doc-bucket — ${apply ? 'APPLY' : 'CHECK (read-only)'}; ${who}; registry schema ${masterDb}`);
-    if (!clear) warnNoEnvBucket(env, log);
+    if (!clear && name !== undefined) {
+      const wired = wiredBucketProblem(env, name, log);
+      if (wired) return noGo(`${wired}; nothing was changed. Next: ${base} status ${st.tenant.slug}${tail}`);
+    }
     const r = await provisioning.setDocBucket(conn, { slug, docBucket: name, clear, apply, masterDb, log });
     if (!r.ok) return noGo(`${r.problem}; ${r.changed ? 'the row WAS written — read it' : 'nothing was changed'}. Next: ${base} status ${st.tenant.slug}${tail}`);
     if (r.pending) return go(`1 change to make, nothing changed yet. Next: ${again} --apply${tail}`);
     return go(`${who} ${clear ? 'has no document bucket' : `has the document bucket ${show(name)}`}${r.changed ? ' (written and read back)' : ' (nothing to do)'}. Next: ${base} status ${st.tenant.slug}${tail}`);
+  }
+
+  if (verb === 'set-uploads-bucket' || verb === 'set-archive-bucket') {
+    const kind = verb === 'set-uploads-bucket' ? 'uploads' : 'archive';
+    const k = provisioning.BUCKETS[kind];
+    const clear = !!flags['--clear'];
+    const name = one(flags, k.flag);
+    const again = `${base} ${verb} ${st.tenant.slug}${clear ? ' --clear' : ` ${k.flag} ${name === undefined ? '<name>' : show(name)}`}`;
+    log(`${verb} — ${apply ? 'APPLY' : 'CHECK (read-only)'}; ${who}; registry schema ${masterDb}`);
+    if (!clear && name !== undefined) {
+      const wired = wiredBucketProblem(env, name, log);
+      if (wired) return noGo(`${wired}; nothing was changed. Next: ${base} status ${st.tenant.slug}${tail}`);
+    }
+    const set = kind === 'uploads' ? provisioning.setUploadsBucket : provisioning.setArchiveBucket;
+    const r = await set(conn, { slug, [kind === 'uploads' ? 'uploadsBucket' : 'archiveBucket']: name, clear, apply, masterDb, log });
+    if (!r.ok) return noGo(`${r.problem}; ${r.changed ? 'the row WAS written — read it' : 'nothing was changed'}. Next: ${base} status ${st.tenant.slug}${tail}`);
+    if (r.pending) return go(`1 change to make, nothing changed yet. Next: ${again} --apply${tail}`);
+    return go(`${who} ${clear ? `has no ${k.noun}` : `has the ${k.noun} ${show(name)}`}${r.changed ? ' (written and read back)' : ' (nothing to do)'}. Next: ${base} status ${st.tenant.slug}${tail}`);
   }
 
   if (verb === 'operator-login') {

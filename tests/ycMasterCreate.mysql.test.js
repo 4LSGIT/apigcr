@@ -167,7 +167,7 @@ gated('yc_master on a real engine', () => {
     expect(tables.map((t) => t.t)).toEqual(['tenant_credentials', 'tenant_hosts', 'tenant_migrations', 'tenants']);
     for (const t of tables) { expect(t.c.length).toBeGreaterThan(20); expect(t.coll).toBe('utf8mb4_general_ci'); }
     const [cols] = await root.query('SELECT table_name AS t, column_name AS c, column_comment AS k FROM information_schema.columns WHERE table_schema = ?', [MASTER]);
-    expect(cols).toHaveLength(33);
+    expect(cols).toHaveLength(35);
     expect(cols.filter((c) => !c.k)).toEqual([]);
     // no id is handed out by the engine but the migration ledger's own row number: a tenant's id is chosen
     const [auto] = await root.query("SELECT CONCAT(table_name, '.', column_name) AS c FROM information_schema.columns WHERE table_schema = ? AND extra LIKE '%auto_increment%'", [MASTER]);
@@ -485,7 +485,7 @@ gated('yc_master on a real engine', () => {
       expect(tenant.implicit()).toBe(implicit);
       expect(tenant.all()).toEqual([implicit]);
       expect(tenant.record(implicit)).toEqual({
-        dbName: SOURCE, status: 'active', credentialRef: null, docBucket: null,
+        dbName: SOURCE, status: 'active', credentialRef: null, docBucket: null, uploadsBucket: null, archiveBucket: null,
         hosts: WANT_HOSTS.map(({ hostname, role, kind }) => ({ hostname, role, kind })),
       });
       expect(mockAlert).not.toHaveBeenCalled();
@@ -499,7 +499,7 @@ gated('yc_master on a real engine', () => {
       await root.query(`UPDATE \`${MASTER}\`.tenants SET status = 'active' WHERE id = 2`);
       expect(await reg.refresh()).toBe(true);
       expect(tenant.all().map((t) => t.id)).toEqual([1, 2]);
-      expect(tenant.record(tenant.byId(2))).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: null, hosts: [{ hostname: 'acme.platform.example.test', role: 'app', kind: 'platform' }] });
+      expect(tenant.record(tenant.byId(2))).toEqual({ dbName: 'yc_acme', status: 'active', credentialRef: null, docBucket: null, uploadsBucket: null, archiveBucket: null, hosts: [{ hostname: 'acme.platform.example.test', role: 'app', kind: 'platform' }] });
     });
 
     test('both tables are read as of ONE moment: a tenant and its host committed between the two reads are not in that load, and are in the next', async () => {
@@ -511,7 +511,7 @@ gated('yc_master on a real engine', () => {
           const c = await pool.getConnection();
           return {
             query: async (arg) => {
-              if (arg.sql === reg.TENANTS_SQL && !slipped) {
+              if (arg.sql === reg.TENANTS_SQL_STORAGE && !slipped) {
                 slipped += 1;
                 await root.query(`INSERT INTO \`${MASTER}\`.tenants (id, slug, db_name, status) VALUES (4, 'dune', 'yc_dune', 'active')`);
                 await root.query(`INSERT INTO \`${MASTER}\`.tenant_hosts (hostname, tenant_id, role, kind) VALUES ('dune.platform.example.test', 4, 'app', 'platform')`);
@@ -529,7 +529,7 @@ gated('yc_master on a real engine', () => {
         expect(slipped).toBe(1);
         expect(tenant.all().map((t) => t.id)).toEqual([1, 2]);         // not half of tenant 4: none of it
         expect(await reg.refresh()).toBe(true);
-        expect(tenant.record(tenant.byId(4))).toEqual({ dbName: 'yc_dune', status: 'active', credentialRef: null, docBucket: null, hosts: [{ hostname: 'dune.platform.example.test', role: 'app', kind: 'platform' }] });
+        expect(tenant.record(tenant.byId(4))).toEqual({ dbName: 'yc_dune', status: 'active', credentialRef: null, docBucket: null, uploadsBucket: null, archiveBucket: null, hosts: [{ hostname: 'dune.platform.example.test', role: 'app', kind: 'platform' }] });
         expect(mockAlert).not.toHaveBeenCalled();
       } finally {
         reg._test({ db: pool });
@@ -667,8 +667,8 @@ describe('the migration record is the record of what was applied that day', () =
   // (2026-12-29_yc_master_tenant_migrations.sql, pinned in tests/tenantMigrate.rules.test.js) and this file does not change.
   const FILED_SHA = '4422e19081eb035dce0b908c5a74e4fce93bb92a209b6e90aeeb953396de5d81';
 
-  test('ref/migrations/2026-12-22_yc_master_create.sql is the file that was filed, to the byte; the script\'s DDL is that record plus the one column and the one table added since and the COMMENT of tenants.id replaced since, and no host name', () => {
-    const { ddl, DOC_BUCKET, TENANT_ID_COMMENT } = require('../scripts/ycMasterCreate');
+  test('ref/migrations/2026-12-22_yc_master_create.sql is the file that was filed, to the byte; the script\'s DDL is that record plus the three bucket columns and the one table added since and the COMMENT of tenants.id replaced since, and no host name', () => {
+    const { ddl, DOC_BUCKET, STORAGE_BUCKETS, TENANT_ID_COMMENT } = require('../scripts/ycMasterCreate');
     const renumber = require('../scripts/ycMasterRenumber');
     const sql = fs.readFileSync(path.join(__dirname, '..', 'ref', 'migrations', '2026-12-22_yc_master_create.sql'), 'utf8');
     expect(crypto.createHash('sha256').update(sql).digest('hex')).toBe(FILED_SHA);
@@ -678,10 +678,18 @@ describe('the migration record is the record of what was applied that day', () =
     // the two tables not changed since are still the record's, statement for statement; the fourth is not in it
     for (const [, create] of statements.slice(1, 3)) expect(sql).toContain(create + ';');
     expect(sql).not.toContain('tenant_migrations');
-    // `tenants`: today's statement less the column, its key and its CHECK IS the statement the record holds
+    // `tenants`: today's statement less the three bucket columns, their keys and their CHECKs IS the statement the record
+    // holds (doc_bucket: 2026-12-28_yc_master_doc_bucket.sql; the other two and the CHECK that the three differ:
+    // 2026-12-30_yc_master_storage_buckets.sql, pinned to its script in tests/tenantStorageBuckets.rules.test.js)
     const lines = statements[0][1].split('\n');
-    const added = lines.filter((l) => l.includes('`' + DOC_BUCKET.column + '`'));
-    expect(added.map((l) => l.trim().split(' ').slice(0, 3).join(' '))).toEqual(['`doc_bucket` varchar(63) DEFAULT', 'UNIQUE KEY `uq_tenants_doc_bucket`', 'CONSTRAINT `chk_tenants_doc_bucket` CHECK']);
+    const since = [DOC_BUCKET.column, ...STORAGE_BUCKETS.columns.map((c) => c.column)];
+    const added = lines.filter((l) => since.some((c) => l.includes('`' + c + '`')));
+    for (const c of since) expect(sql).not.toContain(c);
+    expect(added.map((l) => l.trim().split(' ').slice(0, 3).join(' '))).toEqual([
+      '`doc_bucket` varchar(63) DEFAULT', '`uploads_bucket` varchar(222) DEFAULT', '`archive_bucket` varchar(222) DEFAULT',
+      'UNIQUE KEY `uq_tenants_doc_bucket`', 'UNIQUE KEY `uq_tenants_uploads_bucket`', 'UNIQUE KEY `uq_tenants_archive_bucket`',
+      'CONSTRAINT `chk_tenants_doc_bucket` CHECK', 'CONSTRAINT `chk_tenants_uploads_bucket` CHECK', 'CONSTRAINT `chk_tenants_archive_bucket` CHECK', 'CONSTRAINT `chk_tenants_buckets_distinct` CHECK',
+    ]);
     // `tenants.id`: its COMMENT was replaced by scripts/ycMasterRenumber.js (R0) — a later record, which holds that
     // script's one DDL statement; the record of the day holds the words it replaced
     const FILED_ID_COMMENT = require('../scripts/ycMasterCreate').TENANT_ID_COMMENT_BEFORE;
@@ -734,10 +742,10 @@ describe('the script\'s rules are lib/tenant.js\'s and lib/publicHosts.js\'s —
     for (const [table, create] of script.ddl('`m`')) {
       const inDdl = [...create.matchAll(/CONSTRAINT `(chk_[a-z0-9_]+)` CHECK \(regexp_like\(`([a-z0-9_]+)`, '([^']+)', 'c'\)\)/g)].map((m) => [m[1], [m[2], m[3]]]);
       expect(Object.fromEntries(inDdl)).toEqual(script.SHAPE[table].checks);
-      // the one CHECK that is not a pattern: tenants.id >= 1, spelt in SHAPE as the engine hands it back
+      // the two CHECKs that are not a pattern: tenants.id >= 1, and a row's three bucket names differ — spelt in SHAPE as the engine hands them back
       const exprs = script.SHAPE[table].exprs || {};
-      expect(exprs).toEqual(table === 'tenants' ? { chk_tenants_id: '(`id`>=1)' } : {});
-      if (table === 'tenants') expect(create.replace(/\s+/g, '')).toContain('CONSTRAINT`chk_tenants_id`CHECK' + exprs.chk_tenants_id);
+      expect(exprs).toEqual(table === 'tenants' ? { chk_tenants_id: '(`id`>=1)', chk_tenants_buckets_distinct: '((`doc_bucket`<>`uploads_bucket`)and(`doc_bucket`<>`archive_bucket`)and(`uploads_bucket`<>`archive_bucket`))' } : {});
+      if (table === 'tenants') for (const [name, expr] of Object.entries(exprs)) expect(create.replace(/\s+/g, '')).toContain('CONSTRAINT`' + name + '`CHECK' + expr);
       expect((create.match(/ CHECK \(/g) || [])).toHaveLength(inDdl.length + Object.keys(exprs).length);
     }
   });

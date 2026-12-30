@@ -10,8 +10,8 @@
  *   1. the schema (name from --database, default `yc_master`);
  *   2. three tables: `tenants`, `tenant_hosts`, `tenant_credentials` (the DDL
  *      is below; ref/migrations/2026-12-22_yc_master_create.sql is the record
- *      of it as first applied, 2026-12-28_yc_master_doc_bucket.sql of the
- *      column added since;
+ *      of it as first applied, 2026-12-28_yc_master_doc_bucket.sql and
+ *      2026-12-30_yc_master_storage_buckets.sql of the columns added since;
  *      every table and column carries its COMMENT — the comments are the doc),
  *      and for a NEW registry a fourth, `tenant_migrations` — the applied
  *      ledger of scripts/tenants.js `migrate` (its record:
@@ -49,6 +49,11 @@
  * is not altered here: its `tenants` table is checked against the shape of
  * that day, and the output names the script that adds the column
  * (scripts/ycMasterDocBucket.js).
+ * `tenants.uploads_bucket` and `tenants.archive_bucket` (a tenant's uploads
+ * bucket and its comms-archive bucket) are part of it too, and a registry
+ * made before THEM — with doc_bucket, without the two — is treated the same
+ * way: checked as it was made, and the output names
+ * scripts/ycMasterStorageBuckets.js.
  * `tenant_migrations` is created with a NEW registry only — one whose
  * `tenants` table this run creates. A registry whose `tenants` table is
  * already there and that has no `tenant_migrations` was made before the table
@@ -122,6 +127,17 @@ const CREDENTIAL_ROLES = ['app', 'ro', 'report'];
 // literal spells it (the backslash doubled), which is how the DDL carries it.
 // A change of that shape is a migration of the CHECK, not an edit here alone.
 const DOC_BUCKET_CHECK = '^lsg-yc-docs-[a-z0-9-]{0,50}[a-z0-9]\\\\z';
+// An uploads or comms-archive bucket's name: lib/tenant.js BUCKET_NAME_RE — Google Cloud Storage's own rule for a
+// bucket name — as the engine reads it: no `(?:`, a dot as `[.]`, `\z` for the end of the text (see above), and
+// no upper length (the column's 222 is that). tests/tenantStorageBuckets.rules.test.js derives one from the other
+// and pins them; its twin asks the engine. Like the one above, this is the pattern as a SQL string literal spells it.
+const STORAGE_BUCKET_CHECK = '^(?=.{3})(?!goog)(?![0-9]{1,63}([.][0-9]{1,63}){3}\\\\z)[a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?)*\\\\z';
+// One bucket is one kind: the three names of a row differ. A comparison with NULL is not FALSE, so a row with
+// fewer than two names passes. BUCKETS_DISTINCT_EXPR is the clause as information_schema hands it back, without
+// white space (SHAPE.exprs). Two ROWS naming one bucket in different columns is not a thing a CHECK can see:
+// lib/tenant.js refuses that at every load, scripts/tenants.js at every write.
+const BUCKETS_DISTINCT_SQL = '(`doc_bucket` <> `uploads_bucket`) and (`doc_bucket` <> `archive_bucket`) and (`uploads_bucket` <> `archive_bucket`)';
+const BUCKETS_DISTINCT_EXPR = `(${BUCKETS_DISTINCT_SQL})`.replace(/\s+/g, '');
 // `tenants.id`'s COMMENT, as SQL text (quotes doubled). A registry made before the renumbering script says "never
 // reused or changed. 1 is the first firm": scripts/ycMasterRenumber.js replaces that with this.
 const TENANT_ID_COMMENT = 'The tenant\'\'s number, 1 or more (CHECK: lib/tenant.js refuses a whole load that carries id 0). NOT auto-increment: the id is inside every token and task name the app mints, so it is chosen when the tenant is created and never reused. It is changed only by scripts/ycMasterRenumber.js, together with the service\'\'s environment. 1 is the platform tenant (lib/tenant.js PLATFORM_ID); the environment-wired (implicit) tenant is the id in the service\'\'s IMPLICIT_TENANT_ID, 1 when that is unset';
@@ -129,7 +145,14 @@ const TENANT_ID_COMMENT_TEXT = TENANT_ID_COMMENT.replace(/''/g, '\'');     // as
 // What this script wrote there until tenancy R0 — a frozen copy: the record of what a registry made before holds,
 // which scripts/ycMasterRenumber.js replaces and the tests rebuild an older registry with.
 const TENANT_ID_COMMENT_BEFORE = 'The tenant\'\'s number, forever, 1 or more (CHECK: lib/tenant.js refuses a whole load that carries id 0). NOT auto-increment: the id is inside every token and task name the app mints, so it is chosen when the tenant is created and never reused or changed. 1 is the first firm (the implicit tenant of lib/tenant.js)';
-const DOC_BUCKET_COMMENT = 'The NAME of this tenant\'\'s document bucket (Google Cloud Storage), or NULL: it has none. The platform\'\'s bucket prefix, lower-case, 63 characters at most (CHECK); unique - no two tenants share a bucket. Written ONLY by scripts/tenants.js as root (provision --doc-bucket, set-doc-bucket), never by the app, and NOT a setting: a firm\'\'s superuser can write its own settings. Read by lib/tenantRegistry.js into the tenant\'\'s record (docBucket). For tenant 1 the column is NOT read: its bucket is the service\'\'s DOC_BUCKET';
+const DOC_BUCKET_COMMENT_HEAD = 'The NAME of this tenant\'\'s document bucket (Google Cloud Storage), or NULL: it has none. The platform\'\'s bucket prefix, lower-case, 63 characters at most (CHECK); unique - no two tenants share a bucket. Written ONLY by scripts/tenants.js as root (provision --doc-bucket, set-doc-bucket), never by the app, and NOT a setting: a firm\'\'s superuser can write its own settings. Read by lib/tenantRegistry.js into the tenant\'\'s record (docBucket).';
+// The comment as scripts/ycMasterDocBucket.js wrote it (2026-12-28): that script still writes it, so its filed record
+// stays the statement it runs. "Tenant 1" was the environment-wired tenant then; scripts/ycMasterStorageBuckets.js
+// writes the true one in the statement that adds its columns.
+const DOC_BUCKET_COMMENT_FIRST = `${DOC_BUCKET_COMMENT_HEAD} For tenant 1 the column is NOT read: its bucket is the service''s DOC_BUCKET`;
+const DOC_BUCKET_COMMENT = `${DOC_BUCKET_COMMENT_HEAD} For the environment-wired tenant the column is NOT read: its bucket is the service''s DOC_BUCKET`;
+const UPLOADS_BUCKET_COMMENT = 'The NAME of this tenant\'\'s uploads bucket (Google Cloud Storage: the files of pages, forms and videos, readable by anyone who has the link), or NULL: it has none. A bucket name by Google\'\'s own rule, lower-case, 222 characters at most (CHECK) - it may be named as a host is; unique, and never the name in doc_bucket or archive_bucket of ANY row (same row: CHECK; another row: lib/tenant.js at every load, where neither holder gets it). Written ONLY by scripts/tenants.js as root (set-uploads-bucket), never by the app, and NOT a setting: a firm\'\'s superuser can write its own settings. Read by lib/tenantRegistry.js into the tenant\'\'s record (uploadsBucket). For the environment-wired tenant the column is NOT read: its bucket is the service\'\'s GCS_BUCKET';
+const ARCHIVE_BUCKET_COMMENT = 'The NAME of this tenant\'\'s comms-archive bucket (Google Cloud Storage: call recordings, MMS and mail bytes - PRIVATE, never the uploads bucket), or NULL: it has none. A bucket name by Google\'\'s own rule, lower-case, 222 characters at most (CHECK); unique, and never the name in doc_bucket or uploads_bucket of ANY row (same row: CHECK; another row: lib/tenant.js at every load, where neither holder gets it). Written ONLY by scripts/tenants.js as root (set-archive-bucket), never by the app, and NOT a setting: a firm\'\'s superuser can write its own settings. Read by lib/tenantRegistry.js into the tenant\'\'s record (archiveBucket). For the environment-wired tenant the column is NOT read: its bucket is the service\'\'s COMMS_ARCHIVE_BUCKET';
 const oneOf = (list) => `^(${list.join('|')})$`;
 // The applied ledger of `scripts/tenants.js migrate` (services/platform/migrateTenants.js): its outcomes, and the
 // shape of a script path and of a file hash as the engine checks them. A path is `scripts/<file>.js`, one file
@@ -155,17 +178,24 @@ function ddl(m) {
   \`credential_ref\` varchar(255) DEFAULT NULL COMMENT 'Reserved: the name of this tenant''s database credentials in a secret store. NULL = not used (credentials are in tenant_credentials, or for tenant 1 in the service''s environment). Read by nothing yet',
   \`schema_version\` varchar(64) DEFAULT NULL COMMENT 'Reserved for the migration runner: the last migration applied to this tenant''s schema. NULL = not recorded. Read by nothing yet',
   \`doc_bucket\` varchar(63) DEFAULT NULL COMMENT '${DOC_BUCKET_COMMENT}',
+  \`uploads_bucket\` varchar(222) DEFAULT NULL COMMENT '${UPLOADS_BUCKET_COMMENT}',
+  \`archive_bucket\` varchar(222) DEFAULT NULL COMMENT '${ARCHIVE_BUCKET_COMMENT}',
   \`created_at\` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC',
   \`updated_at\` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP COMMENT 'UTC',
   PRIMARY KEY (\`id\`),
   UNIQUE KEY \`uq_tenants_slug\` (\`slug\`),
   UNIQUE KEY \`uq_tenants_db_name\` (\`db_name\`),
   UNIQUE KEY \`uq_tenants_doc_bucket\` (\`doc_bucket\`),
+  UNIQUE KEY \`uq_tenants_uploads_bucket\` (\`uploads_bucket\`),
+  UNIQUE KEY \`uq_tenants_archive_bucket\` (\`archive_bucket\`),
   CONSTRAINT \`chk_tenants_id\` CHECK (\`id\` >= 1),
   CONSTRAINT \`chk_tenants_slug\` CHECK (regexp_like(\`slug\`, '^[a-z0-9][a-z0-9-]{0,62}$', 'c')),
   CONSTRAINT \`chk_tenants_db_name\` CHECK (regexp_like(\`db_name\`, '^[a-z0-9_]{1,32}$', 'c')),
   CONSTRAINT \`chk_tenants_status\` CHECK (regexp_like(\`status\`, '${oneOf(STATUSES)}', 'c')),
-  CONSTRAINT \`chk_tenants_doc_bucket\` CHECK (regexp_like(\`doc_bucket\`, '${DOC_BUCKET_CHECK}', 'c'))
+  CONSTRAINT \`chk_tenants_doc_bucket\` CHECK (regexp_like(\`doc_bucket\`, '${DOC_BUCKET_CHECK}', 'c')),
+  CONSTRAINT \`chk_tenants_uploads_bucket\` CHECK (regexp_like(\`uploads_bucket\`, '${STORAGE_BUCKET_CHECK}', 'c')),
+  CONSTRAINT \`chk_tenants_archive_bucket\` CHECK (regexp_like(\`archive_bucket\`, '${STORAGE_BUCKET_CHECK}', 'c')),
+  CONSTRAINT \`chk_tenants_buckets_distinct\` CHECK (${BUCKETS_DISTINCT_SQL})
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The tenants of this deployment: one row per firm. Control plane only - no business data. Kept NARROW on purpose: billing, plan limits, feature flags and usage each get their OWN table keyed by tenant_id, never a column here. Read by lib/tenantRegistry.js (every 60 s per instance) when the service''s MASTER_DATABASE names this schema.'`],
     ['tenant_hosts', `CREATE TABLE ${m}.\`tenant_hosts\` (
   \`hostname\` varchar(253) NOT NULL COMMENT 'A host name in NORMAL FORM: lower-case, no scheme, no port, no path, no trailing dot; at least two labels, the last not all digits (no IP address, no localhost). The primary key - the one authority for which tenant a host name belongs to. Every writer normalizes before it writes; the CHECK refuses anything else',
@@ -219,7 +249,7 @@ function ddl(m) {
 
 /** Column names each table must have, in order — what "the table already exists" is checked against. */
 const COLUMNS = {
-  tenants: ['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'doc_bucket', 'created_at', 'updated_at'],
+  tenants: ['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'doc_bucket', 'uploads_bucket', 'archive_bucket', 'created_at', 'updated_at'],
   tenant_hosts: ['hostname', 'tenant_id', 'role', 'kind', 'status', 'verified_at', 'created_at', 'updated_at'],
   tenant_credentials: ['tenant_id', 'role', 'username', 'password_enc', 'created_at', 'updated_at'],
   tenant_migrations: ['id', 'tenant_id', 'script', 'script_sha256', 'args', 'outcome', 'exit_code', 'last_line', 'started_at', 'finished_at'],
@@ -237,9 +267,9 @@ const COLUMNS = {
  */
 const SHAPE = {
   tenants: {
-    checks: { chk_tenants_slug: ['slug', '^[a-z0-9][a-z0-9-]{0,62}$'], chk_tenants_db_name: ['db_name', '^[a-z0-9_]{1,32}$'], chk_tenants_status: ['status', oneOf(STATUSES)], chk_tenants_doc_bucket: ['doc_bucket', DOC_BUCKET_CHECK] },
-    exprs: { chk_tenants_id: '(`id`>=1)' },
-    indexes: { PRIMARY: [true, ['id']], uq_tenants_slug: [true, ['slug']], uq_tenants_db_name: [true, ['db_name']], uq_tenants_doc_bucket: [true, ['doc_bucket']] },
+    checks: { chk_tenants_slug: ['slug', '^[a-z0-9][a-z0-9-]{0,62}$'], chk_tenants_db_name: ['db_name', '^[a-z0-9_]{1,32}$'], chk_tenants_status: ['status', oneOf(STATUSES)], chk_tenants_doc_bucket: ['doc_bucket', DOC_BUCKET_CHECK], chk_tenants_uploads_bucket: ['uploads_bucket', STORAGE_BUCKET_CHECK], chk_tenants_archive_bucket: ['archive_bucket', STORAGE_BUCKET_CHECK] },
+    exprs: { chk_tenants_id: '(`id`>=1)', chk_tenants_buckets_distinct: BUCKETS_DISTINCT_EXPR },
+    indexes: { PRIMARY: [true, ['id']], uq_tenants_slug: [true, ['slug']], uq_tenants_db_name: [true, ['db_name']], uq_tenants_doc_bucket: [true, ['doc_bucket']], uq_tenants_uploads_bucket: [true, ['uploads_bucket']], uq_tenants_archive_bucket: [true, ['archive_bucket']] },
     fks: {},
   },
   tenant_hosts: {
@@ -263,11 +293,36 @@ const SHAPE = {
  * `tenants` as this script made it BEFORE the doc_bucket column: its columns and its shape. A registry in that
  * state is whole but for the column, which scripts/ycMasterDocBucket.js adds (and which it reads from here).
  */
-const DOC_BUCKET = Object.freeze({ column: 'doc_bucket', after: 'schema_version', check: 'chk_tenants_doc_bucket', index: 'uq_tenants_doc_bucket', pattern: DOC_BUCKET_CHECK, comment: DOC_BUCKET_COMMENT, script: 'scripts/ycMasterDocBucket.js' });
+const DOC_BUCKET = Object.freeze({ column: 'doc_bucket', after: 'schema_version', check: 'chk_tenants_doc_bucket', index: 'uq_tenants_doc_bucket', pattern: DOC_BUCKET_CHECK, comment: DOC_BUCKET_COMMENT, commentFirst: DOC_BUCKET_COMMENT_FIRST, script: 'scripts/ycMasterDocBucket.js' });
 const withoutKey = (o, k) => Object.fromEntries(Object.entries(o).filter(([name]) => name !== k));
+const withoutKeys = (o, keys) => keys.reduce(withoutKey, o);
+/**
+ * The uploads and comms-archive bucket columns, added AFTER doc_bucket and together: what scripts/ycMasterStorageBuckets.js
+ * adds to a registry made before them (and reads from here). `distinct` is the CHECK that the three names of a row differ.
+ */
+const STORAGE_BUCKETS = Object.freeze({
+  script: 'scripts/ycMasterStorageBuckets.js',
+  pattern: STORAGE_BUCKET_CHECK,
+  columns: Object.freeze([
+    Object.freeze({ column: 'uploads_bucket', after: 'doc_bucket', check: 'chk_tenants_uploads_bucket', index: 'uq_tenants_uploads_bucket', comment: UPLOADS_BUCKET_COMMENT }),
+    Object.freeze({ column: 'archive_bucket', after: 'uploads_bucket', check: 'chk_tenants_archive_bucket', index: 'uq_tenants_archive_bucket', comment: ARCHIVE_BUCKET_COMMENT }),
+  ]),
+  distinct: Object.freeze({ check: 'chk_tenants_buckets_distinct', sql: BUCKETS_DISTINCT_SQL, expr: BUCKETS_DISTINCT_EXPR }),
+});
+/** `tenants` with doc_bucket and BEFORE the uploads and comms-archive bucket columns: its columns and its shape. */
+const BEFORE_STORAGE_BUCKETS = Object.freeze({
+  columns: Object.freeze(COLUMNS.tenants.filter((c) => !STORAGE_BUCKETS.columns.some((s) => s.column === c))),
+  shape: Object.freeze({
+    ...SHAPE.tenants,
+    checks: withoutKeys(SHAPE.tenants.checks, STORAGE_BUCKETS.columns.map((s) => s.check)),
+    exprs: withoutKey(SHAPE.tenants.exprs, STORAGE_BUCKETS.distinct.check),
+    indexes: withoutKeys(SHAPE.tenants.indexes, STORAGE_BUCKETS.columns.map((s) => s.index)),
+  }),
+});
+// … and before doc_bucket too: the registry as it was first made.
 const BEFORE_DOC_BUCKET = Object.freeze({
-  columns: Object.freeze(COLUMNS.tenants.filter((c) => c !== DOC_BUCKET.column)),
-  shape: Object.freeze({ ...SHAPE.tenants, checks: withoutKey(SHAPE.tenants.checks, DOC_BUCKET.check), indexes: withoutKey(SHAPE.tenants.indexes, DOC_BUCKET.index) }),
+  columns: Object.freeze(BEFORE_STORAGE_BUCKETS.columns.filter((c) => c !== DOC_BUCKET.column)),
+  shape: Object.freeze({ ...BEFORE_STORAGE_BUCKETS.shape, checks: withoutKey(BEFORE_STORAGE_BUCKETS.shape.checks, DOC_BUCKET.check), indexes: withoutKey(BEFORE_STORAGE_BUCKETS.shape.indexes, DOC_BUCKET.index) }),
 });
 
 /**
@@ -276,7 +331,7 @@ const BEFORE_DOC_BUCKET = Object.freeze({
  */
 const MIGRATIONS = Object.freeze({ table: 'tenant_migrations', script: 'scripts/ycMasterMigrationsLedger.js', outcomes: Object.freeze([...MIGRATION_OUTCOMES]), scriptCheck: MIGRATION_SCRIPT_CHECK });
 // What a registry that is whole as it was made still lacks, by the script that adds it (the GO line says each).
-const OWED_TEXT = Object.freeze({ [DOC_BUCKET.script]: `NO tenants.${DOC_BUCKET.column} column`, [MIGRATIONS.script]: `NO ${MIGRATIONS.table} table` });
+const OWED_TEXT = Object.freeze({ [DOC_BUCKET.script]: `NO tenants.${DOC_BUCKET.column} column`, [STORAGE_BUCKETS.script]: `NO tenants.${STORAGE_BUCKETS.columns.map((s) => s.column).join(' / ')} columns`, [MIGRATIONS.script]: `NO ${MIGRATIONS.table} table` });
 
 /** information_schema hands a CHECK clause back with its quotes escaped and charset introducers added: undo both. */
 // (information_schema escapes a quote AND a backslash of the clause: both are undone, in one pass)
@@ -521,6 +576,18 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
       }
       owed.push(DOC_BUCKET.script);
       notes.push(`table ${masterDb}.tenants was made before its ${DOC_BUCKET.column} column — not altered here; add it with: node ${DOC_BUCKET.script}${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`);
+      // … and so before the two columns that come after it, which their own script adds once that one has run
+      owed.push(STORAGE_BUCKETS.script);
+      notes.push(`table ${masterDb}.tenants was made before its ${STORAGE_BUCKETS.columns.map((s) => s.column).join(' and ')} columns — not altered here; add them, after ${DOC_BUCKET.column}, with: node ${STORAGE_BUCKETS.script}${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`);
+      continue;
+    }
+    if (table === 'tenants' && have[table].join(',') === BEFORE_STORAGE_BUCKETS.columns.join(',')) {
+      // made before the uploads and comms-archive bucket columns: checked as it was made; the columns are another script's to add
+      for (const f of await shapeFaults(conn, masterDb, table, BEFORE_STORAGE_BUCKETS.shape)) {
+        problems.push(`table ${masterDb}.${table}: ${f} — this script never alters a table`);
+      }
+      owed.push(STORAGE_BUCKETS.script);
+      notes.push(`table ${masterDb}.tenants was made before its ${STORAGE_BUCKETS.columns.map((s) => s.column).join(' and ')} columns — not altered here; add them with: node ${STORAGE_BUCKETS.script}${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`);
       continue;
     }
     if (have[table].join(',') !== COLUMNS[table].join(',')) {
@@ -714,4 +781,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { TENANT_ID_COMMENT, TENANT_ID_COMMENT_TEXT, TENANT_ID_COMMENT_BEFORE, run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER, DOC_BUCKET, DOC_BUCKET_CHECK, BEFORE_DOC_BUCKET, MIGRATIONS };
+module.exports = { TENANT_ID_COMMENT, TENANT_ID_COMMENT_TEXT, TENANT_ID_COMMENT_BEFORE, run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER, DOC_BUCKET, DOC_BUCKET_CHECK, BEFORE_DOC_BUCKET, STORAGE_BUCKETS, STORAGE_BUCKET_CHECK, BEFORE_STORAGE_BUCKETS, MIGRATIONS };

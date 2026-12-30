@@ -90,8 +90,9 @@ const STATE = {
   // T8d-1: `${tenant id}:${what}` already logged as having no default
   'lib/tenantDefaults.js': { warned: 'T' },
   // T8a: ONE registry per process — which tenants exist is the platform's, not a tenant's
+  // storageAlerts — the same for the uploads and comms-archive buckets (`<column>:<tenant id>` → the rule): alert dedup, never a bucket name
   // bucketAlerts — which document-bucket alerts this process has raised (the column not there yet; a tenant id → the rule): alert dedup, never a bucket name
-  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', credentialFaults: 'P', bucketAlerts: 'P', implicitRowsAlerted: 'P', noKeyAlerted: 'P', siftFailed: 'P', timer: 'P', inflight: 'P', failures: 'P', quietAlertedAt: 'P', loads: 'P', lastLoadAt: 'P', lastOkAt: 'P', lastErrorCode: 'P', liveCount: 'P', docBucketColumn: 'P', testDb: 'P', viaMaster: 'P' },   // PC2: what health() says about the loading — times, a code, counts; no row of any tenant
+  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', credentialFaults: 'P', bucketAlerts: 'P', storageAlerts: 'P', implicitRowsAlerted: 'P', noKeyAlerted: 'P', siftFailed: 'P', timer: 'P', inflight: 'P', failures: 'P', quietAlertedAt: 'P', loads: 'P', lastLoadAt: 'P', lastOkAt: 'P', lastErrorCode: 'P', liveCount: 'P', docBucketColumn: 'P', testDb: 'P', viaMaster: 'P' },   // PC2: what health() says about the loading — times, a code, counts; no row of any tenant
   'lib/tickFanOut.js': { failures: 'T' },
   'routes/admin.apiTester.js': { schemaReady: 'T' },
   'routes/admin.dbConsole.js': { schemaReady: 'T' },

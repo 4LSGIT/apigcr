@@ -29,12 +29,13 @@
  * this script's own queries alone. So the checks stay ON, and the engine
  * proves every step:
  *   1. INSERT the row again under <to>, copied column by column in SQL, with
- *      a temporary slug and database name and no document bucket (those
- *      three are UNIQUE: two rows cannot hold one value);
+ *      a temporary slug and database name and no bucket name — document,
+ *      uploads, comms-archive (each of those is UNIQUE: two rows cannot hold
+ *      one value);
  *   2. UPDATE each child table's rows <from> → <to> (the new parent exists);
  *   3. DELETE the old row (the engine refuses it if ANY row still names it —
  *      also one of a table this script never heard of);
- *   4. UPDATE the new row's slug, database name and bucket to the real ones.
+ *   4. UPDATE the new row's slug, database name and bucket names to the real ones.
  * All four in ONE transaction, DML only, so a failure anywhere rolls back to
  * exactly the prior state; the registry loader reads in a consistent
  * snapshot and sees the registry before or after, never between. Before
@@ -49,7 +50,8 @@
  * how to move: a foreign key from another schema, on another column than
  * `id`, or of more than one column; a column of the registry named like a
  * tenant id that no foreign key covers; a UNIQUE key of `tenants` other than
- * slug / db_name / doc_bucket; a generated column of `tenants`.
+ * slug / db_name / doc_bucket / uploads_bucket / archive_bucket; a generated
+ * column of `tenants`.
  * NOT FOUND, and so not moved: a registry column that holds a tenant id
  * under a name without the word `tenant` and with no foreign key (none
  * exists today), and an id written inside a JSON or text value.
@@ -116,7 +118,10 @@ const LOCK_WAIT_S = 3;
 const ROW_LOCK_WAIT_S = 3;
 const STATEMENT_MS = 30_000;
 // The UNIQUE columns of `tenants` this script knows how to carry through the two-row moment.
-const KNOWN_UNIQUE = Object.freeze(['id', 'slug', 'db_name', 'doc_bucket']);
+const KNOWN_UNIQUE = Object.freeze(['id', 'slug', 'db_name', 'doc_bucket', 'uploads_bucket', 'archive_bucket']);
+// Of those, the bucket names: each waits as NULL on the new row while the old row still holds it, and is given
+// back with the slug (a registry made before one of the columns simply has fewer).
+const BUCKET_COLUMNS = Object.freeze(['doc_bucket', 'uploads_bucket', 'archive_bucket']);
 const CREDENTIALS = 'tenant_credentials';
 const OLD_COMMENT_MARK = '1 is the first firm';
 const NULL_MARK = '\u0001NULL';
@@ -287,13 +292,13 @@ async function move(conn, { masterDb, from, to, plan, inject = () => {} }) {
       if ((await childState(send, m, ch, to)).n > 0) throw fail('TO_HAS_ROWS', `${ch.table} holds rows that name tenant ${to}`);
       states.push(st);
     }
-    // 1 — the row again under the new id; the three UNIQUE values wait under temporary ones
+    // 1 — the row again under the new id; its other UNIQUE values wait: the slug and database name under temporary ones, each bucket name as NULL
     const tmpSlug = `renumber-${from}-to-${to}`;
     const tmpDb = `renumber_${from}_to_${to}`;
     const clash = await send(`SELECT id FROM ${m}.\`tenants\` WHERE slug = ? OR db_name = ?`, [tmpSlug, tmpDb]);
     if (clash.length) throw fail('TEMP_NAME_TAKEN', 'a tenant holds the temporary slug or database name of a renumbering');
     const placed = { id: to, slug: tmpSlug, db_name: tmpDb };
-    const copy = plan.columns.map((c) => (c in placed ? '?' : c === 'doc_bucket' ? 'NULL' : q(c)));
+    const copy = plan.columns.map((c) => (c in placed ? '?' : BUCKET_COLUMNS.includes(c) ? 'NULL' : q(c)));
     const ins = await send(`INSERT INTO ${m}.\`tenants\` (${plan.columns.map(q).join(', ')}) SELECT ${copy.join(', ')} FROM ${m}.\`tenants\` WHERE id = ?`, [...plan.columns.filter((c) => c in placed).map((c) => placed[c]), from]);
     if (Number(ins.affectedRows) !== 1) throw fail('INSERT_COUNT', 'the new row was not inserted exactly once');
     inject('after-insert');
@@ -311,9 +316,9 @@ async function move(conn, { masterDb, from, to, plan, inject = () => {} }) {
     inject('after-delete');
     // 4 — the real slug, database name and bucket; a self-updating column keeps its value
     const keepSelf = plan.onUpdate.map((c) => `, ${q(c)} = ${q(c)}`).join('');
-    const bucket = plan.columns.includes('doc_bucket') ? ', `doc_bucket` = ?' : '';
-    const fin = await send(`UPDATE ${m}.\`tenants\` SET \`slug\` = ?, \`db_name\` = ?${bucket}${keepSelf} WHERE id = ?`,
-      [was.get('slug'), was.get('db_name'), ...(bucket ? [was.get('doc_bucket')] : []), to]);
+    const buckets = BUCKET_COLUMNS.filter((c) => plan.columns.includes(c));
+    const fin = await send(`UPDATE ${m}.\`tenants\` SET \`slug\` = ?, \`db_name\` = ?${buckets.map((c) => `, ${q(c)} = ?`).join('')}${keepSelf} WHERE id = ?`,
+      [was.get('slug'), was.get('db_name'), ...buckets.map((c) => was.get(c)), to]);
     if (Number(fin.affectedRows) !== 1) throw fail('RESTORE_COUNT', 'the new row was not given its values exactly once');
     inject('after-restore');
     // ── verified before COMMIT ──

@@ -263,14 +263,22 @@ export command). Non-secret values inline.
   malformed, the boot stops; set to a wrong but well-formed key, each tenant and role
   alerts for itself at first use — there is no check of the key at boot. Losing it
   means re-entering every tenant's passwords; it is not derivable from anything else.
-  `DOC_BUCKET` (not a secret; set in production since 2026-12-29) is the NAME of TENANT 1's document
-  bucket: `lib/tenant.js` puts it on tenant 1's record (`docBucket`) when it has the
+  `DOC_BUCKET` (not a secret; set in production since 2026-12-29) is the NAME of the environment-wired tenant's document
+  bucket: `lib/tenant.js` puts it on that tenant's record (`docBucket`) when it has the
   shape `services/gcsDocumentProvider.js` exports; `tenantDb.docBucketFor()` answers it,
   and the document bucket provider is its one caller (not registered: no firm runs on it yet).
-  Unset or blank, tenant 1 has no bucket there; a value of another shape is the same,
+  Unset or blank, the wired tenant has no bucket there; a value of another shape is the same,
   with one log line and — when the registry is on — one `tenant_registry_bad_doc_bucket`
   alert, never a failed boot. Every other tenant's name is its registry row's
   `doc_bucket` (`ref/TENANCY_RUNBOOK.md` P8), never an env.
+  `GCS_BUCKET` and `COMMS_ARCHIVE_BUCKET` (GCP wiring, above) are also the wired tenant's
+  uploads and comms-archive bucket names on its registry record (`uploadsBucket`,
+  `archiveBucket`; `tenantDb.uploadsBucketFor()` / `archiveBucketFor()`), judged the same
+  way — a value that is no bucket name, or one name typed for two of the three, is that
+  bucket missing from the record, one log line and one `tenant_registry_bad_bucket` alert.
+  Nothing reads the record's two names yet: uploads and the archive still read the setting
+  (`gcs_bucket`, `comms_archive_bucket`), then the env. Before the readers move, the three
+  env names must be three different buckets, as they are.
 - **Alerting:** `ALERT_LAST_RESORT_URL` (secret — the URL is the credential) — the
   last-resort webhook `lib/alertLastResort.js` posts a fixed, content-free JSON to when a
   CRITICAL alert's email and SMS both failed (the database down is the main case). A

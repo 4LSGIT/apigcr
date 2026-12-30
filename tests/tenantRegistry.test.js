@@ -74,11 +74,17 @@ function stubDb(state) {
     if (/^SELECT hostname, tenant_id, role, kind, status FROM tenant_hosts ORDER BY hostname$/.test(sql)) return state.notRows ? { not: 'rows' } : [state.hosts.map((r) => ({ ...r })), []];
     // the question asked before the tenants read: is the doc_bucket column there (state.noBucketColumn: it is not)
     if (/^SELECT COUNT\(\*\) AS n FROM information_schema\.columns WHERE table_schema = DATABASE\(\) AND table_name = 'tenants' AND column_name = 'doc_bucket'$/.test(sql)) return [[{ n: state.noBucketColumn ? 0 : 1 }], []];
+    // the second question, asked only when the first said yes: are the uploads and comms-archive bucket columns there (state.noStorageColumns: they are not)
+    if (/^SELECT COUNT\(\*\) AS n FROM information_schema\.columns WHERE table_schema = DATABASE\(\) AND table_name = 'tenants' AND column_name IN \('uploads_bucket', 'archive_bucket'\)$/.test(sql)) return [[{ n: state.noStorageColumns ? 0 : state.storageColumnCount === undefined ? 2 : state.storageColumnCount }], []];
+    if (/^SELECT id, slug, db_name, status, credential_ref, doc_bucket, uploads_bucket, archive_bucket FROM tenants ORDER BY id$/.test(sql)) {
+      if (state.noBucketColumn || state.noStorageColumns) throw Object.assign(new Error("Unknown column 'uploads_bucket' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR' });
+      return [state.tenants.map((r) => ({ doc_bucket: null, uploads_bucket: null, archive_bucket: null, ...r })), []];
+    }
     if (/^SELECT id, slug, db_name, status, credential_ref, doc_bucket FROM tenants ORDER BY id$/.test(sql)) {
       if (state.noBucketColumn) throw Object.assign(new Error("Unknown column 'doc_bucket' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR' });
-      return [state.tenants.map((r) => ({ doc_bucket: null, ...r })), []];
+      return [state.tenants.map(({ uploads_bucket, archive_bucket, ...r }) => ({ doc_bucket: null, ...r })), []];
     }
-    if (/^SELECT id, slug, db_name, status, credential_ref FROM tenants ORDER BY id$/.test(sql)) return [state.tenants.map(({ doc_bucket, ...r }) => ({ ...r })), []];
+    if (/^SELECT id, slug, db_name, status, credential_ref FROM tenants ORDER BY id$/.test(sql)) return [state.tenants.map(({ doc_bucket, uploads_bucket, archive_bucket, ...r }) => ({ ...r })), []];
     if (/^SELECT tenant_id, role, username, password_enc FROM tenant_credentials ORDER BY tenant_id, role$/.test(sql)) return [(state.credentials || []).map((r) => ({ ...r })), []];
     throw new Error('unscripted statement: ' + sql);
   });
@@ -149,7 +155,8 @@ describe('a load', () => {
       { sql: reg.SNAPSHOT_SQL, timeout: reg.QUERY_TIMEOUT_MS },
       { sql: reg.HOSTS_SQL, timeout: reg.QUERY_TIMEOUT_MS },
       { sql: reg.BUCKET_COLUMN_SQL, timeout: reg.QUERY_TIMEOUT_MS },
-      { sql: reg.TENANTS_SQL, timeout: reg.QUERY_TIMEOUT_MS },
+      { sql: reg.STORAGE_COLUMNS_SQL, timeout: reg.QUERY_TIMEOUT_MS },
+      { sql: reg.TENANTS_SQL_STORAGE, timeout: reg.QUERY_TIMEOUT_MS },
       { sql: reg.CREDENTIALS_SQL, timeout: reg.QUERY_TIMEOUT_MS },
       { sql: 'COMMIT', timeout: reg.QUERY_TIMEOUT_MS },
     ]);
@@ -178,9 +185,9 @@ describe('a load', () => {
     const [a, b] = await Promise.all([reg.refresh(), reg.refresh()]);
     expect([a, b]).toEqual([true, true]);
     expect(db.getConnection).toHaveBeenCalledTimes(1);
-    expect(db.query).toHaveBeenCalledTimes(6);
+    expect(db.query).toHaveBeenCalledTimes(7);
     await reg.refresh();
-    expect(db.query).toHaveBeenCalledTimes(12);
+    expect(db.query).toHaveBeenCalledTimes(14);
     expect(fate(db)).toEqual([[1, 0], [1, 0]]);
   });
 

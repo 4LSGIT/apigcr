@@ -66,6 +66,7 @@ master.query = async (arg) => {
   switch (arg.sql) {
     case svc.TABLES_SQL: return [[], []];
     case svc.BUCKET_COLUMN_SQL: return [[{ n: 1 }], []];
+    case svc.STORAGE_COLUMNS_SQL: return [[{ n: 0 }], []];   // the two later bucket columns: not on this registry
     case svc.TENANTS_SQL: return [[
       { id: 1, slug: '4lsg', db_name: 'yc_one', status: 'active', created_at: new Date('2026-01-01T00:00:00Z'), doc_bucket: null },
       { id: 2, slug: 'acme', db_name: 'yc_acme', status: 'provisioning', created_at: new Date('2026-12-01T00:00:00Z'), doc_bucket: null },

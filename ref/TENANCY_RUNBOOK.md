@@ -39,6 +39,17 @@ came to be so: "Renumbering a tenant / the platform tenant" below.
    `ref/migrations/2026-12-28_yc_master_doc_bucket.sql`. The service runs
    with or without the column (it asks before it reads it) and raises one
    warning, `tenant_registry_no_doc_bucket_column`, while it is absent.
+   **And its `uploads_bucket` and `archive_bucket` columns** — only to give a
+   tenant an uploads bucket or a comms-archive bucket (P8). They are added
+   after `doc_bucket`, by their own script: `node
+   scripts/ycMasterStorageBuckets.js` (CHECK), then `--apply` — one
+   statement: both columns, their unique keys, their CHECKs and the CHECK
+   that one row's three bucket names differ. On a registry still without
+   `doc_bucket` it is a NO-GO naming `scripts/ycMasterDocBucket.js`. DDL of
+   record: `ref/migrations/2026-12-30_yc_master_storage_buckets.sql`. The
+   service runs with or without the two columns (a second question, asked
+   before it reads them) and raises one warning,
+   `tenant_registry_no_bucket_column`, while they are absent.
    **And the migration ledger exists** — only to RECORD what `migrate` runs
    ("A migration on every tenant", below); `migrate` works without it and
    says that nothing is recorded. A registry made before the table:
@@ -435,27 +446,71 @@ is who does it now.
   either. The same name again is nothing to do. Ledger record `doc_bucket`;
   `status <slug>` shows the bucket. Every instance reads the row at its next
   registry load, within about a minute.
-- **GATE — the wired tenant's bucket is reserved first.** The wired tenant's bucket name is
-  not on the registry. The service keeps a row from naming it
-  (`doc_bucket_is_implicit`) only where the SERVICE's environment has
-  `DOC_BUCKET`; were that unset, `set-doc-bucket
-  <another tenant> --doc-bucket <the wired tenant's bucket>` would pass every check.
-  So `DOC_BUCKET` stays set on the service to the wired tenant's bucket, as it is
-  in production (`ref/INFRA_GCP.md`): it was set before any registry row
-  was given a bucket and before the storage provider began to ask
-  `tenantDb.docBucketFor`. The command itself compares with its own
-  shell's environment, so the
-  person running `set-doc-bucket` or `provision --doc-bucket` confirms by
-  hand that the name is not the wired tenant's; either command prints one `!` line
-  saying so whenever a name is given and the shell
-  it runs in has no `DOC_BUCKET` — the shell's environment is not the
-  service's, so the line is a reminder, and its absence proves nothing.
+- **GATE — the wired tenant's buckets are reserved first.** The wired
+  tenant's three bucket names are not on the registry: they are the
+  service's env `DOC_BUCKET`, `GCS_BUCKET` and `COMMS_ARCHIVE_BUCKET`. The
+  service keeps a row from naming one of them, in any of the three columns
+  (`<column>_is_implicit`), only where the SERVICE's environment has that
+  name — the reservation is the env text as typed, and its lower-case
+  form, so a name typed in another case still reserves the real bucket.
+  Were one unset, `set-uploads-bucket <another tenant> --uploads-bucket
+  <the wired tenant's bucket>` would pass every check of the service. So
+  ALL THREE stay set on the service, each to the wired tenant's bucket of
+  that kind, as they are in production (`ref/INFRA_GCP.md`), before any
+  registry row is given a name of that kind: `DOC_BUCKET` was set before
+  any row was given a document bucket and before the storage provider
+  began to ask `tenantDb.docBucketFor`; the other two have been set since
+  before the columns existed. The command itself compares with its own
+  shell's environment: `set-doc-bucket`, `provision --doc-bucket`,
+  `set-uploads-bucket` and `set-archive-bucket` each refuse a name equal
+  to any of the three env names their shell holds, and print one `!` line
+  naming each of the three that shell lacks whenever a name is given —
+  the shell's environment is not the service's, so the person running the
+  command confirms by hand that the name is none of the wired tenant's;
+  the line is a reminder, and its absence proves nothing.
 - **What reads it:** the storage code asks `tenantDb.docBucketFor(db, what)`
   (AI_CONTEXT §40). Its one caller is the Google document provider
   (`services/gcsDocumentProvider.js`), which reads no setting for it —
   `storage_gcs_bucket` is gone — and refuses a tenant with no bucket
   (`STORAGE_GCS_BUCKET_UNSET`). The provider is not registered, so no firm
   runs on it (`ref/DOCUMENTS_V3_DESIGN.md`, D5).
+- **The uploads bucket and the comms-archive bucket** are named on the
+  registry the same way (`tenants.uploads_bucket`, `tenants.archive_bucket`),
+  each by its own verb, at any time after the tenant exists (`provision`
+  takes neither):
+  ```
+  node scripts/tenants.js set-uploads-bucket <slug> --uploads-bucket <name> [--apply]
+  node scripts/tenants.js set-archive-bucket <slug> --archive-bucket <name> [--apply]
+  node scripts/tenants.js set-uploads-bucket <slug> --clear [--apply]       # and set-archive-bucket
+  ```
+  The name is any bucket name Google Cloud Storage accepts (`lib/tenant.js`
+  `BUCKET_NAME_RE`; the table's CHECK is the same rule), not the document
+  bucket's prefix: an uploads bucket may be named as a host is. Whether the
+  bucket exists is not asked — it is made first, by hand. **One bucket has
+  one holder and one kind**, across all three columns: a name any row holds
+  in any of them is refused, by these two verbs and by `set-doc-bucket`; a
+  unique key holds each column and a CHECK holds one row, and the case no
+  key can hold — two rows, two columns — is asked again under the lock
+  (`NAME_TAKEN`) and refused by the service at every registry load, where
+  NEITHER holder gets the bucket (error alert `tenant_registry_bad_bucket`,
+  one per tenant, column and rule). Otherwise as `set-doc-bucket`: never the
+  wired tenant, never a swap in one step, `--clear` never implied, ledger
+  records `uploads_bucket` / `archive_bucket`, `status <slug>` shows both.
+  The wired tenant's two are the service's env `GCS_BUCKET` and
+  `COMMS_ARCHIVE_BUCKET` (`ref/INFRA_GCP.md`), and its row's columns are
+  not read; a row naming a bucket the service's environment names for ANY
+  of the three kinds does not get it (the GATE above: the verbs compare
+  with their own shell's three env names). The two columns arrive
+  together (`scripts/ycMasterStorageBuckets.js`): on a registry holding
+  one of them without the other, neither verb writes — a NO-GO naming
+  that script. A set that fails records its code on the ledger and no
+  bucket name.
+  **Nothing reads these two names yet**: uploads and the comms archive
+  still read the tenant's settings `gcs_bucket` and `comms_archive_bucket`
+  (`ref/plans.md`, "the uploads and archive buckets are named by a
+  setting"). `tenantDb.uploadsBucketFor` / `archiveBucketFor` are there for
+  the slice that moves the readers, and that slice has a precondition for
+  the wired tenant, written there.
 - **Automates it:** the provisioner job.
 
 ### P9 — the host
@@ -1275,7 +1330,9 @@ on another tenant they are nobody's.
   2. deletes its rows from `tenant_credentials` and `tenant_hosts`;
      a document bucket name it holds is released with
      `node scripts/tenants.js set-doc-bucket <slug> --clear --apply` (the
-     one `set-doc-bucket` an abandoned tenant is allowed);
+     one `set-doc-bucket` an abandoned tenant is allowed), and an uploads
+     or comms-archive bucket name the same way (`set-uploads-bucket`,
+     `set-archive-bucket`, `--clear --apply`);
   3. drops its three accounts and its schema.
   The `tenants` row and its ledger rows STAY, status `provisioning` (not
   live). That is what keeps the id and the slug used: a new tenant is
