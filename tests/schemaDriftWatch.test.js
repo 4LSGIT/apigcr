@@ -172,7 +172,7 @@ describe('when it compares', () => {
     const p = pools({ 2: behindSnap() });
     // the first run dies while it reads tenant 2: nothing of it is left but its lease
     const dies = (t) => { if (t.id === 2) { db.fail = /./; } return p.poolFor(t); };
-    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: dies, now: NOW })).toMatchObject({ ran: true, reason: 'error' });
+    expect(await watch.run(oneDb(db), { tenants: [ACME], poolFor: dies, now: NOW })).toMatchObject({ ran: true, reason: 'error', code: 'ER_LOCK_WAIT_TIMEOUT' });
     db.fail = null;
     expect(stateOf(db)).toEqual({ lease: '2026-12-29T12:00:00.000Z' });
     // inside the lease nobody else compares
@@ -549,12 +549,72 @@ describe('two handles: `reference` is read for its schema and nothing else, `sin
     const db = tenantOne();
     jest.spyOn(db.schema, 'query');
     for (const handles of [db, { sink: db }, { reference: db }, { reference: {}, sink: db }, { reference: db, sink: null }, undefined, null]) {
-      expect(await watch.run(handles, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW })).toEqual({ ...IDLE, reason: 'error' });
+      expect(await watch.run(handles, { tenants: [ACME], poolFor: pools({ 2: behindSnap() }).poolFor, now: NOW })).toEqual({ ...IDLE, reason: 'error', code: 'DRIFT_WATCH_HANDLES' });
     }
     expect(db.sql).toEqual([]);
     expect(db.schema.query).not.toHaveBeenCalled();
     expect(raised()).toEqual([]);
     expect(errors).toEqual(Array(7).fill('[schemaDriftWatch] the check did not finish (DRIFT_WATCH_HANDLES)'));
+  });
+});
+
+// R2c: the state row and the switch are the SINK's rows. Two stores, the wired tenant's (also the reference) and the
+// platform tenant's; `owner` says whose sweep runs the watch at that hour. See the watch's header, THE DAY THE SINK'S
+// OWNER CHANGES.
+describe('the day the sink\'s owner changes', () => {
+  const HOUR = 60 * 60 * 1000;
+  const world = () => {
+    const wired = tenantOne();
+    const plat = tenantOne();
+    const p = pools({ 2: behindSnap() });
+    const run = (sink, at) => watch.run({ reference: wired, sink }, { tenants: [ACME], poolFor: p.poolFor, now: NOW + at });
+    const rows = () => alert.mock.calls.map(([db, o]) => [db === wired ? 'wired' : 'plat', o.severity, o.dedup_key]);
+    return { wired, plat, run, rows };
+  };
+
+  test('the new store starts empty: its first sweep checks at once, and what it finds is a WARNING there, whatever the old store knew', async () => {
+    const { wired, plat, run, rows } = world();
+    wired.settings[STATE] = JSON.stringify({ at: new Date(NOW - HOUR).toISOString(), behind: { 2: { since: '2026-12-20' } }, unread: {}, next: null });
+    const before = wired.settings[STATE];
+    expect(await run(plat, 0)).toEqual({ ...RAN_ONE(), behind: 1, raised: 1 });
+    expect(rows()).toEqual([['plat', 'warning', 'schema_drift:2:2026-12-29']]);
+    expect(stateOf(plat).behind).toEqual({ 2: { since: '2026-12-29' } });
+    // the store that was left is not written to: only its schema is read
+    expect(wired.settings[STATE]).toBe(before);
+    expect(wired.sql).toEqual([]);
+    // the next day's check on the new store is an error, as for any difference found the day before
+    alert.mockClear();
+    expect(await run(plat, DAY_MS)).toMatchObject({ ran: true, behind: 1, raised: 1 });
+    expect(rows()).toEqual([['plat', 'error', 'schema_drift:2:2026-12-30']]);
+  });
+
+  test('an owner that changes every sweep of a day: each store is checked once, one row per subject and day on each, never more', async () => {
+    const { wired, plat, run, rows } = world();
+    const ran = [];
+    for (let i = 0; i < 24; i += 1) ran.push((await run(i % 2 ? plat : wired, i * (HOUR / 4))).ran);
+    expect(ran.filter(Boolean)).toHaveLength(2);
+    expect(ran.slice(0, 2)).toEqual([true, true]);
+    expect(rows()).toEqual([['wired', 'warning', 'schema_drift:2:2026-12-29'], ['plat', 'warning', 'schema_drift:2:2026-12-29']]);
+  });
+
+  test('the sink comes back: inside the day nothing runs; later the store it left is checked with the days it kept', async () => {
+    const { wired, plat, run, rows } = world();
+    wired.settings[STATE] = JSON.stringify({ at: new Date(NOW - HOUR).toISOString(), behind: { 2: { since: '2026-12-20' } }, unread: {}, next: null });
+    expect(await run(plat, 0)).toMatchObject({ ran: true });
+    expect(await run(wired, HOUR)).toEqual({ ...IDLE, reason: 'not_due' });
+    alert.mockClear();
+    expect(await run(wired, DAY_MS)).toMatchObject({ ran: true, behind: 1, raised: 1 });
+    expect(rows()).toEqual([['wired', 'error', 'schema_drift:2:2026-12-30']]);
+    expect(stateOf(wired).behind).toEqual({ 2: { since: '2026-12-20' } });
+  });
+
+  test('the switch is not carried: off on the store that was left is on at the new one', async () => {
+    const { wired, plat, run } = world();
+    wired.settings[watch.SWITCH_KEY] = '0';
+    expect(await run(wired, 0)).toMatchObject({ ran: false, reason: 'switched_off' });
+    expect(await run(plat, 0)).toMatchObject({ ran: true, behind: 1 });
+    plat.settings[watch.SWITCH_KEY] = '0';
+    expect(await run(plat, DAY_MS)).toMatchObject({ ran: false, reason: 'switched_off' });
   });
 });
 

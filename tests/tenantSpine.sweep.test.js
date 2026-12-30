@@ -623,7 +623,8 @@ test('lib/platformDb.js names the sink\'s owner in ONE function — the implicit
   expect(code).not.toMatch(/\.(current|must)\s*\(/);
   // R2a: the sink's handle is its owner's, and the owner is sinkOwner()'s answer (tests/alertSinkOwner.sweep.test.js)
   expect(code).toContain('function platformDb() {\n  return tenantDb.getDb(sinkOwner());\n}');
-  expect(code).toContain('function sinkOwner() {\n  if (ownerForTest !== null) return ownerForTest();\n  return tenant.implicit();\n}');
+  // R2c: the platform tenant while env ALERT_SINK says so and it can be written to, else the implicit tenant — one line
+  expect(code).toContain('function sinkOwner() {\n  if (ownerForTest !== null) return ownerForTest();\n  return (wantsPlatform() && platformIfThere()) || tenant.implicit();\n}');
 });
 
 test('lib/tenantDb.js: the getters never read the ambient — the tenant is their argument; only tenantFor() does', () => {
@@ -866,6 +867,8 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
   test('tenant.active() has two callers: the tick fan-out, and the platform sweep\'s schema drift watch (PC2.5: the tenants whose schemas are compared with tenant 1\'s — ids and slugs handed on, never a record)', () => {
     expect(where(/\b(?:tenant|tenants)\.active\(/)).toEqual({
       'lib/alerting.js': ['const others = tenants.active().filter((t) => t !== tenants.implicit());'],
+      // R2c: the alert sink is the platform tenant's only while its sweep runs — a suspended tenant's does not
+      'lib/platformDb.js': ["if (!tenant.active().includes(p)) return 'not_active';"],
       'lib/tickFanOut.js': ["if (mayFanOut(req)) return tenants.active();   // a suspended firm's jobs do not run (T8a)"],
     });
   });
@@ -916,7 +919,12 @@ describe('T8c: who decides which tenant a request is entered as', () => {
         "if (reg.soleOrNull() === null && onLoopback()) return refusal('loopback_call_names_no_tenant');",
       ],
       // T8d-3: what the platform sink may be told of a fault nobody owns — the same count currentOrOnly uses, asked without the tally
-      'lib/platformDb.js': ['if (t === null || t === undefined) return { full: tenant.soleOrNull() !== null, tenantId: null };'],
+      // R2c: before the registry's first load (one tenant object) a missing platform tenant is not yet a fallback to alert on
+      'lib/platformDb.js': [
+        "const say = reason === 'no_platform_tenant' && tenant.soleOrNull() !== null ? console.warn : console.error;",
+        "if (reason === 'no_platform_tenant' && tenant.soleOrNull() !== null && lasted < FALLBACK_BOOT_GRACE_MS) return;   // no load yet",
+        'if (t === null || t === undefined) return { full: tenant.soleOrNull() !== null, tenantId: null };',
+      ],
       'lib/tenant.js': ['function soleOrNull() {'],
     });
   });

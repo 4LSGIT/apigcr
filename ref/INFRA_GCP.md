@@ -288,7 +288,13 @@ export command). Non-secret values inline.
   app_settings key. https only; unset = inert. The receiving flow must notify by a channel
   that is NOT our mailbox and NOT RingCentral, or it goes quiet with them. Test it with
   `node scripts/alertLastResortTest.js` (`--dry-run` first) from a checkout whose `.env`
-  holds it.
+  holds it. `ALERT_SINK` (not a secret; NOT SET on the service) — exactly `platform` moves
+  the operator's alerts to the platform tenant's database; unset, blank or anything else
+  leaves them on the wired tenant's. Before setting it: `ref/TENANCY_RUNBOOK.md`, "Alert
+  mail on the platform tenant" (the readiness gate, what to watch, the way back). Once it
+  is set it is one more name the private export and any `--env-vars-file` JSON must carry:
+  a rebuild from an older export, or a deploy with a file that lacks it, unsets it without
+  an error and the sink is the wired tenant's again.
 
 ## 6. Rebuild runbook (dependency order)
 
@@ -649,7 +655,9 @@ Then one revision. `^@^` makes `@` the separator because values may contain comm
 if a value contains `@`, pick another character that appears in none of them
 (`^#^…#…`). The alternative that avoids the separator question: write the complete
 variable set to a JSON file and deploy with `--env-vars-file`. That flag REPLACES every
-variable on the revision, so the file must hold all of them, each value a string.
+variable on the revision, so the file must hold all of them, each value a string — a name
+left out is unset, silently when unset is a valid setting (`ALERT_SINK`: the operator's
+alerts move back to the wired tenant's store).
 ```
 gcloud run services update svpcac --region=$R \
   --update-env-vars='^@^MAINTENANCE_MODE=1@user=<user_ro value>@password=<password_ro value>'

@@ -898,36 +898,69 @@ time-limited), never a bypass account.
       job running on tenant 1 (it rides the tick fan-out), and
       `firm_timezone`: an owner whose zone is not known has its own digest
       HELD (`tests/alertSinkOwner.alerting.test.js` pins it).
-    - **R2c — the flip.** `sinkOwner()` answers the platform tenant when env
-      `ALERT_SINK=platform`, and the wired tenant whenever the platform
-      tenant or its database is not available. That fallback is permanent,
-      not a migration aid: the platform tenant's database login is itself a
-      row of the registry, so a registry that cannot be read — the very
-      fault the sink must report — leaves no platform handle. The fallback is
-      decided inside `sinkOwner()`, so `platformDb()`, `owns()` and `about()`
-      agree with one another at every moment. Still to design there: a watchdog
-      on the WIRED tenant's sweep for a platform sweep that has gone stale
-      (the operator's sweep heartbeat is then tenant 1's
-      `alert_last_sweep_at`, and nobody else looks at it); the drift watch's
-      state row and switch are the sink's rows, so they start empty on
-      tenant 1 and a check may run on both stores in a day the owner changes
-      twice; a drift watch that CANNOT RUN only writes a line to the process
-      log and raises nothing — `run()` handed a bad pair of handles answers
-      `reason: 'error'` (`DRIFT_WATCH_HANDLES`), and when the reference
-      handle cannot be had at all (`tenantDb.getDb(implicit())` throws in
-      `lib/alerting.js` `_watchSchemaDrift`) the sweep logs "the schema drift
-      watch did not run". While reference and sink are one handle that cannot
-      happen on a sweep that is running; once they are two it can, every day,
-      unseen, so R2c raises an alert on the sink for it (a warning the first
-      day, an error from the second, as `schema_drift_unread` does);
-      `guestCode.setAlertDb(platformDb())` in `startup/init.js` keeps
-      a resolver only while `owns()` says the handle is the sink's at that
-      moment — true by construction while the fallback is inside
-      `sinkOwner()`. TO BE RULED before R2c: the firm then becomes "another
-      tenant" — its 5xx, failed tick pass and failed boot step reach the
-      operator as a coded row, the text of a 5xx or a tick failure goes to
-      the firm's own System Alerts, and the text of a failed boot step and of
-      a process guard's fault is in the process log alone.
+    - **R2c — the flip: built, the switch not set.** `sinkOwner()` answers
+      the platform tenant while env `ALERT_SINK` is exactly `platform` and
+      that tenant can be written to (known to the registry, `active`, its
+      pool handed out), and the wired tenant in every other case. That
+      fallback is permanent, not a migration aid: the platform tenant's
+      database login is itself a row of the registry, so a registry that
+      cannot be read — the very fault the sink must report — leaves no
+      platform handle. It is decided inside `sinkOwner()`, so `platformDb()`,
+      `owns()`, `about()` and `isSinkOwner()` agree with one another at every
+      moment, and `guestCode.setAlertDb(platformDb())` in `startup/init.js`
+      keeps a resolver whichever tenant answered at boot. A fallback in use
+      is one `alert_sink_fallback` row a day on the wired store (warning,
+      then error). The wired tenant's sweep watches the platform tenant's
+      sweep heartbeat (`alert_sink_stale` on the wired store). A drift watch
+      that could not run raises `schema_drift_not_run` on the sink: a
+      warning, and an error only when no check has finished for more than a
+      day past the day it was due (the watch's own state row says when one
+      last did), so a failure that a good run follows is never an error. The
+      drift watch's state row and switch are the sink's rows and are not
+      copied: the new store starts empty and its first findings are
+      warnings; each store is checked at most once a day however often the
+      owner changes. The operator's steps, what to watch and the way back:
+      `ref/TENANCY_RUNBOOK.md`, "Moving the operator's alerts to the
+      platform tenant". No migration, no settings key.
+      WHAT REMAINS is setting the env on the service, which waits for:
+      - the readiness gate's GO for the platform tenant (R2b; it read GO,
+        8 of 8, on 2026-12-30 — run it again on the day).
+      RULED (Fred, 2026-12-30): the firm then becomes "another tenant" — its
+      5xx, failed tick pass and failed boot step reach the operator as a
+      coded row, the text of a 5xx or a tick failure goes to the firm's own
+      System Alerts, and the text of a failed boot step and of a process
+      guard's fault is in the process log alone. Accepted, and with it two
+      things to build, neither started: (1) a way for a tenant's staff to
+      SEND an error report to the operator — one alert row of their own,
+      text included, by their own act (an operator notice of a new kind,
+      `lib/operatorNotice.js`); (2) perhaps a per-tenant switch that sends
+      every error's text to the operator without asking. The switch is the
+      tenant's to set, since it is the tenant's text that leaves its store.
+      Also ruled: the two alerts about the sink itself staying in the firm's
+      digest is fine while its recipients are the operator.
+      Known limits, each a later slice if wanted:
+      - The fallback sees a handle that cannot be HAD. A platform database
+        that is handed out and does not answer keeps the sink (its alerts
+        fail to write and are in the process log alone). The watchdog says
+        so at the wired tenant's next sweep, 15 minutes later at most: a
+        heartbeat that cannot be READ is a warning at once, and an error at
+        the sweep after. Only a store that still answers while its sweep
+        has stopped waits for the heartbeat to be 45 minutes old.
+      - On a store where the drift watch was switched off, or was the only
+        tenant's, for more than two days, its first failure after that is an
+        error at once: the state row says no check has finished, and does
+        not say why.
+      - The two alerts about the sink itself (`alert_sink_fallback`,
+        `alert_sink_stale`) are mailed by the FIRM's digest to the firm's
+        `alert_recipients`: there is no third store. They stop reaching the
+        operator the day those recipients are not the operator's.
+      - "How long has the fallback lasted" is kept per process: an instance
+        that lives under 15 minutes raises the warning and never the error.
+      - A watchdog on the platform tenant's sweep for the WIRED tenant's is
+        not built (the firm's own stale banner is what shows that).
+      - After the flip the firm's `schema_drift_watch_state` row goes
+        stale; flipping back after weeks reports a tenant still behind as an
+        error at once, with the old day.
     For R2b: what the platform tenant needs before it can mail an alert, the script
     that seeds its sweep job (`scripts/tenantAlertSweepSeed.js`) and the
     read-only gate (`scripts/tenantAlertReadiness.js`, GO = it can deliver)

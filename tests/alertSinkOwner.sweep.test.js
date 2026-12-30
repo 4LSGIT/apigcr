@@ -3,10 +3,11 @@
 // Tenancy R2a — the operator's alert sink has ONE owner, and no code asks the
 // environment-wired tenant in its place.
 //
-// lib/platformDb.js sinkOwner() says whose database the sink is. Today its
-// answer is lib/tenant.js implicit(), so `t === tenant.implicit()` at a site
-// that means "the sink's owner" would be right today and wrong the day the
-// answer changes, with nothing to show it. This sweep is what shows it. Over
+// lib/platformDb.js sinkOwner() says whose database the sink is. With env
+// ALERT_SINK unset its answer is lib/tenant.js implicit(), so `t ===
+// tenant.implicit()` at a site that means "the sink's owner" would be right
+// there and wrong once the switch is set (R2c), with nothing to show it. This
+// sweep is what shows it. Over
 // every .js under lib/ routes/ services/ startup/ and server.js:
 //
 //   1. EVERY place that names the wired tenant — implicit(), isImplicit( /
@@ -33,6 +34,12 @@
 //   4. None of those names is reached under another name: no aliased
 //      destructuring, no bracket access, and the function taken without a
 //      call only as the three listed seam defaults.
+//
+//   5. Who names the PLATFORM tenant (platform() / isPlatform() — R2c):
+//      exact lines. The sink's owner is decided from it on one line, in
+//      sinkOwner()'s helper, where the fallback is decided too; the other
+//      two are the operator's console (R1). And env ALERT_SINK is read in
+//      lib/platformDb.js alone.
 //
 // Comment lines and trailing `//` comments are left out, line by line (no
 // block-comment regex — CLAUDE.md, the comment trap). What the sites DO under
@@ -88,6 +95,7 @@ const BY_LINE = {
     ['if (_isImplicit(owner)) return null;', 'WIRED', '_zoneFault: the wired tenant\'s zone has an env fallback and is never unknown'],
     ['const others = tenants.active().filter((t) => t !== tenants.implicit());', 'WIRED', 'the drift watch compares every other tenant with the wired schema'],
     ['const reference = _isImplicit(owner) ? sink : tenantDb.getDb(tenants.implicit());', 'WIRED', 'the drift watch\'s reference handle is the wired tenant\'s, whoever owns the sink'],
+    ['else if (!dryRun && _isImplicit(owner)) await _watchSink(db, out);', 'WIRED', 'R2c: the sink watchdog rides the WIRED tenant\'s sweep, the one store that is there when the platform tenant\'s is not'],
   ],
   'lib/doorbellTenant.js': [
     ['return here === tenants.implicit()', 'WIRED', 'a task with no tenant header is a legacy task, honoured on the wired tenant\'s host alone'],
@@ -104,7 +112,7 @@ const BY_LINE = {
     ['const operator = tenant.implicit();', 'R3', 'who a notice to the operator is sent as: the wired tenant until R3'],
   ],
   'lib/platformDb.js': [
-    ['return tenant.implicit();', 'SINK-DEF', 'sinkOwner(): the one answer'],
+    ['return (wantsPlatform() && platformIfThere()) || tenant.implicit();', 'SINK-DEF', 'sinkOwner(): the one answer — the wired tenant unless the switch says the platform tenant and it can be written to'],
     ['return tenantDb.getDb(tenant.implicit());', 'WIRED', 'wiredDb(): the wired tenant\'s pool by name, for the callers that are not the sink'],
     ['return tenantDb.tenantOf(handle) === tenant.implicit();', 'WIRED', 'ownsWired(): the health probe\'s "is this the default database"'],
   ],
@@ -181,10 +189,27 @@ describe('who names the environment-wired tenant, and why', () => {
   test('every entry has a class and a reason; the sink is answered for on ONE line, in lib/platformDb.js sinkOwner()', () => {
     const all = [...Object.entries(BY_LINE).flatMap(([rel, list]) => list.map(([line, cls, why]) => [rel, line, cls, why])), ...Object.entries(WHOLE).map(([rel, [cls, why]]) => [rel, null, cls, why])];
     for (const [rel, line, cls, why] of all) expect([rel, line, CLASSES.includes(cls), typeof why === 'string' && why.length > 15]).toEqual([rel, line, true, true]);
-    expect(all.filter(([, , cls]) => cls === 'SINK-DEF').map(([rel, line]) => [rel, line])).toEqual([['lib/platformDb.js', 'return tenant.implicit();']]);
+    expect(all.filter(([, , cls]) => cls === 'SINK-DEF').map(([rel, line]) => [rel, line])).toEqual([['lib/platformDb.js', 'return (wantsPlatform() && platformIfThere()) || tenant.implicit();']]);
     expect(Object.values(WHOLE).map(([cls]) => cls).filter((cls) => cls !== 'WIRED')).toEqual([]);
     const src = fs.readFileSync(path.join(ROOT, 'lib/platformDb.js'), 'utf8');
-    expect(src).toContain('function sinkOwner() {\n  if (ownerForTest !== null) return ownerForTest();\n  return tenant.implicit();\n}');
+    expect(src).toContain('function sinkOwner() {\n  if (ownerForTest !== null) return ownerForTest();\n  return (wantsPlatform() && platformIfThere()) || tenant.implicit();\n}');
+  });
+
+  // R2c: the other tenant the sink can be. platform() is asked on ONE line for the sink, inside the function that also
+  // decides the fallback, so no site can take the platform tenant for the sink's owner without that decision.
+  test('who names the PLATFORM tenant: the sink\'s owner on one line, the operator\'s console on two', () => {
+    expect(where(/\bplatform\(\)|\bisPlatform\(/)).toEqual({
+      'lib/platformDb.js': ['const p = tenant.platform();'],                       // platformIfThere(): sinkOwner()'s helper
+      'lib/tenant.js': ['function platform() {', 'function isPlatform(t) {', 'const p = platform();'],
+      'routes/admin.platform.js': ['if (tenant.isPlatform(req.tenant)) return next();'],   // R1: the Tenants console
+      'routes/api.firmData.js': ['platform: tenant.isPlatform(req.tenant)'],                // R1: the shell's `platform` fact
+    });
+    const src = fs.readFileSync(path.join(ROOT, 'lib/platformDb.js'), 'utf8');
+    const fn = src.slice(src.indexOf('function platformIfThere() {'), src.indexOf('function sinkOwner() {'));
+    expect(fn).toContain('    const p = tenant.platform();\n    const why = whyNot(p);\n    noteFallback(why);\n    return why === null ? p : null;');
+    // the switch is read in one place, per call
+    expect(where(/ALERT_SINK|SINK_ENV\b/)).toEqual({ 'lib/platformDb.js': expect.any(Array) });
+    expect(hits(codeOf('lib/platformDb.js'), /process\.env/)).toEqual(['const raw = process.env[SINK_ENV];', "if (process.env.JEST_WORKER_ID === undefined) throw new Error('platformDb._test is a test seam');"]);
   });
 
   test('the finder sees what it is for, and leaves the neighbours alone', () => {
@@ -228,7 +253,12 @@ describe('who asks about the sink', () => {
   test('the sink\'s handle is asked for at the moment of raising, by these lines alone — never kept', () => {
     const calls = where(/\bplatformDb\(\)|\bowns\(/);
     expect(calls).toEqual({
-      'lib/alerting.js': ["await alert(require('./platformDb').platformDb(), {"],
+      'lib/alerting.js': [
+        "await alert(require('./platformDb').platformDb(), {",
+        // R2c, the sink watchdog on the wired tenant's sweep: is the sink this sweep's own after all; else its heartbeat is read
+        'if (platform.owns(db)) return;',
+        'const fault = await _sinkBeatFault(platform.platformDb(), now);',
+      ],
       'lib/doorbellTenant.js': ["require('./alerting').alert(require('./platformDb').platformDb(), {"],
       'lib/errorMiddleware.js': ["alert(seams.platformDb(), verdict === 'final' ? suppressed : full);"],
       'lib/frontDoor.js': ["require('./alerting').alert(require('./platformDb').platformDb(), {"],
@@ -258,12 +288,13 @@ describe('who asks about the sink', () => {
     expect(fn).toContain('    const platform = sink.platformDb();');
   });
 
-  test('the wired tenant\'s pool by name (wiredDb / ownsWired): the four callers that are not the sink', () => {
+  test('the wired tenant\'s pool by name (wiredDb / ownsWired): the four callers that are not the sink, and the sink\'s own fallback alert', () => {
     expect(where(/\b(?:wiredDb|ownsWired)\(/)).toEqual({
       'lib/appBuild.js': ['const db = testDb || require("./platformDb").wiredDb();'],
       'lib/healthProbe.js': ["return require('./platformDb').wiredDb();", "return require('./platformDb').ownsWired(db) !== true;"],
       'lib/operatorNotice.js': ['return tenant.run(operator, () => fn(wiredDb(), origin));'],
-      'lib/platformDb.js': ['function wiredDb() {', 'function ownsWired(handle) {'],
+      // R2c: the alert that the sink fell back is written on the wired tenant's store, by name — it must not follow the sink
+      'lib/platformDb.js': ['const told = alert(wiredDb(), {', 'function wiredDb() {', 'function ownsWired(handle) {'],
       'server.js': ['wiredDb();'],
     });
     // none of the four asks for the sink's handle

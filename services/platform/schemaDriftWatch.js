@@ -8,9 +8,28 @@
 //
 // TWO HANDLES, NEVER ONE (tenancy R2a). `reference` is read and nothing else:
 // the schema every tenant's is compared with. `sink` is the operator's
-// database: the alerts, the state row and the switch are there. Today both
-// are the wired tenant's one handle; they are two parameters so that moving
-// the sink cannot move the reference. A call without both does not run.
+// database: the alerts, the state row and the switch are there. While the
+// wired tenant owns the sink both are its one handle; they are two parameters
+// so that moving the sink cannot move the reference. A call without both does
+// not run.
+//
+// THE DAY THE SINK'S OWNER CHANGES (tenancy R2c). The state row and the switch
+// are rows of the SINK, so each store has its own and neither is copied:
+//   - the new store starts with no state: its first sweep as the sink runs a
+//     check at once, and what it finds is on its FIRST day there — a tenant
+//     behind is a warning (mailed to nobody) and becomes an error on the next
+//     day's check, as for a newly found difference. The move itself mails no
+//     drift alert;
+//   - the store that was left keeps its row untouched. When the sink comes
+//     back, its `at` decides: within CHECK_EVERY_MS nothing runs; later, a
+//     check runs with the `since` days it kept, so a tenant still behind is
+//     an error at once (true: it has been behind since then);
+//   - so with the owner changing any number of times in a day — the fallback
+//     of lib/platformDb.js can do that — each store is checked at most once
+//     in CHECK_EVERY_MS, and holds at most ONE row per subject and UTC day
+//     (dedup_key). Two stores, never more: no storm;
+//   - the switch is not carried: a watch switched off on one store ('0') is
+//     on at the other until its own row says '0'.
 //
 // THE REFERENCE in this file's texts is the implicit tenant (lib/tenant.js
 // implicit()), whose handle the caller passes as `reference`, said by its id as
@@ -31,7 +50,12 @@
 //       tenants the time budget did not reach. reference = the code, when the
 //       reference schema could not be read.
 //       reason: 'no_tenants' | 'switched_off' | 'not_due' | 'error' (ours,
-//       and a call that did not name both handles)
+//       and a call that did not name both handles), with `code`: what
+//       stopped it. This file only logs that; the caller raises it on the
+//       sink (lib/alerting.js, schema_drift_not_run) — the sink may be what
+//       this file was not handed. The caller reads this file's state row
+//       for `at` (STATE_KEY, CHECK_EVERY_MS): that alert is an error only
+//       when no check has finished for more than a day past due.
 //
 // THE REFERENCE IS READ ONCE per run and every tenant is compared with that
 // one reading (as `tenants.js drift` does). When it cannot be read nothing is
@@ -294,7 +318,7 @@ async function run(handles, { tenants = [], poolFor, now = Date.now() } = {}) {
     return out;
   } catch (err) {
     console.error(`[schemaDriftWatch] the check did not finish (${codeOf(err)})`);
-    return { ...out, reason: 'error' };
+    return { ...out, reason: 'error', code: codeOf(err) };
   }
 }
 

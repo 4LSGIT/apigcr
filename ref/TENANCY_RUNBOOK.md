@@ -632,9 +632,10 @@ is who does it now.
 ## Alert mail on the platform tenant
 
 What a tenant other than the wired one needs before `lib/alerting.js` can
-mail an alert from its own database, and how the platform tenant is given
-it. Nothing here moves the operator's alerts: that is R2
-(`ref/plans.md`, "Platform tenant: the duties"); this is the ground under it.
+mail an alert from its own database, how the platform tenant is given it,
+and — last, "Moving the operator's alerts" — the switch that makes the
+platform tenant's database the operator's alert sink (R2,
+`ref/plans.md`, "Platform tenant: the duties").
 
 **What must exist, in the tenant's own schema.** The environment answers for
 the wired tenant only (`lib/firmConfig.js` `valueFor`), so every line is a row.
@@ -699,6 +700,106 @@ reschedules a recurring job from the time it was due, so a row that waited
 days for its tenant is run once a minute until it has caught up (harmless for
 the sweep, and true of every recurring job of a tenant that was suspended).
 `routes/alert-test.js` is not a test of any of this (a legacy mock feed).
+
+### Moving the operator's alerts to the platform tenant
+
+The operator's alerts (a 5xx, a crash, a registry or tenant fault, a held
+digest, schema drift) are written to ONE tenant's database and mailed by
+that tenant's sweep. Which one is env `ALERT_SINK` on the service
+(`lib/platformDb.js` `sinkOwner()`): exactly `platform` = the platform
+tenant's; unset = the wired tenant's (the firm's), as it has always been.
+The switch is NOT set. It is one environment variable; there is no
+migration and nothing to deploy with it.
+
+**What changes when it is set.** The operator reads System Alerts on the
+platform tenant's host, and the mail comes from the platform tenant's sender
+to its `alert_recipients`. The firm becomes "another tenant": its own 5xx,
+failed tick pass and failed boot step reach the operator as a coded row (ids
+and codes), and the text of a 5xx or a tick failure is in the firm's own
+System Alerts; the text of a failed boot step and of a process guard's fault
+is in the process log alone. The firm's own failure digest (its workflows,
+jobs, hooks) is unchanged and still goes to the firm's recipients.
+
+**Before.**
+1. The readiness gate says GO, today, for the platform tenant (step 6
+   above): `node scripts/tenantAlertReadiness.js --database <the platform
+   tenant's schema>`. A NO-GO is not flipped.
+2. The schema drift watch's switch is a row of the sink and is not carried:
+   if `schema_drift_watch` is `0` on the firm, set it on the platform tenant
+   too, or the watch is on again there.
+3. The last-resort webhook (`ALERT_LAST_RESORT_URL`) is set: after the flip
+   the platform's slot is the platform tenant's undelivered critical.
+4. `ALERT_SINK` is going to live in the service's configuration and nowhere
+   in the repository. The private export (`svpcac.export.yaml`,
+   `ref/INFRA_GCP.md`) and any JSON file kept for `--env-vars-file` do not
+   hold it until it is added: after the flip, export again, and add
+   `"ALERT_SINK": "platform"` to that JSON file. A service rebuilt from an
+   export made before the flip, or updated with an `--env-vars-file` that
+   lacks the name (that flag REPLACES every variable — the write-freeze
+   steps use it), comes up with the switch unset: the sink is the firm's
+   again, with no error and no alert, since unset is a valid setting. After
+   any rebuild or `--env-vars-file` deploy, read the value back:
+   `gcloud run services describe svpcac --region us-east1 --project lsg-api-425223 --format=export | grep -A1 ALERT_SINK`.
+
+**The flip.** `gcloud run services update svpcac --region us-east1 --project lsg-api-425223
+--update-env-vars ALERT_SINK=platform` (a new revision; the value is exact —
+`Platform` or `1` does not move the sink, and the log says so once).
+
+**What to watch, in this order.**
+1. The log of the new revision. At each boot there is one warning line
+   `[platformDb] env ALERT_SINK is "platform" and the platform tenant's
+   store cannot be had (no_platform_tenant)`: the sink is asked for before
+   the registry has loaded. It is followed by `the alert sink is the
+   platform tenant's again` the next time THAT instance is asked for the
+   sink: an alert it raises, or a sweep it happens to serve. So the second
+   line is on at least one instance within 15 minutes (the one that served
+   the sweep); an instance that served neither before it was scaled away
+   shows the first line alone, and that is not a fault. When the second
+   line is on NO instance after 15 minutes, do not wait for it; look at
+   what the sink's owner alone writes:
+   - on the platform tenant's schema, `SELECT `value` FROM app_settings
+     WHERE `key` = 'schema_drift_watch_state'` — only the sink owner's
+     sweep makes that row, so a row there with a `lease` or an `at` of
+     today means the platform tenant's sweep ran as the owner (no row is
+     made while `schema_drift_watch` is `0` there);
+   - a first line whose reason is anything but `no_platform_tenant`, or a
+     line `the alert sink is still the wired tenant's (… → <reason>)`, or
+     an `alert_sink_fallback` row on the firm (item 2): the sink is the
+     firm's, and the code says why;
+   - none of these and no state row: no sweep has run at all on the
+     platform tenant — item 3, and the readiness gate again.
+2. No `alert_sink_fallback` row in the FIRM's System Alerts. That row means
+   the switch is set and the platform tenant's database cannot be had from
+   this process (its code says why: `no_platform_tenant`, `not_active`,
+   `no_credentials`, `no_key`, `bad_credentials`, `no_handle`); the
+   operator's alerts are then written on the firm's store, as before the
+   flip, and nothing is lost. A warning when it starts, an error (mailed by
+   the firm's digest) once one process has been falling back for 15 minutes.
+3. Within 15 minutes, the platform tenant's sweep heartbeat moves
+   (Tenants page, or the readiness script again), and within a day a
+   `schema_drift` check has run there: the platform tenant's store starts
+   with no state, so its first sweep compares at once, and a tenant that is
+   behind is a WARNING on that first day whatever the firm's store said
+   (an error from the next day).
+4. No `alert_sink_stale` row in the FIRM's System Alerts. The firm's sweep
+   reads the platform tenant's heartbeat every 15 minutes and raises that
+   row when it is older than 45 minutes, missing, or cannot be read: a
+   warning the first time, an error from the next sweep that still finds it
+   (mailed by the firm's digest), then one an hour. It is the only thing
+   that notices the operator's sweep has stopped — keep the firm's
+   `alert_recipients` an address the operator reads.
+5. `schema_drift_not_run` on the sink: the daily watch could not run (a
+   code, and when a check last finished). A warning — one failure that a
+   good run follows never becomes more — and an error once no check has
+   finished for more than a day past the day it was due.
+
+**The way back.** `gcloud run services update svpcac --region us-east1 --project lsg-api-425223
+--remove-env-vars ALERT_SINK`. From the next alert on, everything is
+written on the firm's store again. Rows written on the platform tenant's
+store meanwhile stay there and are still mailed by its sweep; nothing is
+moved. The firm's drift state is as it was left: no check runs there for
+what remains of the 24 hours since its last one, and then a tenant still
+behind is an error at once.
 
 ## A migration on every tenant
 
@@ -889,10 +990,12 @@ node scripts/tenants.js drift [--only <slug>] [--json]
   blind after all or the schema has lost every trigger; look with
   `SHOW TRIGGERS` as root. `DRIFT_BLIND:views`: a view's text came back
   empty (no SHOW VIEW).
-- **Once a day, unasked.** The alert sweep of the wired tenant compares every active
+- **Once a day, unasked.** The alert sweep of the alert sink's owner — the wired
+  tenant, or the platform tenant once env `ALERT_SINK` is `platform` ("Moving the
+  operator's alerts" above) — compares every active
   tenant once in 24 hours (`services/platform/schemaDriftWatch.js`): the wired
   tenant's schema is read once and each tenant compared with that reading. A
-  tenant that is behind raises one alert a day in the wired tenant's alerts, kind
+  tenant that is behind raises one alert a day in that owner's alerts, kind
   `schema_drift`: a warning on the first day, an error from the second
   (errors are emailed). A tenant that is only ahead, or differs only in
   comments or unaccounted custom columns, raises nothing: this command and
@@ -902,12 +1005,15 @@ node scripts/tenants.js drift [--only <slug>] [--json]
   when the cause does not pass by itself (the account cannot see triggers
   or views, the schema is gone, access denied), else a warning the first
   day and an error from the second day in a row, so the watch cannot stay
-  blind unnoticed. Across instances one run takes the turn (a 30-minute
-  lease in a state row of the wired tenant's settings); the day is stamped when the
+  blind unnoticed. A watch that could not run at all raises
+  `schema_drift_not_run` (a code; a warning, an error once no check has
+  finished for more than a day past the day it was due).
+  Across instances one run takes the turn (a 30-minute
+  lease in a state row of the owner's settings); the day is stamped when the
   run finishes, so a run that died — or could not read the wired tenant — is tried
   again half an hour later. A run has 60 seconds; tenants it did not reach
-  come first the next day. Setting `schema_drift_watch` = `0` on the wired tenant
-  turns it off.
+  come first the next day. Setting `schema_drift_watch` = `0` on the owner's
+  settings turns it off.
 - **Automates it:** `drift` after every `migrate --apply` in the deploy
   pipeline, as the proof that the run reached everyone.
 

@@ -6365,7 +6365,8 @@ COMMENTs are the schema's documentation).
   entry (T8c, below), so its pools are opened by requests as well as by the
   per-tenant boot steps and the tick fan-out. The alert sink
   (`lib/platformDb.js`) is the main pool of its owner, `sinkOwner()` — the
-  implicit tenant.
+  implicit tenant, or the platform tenant while env `ALERT_SINK` is
+  `platform` and that tenant can be written to.
 
 **Creating a tenant (T8e)** — `services/platform/provisionTenant.js` (the
 steps; its header is the contract), `services/platform/schemaTemplate.js`
@@ -6554,8 +6555,21 @@ the Tenants page's "Schema check", and the daily watch
   TWO handles by name, `run({ reference, sink }, …)`: `reference` is read for
   its schema and nothing else and is always the implicit tenant's; `sink` is
   that sweep's own handle and holds the alerts, the state row and the switch
-  `schema_drift_watch`. Today they are the one handle; a call that does not
-  name both does not run. The state row
+  `schema_drift_watch`. While the implicit tenant owns the sink they are the
+  one handle; a call that does not name both does not run. State and switch
+  are the SINK's rows and are not copied when the owner changes: the new
+  store starts empty (its first check runs at once, what it finds is on its
+  first day there — a warning), the store that was left keeps its days, and
+  each store is checked at most once in 24 hours however often the owner
+  changes (the watch's header). A watch that COULD NOT RUN — it answered
+  `error` (with `code`), or its reference handle could not be had — raises
+  `schema_drift_not_run` on the sink, at most one row a day per severity
+  (`lib/alerting.js` `_driftNotRunSeverity`): a warning, and an error only
+  when the state row's `at` says no check has FINISHED for more than a day
+  past the day it was due (48 hours), so a failure that a good run follows
+  is never an error. Where no check ever finished (no `at`: a new sink) it
+  is a warning the first day and an error when the day before has a not-run
+  row; a state that cannot be read is an error. The state row
   `app_settings.schema_drift_watch_state` holds `lease` (one conditional
   UPDATE takes the turn for 30 minutes, so of several instances one
   compares), `at` (written when a run FINISHES — a run that died, or could
@@ -6905,7 +6919,8 @@ configurable), `lib/masterCredentials.js` (the cipher).
   `lib/tickFanOut.js`, `lib/frontDoor.js`, `lib/doorbellTenant.js`,
   `lib/roGrants.js`). Not for a tenant's own data.
 - **The sink has ONE owner (R2a)** — `platformDb.sinkOwner()`, whose answer is
-  the implicit (environment-wired) tenant. Nothing else says whose database
+  the implicit (environment-wired) tenant unless the switch below is set.
+  Nothing else says whose database
   the sink is: `platformDb()` is `tenantDb.getDb(sinkOwner())`, `owns(handle)`
   and `about(t)` ask it, and the sites that decide by tenant ask
   `isSinkOwner(t)` — (a) which database the operator's alert is written into
@@ -6915,8 +6930,7 @@ configurable), `lib/masterCredentials.js` (the cipher).
   this the owner's own sweep or delivery, which does the operator's extras
   (`lib/alerting.js`: the platform's last-resort slot, the schema drift
   watch). The owner is asked again at each alert and never kept, so an
-  answer that changes while the process runs is followed. Moving the sink to
-  the platform tenant is a change of that one function (R2c, `ref/plans.md`).
+  answer that changes while the process runs is followed.
   NOT the sink, and asked for by another name so they do not move with it —
   `platformDb.wiredDb()` / `ownsWired()`, the implicit tenant's main pool:
   `server.js`'s one bare call at load (a pool module that throws stops the
@@ -6930,6 +6944,42 @@ configurable), `lib/masterCredentials.js` (the cipher).
   new one; `tests/alertSinkOwner.seam.test.js` and `.alerting.test.js` put
   the platform tenant in the owner's place (wired tenant 3, as production)
   and show each site following.
+- **The switch and its fallback (R2c)** — env `ALERT_SINK`, read at each
+  call. Exactly `platform`: `sinkOwner()` answers `tenant.platform()` while
+  that tenant can be written to at that moment — the registry knows it, its
+  row is `active` (a suspended tenant's sweep does not run) and
+  `tenantDb.getDb` hands out its pool. Unset, blank or any other value: the
+  implicit tenant, as before (a value that is not understood is said once in
+  the log). The env is not set anywhere yet: setting it is the operator's
+  step (`ref/TENANCY_RUNBOOK.md`, "Alert mail on the platform tenant").
+  THE FALLBACK IS PERMANENT and decided inside `sinkOwner()`: the platform
+  tenant's login is a registry row, so the fault the sink must report can
+  take its handle away, and then the implicit tenant answers — `platformDb()`,
+  `owns()`, `about()` and `isSinkOwner()` agree because they all ask the one
+  function. A question asked while it decides (`lib/tenantDb.js` raising
+  about the platform tenant's own credential) is answered the implicit
+  tenant. A fallback is said: a log line per change, and on the WIRED store
+  one `alert_sink_fallback` row a day per severity (a code; a warning when
+  first used, an error after `FALLBACK_ERROR_MS` in one process; before the
+  registry's first load it waits `FALLBACK_BOOT_GRACE_MS`, since
+  `startup/init.js` asks for the sink before `server.js` loads the
+  registry). It sees a handle that cannot be HAD, not a database that does
+  not answer: that is the watchdog's. THE WATCHDOG (`lib/alerting.js`
+  `_watchSink`): the wired tenant's sweep, whenever it is not the sink's
+  owner, reads the sink's `alert_last_sweep_at` (one read, 5 s) and raises
+  `alert_sink_stale` on its OWN store when that is older than 45 minutes,
+  absent, not a time or unreadable — a warning first, an error when a sweep
+  of this hour or the hour before found it too, then one error row an hour.
+  The row's text differs by verdict: a heartbeat that was read means the
+  operator's alerts are recorded there and not mailed; `unread:<code>` means
+  they may not be recorded at all (process log only). A watchdog that could
+  not ask (the sink's handle threw) logs it and answers
+  `sink_watch.code` = `not_run:<code>` in the sweep's result.
+  With the firm no longer the owner it is "another tenant": its 5xx, failed
+  tick pass and failed boot step reach the operator as a coded row (above).
+  `tests/alertSinkOwner.flip.test.js`, `.boot.test.js`, `.watch.test.js`,
+  and `.real.test.js` (the fallback through the real alert(), tenantDb and
+  platformDb together: a credential that does not decrypt).
 - **What the sink may be told (T8d-3)** — it is a tenant's database (its
   owner's — the implicit one's), so the TEXT of a fault met for any other tenant never goes
   into it. `platformDb.about(t)` → `{full, tenantId}`: `full` for the sink's

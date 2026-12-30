@@ -76,7 +76,10 @@ const STATE = {
   // T8d-3: another tenant's budget of operator notices — keyed `t<tenant id>:<kind>`
   'lib/operatorNotice.js': { spent: 'T' },
   // R2a: a test seam — a function answering in sinkOwner()'s place, null outside a test (tests/alertSinkOwner.seam.test.js); whose database the sink is, is no tenant's own fact
-  'lib/platformDb.js': { ownerForTest: 'P' },
+  // R2c: choosing — sinkOwner() is deciding (a question asked meanwhile is answered the wired tenant); fallback — the
+  // fallback in use and what was told of it (a code, times); saidEnv — the value of env ALERT_SINK last said as not
+  // understood. One alert sink per process: none is a tenant's own fact
+  'lib/platformDb.js': { ownerForTest: 'P', choosing: 'P', fallback: 'P', saidEnv: 'P' },
   'lib/portalCardEngine.js': { _alertedCardKeys: 'T' },
   'lib/publicHosts.js': { states: 'T', loadTimeoutMs: 'P', viaTenantDb: 'P', readers: 'T' },
   // looks — when each tenant's read-only pool was last looked at and what was alerted: a WeakMap keyed by that pool
