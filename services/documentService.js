@@ -1433,8 +1433,28 @@ function _placeOf(path, name) {
   return _placeColumns(nm, path, path.toLowerCase());
 }
 
+// A row of storage that people manage themselves (capabilities.humanManaged —
+// Dropbox) is placed by the SYNC: its path is what the provider said, and a
+// row moved here would disagree with the provider until the next sync wrote
+// it back (storage-seam D5c-2e-2). Refused, whatever the new place is. A
+// source no provider is registered for is not refused: nothing mirrors it.
+function _refuseHumanManaged(row) {
+  let provider;
+  try {
+    provider = require('./documentSourceService').get(row.source);   // deferred require (convention)
+  } catch (err) {
+    if (/^unknown document source\b/.test((err && err.message) || '')) return;
+    throw err;
+  }
+  if (provider && provider.capabilities && provider.capabilities.humanManaged === true) {
+    throw _placeError('DOC_PLACE_HUMAN_MANAGED',
+      `document ${row.id} is in storage people manage themselves (${row.source}): move or rename the file there, and the sync moves the row`);
+  }
+}
+
 /** Write `next` (from _placeOf) over the row `prior`; the shared body of moveRow and renameRow. */
 async function _placeRow(db, prior, next, opts) {
+  _refuseHumanManaged(prior);
   const cols = Object.keys(next);
   if (cols.every((k) => (prior[k] ?? null) === (next[k] ?? null))) return prior;
 
@@ -1471,7 +1491,9 @@ async function _placeRow(db, prior, next, opts) {
  * does NOT look for a row already at that path: the caller asks
  * freeLogicalPath first, as the upload commits do. On Dropbox a row follows
  * the file through upsertFromEntry with the entry the provider's move
- * answered, never through here.
+ * answered, never through here: a row whose source's provider is
+ * human-managed is REFUSED (DOC_PLACE_HUMAN_MANAGED), before anything is
+ * written and whatever the new place is.
  *
  * A missing row yields null. With nothing to change, returns the current row
  * unchanged, writes nothing and emits nothing. Status and pending_delete_at
@@ -1487,7 +1509,8 @@ async function _placeRow(db, prior, next, opts) {
  * @param {object} [opts] — { events?, eventSource?, actorUserId? }
  * @returns {Promise<object|null>} the row as it is now
  * @throws Error with .code DOC_PLACE_PATH_REQUIRED | DOC_PLACE_NAME_REQUIRED |
- *         DOC_PLACE_NAME_MISMATCH (status 400), before anything is read
+ *         DOC_PLACE_NAME_MISMATCH (status 400), before anything is read;
+ *         DOC_PLACE_HUMAN_MANAGED (status 400) once the row is read
  */
 async function moveRow(db, id, place, opts = {}) {
   const { path, name } = place || {};
@@ -1511,7 +1534,7 @@ async function moveRow(db, id, place, opts = {}) {
  * @param {object} [opts] — as moveRow
  * @returns {Promise<object|null>}
  * @throws Error with .code DOC_PLACE_NAME_REQUIRED | DOC_PLACE_NAME_INVALID |
- *         DOC_PLACE_NO_PATH (status 400)
+ *         DOC_PLACE_NO_PATH | DOC_PLACE_HUMAN_MANAGED (status 400)
  */
 async function renameRow(db, id, newName, opts = {}) {
   if (typeof newName !== 'string' || newName === '') {

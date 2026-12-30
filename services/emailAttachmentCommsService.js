@@ -29,7 +29,10 @@
  *       only, never the target.
  *   caseFolders(db, userId, {case_id})
  *       The case Dropbox folder's subfolders (one recursive listing, folders
- *       only, ≤ FOLDERS_DEPTH levels) — the dialog's folder choices.
+ *       only, ≤ FOLDERS_DEPTH levels) — the dialog's folder choices. On
+ *       storage that cannot list (a case bound by its path, D5c-2e-2): the
+ *       folders the documents registry derives under that path, and the
+ *       firm's template subfolders for the case.
  *   fileOne(db, userId, messageId, {case_id, parts, confirm?, move?, link?, batch?, folder?})
  *       One email: moves its elsewhere-filed parts here when asked
  *       (refileMessageAttachments — the whole email's filed parts go
@@ -295,8 +298,25 @@ async function caseFolders(db, userId, body) {
   const [[c]] = await db.query('SELECT case_id FROM cases WHERE case_id = ? LIMIT 1', [caseId]);
   if (!c) throw httpError(404, 'Case not found');
   const out = { case_id: c.case_id, folders: [], truncated: false, reason: null };
-  const link = (await require('./entityFolderService').caseFolderLink(db, c.case_id)).link;   // lazy (convention); the binding (the record, D3d-2)
-  if (!link) return { ...out, reason: 'no_case_folder' };
+  const bound = await require('./entityFolderService').caseFolderLink(db, c.case_id);   // lazy (convention); the binding (the record, D3d-2)
+  const link = bound.link;
+  if (!link) {
+    // Storage without human links (D5c-2e-2): a bound case is bound by its PATH,
+    // and no provider lists it. The choices are the folders the registry
+    // derives from the rows under that path and the firm's template subfolders
+    // for the case (emailAttachmentFilingService.registryCaseFolders) — the
+    // same answer shape, no provider call.
+    if (!bound.bound || !bound.path) return { ...out, reason: 'no_case_folder' };
+    let known;
+    try {
+      known = await filing().registryCaseFolders(db, c.case_id, bound.path);
+    } catch (err) {
+      return { ...out, reason: 'unavailable', error: (err && err.message) || 'the folder list could not be read' };
+    }
+    const shown = known.folders.filter(rel => rel.split('/').length <= FOLDERS_DEPTH)
+      .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+    return { ...out, folders: shown.slice(0, FOLDERS_MAX), truncated: known.truncated || shown.length > FOLDERS_MAX };
+  }
   const sources = require('./documentSourceService');   // lazy (convention)
   const storage = sources.get(sources.configured());   // D3e: the configured provider
   let listing;

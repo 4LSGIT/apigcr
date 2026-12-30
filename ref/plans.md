@@ -5060,16 +5060,63 @@ appointment came from"). The rest:
   mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
   `storage_folders` (the default path gives `Potential - Mediation`).
 
+## From the storage-seam arc — D5c-2e-2 (2026-12-30) — deferred
+
+Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
+
+- **The Comms dialog's own words.** `public/comms.html` (the folder choice of the
+  File attachments dialog) says "The case has no Dropbox folder yet" and "Dropbox did
+  not answer" for the `no_case_folder` and `unavailable` answers, on every provider.
+  The page was not edited in this slice (another session held its message list).
+- **An unbound case has no folder choices there.** `caseFolders` answers
+  `no_case_folder` for a case with no binding, as on Dropbox. On such storage the
+  first filing binds the case's path with no word, so the picker could offer the
+  template's subfolders before that. Not a gate.
+- **The template's subfolder names are worked out twice.**
+  `emailAttachmentFilingService.templateSubfolders` repeats the stage rule, the
+  placeholder values and the per-segment trim of `caseService.ensureCaseDropboxFolder`
+  (it could not call it: that function writes). One exported helper in `caseService`,
+  used by both, is the single home. Until then a new placeholder is added in two
+  places. Not a gate.
+- **The upload notices still say Dropbox.** `emailAttachmentNotice` keys its words on
+  the result's `folder_in_app`, and only `emailAttachmentFilingService` sets it.
+  `clientUploadCompletionService` (docReq, the portal) builds its own result and does
+  not, so its notice writes "Dropbox:" and "Check the Dropbox folder." there. The
+  notice already holds the other wording (`KINDS.upload.notFiledBodyInApp`).
+- **The unsorted folder has no page.** A notice for files filed to the unsorted
+  folder names the folder as text and links each file by its document id; there is no
+  folder to open, because the app has no view of a folder that is not a case's or a
+  contact's.
+- **A refile's row move and its filing-row update are two statements.** When the
+  second fails the `documents` row is in the case and `mail_attachment_filings` still
+  names the old path; the next refile reads the row, finds the file already there and
+  rewrites the filing row. The name check and the move are not one step either (the
+  2c item below).
+- **The template's folders are worked out when asked.** `templateSubfolders` reads
+  the case as it is NOW: a case that has gained a docket number since its folder was
+  made is offered the active stage's names, a `{{date}}` name is today's, a renamed
+  contact gives a new name. Harmless while a folder there is a projection of the rows
+  under it (a name nobody files into never exists); it would not be on storage that
+  makes real folders. It also leaves out an empty path level (`A//B` reads `A/B`, an
+  empty name is no folder), which `ensureCaseDropboxFolder` hands the provider as
+  written: a picker entry cannot hold one. Not a gate.
+- **A refile to the unsorted folder keeps a machine path-link to its case.** The
+  reconcile after a keyed refile keeps the case refiled to whatever the placement, so
+  a file in the unsorted folder can hold a `path` link (no author) to a case whose
+  folder it is not under; a later case-scoped retraction of that case's path-links
+  would take it. Not a gate.
+- **The moved row's event says `via: 'sync'`.** The refile registers the entry the
+  provider's `move` answered through `upsertFromEntry`, as the Dropbox branch does, so
+  `document.updated` carries `extra.via` `'sync'`, not `'move'` (`moveRow`'s word). A
+  rule that tells the two apart sees a refile as a sync there.
+- **Words.** The column names `dropbox_id` / `dropbox_path`, the internal functions'
+  descriptions (`lib/internal_functions/emailAttachments.js`) and the filer's own
+  header name Dropbox on every provider (D5b's rename).
+
 ## From the storage-seam arc — D5c-2e-1 (2026-12-30) — deferred
 
 Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
 
-- **`moveRow` and `renameRow` take a row of any source.** On a Dropbox row they
-  rewrite the path the sync wrote, and the registry disagrees with Dropbox until the
-  next sync. Their header says they are for storage whose paths live only in the row;
-  nothing enforces it. The first caller (D5c-2e-2 or later) either passes through a
-  guard on the row's provider, or the functions refuse a human-managed source. Found
-  in review; not a gate while no caller exists.
 - **A server-side upload whose registration fails is an object with no row.**
   `filePlacementService.placeAndRegister`, `esignFilingService` and the free-look
   route register through `registerWrittenSafe`, which never throws: on Dropbox the
@@ -5093,11 +5140,11 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
   reads, the upload stores, the registration writes: two placements of one name
   at one moment are two rows at one path (the 2c item below). `listFolder`
   answers both.
-- **`listFolder` has no reader.** The listing readers (`storage_list`, the email
-  filers' name comparison, the court filing's folder reads, the attachment folder
-  picker) still call the provider's `list`, which refuses on such storage. Moving
-  them is D5c-2e. Recursive, its folders are derived from the rows it read, so a
-  truncated answer can lack folders; a picker over a large tree wants its own
+- **`listFolder` has two readers.** The email filers' name comparison and the
+  attachment folder picker read it (D5c-2e-2); `storage_list` and the court filing's
+  folder reads still call the provider's `list`, which refuses on such storage.
+  Moving them is D5c-2e. Recursive, its folders are derived from the rows it read, so
+  a truncated answer can also lack folders; a picker over a large tree wants its own
   statement.
 - **`moveRow` announces every row.** It has no `emit: false`. A folder move on
   such storage is one `moveRow` per file and one `document.updated` apiece; the

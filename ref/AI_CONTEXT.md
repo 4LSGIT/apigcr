@@ -4180,6 +4180,32 @@ file by the id the upload answered, never by its path
 (`filePlacementService.placeAndRegister`, `esignFilingService`, the free-look
 fallback). A new server-side uploader does the same in its own slice. What is
 not done: `ref/plans.md`, "D5c-2e-1".
+**The email-attachment filer on such storage (storage-seam D5c-2e-2):**
+`moveRow` / `renameRow` refuse a row of human-managed storage
+(`DOC_PLACE_HUMAN_MANAGED`): on Dropbox a row is placed by the sync and nothing
+else. `mail_attachment_filings.dropbox_id` holds the external id of the
+CONFIGURED source's row — a Dropbox id or a key — and `dropbox_path` the path;
+neither column is renamed. Invariants of
+`emailAttachmentFilingService.refileMessageAttachments` where
+`duplicateNamesAllowed()` is true: the file is read from its `documents` row
+(by key, else by `document_id` of this source), never from the provider's
+`stat`; the new name is `freeLogicalPath`'s, the file's own key excepted; the
+entry the provider's `move` answers is registered with `atomic: true`, and that
+registration is the row move — the row and its case link in one transaction, so
+a failed one moved nothing: a failed part, the row, its links and the filing row
+untouched; the machine's path-links to every case but the one refiled to are
+removed there and then (`reconcilePathLinks`, the target case always kept), for
+a file already in place too, because no sync follows and a try that stopped
+after the row moved leaves them to the next one. A provider without human links
+is never asked for a folder link: `folder_link` is null, the filing result says
+`folder_in_app: true` with `documents_link` (the case's Documents tab) and a
+per-file `shellLinks.documentLink`, and `emailAttachmentNotice` keys its words
+on that flag alone — a result without it renders as it always did. A case bound
+by its path is listed from the registry: `registryCaseFolders` (the folders
+`listFolder` derives, plus the firm's template subfolders for the case, which
+nothing records there until a file is filed into one) is the ONE set behind both
+`alignCaseFolder` and the Comms folder picker. Not done: `ref/plans.md`,
+"D5c-2e-2".
 **Per-file reporting + lost-batch recovery (S3, 2026-11-19):** both upload
 pages mint a batch key per run and report each file as it lands
 (`upload-landed`, fetch keepalive) into `client_upload_batches`

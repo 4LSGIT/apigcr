@@ -23,6 +23,12 @@
  * the file), and a case with a Docs Needed list gets its link, its open items
  * and "check them off" in the instructions (`docs_checklist`).
  *
+ * STORAGE WITHOUT HUMAN LINKS (storage-seam D5c-2e-2): a result that says
+ * `folder_in_app: true` came from storage whose folders are shown in the app.
+ * It has no `folder_link`; the folder is named "Folder:" and never "Dropbox",
+ * and the folder button opens `documents_link` (the case's Documents tab) when
+ * the result carries one. A result without the flag renders exactly as before.
+ *
  * withOptions: the request_decision variant. The where-box carries the literal
  * token [[options_html]], which request_decision replaces with one button per
  * option. Because request_decision expands [[…]] tokens in its email_html and
@@ -203,6 +209,7 @@ const KINDS = Object.freeze({
     footer: 'Sent automatically by YisraCase.',
     nothingHeadline: 'Upload (no files)', noneHead: 'No files', noneBody: 'No files were reported.',
     notFiledBody: 'None of the files could be found where they should have landed. Check the Dropbox folder.',
+    notFiledBodyInApp: 'None of the files could be found where they should have landed. Check the case\'s documents.',
   }),
 });
 
@@ -260,6 +267,7 @@ function render({ result, subjectPrefix = 'Emailed files — ', title, withOptio
   const unsorted = r.placement === 'unsorted';
   const nAll = files.length + skipped.length;
   const dl = r.docs_checklist && r.docs_checklist.link ? r.docs_checklist : null;   // the client's Docs Needed list
+  const inApp = r.folder_in_app === true;   // storage without human links: no Dropbox word, no folder link (header)
 
   // ── subject ──
   let outcome;
@@ -284,7 +292,7 @@ function render({ result, subjectPrefix = 'Emailed files — ', title, withOptio
   } else if (!landed.length) {
     tone = TONE.failed;
     whereHead = 'Nothing was filed';
-    whereBody = K.notFiledBody;
+    whereBody = (inApp && K.notFiledBodyInApp) || K.notFiledBody;
   } else if (caseId && !unsorted) {
     tone = TONE.case;
     whereHead = `Filed to case ${caseId}`;
@@ -300,13 +308,14 @@ function render({ result, subjectPrefix = 'Emailed files — ', title, withOptio
   }
   const links = [];
   if (r.folder_link) links.push(button(r.folder_link, 'Open the Dropbox folder', true));
+  else if (inApp && r.documents_link) links.push(button(r.documents_link, 'Open the case documents', true));
   if (caseId && r.case_link) links.push(button(r.case_link, `Open case ${caseId} in YisraCase`));
   if (dl) links.push(button(dl.link, 'Open the Docs Needed list'));
   if (!caseId && r.contact_link && match.contact) links.push(button(r.contact_link, `Open ${match.contact.name || 'the contact'} in YisraCase`));
   const cands = (!caseId || unsorted) && Array.isArray(match.candidates) ? match.candidates : [];
   const candHtml = candidatesHtml(cands, r.app_url);
   const folderLine = r.folder_path
-    ? `<div style="${F}font-size:12px;color:#475467;margin-top:8px;word-break:break-all;">Dropbox: ${esc(r.folder_path)}</div>`
+    ? `<div style="${F}font-size:12px;color:#475467;margin-top:8px;word-break:break-all;">${inApp ? 'Folder' : 'Dropbox'}: ${esc(r.folder_path)}</div>`
     : '';
   const dn = docsNeeded(dl);
   const dlHtml = dn ? dn.html : '';
@@ -356,8 +365,9 @@ function render({ result, subjectPrefix = 'Emailed files — ', title, withOptio
   t.push('');
   t.push(`${whereHead}. ${whereBody}`);
   for (const c of cands) t.push(candidateLine(c));
-  if (r.folder_path) t.push(`Dropbox: ${r.folder_path}`);
+  if (r.folder_path) t.push(`${inApp ? 'Folder' : 'Dropbox'}: ${r.folder_path}`);
   if (r.folder_link) t.push(`Folder: ${r.folder_link}`);
+  else if (inApp && r.documents_link) t.push(`Documents: ${r.documents_link}`);
   if (caseId && r.case_link) t.push(`Case: ${r.case_link}`);
   if (dn) t.push(...dn.text);
   t.push('');
@@ -455,8 +465,12 @@ function renderDigest({ results, checklists = {}, subjectPrefix = 'Emailed files
   t.push(headline);
   const folderLines = (grp) => [...new Set(grp.map(r => r.folder_path).filter(Boolean))];
   const folderLinks = (grp) => [...new Map(grp.filter(r => r.folder_link).map(r => [r.folder_path || r.folder_link, r.folder_link])).values()];
-  const folderHtml = (paths) => paths.map(p =>
-    `<div style="${F}font-size:12px;color:#475467;margin-top:8px;word-break:break-all;">Dropbox: ${esc(p)}</div>`).join('');
+  // storage without human links (header): the group's results say so; "Folder", and the case's Documents tab for a button
+  const inAppOf = (grp) => grp.some(r => r.folder_in_app === true);
+  const wordOf = (grp) => (inAppOf(grp) ? 'Folder' : 'Dropbox');
+  const docsLinks = (grp) => (inAppOf(grp) ? [...new Set(grp.filter(r => !r.folder_link && r.documents_link).map(r => r.documents_link))] : []);
+  const folderHtml = (paths, word = 'Dropbox') => paths.map(p =>
+    `<div style="${F}font-size:12px;color:#475467;margin-top:8px;word-break:break-all;">${word}: ${esc(p)}</div>`).join('');
   const buttonsHtml = (bs) => (bs.length ? `<div style="margin-top:12px;">${bs.join('')}</div>` : '');
   for (const k of keys) {
     const grp = groups.get(k);
@@ -464,6 +478,8 @@ function renderDigest({ results, checklists = {}, subjectPrefix = 'Emailed files
     const n = grp.reduce((a, r) => a + landedOf(r).length, 0);
     const paths = folderLines(grp);
     const links = folderLinks(grp);
+    const word = wordOf(grp);
+    const docs = docsLinks(grp);
     t.push('');
     if (k !== 'unsorted') {
       const caseId = k.slice(5);
@@ -474,13 +490,15 @@ function renderDigest({ results, checklists = {}, subjectPrefix = 'Emailed files
           : 'and move them where they belong in the case folder.');
       const bs = [
         ...links.map((l, i) => button(l, links.length > 1 ? `Open Dropbox folder ${i + 1}` : 'Open the Dropbox folder', true)),
+        ...docs.map(l => button(l, 'Open the case documents', true)),
         ...(lastR.case_link ? [button(lastR.case_link, `Open case ${caseId} in YisraCase`)] : []),
         ...(dn ? [button(checklists[caseId] ? checklists[caseId].link : lastR.docs_checklist.link, 'Open the Docs Needed list')] : []),
       ];
-      boxes.push(whereBox(TONE.case, head, body.trim(), folderHtml(paths) + (dn ? dn.html : '') + buttonsHtml(bs)));
+      boxes.push(whereBox(TONE.case, head, body.trim(), folderHtml(paths, word) + (dn ? dn.html : '') + buttonsHtml(bs)));
       t.push(`${head}. ${body.trim()}`);
-      for (const p of paths) t.push(`Dropbox: ${p}`);
+      for (const p of paths) t.push(`${word}: ${p}`);
       for (const l of links) t.push(`Folder: ${l}`);
+      for (const l of docs) t.push(`Documents: ${l}`);
       if (lastR.case_link) t.push(`Case: ${lastR.case_link}`);
       if (dn) t.push(...dn.text);
     } else {
@@ -493,13 +511,13 @@ function renderDigest({ results, checklists = {}, subjectPrefix = 'Emailed files
         ...links.map((l, i) => button(l, links.length > 1 ? `Open Dropbox folder ${i + 1}` : 'Open the Dropbox folder', true)),
         ...(withContact ? [button(withContact.contact_link, `Open ${withContact.match.contact.name || 'the contact'} in YisraCase`)] : []),
       ];
-      boxes.push(whereBox(TONE.unsorted, head, body, candidatesHtml(cands, appUrl) + folderHtml(paths) +
+      boxes.push(whereBox(TONE.unsorted, head, body, candidatesHtml(cands, appUrl) + folderHtml(paths, word) +
         (withOptions
           ? `<div style="${F}font-size:13px;font-weight:600;color:#1d2433;margin:12px 0 6px;">Which case? Every unsorted file in this notice moves there when you choose.</div>[[options_html]]`
           : '') + buttonsHtml(bs)));
       t.push(`${head}. ${body}`);
       for (const c of cands) t.push(candidateLine(c));
-      for (const p of paths) t.push(`Dropbox: ${p}`);
+      for (const p of paths) t.push(`${word}: ${p}`);
       for (const l of links) t.push(`Folder: ${l}`);
     }
   }

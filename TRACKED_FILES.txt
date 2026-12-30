@@ -2965,6 +2965,8 @@ tests/storageSeamD5c2dCompletion.test.js
 tests/storageSeamD5c2dSenders.test.js
 tests/storageSeamD5c2e1Registry.mysql.test.js
 tests/storageSeamD5c2e1Writers.test.js
+tests/storageSeamD5c2e2EmailFiling.test.js
+tests/storageSeamD5c2e2Refile.mysql.test.js
 tests/storageService.putStream.tenant.test.js
 tests/su.stepup.test.js
 tests/systemAlertStatusFn.test.js

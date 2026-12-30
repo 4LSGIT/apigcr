@@ -277,7 +277,7 @@ describe('every storage writer asks at the point of use (source)', () => {
     'services/esignFilingService.js': 1,
     'services/documentGenerateService.js': 1,
     'services/formPdfService.js': 1,
-    'services/emailAttachmentFilingService.js': 2,
+    'services/emailAttachmentFilingService.js': 3,   // + the case folder template's subfolders, read for storage that cannot list (D5c-2e-2)
     'services/caseService.js': 1,
     'routes/freelook.js': 1,
   };

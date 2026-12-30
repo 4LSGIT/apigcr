@@ -184,10 +184,10 @@ maybe('email attachments S1/S2 on real MySQL', () => {
     return id;
   }
   async function kase(id, stage, phase, { dropbox = null, opened = '2026-10-01', number = null, numberFull } = {}) {
-    await q(`INSERT INTO cases (case_id, case_stage, pipeline_phase, case_type, case_number, case_number_full, case_dropbox, case_open_date)
-             VALUES (?, ?, ?, 'Bankruptcy', ?, ?, ?, ?)`,
-    [id, stage, phase, number, numberFull === undefined ? `26-${id.slice(0, 5)}` : numberFull, dropbox, opened]);
-    // D3d-2: the binding IS the case folder link (the column above is inert; it goes in D3d-3)
+    await q(`INSERT INTO cases (case_id, case_stage, pipeline_phase, case_type, case_number, case_number_full, case_open_date)
+             VALUES (?, ?, ?, 'Bankruptcy', ?, ?, ?)`,
+    [id, stage, phase, number, numberFull === undefined ? `26-${id.slice(0, 5)}` : numberFull, opened]);
+    // D3d-2: the binding IS the case folder link (cases.case_dropbox is gone since D3d-3)
     if (dropbox) await q("INSERT INTO entity_folders (entity_kind, entity_id, source, human_link) VALUES ('case', ?, 'dropbox', ?)", [id, dropbox]);
   }
   const relate = (caseId, contactId, type = 'Primary') =>

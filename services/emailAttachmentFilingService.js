@@ -67,6 +67,18 @@
  * Per-file failures (mail server unreachable, the message deleted, Dropbox
  * down) are RESULTS — listed in the notice so a person finishes the job; a
  * re-run later files only what is still missing. Each fetch gets one retry.
+ *
+ * ── STORAGE THAT HANDS OUT KEYS (storage-seam D5c-2e-2) ─────────────────────
+ * Where the firm's provider keeps a file under a key and its name and folder
+ * only in the `documents` row (services/gcsDocumentProvider.js), the same
+ * pipeline runs with four differences: the id stamped on a filed row is that
+ * key (the column keeps its name, dropbox_id); a refile reads the file from
+ * its row and the registry gives the name (_keyedMove); no folder link is
+ * asked for — the result says `folder_in_app`, with the case's Documents tab
+ * as `documents_link` and each file linked by its document id; and the case
+ * folder's folders are read from the registry and the firm's template
+ * (registryCaseFolders), since such storage lists nothing. On Dropbox nothing
+ * here changes.
  */
 
 'use strict';
@@ -114,6 +126,9 @@ const docIngest = () => require('./documentIngestService');
 const uploadTarget = () => require('./uploadTargetService');
 const digest = () => require('./emailAttachmentDigestService');
 const docsLog = () => require('./docsIntakeLog');
+const sources = () => require('./documentSourceService');
+const documents = () => require('./documentService');
+const entityFolders = () => require('./entityFolderService');
 
 /** The `source` this service writes on its case-log rows (docsIntakeLog): automation unless a caller says otherwise. */
 const LOG_SOURCES = Object.freeze(['email', 'comms']);
@@ -190,8 +205,15 @@ function exactFolder(raw) {
 async function alignCaseFolder(db, caseId, rel) {
   if (!caseId || !rel) return rel;
   try {
-    const link = (await require('./entityFolderService').caseFolderLink(db, caseId)).link || '';   // deferred (convention); D3b-1: the binding, then the legacy column
-    if (!link) return rel;
+    const bound = await require('./entityFolderService').caseFolderLink(db, caseId);   // deferred (convention); D3b-1: the binding, then the legacy column
+    const link = bound.link || '';
+    if (!link) {
+      // Storage without human links (D5c-2e-2): the binding is the folder's path
+      // and no provider lists it. The names compared are the registry's and the
+      // firm's template subfolders — the set the folder picker shows.
+      if (!bound.bound || !bound.path) return rel;
+      return alignWith(rel, (await registryCaseFolders(db, caseId, bound.path)).folders);
+    }
     const ctx = await storage().context(db);
     let parent = await storage().resolveHumanLink(db, link, { expectFolder: true }, ctx);
     const segs = rel.split('/');
@@ -210,6 +232,121 @@ async function alignCaseFolder(db, caseId, rel) {
     console.warn(`${LOG_TAG} case ${caseId}: folder names not compared (${err && err.message}) — filing to "${rel}" as written`);
     return rel;
   }
+}
+
+// One level at a time, as alignCaseFolder compares a Dropbox listing: an exact
+// name wins, else the first equal to it with the edges trimmed and letter case
+// ignored; a segment with no match, and everything under it, is kept as
+// written. `known` holds folders relative to the case folder ('A/b'). A parent
+// is compared in lower case: the registry spells each folder from its own rows.
+function alignWith(rel, known) {
+  const segs = rel.split('/');
+  const out = [];
+  for (let i = 0; i < segs.length; i++) {
+    const under = out.join('/').toLowerCase();
+    const names = [];
+    for (const k of known) {
+      const cut = k.lastIndexOf('/');
+      if ((cut < 0 ? '' : k.slice(0, cut)).toLowerCase() === under) names.push(k.slice(cut + 1));
+    }
+    const want = segs[i].trim().toLowerCase();
+    const hit = names.includes(segs[i]) ? segs[i] : names.find(n => n.trim().toLowerCase() === want);
+    if (!hit) return [...out, ...segs.slice(i)].join('/');
+    out.push(hit);
+  }
+  return out.join('/');
+}
+
+// Entries read for one case folder's registry listing (files too: a folder is
+// derived from the rows under it).
+const REGISTRY_LIST_MAX = 4000;
+
+// The subfolder names the firm's folder template gives THIS case
+// (app_settings storage_folders, its `case` block; the code default per
+// tenant) — what caseService.ensureCaseDropboxFolder hands the provider when
+// it makes the folder: the same stage rule, the same placeholder values, the
+// same per-segment trim. Read-only. On storage whose folders are a projection
+// nothing records these until a file is filed into one, so the registry alone
+// would never offer them. A template naming {{contact_folder}} is left out
+// (that value is made by a write). Best effort: [] when it cannot be read.
+async function templateSubfolders(db, caseId) {
+  try {
+    const caseService = require('./caseService');   // deferred require (convention)
+    const [[c]] = await db.query(
+      'SELECT case_id, case_type, case_subtype, case_number, case_number_full FROM cases WHERE case_id = ? LIMIT 1', [String(caseId)]);
+    if (!c) return [];
+    const [[contact]] = await db.query(
+      `SELECT c.contact_name, c.contact_lfm_name
+         FROM case_relate cr
+         JOIN contacts c ON c.contact_id = cr.case_relate_client_id
+        WHERE cr.case_relate_case_id = ?
+        ORDER BY (cr.case_relate_type = 'Primary') DESC, cr.case_relate_client_id ASC
+        LIMIT 1`, [String(caseId)]);
+    const shortNum = c.case_number || '';
+    const fullNum = c.case_number_full || '';
+    const stage = (shortNum || fullNum) ? 'active' : 'potential';
+    const values = {
+      case_id: c.case_id,
+      case_type: c.case_type || 'Other',
+      case_subtype: c.case_subtype || '',
+      case_number: shortNum,
+      case_number_full: fullNum,
+      number: fullNum || shortNum || c.case_id,
+      case_type_full: caseService.caseTypeFull(c.case_type, c.case_subtype),
+      lfm_name: (contact && contact.contact_lfm_name) || 'Unknown',
+      contact_name: (contact && contact.contact_name) || 'Unknown',
+      date: DateTime.now().setZone(firmTz()).toFormat('yyyy-LL-dd'),
+    };
+    const stageMap = (await caseService._loadCaseFolderTemplates(db))[stage] || {};
+    const templates = Array.isArray(stageMap.subfolders)
+      ? stageMap.subfolders
+      : require('../lib/storageDefaults').storageDefault('dropbox_case_folder_templates')[stage].subfolders;   // per tenant, at the point of use
+    const out = [];
+    for (const t of templates) {
+      if (typeof t !== 'string' || /\{\{contact_folder\}\}/.test(t)) continue;
+      const name = t.replace(/\{\{(\w+)\}\}/g, (m, k) => (k in values ? values[k] : m))
+        .split('/').map(seg => seg.replace(/[. ]+$/, '')).filter(seg => seg !== '').join('/');
+      if (name && !out.includes(name)) out.push(name);
+    }
+    return out;
+  } catch (err) {
+    console.warn(`${LOG_TAG} case ${caseId}: the folder template's subfolders were not read (${err && err.message})`);
+    return [];
+  }
+}
+
+// THE CASE FOLDER'S FOLDERS ON STORAGE THAT CANNOT LIST (D5c-2e-2). The
+// provider holds keys and knows no folder, so the answer is the registry's
+// (documentService.listFolder: every folder a live row of the configured
+// source passes through under `root`, the case's bound path) UNION the firm's
+// template subfolders for the case, with each one's parents. Relative to the
+// case folder, the registry's spelling first; one folder per lower-case path,
+// as the registry counts them. Used by alignCaseFolder and by the Comms folder
+// picker (emailAttachmentCommsService.caseFolders).
+// THROWS what listFolder throws — each caller decides what a failed read means.
+async function registryCaseFolders(db, caseId, root) {
+  const base = String(root).replace(/\/+$/, '');
+  const listing = await documents().listFolder(db, sources().configured(), base, { recursive: true, limit: REGISTRY_LIST_MAX });
+  const baseLower = base.toLowerCase();
+  const seen = new Set();
+  const folders = [];
+  const add = (rel) => {
+    if (!rel || seen.has(rel.toLowerCase())) return;
+    seen.add(rel.toLowerCase());
+    folders.push(rel);
+  };
+  for (const e of listing.entries || []) {
+    if (!e || e['.tag'] !== 'folder') continue;
+    const lower = String(e.path_lower || '');
+    if (!lower.startsWith(`${baseLower}/`)) continue;
+    const disp = String(e.path_display || '');
+    add(disp.length === lower.length ? disp.slice(baseLower.length + 1) : lower.slice(baseLower.length + 1));
+  }
+  for (const t of await templateSubfolders(db, caseId)) {
+    const segs = t.split('/');
+    for (let i = 1; i <= segs.length; i++) add(segs.slice(0, i).join('/'));
+  }
+  return { folders, truncated: !!listing.truncated };
 }
 
 /**
@@ -561,8 +698,18 @@ async function fileMessageAttachments(db, o = {}) {
 
   const landed = files.filter(f => f.status === 'filed' || f.status === 'already_filed');
   const folderPath = folders.filter(Boolean)[0] || null;
+  // Storage without human links (D5c-2e-2): no folder link exists to ask for.
+  // The case's Documents tab is the folder, and a file is opened by its id.
+  // The files have landed by here: a question that throws must not lose the
+  // result, so it reads as storage with human links, as before this existed.
+  let inApp = false;
+  try {
+    inApp = entityFolders().noHumanLink();
+  } catch (err) {
+    console.warn(`${LOG_TAG} message ${msg.id}: the storage's kind was not read (${err && err.message})`);
+  }
   let folderLink = null;
-  if (folderPath) {
+  if (folderPath && !inApp) {
     try {
       folderLink = await storage().ensureSharedLink(db, folderPath);
     } catch (err) {
@@ -582,6 +729,9 @@ async function fileMessageAttachments(db, o = {}) {
 
   const unsorted = placements.has('unsorted') || (!dest.caseId && landed.length > 0);
   const shell = require('../lib/shellLinks');   // lazy (convention)
+  if (inApp) {
+    for (const f of landed) if (f.document_id != null) f.link = shell.documentLink(base, f.document_id);
+  }
   const result = {
     mail_message_id: Number(msg.id),
     mailbox_id: Number(msg.mailbox_id),
@@ -613,6 +763,14 @@ async function fileMessageAttachments(db, o = {}) {
     // "review, rename, move, and check it off their list" (Fred 2026-11-09).
     docs_checklist: dest.caseId && landed.length ? await _docsChecklist(db, dest.caseId, base, warnings) : null,
   };
+
+  if (inApp) {
+    // Read by the notice (emailAttachmentNotice): no Dropbox word, and the
+    // folder button opens the case's Documents tab — when the files are in a
+    // case folder; the unsorted folder has no page of its own.
+    result.folder_in_app = true;
+    result.documents_link = dest.caseId && !unsorted && landed.length ? shell.caseLink(base, dest.caseId, 'documents') : null;
+  }
 
   // A person should pick the case when none was chosen but some are plausible.
   const cands = (!dest.caseId || unsorted) && landed.length && Array.isArray(dest.match.candidates)
@@ -735,7 +893,12 @@ async function _docsChecklist(db, caseId, base, warnings) {
   }
 }
 
-/** Copy documents.external_id (the Dropbox id) onto this message's filed rows. Best-effort. */
+/**
+ * Copy documents.external_id — the Dropbox id, or the key of storage that
+ * hands out keys — onto this message's filed rows, from the row of the firm's
+ * CONFIGURED source (D5c-2e-2: the column keeps its name; a key fits it).
+ * Best-effort.
+ */
 async function _stampDropboxIds(db, mailMessageId) {
   try {
     await db.query(
@@ -743,8 +906,8 @@ async function _stampDropboxIds(db, mailMessageId) {
          JOIN documents d ON d.id = f.document_id
           SET f.dropbox_id = d.external_id
         WHERE f.mail_message_id = ? AND f.status = 'filed' AND f.dropbox_id IS NULL
-          AND d.source = 'dropbox'`,
-      [mailMessageId]
+          AND d.source = ?`,
+      [mailMessageId, sources().configured()]
     );
   } catch (err) {
     console.warn(`${LOG_TAG} dropbox id stamp failed for message ${mailMessageId}: ${err.message}`);
@@ -762,6 +925,9 @@ async function _stampDropboxIds(db, mailMessageId) {
  * their CURRENT names; each is linked to the case in the documents registry
  * (relation 'upload' — intent, not location; documentIngestService header).
  * A file already in the destination folder is only re-linked.
+ * On storage that hands out keys the file is its `documents` row's: _keyedMove.
+ * There `folder_link` is null (no folder link exists), and a part whose row
+ * cannot be found or moved is in `failed` with its reason.
  *
  * @param {object} db
  * @param {object} o
@@ -816,21 +982,36 @@ async function refileMessageAttachments(db, o = {}) {
   out.warnings.push(...(prep.warnings || []));
   if (prep.placementNote) out.warnings.push(prep.placementNote);
   const destLower = String(prep.folderPath).toLowerCase();
+  // Storage that hands out keys (D5c-2e-2): a file's name and folder are its
+  // documents row's and nothing else's — see _keyedMove.
+  // A question that throws reads as storage that does not, as before this existed.
+  let keyed = false;
+  try {
+    keyed = sources().duplicateNamesAllowed();
+  } catch (err) {
+    console.warn(`${LOG_TAG} refile message ${mid}: the storage's name rules were not read (${err && err.message})`);
+  }
 
   for (const r of rows) {
     const label = r.dropbox_path ? String(r.dropbox_path).split('/').pop() : r.filename;
     try {
-      const handle = r.dropbox_id || r.dropbox_path;
-      if (!handle) throw new Error('no Dropbox path or id recorded');
-      const meta = await storage().stat(db, handle, { credentialId: prep.credentialId });
-      if (!meta || meta['.tag'] !== 'file') throw new Error('it is no longer a file in Dropbox');
-      let entry = meta;
-      const here = parentOf(meta.path_lower) === destLower;
-      if (!here) {
-        const moved = await storage().move(db, meta.id || meta.path_lower,
-          storage().joinPath(prep.folderPath, meta.name),
-          { credentialId: prep.credentialId, autorename: true });
-        entry = (moved && moved.metadata) || entry;
+      let entry;
+      let here;
+      if (keyed) {
+        ({ entry, here } = await _keyedMove(db, r, prep));
+      } else {
+        const handle = r.dropbox_id || r.dropbox_path;
+        if (!handle) throw new Error('no Dropbox path or id recorded');
+        const meta = await storage().stat(db, handle, { credentialId: prep.credentialId });
+        if (!meta || meta['.tag'] !== 'file') throw new Error('it is no longer a file in Dropbox');
+        entry = meta;
+        here = parentOf(meta.path_lower) === destLower;
+        if (!here) {
+          const moved = await storage().move(db, meta.id || meta.path_lower,
+            storage().joinPath(prep.folderPath, meta.name),
+            { credentialId: prep.credentialId, autorename: true });
+          entry = (moved && moved.metadata) || entry;
+        }
       }
       const reg = await docIngest().registerWrittenSafe(db, {
         entry,
@@ -838,8 +1019,29 @@ async function refileMessageAttachments(db, o = {}) {
         createdBy: filedBy,
         eventSource: SOURCE,
         credentialId: prep.credentialId,
+        ...(keyed ? { atomic: true } : {}),
       });
+      // On such storage the row IS the move (the provider moved nothing), and
+      // the row and its case link are written in one transaction (atomic): a
+      // registration that failed moved nothing, the row is where it was with
+      // the links it had, and the filing row keeps saying so.
+      if (keyed && !(reg && reg.ok)) throw new Error(`its document record could not be moved: ${(reg && reg.error) || 'error'}`);
       const docId = reg && reg.ok && reg.document && reg.document.id != null ? Number(reg.document.id) : null;
+      if (keyed && docId != null) {
+        // No sync engine follows a move there, so the folder it LEFT is taken
+        // back here: the machine's path-links to OTHER cases (the sync's own
+        // reconcile; a person's links are never touched). The case it was
+        // refiled to is kept whatever the placement — in the unsorted folder
+        // too, where an older machine link to that case is the one just asked
+        // for. Run for a file already there as well: a try that moved the row
+        // and stopped before this leaves the old case's link, and the next
+        // try finds the file in place. Best effort.
+        try {
+          await documents().reconcilePathLinks(db, docId, cs.case_id);
+        } catch (err) {
+          console.warn(`${LOG_TAG} refile message ${mid} part ${r.part}: links to its old folder were not cleared (${err && err.message})`);
+        }
+      }
       await db.query(
         `UPDATE mail_attachment_filings
             SET link_type = 'case', link_id = ?, placement = ?, match_method = 'refiled',
@@ -857,7 +1059,8 @@ async function refileMessageAttachments(db, o = {}) {
   }
 
   try {
-    out.folder_link = await storage().ensureSharedLink(db, prep.folderPath);
+    // storage without human links has none to make: folder_link stays null
+    if (!entityFolders().noHumanLink()) out.folder_link = await storage().ensureSharedLink(db, prep.folderPath);
   } catch (err) {
     out.warnings.push(`Could not make a link to ${prep.folderPath}: ${err.message}`);
   }
@@ -885,6 +1088,39 @@ async function refileMessageAttachments(db, o = {}) {
   return out;
 }
 
+// One filed part's move on storage that hands out keys (D5c-2e-2). The bucket
+// knows a key and nothing more — its stat answers no name and no path — so the
+// file is found, named and placed by its `documents` row of the configured
+// source: by the key the filing row holds, else by the row's id. "Already
+// there" is the ROW's folder. The name in the new folder is the registry's to
+// give (freeLogicalPath, this file's own row excepted): the provider renames
+// nothing. The provider's move answers the entry the caller registers, which
+// is what moves the row. A part with no key and no row, or whose row is
+// deleted or has no place, fails alone with its reason.
+// @returns {Promise<{entry: object, here: boolean}>}
+async function _keyedMove(db, r, prep) {
+  const src = sources().configured();
+  let doc = r.dropbox_id ? await documents().getByExternal(db, src, String(r.dropbox_id)) : null;
+  if (!doc && r.document_id != null) {
+    const byId = await documents().getById(db, Number(r.document_id));
+    if (byId && byId.source === src) doc = byId;
+  }
+  if (!doc) throw new Error('no document record was found for it (no storage key and no row)');
+  if (doc.status !== 'active' || doc.pending_delete_at != null) throw new Error('it is no longer among the firm\'s documents');
+  if (!doc.name || !doc.path) throw new Error('its document record has no name or folder');
+  const key = String(doc.external_id);
+  const opts = { credentialId: prep.credentialId };
+  if (parentOf(String(doc.path_lower || doc.path).toLowerCase()) === String(prep.folderPath).toLowerCase()) {
+    const meta = await storage().stat(db, key, opts);   // the object is still there
+    return { here: true, entry: { ...meta, id: key, name: doc.name, path_display: doc.path, path_lower: doc.path_lower || String(doc.path).toLowerCase() } };
+  }
+  const free = await documents().freeLogicalPath(db, src, storage().joinPath(prep.folderPath, doc.name), doc.name, { exceptExternalId: key });
+  const moved = await storage().move(db, key, free.path, opts);
+  const entry = moved && moved.metadata;
+  if (!entry || !entry.name || !entry.path_display) throw new Error('the storage did not answer where the file is now');
+  return { here: false, entry };
+}
+
 module.exports = {
   fileMessageAttachments,
   refileMessageAttachments,
@@ -898,8 +1134,11 @@ module.exports = {
   LOG_SOURCES,
   exactFolder,
   alignCaseFolder,
+  registryCaseFolders,
+  templateSubfolders,
   FOLDER_MAX_DEPTH,
   // exported for tests
+  stampDropboxIds: _stampDropboxIds,
   renderFolder,
   safeFileName,
   cleanSegment,

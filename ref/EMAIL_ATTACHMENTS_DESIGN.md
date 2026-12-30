@@ -151,7 +151,9 @@ UNIQUE(mail_message_id, part) is the claim. INSERT IGNORE 'filing' → upload �
 'filed' (path, Dropbox id, document id, link, match method); DELETE on failure.
 A 'filing' claim older than 15 min is re-claimed; a fresh one is reported
 `in_progress`. A re-run files only what is missing. Dropbox ids are stamped
-from `documents.external_id` after the batch (the refile handle). No FK to
+from `documents.external_id` after the batch (the refile handle) — from the row
+of the firm's configured storage, so on storage that hands out keys
+`dropbox_id` holds the key and `dropbox_path` the logical path. No FK to
 `mail_messages`: the record outlives a purged or pruned mail copy.
 
 `parts` (Comms, §9): only these part ids are filed, a person's pick (any
@@ -181,7 +183,11 @@ the case's `Client Uploads/Emailed {yymmdd}`, moved BY DROPBOX ID (follows
 staff renames/moves), keeping the current name; re-linked to the case
 (relation 'upload'); the row rewritten (`match_method = 'refiled'`). A file
 already in the destination is only re-linked. The emptied unsorted folder is
-left in place.
+left in place. On storage that hands out keys the file is read from its
+`documents` row (by the key, else by the document id): the row's name and
+folder, a free name from the registry, the provider's `move`, and the
+registration of its answer is the move. A part with no key and no row fails
+alone. Detail: `ref/DOCUMENTS_V3_DESIGN.md`, the D5 row (D5c-2e-2).
 
 ## 5. The notice — `emailAttachmentNotice`
 
