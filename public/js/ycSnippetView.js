@@ -57,7 +57,10 @@
  *      offers Run on that word alone — never under View-as.
  *   6. THE RESULT STAYS HERE. Output is drawn in this view and can be copied
  *      by the person. Nothing reports a run, or what it returned, to the
- *      connection that filed the code.
+ *      connection that filed the code. What became of each request that
+ *      needed the person's OK is written by the box in a block of its own
+ *      above the output (ycSealedBox.confirmRecord) and counted on the
+ *      status line: never by the code, whose output is text below it.
  *
  *   7. CASEY'S READ IS ADVICE, AND IT IS TEXT (S3; ref/MCP_OAUTH_DESIGN.md
  *      §13.5). When the server says review_enabled, a panel above the code
@@ -471,6 +474,7 @@
     D.msg.hidden = false;
     D.out.hidden = true;
     D.out.classList.remove('is-error');
+    mountRecord(null);
     [D.copy, D.discard, D.stop, D.run].forEach(function (n) { n.hidden = true; n.disabled = false; });
   }
 
@@ -717,6 +721,19 @@
       renderRun(mine, run);
     };
   }
+  // The run's requests that needed the person's OK: the box's own record of them (public/js/ycSealedBox.js
+  // confirmRecord), a block of its own ABOVE the output — never text in the output, which is the code's.
+  function mountRecord(el) {
+    if (D.record && D.record.parentNode) D.record.parentNode.removeChild(D.record);
+    D.record = el || null;
+    if (el) D.out.parentNode.insertBefore(el, D.out);
+  }
+  function confirmHook(mine, run, rec) {
+    return function (event) {
+      rec.onConfirm(event);
+      if (S === mine && mine.run === run && mine.running) setStatus(rec.waiting() ? rec.statusText() : 'Running…');
+    };
+  }
   function idle(mine) {
     mine.running = false;
     mine.stop = null;
@@ -743,6 +760,7 @@
     mine.text = '';
     D.out.hidden = true;
     D.copy.hidden = true;
+    mountRecord(null);
     D.run.disabled = true;
     D.discard.disabled = true;
     D.openNewer.disabled = true;
@@ -779,9 +797,15 @@
       message = '';                            // closed while the run was being recorded: nothing starts
     } else {
       setStatus('Running…');
-      var outcome;
+      var outcome, record = null;
       try {
-        var handle = window.ycSealedBox.run(r.code, { runId: r.run_id, onLog: emitter(mine, rec) });
+        var boxOpts = { runId: r.run_id, onLog: emitter(mine, rec) };
+        if (typeof window.ycSealedBox.confirmRecord === 'function') {
+          record = window.ycSealedBox.confirmRecord();
+          mountRecord(record.el);
+          boxOpts.onConfirm = confirmHook(mine, rec, record);
+        }
+        var handle = window.ycSealedBox.run(r.code, boxOpts);
         mine.stop = handle.stop;
         D.stop.hidden = false;
         outcome = await handle.done;
@@ -800,6 +824,7 @@
         rec.result = String(outcome.error || 'Error') + (outcome.line ? '\n(line ' + outcome.line + ' of the code)' : '');
         message = 'Threw an error in ' + took + ' ms.';
       }
+      if (record) message += record.summary();   // nothing when no request of the run needed an OK
       rec.error = !ok;
     }
     var duration = Math.min(2147483647, Math.max(0, Date.now() - t0));
@@ -842,9 +867,10 @@
     }
     if (S !== mine) return;
     mine.snip = Object.assign({}, mine.snip, { runnable: false, withdrawn: true, reason: T.discarded });
-    var text = mine.text, wasError = D.out.classList.contains('is-error'), had = !D.out.hidden;
+    var text = mine.text, wasError = D.out.classList.contains('is-error'), had = !D.out.hidden, record = D.record;
     render(mine);
     if (had) show(mine, text, wasError);       // an earlier run's output stays readable
+    mountRecord(record);                       // and so does what became of its requests
   }
 
   function copyOutput() {
@@ -864,7 +890,7 @@
   function usable(n) { return !n.hidden && !n.disabled && !(n.parentNode && n.parentNode.hidden); }
   function focusables() {
     // Run is LAST: reaching it takes the person's own Tab presses.
-    return [D.x, D.openNewer, D.code, D.out, D.ack, D.copy, D.discard, D.close, D.stop, D.run].filter(function (n) { return n.isConnected && usable(n); });
+    return [D.x, D.openNewer, D.code, D.record, D.out, D.ack, D.copy, D.discard, D.close, D.stop, D.run].filter(function (n) { return !!n && n.isConnected && usable(n); });
   }
   function onGuardKey(e) {
     var t = e.target;

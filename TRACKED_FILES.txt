@@ -1284,6 +1284,7 @@ scripts/mobile-survey/fixtures/api/closed-days/preview.json
 scripts/mobile-survey/fixtures/api/code-box/snippet-openers.json
 scripts/mobile-survey/fixtures/api/code-box/snippets/9001.json
 scripts/mobile-survey/fixtures/api/code-box/snippets/9002.json
+scripts/mobile-survey/fixtures/api/code-box/snippets/9003.json
 scripts/mobile-survey/fixtures/api/comms-archive/admin.json
 scripts/mobile-survey/fixtures/api/comms-archive/health.json
 scripts/mobile-survey/fixtures/api/comms-archive/media/7001/transcript.json

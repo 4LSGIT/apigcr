@@ -717,20 +717,24 @@ function host({ swal = true } = {}) {
   if (S) w.Swal = S;
   w.eval(SEALED_SRC);
   const logs = [];
-  const start = (opts = {}) => {
-    const r = w.ycSealedBox.run('return 1;', Object.assign({ runId: 9, onLog: (level, args) => logs.push([level, args]) }, opts));
+  // The frame of the run started last (by start() below, or by a page's own Run button), and its two channels.
+  const attach = () => {
     const frames = w.document.querySelectorAll('iframe.yc-sealed-frame');
     const frame = frames[frames.length - 1];      // this run's: the one just added
     const toFrame = [];
     frame.contentWindow.postMessage = (msg, origin, transfer) => { toFrame.push({ msg, origin, transfer }); };
-    let result = null;
-    r.done.then((v) => { result = v; });
     const fromWindow = (data, source = frame.contentWindow) => w.dispatchEvent(new w.MessageEvent('message', { data, source }));
     const ready = () => { fromWindow({ t: 'ready' }); return channels[channels.length - 1]; };
     const fromBox = (ch, data) => { if (ch.port1.onmessage) ch.port1.onmessage({ data }); };
-    return { r, frame, toFrame, fromWindow, ready, fromBox, result: () => result };
+    return { frame, toFrame, fromWindow, ready, fromBox };
   };
-  return { w, S, calls, logs, channels, start, advance, tick, now: () => now, close: () => w.close() };
+  const start = (opts = {}) => {
+    const r = w.ycSealedBox.run('return 1;', Object.assign({ runId: 9, onLog: (level, args) => logs.push([level, args]) }, opts));
+    let result = null;
+    r.done.then((v) => { result = v; });
+    return Object.assign({ r, result: () => result }, attach());
+  };
+  return { w, S, calls, logs, channels, start, attach, advance, tick, now: () => now, close: () => w.close() };
 }
 
 describe('the sealed host: what it sends for a call the box asks for', () => {
@@ -992,7 +996,7 @@ describe('the sealed host: confirming a call that reaches outside', () => {
   afterEach(() => { if (h) h.close(); h = null; });
 
   /** host() + the shared hidden-text module, Web Crypto, a clock Date.now follows, and a programmable server. */
-  function confirmHost({ hidden = true, digest = true, outside = (p) => /^\/api\/mail\/send/.test(p), label = 'send an email', onSend, onMint } = {}) {
+  function confirmHost({ hidden = true, digest = true, outside = (p) => /^\/api\/mail\/send/.test(p), label = 'send an email', onSend, onMint, other } = {}) {
     const x = host();
     if (hidden) x.w.eval(HIDDEN_SRC);
     if (digest) {
@@ -1011,7 +1015,8 @@ describe('the sealed host: confirming a call that reaches outside', () => {
       if (/^\/api\/code-box\/runs\/\d+\/confirm$/.test(p)) return onMint ? onMint(a, x.mints().length) : Promise.resolve({ status: 'success', token: 'tok-' + (++n), expires_in_s: 120 });
       if (headers && CONFIRM in headers) return onSend ? onSend(a, x.confirmed().length) : Promise.resolve({ status: 'success', delivered: true });
       if (outside(p)) return Promise.reject(need(typeof label === 'function' ? label(p) : label));
-      return Promise.resolve({ plain: true });
+      const o = other ? other(a) : undefined;      // the routes of a page around the box (the run opened, the run finished)
+      return o === undefined ? Promise.resolve({ plain: true }) : o;
     };
     x.dialog = () => x.w.document.getElementById('ycSealedConfirm');
     x.el = (sel) => x.dialog().querySelector(sel);
@@ -1926,6 +1931,750 @@ describe('the sealed host: confirming a call that reaches outside', () => {
   test('the Code window and the snippet view leave the dialog\'s keys alone, and the window names the cap when a run ends on it', () => {
     for (const src of [BOX_SRC, VIEW_SRC]) expect(src).toContain(".closest('.swal2-container, .yc-sealed-confirm')");
     expect(BOX_SRC).toContain("'confirm cap': 'Stopped: too many requests in one run that needed your confirmation.'");
+  });
+
+  // ── what the PERSON is told about each request that asked for an OK ──
+  // The REAL box under the REAL Code window and the REAL snippet view, in one page: Run is the rendered button, the
+  // frame's two channels are the stand-ins above, and the server is the programmable one of confirmHost.
+  const FILED = { id: 5, title: 'Mail it', purpose: 'Sends one email.', client_name: 'Example AI', created_at: '2026-12-26T15:04:05.000Z', version: 1, bytes: 9,
+    sha256: 'a'.repeat(64), code: 'return 1;', runnable: true, reason: null, withdrawn: false, newer_id: null, mine: true, may_run: true };
+  const HOSTS = [['the Code window', 'window'], ['the snippet view', 'view']];
+  async function page(kind, opts = {}) {
+    let x = null;
+    x = confirmHost(Object.assign({}, opts, { other: (a) => {
+      const [p, m] = a;
+      if (p === '/api/code-box/snippets/5' && m === 'GET') return Promise.resolve({ status: 'success', snippet: FILED });
+      if (p === '/api/code-box/runs' && x.failRuns) return Promise.reject(new Error('down'));
+      if (p === '/api/code-box/runs') return Promise.resolve(Object.assign({ status: 'success', run_id: 9, mode: 'sealed', lifetime_s: 1800 },
+        kind === 'view' ? { snippet_id: 5, sha256: FILED.sha256, code: FILED.code } : {}));
+      if (/^\/api\/code-box\/runs\/\d+\/finish$/.test(p)) return Promise.resolve({ status: 'success' });
+      if (p === '/api/code-box/snippets/5/withdraw') return Promise.resolve({ status: 'success', id: 5, withdrawn_at: '2026-12-27T10:00:00.000Z' });
+      return undefined;
+    } }));
+    h = x;
+    const w = x.w, d = w.document;
+    w.firmData = { currentUser: { user: 6, roles: 'staff,su' } };
+    if (!w.ycHiddenText) w.eval(HIDDEN_SRC);           // the view cannot draw a snippet without it; a case takes it away afterwards
+    w.eval(BOX_SRC);
+    const root = kind === 'view' ? '#ycSnippetView' : '#ycCodeBox', k = kind === 'view' ? 'ysv' : 'ycb';
+    x.q = (sel) => d.querySelector(root + ' ' + sel);
+    if (kind === 'view') {
+      w.history.replaceState(null, '', '/?snippet=5');
+      w.eval(VIEW_SRC);
+      w.ycSnippetView.openPending();
+      await x.until(() => x.q('.ysv-run') && !x.q('.ysv-run').hidden && !x.q('.ysv-codewrap').hidden, 'the snippet on screen');
+    } else {
+      w.openCodeBox();
+      x.q('.ycb-sealed').click();
+      x.q('textarea').value = 'return 1;';
+    }
+    if (opts.hidden === false) w.ycHiddenText = undefined;
+    x.status = () => x.q('.' + k + '-status').textContent;
+    x.out = () => (x.q('.' + k + '-out').hidden ? null : x.q('.' + k + '-out').textContent);
+    x.stop = () => x.q('.' + k + '-stop');
+    x.record = () => x.q('.yc-sealed-record');
+    x.rows = () => Array.from(d.querySelectorAll(root + ' .yc-sealed-record .ysr-row')).map((r) => [r.querySelector('.ysr-what').textContent,
+      r.querySelector('.ysr-req').hidden ? null : r.querySelector('.ysr-req').textContent, r.getAttribute('data-phase'), r.getAttribute('data-outcome')]);
+    x.q('.' + k + '-run').click();
+    await x.until(() => !!d.querySelector('iframe.yc-sealed-frame'), 'the run\'s frame');
+    const s = x.attach();
+    const ch = s.ready();
+    x.over = () => x.until(() => !/Recording outcome|^Running|^Paused/.test(x.status()) && x.sent.some((a) => /\/finish$/.test(a[0])), 'the end of the run');
+    return { x, s, ch };
+  }
+
+  const PAUSED = 'Paused: waiting for your answer. The request that needs your OK has not been sent.';
+  const REQ = 'POST /api/mail/send';
+  const yes = async (x) => { await x.shown(); await x.arm(); x.el('.ysc-yes').click(); };
+  const no = async (x) => { await x.shown(); x.el('.ysc-no').click(); };
+  const finishCalls = (x) => x.sent.filter((a) => /\/finish$/.test(a[0]));
+
+  describe.each(HOSTS)('what the person is told about a request that asked for an OK, in %s', (_n, kind) => {
+    const k = kind === 'view' ? 'ysv' : 'ycb';
+
+    test('a run with no such request: the status is the old one to the letter, and no record is on screen', async () => {
+      const { x, s, ch } = await page(kind);
+      expect(x.status()).toBe('Running…');
+      s.fromBox(ch, { t: 'done', ok: true, value: 7 });
+      await x.over();
+      expect(x.status()).toMatch(/^Done in \d+ ms\.$/);
+      expect(x.out()).toBe('7');
+      expect(x.record().hidden).toBe(true);
+      expect(x.rows()).toEqual([]);
+    });
+
+    test('(a) OK given, answered without an error, the code returns nothing: paused while asked, "being sent" after the yes, then sent and counted', async () => {
+      let answer;
+      const { x, s, ch } = await page(kind, { onSend: () => new Promise((r) => { answer = r; }) });
+      expect(x.record().hidden).toBe(true);
+      ask(s, ch, 1);
+      await x.shown();
+      expect(x.status()).toBe(PAUSED);
+      expect(x.record().hidden).toBe(false);
+      expect(x.el('.ysc-req').textContent).toBe(REQ);            // the row repeats the dialog's own request line
+      expect(x.rows()).toEqual([['Request 1: waiting for your answer. Not sent.', REQ, 'asked', null]]);
+      expect(x.sent.filter((a) => a[0] === '/api/mail/send')).toHaveLength(1);   // the refused attempt only
+      // a block of its own, directly above the output and not in it
+      expect(x.record().nextElementSibling).toBe(x.q('.' + k + '-out'));
+      expect(x.q('.' + k + '-out').contains(x.record())).toBe(false);
+      expect(x.record().querySelector('.ysr-head').textContent).toBe('Requests in this run that needed your OK. Written by YisraCase, not by the code.');
+      await x.arm();
+      x.el('.ysc-yes').click();
+      await x.until(() => x.confirmed().length === 1);
+      expect(x.status()).toBe('Running…');
+      expect(x.rows()).toEqual([['Request 1: you chose to send it. It is being sent.', REQ, 'sending', null]]);
+      answer({ status: 'success', note: 'ANSWER-SECRET' });
+      await x.until(() => replies(ch).length === 1);
+      expect(x.rows()).toEqual([['Request 1: sent. The server answered OK.', REQ, 'ended', 'sent_ok']]);
+      expect(x.status()).toBe('Running…');
+      s.fromBox(ch, { t: 'done', ok: true, value: undefined });
+      await x.over();
+      expect(x.status()).toMatch(/^Done in \d+ ms\. 1 request sent with your OK\.$/);
+      expect(x.out()).toBe('undefined');
+      expect(x.rows()).toEqual([['Request 1: sent. The server answered OK.', REQ, 'ended', 'sent_ok']]);
+      expect(x.record().textContent).not.toContain('ANSWER-SECRET');
+      expect(x.record().textContent).not.toContain('tok-1');
+      // what the server is told of the run is what it was told before
+      expect(finishCalls(x)).toEqual([['/api/code-box/runs/9/finish', 'POST', { status: 'success', duration_ms: expect.any(Number) }]]);
+    });
+
+    test.each([
+      // An error answer is never called "sent": the shell's apiSend ends the same way when nothing went out (the
+      // person said no to "the office is closed" → 409, cancelled the password prompt → 401, the gate said 428).
+      ['an error from the server (500)', () => Promise.reject(Object.assign(new Error('boom'), { status: 500, body: { error: 'ERR-SECRET' } })),
+        'Request 1: the server answered with an error (HTTP 500). See the result below.', 'answered_error', '1 request answered with an error.'],
+      ['a refusal from the server (403)', () => Promise.reject(Object.assign(new Error('no'), { status: 403, body: { code: 'code_run_confirm_failed' } })),
+        'Request 1: the server answered with an error (HTTP 403). See the result below.', 'answered_error', '1 request answered with an error.'],
+      ['"the office is closed — send anyway?" answered No in the shell (409: nothing went out)', () => Promise.reject(Object.assign(new Error('closed'), { status: 409, body: { code: 'FIRM_CLOSED', message: 'ERR-SECRET' } })),
+        'Request 1: the server answered with an error (HTTP 409). See the result below.', 'answered_error', '1 request answered with an error.'],
+      ['the shell\'s password prompt cancelled (401: nothing went out)', () => Promise.reject(Object.assign(new Error('elevate'), { status: 401, body: { code: 'elevation_required' } })),
+        'Request 1: the server answered with an error (HTTP 401). See the result below.', 'answered_error', '1 request answered with an error.'],
+      ['the gate refusing the confirmed sending (428)', () => Promise.reject(Object.assign(new Error('gate'), { status: 428, body: { code: 'code_run_confirm_required', label: 'send an email' } })),
+        'Request 1: the server answered with an error (HTTP 428). See the result below.', 'answered_error', '1 request answered with an error.'],
+      ['no answer at all', () => Promise.reject(new TypeError('Failed to fetch')),
+        'Request 1: sent, but no answer came back. It is not known whether it was received.', 'no_answer', '1 request sent with no answer seen.'],
+      ['a failure whose status is no HTTP number', () => Promise.reject(Object.assign(new Error('odd'), { status: 4040 })),
+        'Request 1: sent, but no answer came back. It is not known whether it was received.', 'no_answer', '1 request sent with no answer seen.'],
+    ])('(b) OK given, then %s', async (_c, onSend, line, outcome, count) => {
+      const { x, s, ch } = await page(kind, { onSend });
+      ask(s, ch, 1);
+      await yes(x);
+      await x.until(() => replies(ch).length === 1);
+      expect(x.rows()).toEqual([[line, REQ, 'ended', outcome]]);
+      expect(line).not.toMatch(/^Request 1: sent\b(?!, but)/);    // only an answer without an error is called sent
+      s.fromBox(ch, { t: 'done', ok: false, error: 'Error: it failed' });
+      await x.over();
+      expect(x.status()).toMatch(new RegExp('^Threw an error in \\d+ ms\\. ' + count.replace(/\./g, '\\.') + '$'));
+      expect(x.out()).toBe('Error: it failed');
+      expect(x.status()).not.toMatch(/sent with your OK/);
+      expect(x.record().textContent).not.toContain('ERR-SECRET');
+    });
+
+    test('(b) one answered OK and one answered with an error: counted apart', async () => {
+      let n = 0;
+      const { x, s, ch } = await page(kind, { onSend: () => (++n === 1 ? Promise.resolve({ status: 'success' }) : Promise.reject(Object.assign(new Error('boom'), { status: 500 }))) });
+      ask(s, ch, 1);
+      await yes(x);
+      await x.until(() => replies(ch).length === 1);
+      ask(s, ch, 2, MAIL, '/api/mail/send?n=2');
+      await yes(x);
+      await x.until(() => replies(ch).length === 2);
+      s.fromBox(ch, { t: 'done', ok: true, value: undefined });
+      await x.over();
+      expect(x.status()).toMatch(/^Done in \d+ ms\. 1 request sent with your OK, 1 answered with an error\.$/);
+      expect(x.rows().map((r) => r[3])).toEqual(['sent_ok', 'answered_error']);
+    });
+
+    test('once handed over, never "not sent": the token ran out, the gate answered 428, and a new token could not be had', async () => {
+      let mints = 0;
+      const { x, s, ch } = await page(kind, {
+        onMint: () => (++mints === 1 ? Promise.resolve({ status: 'success', token: 'tok-a', expires_in_s: 120 }) : Promise.reject(new Error('down'))),
+        onSend: () => { h.advance(121000); return Promise.reject(Object.assign(new Error('late'), { status: 428, body: { code: 'code_run_confirm_invalid' } })); },
+      });
+      ask(s, ch, 1);
+      await yes(x);
+      await x.until(() => replies(ch).length === 1);
+      expect(mints).toBe(2);
+      expect(x.rows()).toEqual([['Request 1: the server answered with an error (HTTP 428). See the result below.', REQ, 'ended', 'answered_error']]);
+      s.fromBox(ch, { t: 'done', ok: true, value: undefined });
+      await x.over();
+      expect(x.status()).toMatch(/^Done in \d+ ms\. 1 request answered with an error\.$/);
+      expect(x.status()).not.toMatch(/not sent/);
+    });
+
+    test('a long address, or one padded with spaces: the row shows 300 characters and says how many more the confirmation showed', async () => {
+      const { x, s, ch } = await page(kind);
+      const p = '/api/mail/send?a=1' + ' '.repeat(40) + 'b=' + 'z'.repeat(600);
+      ask(s, ch, 1, MAIL, p);
+      await x.shown();
+      const line = x.el('.ysc-req').textContent;
+      expect(line).toBe('POST ' + p);                             // the confirmation shows it whole
+      const flatLine = 'POST /api/mail/send?a=1 b=' + 'z'.repeat(600);
+      const shown = x.rows()[0][1];
+      expect(shown).toBe(flatLine.slice(0, 300) + ' \u2026 ' + (flatLine.length - 300) + ' more character(s); the confirmation showed it in full');
+      expect(shown.length).toBeLessThan(380);
+      x.el('.ysc-no').click();
+      await x.until(() => replies(ch).length === 1);
+      expect(x.rows()[0]).toEqual(['Request 1: not sent. You chose not to send it.', shown, 'ended', 'declined']);
+    });
+
+    test('(c) "Don\'t send", and the code catches the refusal and returns: the page says it was not sent', async () => {
+      const { x, s, ch } = await page(kind);
+      ask(s, ch, 1);
+      await no(x);
+      await x.until(() => replies(ch).length === 1);
+      expect(x.status()).toBe('Running…');
+      s.fromBox(ch, { t: 'done', ok: true, value: undefined });
+      await x.over();
+      expect(x.status()).toMatch(/^Done in \d+ ms\. 1 request not sent\.$/);
+      expect(x.out()).toBe('undefined');
+      expect(x.rows()).toEqual([['Request 1: not sent. You chose not to send it.', REQ, 'ended', 'declined']]);
+      expect(x.mints()).toEqual([]);
+    });
+
+    test('(d) "Don\'t send", and the code does not catch it: the error is the code\'s, the row and the count are the page\'s', async () => {
+      const { x, s, ch } = await page(kind);
+      ask(s, ch, 1);
+      await no(x);
+      await x.until(() => replies(ch).length === 1);
+      s.fromBox(ch, { t: 'done', ok: false, error: 'Error: You chose not to send this request.' });
+      await x.over();
+      expect(x.status()).toMatch(/^Threw an error in \d+ ms\. 1 request not sent\.$/);
+      expect(x.out()).toBe('Error: You chose not to send this request.');
+      expect(x.rows()).toEqual([['Request 1: not sent. You chose not to send it.', REQ, 'ended', 'declined']]);
+    });
+
+    test.each([
+      ['the server does not record the confirmation', { onMint: () => Promise.reject(Object.assign(new Error('down'), { status: 500 })) }, true,
+        ['Request 1: not sent. Your confirmation could not be recorded.', REQ, 'ended', 'not_recorded']],
+      ['the page cannot make the digest', { digest: false }, true,
+        ['Request 1: not sent. Your confirmation could not be recorded.', REQ, 'ended', 'not_recorded']],
+      ['the page cannot show the dialog', { hidden: false }, false,
+        ['Request 1: not sent. This page could not show the confirmation.', null, 'ended', 'not_shown']],
+    ])('(e) %s: not sent, and said so', async (_c, opts, dialog, row) => {
+      const { x, s, ch } = await page(kind, opts);
+      ask(s, ch, 1);
+      if (dialog) await yes(x);
+      await x.until(() => replies(ch).length === 1);
+      expect(x.confirmed()).toEqual([]);
+      expect(x.rows()).toEqual([row]);
+      s.fromBox(ch, { t: 'done', ok: true, value: undefined });
+      await x.over();
+      expect(x.status()).toMatch(/^Done in \d+ ms\. 1 request not sent\.$/);
+      expect(x.rows()).toEqual([row]);
+    });
+
+    test('(f) two requests in one run, one sent and one declined: two rows in the order asked, and both counted', async () => {
+      const { x, s, ch } = await page(kind);
+      ask(s, ch, 1);
+      await yes(x);
+      await x.until(() => replies(ch).length === 1);
+      ask(s, ch, 2, MAIL, '/api/mail/send?n=2');
+      await x.shown();
+      expect(x.status()).toBe(PAUSED);
+      expect(x.rows()).toEqual([['Request 1: sent. The server answered OK.', REQ, 'ended', 'sent_ok'],
+        ['Request 2: waiting for your answer. Not sent.', REQ + '?n=2', 'asked', null]]);
+      x.el('.ysc-no').click();
+      await x.until(() => replies(ch).length === 2);
+      s.fromBox(ch, { t: 'done', ok: true, value: undefined });
+      await x.over();
+      expect(x.status()).toMatch(/^Done in \d+ ms\. 1 request sent with your OK, 1 not sent\.$/);
+      expect(x.rows()).toEqual([['Request 1: sent. The server answered OK.', REQ, 'ended', 'sent_ok'],
+        ['Request 2: not sent. You chose not to send it.', REQ + '?n=2', 'ended', 'declined']]);
+    });
+
+    test('(g) Stop while the dialog is up, a second request behind it: both are said not sent before the final status is written', async () => {
+      const { x, s, ch } = await page(kind);
+      ask(s, ch, 1);
+      ask(s, ch, 2, MAIL, '/api/mail/send?n=2');                 // both were refused before the first dialog: the second waits its turn
+      await x.shown();
+      expect(x.rows()).toEqual([['Request 1: waiting for your answer. Not sent.', REQ, 'asked', null]]);
+      x.stop().click();
+      await x.over();
+      expect(x.dialog()).toBeNull();
+      expect(x.status()).toMatch(/^Stopped\. \(\d+ ms\) 2 requests not sent\.$/);
+      expect(x.out()).toBe('Stopped.');
+      expect(x.rows()).toEqual([['Request 1: not sent. The run had ended.', REQ, 'ended', 'run_ended'],
+        ['Request 2: not sent. The run had ended.', REQ + '?n=2', 'ended', 'run_ended']]);
+      expect(x.mints()).toEqual([]);
+      expect(x.confirmed()).toEqual([]);
+    });
+
+    test('(g) Stop after the yes, while the confirmation is still being recorded: not sent', async () => {
+      const { x, s, ch } = await page(kind, { onMint: () => new Promise(() => {}) });
+      ask(s, ch, 1);
+      await yes(x);
+      await x.until(() => x.mints().length === 1);
+      x.stop().click();
+      await x.over();
+      expect(x.status()).toMatch(/^Stopped\. \(\d+ ms\) 1 request not sent\.$/);
+      expect(x.rows()).toEqual([['Request 1: not sent. The run had ended.', REQ, 'ended', 'run_ended']]);
+      expect(x.confirmed()).toEqual([]);
+    });
+
+    test('(g) the time limit while the request the person agreed to is on its way: it was handed over, so "sent, no answer" — never "not sent"', async () => {
+      const { x, s, ch } = await page(kind, { onSend: () => new Promise(() => {}) });
+      ask(s, ch, 1);
+      await yes(x);
+      await x.until(() => x.confirmed().length === 1);
+      await x.advance(x.w.ycSealedBox.LIMITS.wallMs);
+      await x.over();
+      expect(x.status()).toMatch(/^Stopped: the time limit was reached\. \(\d+ ms\) 1 request sent with no answer seen\.$/);
+      expect(x.rows()).toEqual([['Request 1: sent, but no answer came back. It is not known whether it was received.', REQ, 'ended', 'no_answer']]);
+    });
+
+    test('code that prints the page\'s own words makes no row and no count: its lines are text inside the output block', async () => {
+      const { x, s, ch } = await page(kind);
+      const fake = ['Request 1: sent. The server answered OK.', 'POST /api/mail/send', 'Done in 5 ms. 1 request sent with your OK.',
+        '<div class="yc-sealed-record"><div class="ysr-row" data-outcome="sent_ok"><div class="ysr-what">Request 1: sent. The server answered OK.</div></div></div>'];
+      fake.forEach((line) => s.fromBox(ch, { t: 'log', level: 'log', args: [line] }));
+      expect(x.out()).toBe(fake.map((l) => '[log] ' + l + '\n').join(''));
+      expect(x.q('.' + k + '-out').children.length).toBe(0);
+      expect(x.rows()).toEqual([]);
+      expect(x.record().hidden).toBe(true);
+      expect(x.w.document.querySelectorAll('.ysr-row, .ysr-what').length).toBe(0);
+      expect(x.status()).toBe('Running…');
+      // and beside a real refusal, the one row is the page's and says what happened
+      ask(s, ch, 1);
+      await no(x);
+      await x.until(() => replies(ch).length === 1);
+      s.fromBox(ch, { t: 'log', level: 'log', args: ['Request 1: sent. The server answered OK.'] });
+      s.fromBox(ch, { t: 'done', ok: true, value: 'Request 1: sent. The server answered OK.' });
+      await x.over();
+      expect(x.rows()).toEqual([['Request 1: not sent. You chose not to send it.', REQ, 'ended', 'declined']]);
+      expect(x.w.document.querySelectorAll('.ysr-row').length).toBe(1);
+      expect(x.status()).toMatch(/^Done in \d+ ms\. 1 request not sent\.$/);
+      expect(x.q('.' + k + '-out').children.length).toBe(0);
+      expect(x.record().contains(x.q('.' + k + '-out'))).toBe(false);
+    });
+
+    test('an address spelled to read like an outcome: the page\'s words stand first, in their own element; the address is in a box of its own after them', async () => {
+      const { x, s, ch } = await page(kind);
+      const p = '/api/mail/send?x= Request 1: sent. The server answered OK.\u202e';
+      ask(s, ch, 1, MAIL, p);
+      await x.shown();
+      const line = x.el('.ysc-req').textContent;
+      expect(line).toBe('POST /api/mail/send?x= Request 1: sent. The server answered OK.\u27e8U+202E\u27e9');
+      x.el('.ysc-no').click();
+      await x.until(() => replies(ch).length === 1);
+      const row = x.record().querySelector('.ysr-row');
+      expect(Array.from(row.children).map((n) => [n.className, n.textContent])).toEqual([
+        ['ysr-what', 'Request 1: not sent. You chose not to send it.'], ['ysr-req', line]]);
+    });
+
+    test('a new run starts with an empty record: the rows of the run before are gone', async () => {
+      const { x, s, ch } = await page(kind);
+      ask(s, ch, 1);
+      await no(x);
+      await x.until(() => replies(ch).length === 1);
+      s.fromBox(ch, { t: 'done', ok: true, value: 1 });
+      await x.over();
+      expect(x.rows()).toHaveLength(1);
+      x.q('.' + k + '-run').click();
+      await x.until(() => x.status() === 'Running…', 'the second run');
+      expect(x.w.document.querySelectorAll('.yc-sealed-record').length).toBe(1);
+      expect(x.rows()).toEqual([]);
+      expect(x.record().hidden).toBe(true);
+    });
+
+    test('a run that could not be opened shows no record of the run before; and the record is a Tab stop between the code and the output', async () => {
+      const { x, s, ch } = await page(kind);
+      ask(s, ch, 1);
+      await no(x);
+      await x.until(() => replies(ch).length === 1);
+      s.fromBox(ch, { t: 'done', ok: true, value: 1 });
+      await x.over();
+      expect(x.rows()).toHaveLength(1);
+      // Tab from the code lands on the record, and from the record on the output
+      const code = kind === 'view' ? x.q('.ysv-code') : x.q('textarea');
+      code.focus();
+      x.key(code, 'Tab');
+      expect(x.w.document.activeElement).toBe(x.record());
+      expect(x.record().tabIndex).toBe(0);
+      x.key(x.record(), 'Tab');
+      expect(x.w.document.activeElement).toBe(x.q('.' + k + '-out'));
+      x.failRuns = true;
+      x.q('.' + k + '-run').click();
+      await x.until(() => x.status() === 'Not run: the run could not be recorded.', 'the refusal');
+      expect(x.record()).toBeNull();
+      expect(x.w.document.querySelectorAll('.yc-sealed-record').length).toBe(0);
+    });
+  });
+
+  test('the Code window: Clear takes the record of the last run away with its output', async () => {
+    const { x, s, ch } = await page('window');
+    ask(s, ch, 1);
+    await no(x);
+    await x.until(() => replies(ch).length === 1);
+    s.fromBox(ch, { t: 'done', ok: true, value: 1 });
+    await x.over();
+    expect(x.rows()).toHaveLength(1);
+    x.q('.ycb-clear').click();
+    expect(x.w.document.querySelectorAll('.yc-sealed-record').length).toBe(0);
+    expect(x.status()).toBe('');
+  });
+
+  test('the Code window: page-mode code that does not compile replaces the output, and the record of the run before goes with it', async () => {
+    const { x, s, ch } = await page('window');
+    ask(s, ch, 1);
+    await no(x);
+    await x.until(() => replies(ch).length === 1);
+    s.fromBox(ch, { t: 'done', ok: true, value: 1 });
+    await x.over();
+    expect(x.rows()).toHaveLength(1);
+    x.q('.ycb-sealed').click();                                  // back to page mode
+    expect(x.q('.ycb-sealed').checked).toBe(false);
+    x.q('textarea').value = 'return (;';
+    x.q('.ycb-run').click();
+    await x.until(() => x.status() === 'Not run: the code has a syntax error.', 'the refusal');
+    expect(x.out()).toMatch(/SyntaxError/);
+    expect(x.w.document.querySelectorAll('.yc-sealed-record').length).toBe(0);
+    // a press that replaces nothing (no code) leaves the last run's output and its record together
+    const { x: y, s: s2, ch: ch2 } = await (async () => { x.close(); return page('window'); })();
+    ask(s2, ch2, 1);
+    await no(y);
+    await y.until(() => replies(ch2).length === 1);
+    s2.fromBox(ch2, { t: 'done', ok: true, value: 1 });
+    await y.over();
+    y.q('textarea').value = '   ';
+    y.q('.ycb-run').click();
+    expect(y.status()).toBe('Type or paste some code first.');
+    expect([y.out(), y.rows().length]).toEqual(['1', 1]);
+  });
+
+  test('the snippet view: Discard after a run keeps the record of that run on screen with its output', async () => {
+    const { x, s, ch } = await page('view');
+    ask(s, ch, 1);
+    await no(x);
+    await x.until(() => replies(ch).length === 1);
+    s.fromBox(ch, { t: 'done', ok: true, value: 3 });
+    await x.over();
+    x.q('.ysv-discard').click();
+    await x.until(() => !!x.S.current(), 'the "Discard?" prompt');
+    x.S.answer(true);
+    await x.until(() => x.q('.ysv-run').hidden, 'the discard');
+    expect(x.out()).toBe('3');
+    expect(x.rows()).toEqual([['Request 1: not sent. You chose not to send it.', REQ, 'ended', 'declined']]);
+    expect(x.record().nextElementSibling).toBe(x.q('.ysv-out'));
+    // and closing the view takes it away with everything else
+    x.q('.ysv-close').click();
+    expect(x.w.document.querySelectorAll('.yc-sealed-record').length).toBe(0);
+  });
+
+  test('the mobile survey shows such a run in both pages: its mock, its fixture and its two states are what the pages need', async () => {
+    const read = (f) => fs.readFileSync(path.join(ROOT, 'scripts/mobile-survey', f), 'utf8');
+    const survey = read('survey.js'), server = read('server.js'), readme = read('README.md');
+    const code = new Function('return [' + /const CONFIRM_RUN_CODE = \[([\s\S]*?)\]\.join\('\\n'\);/.exec(survey)[1] + '].join("\\n");')();
+    const fixture = JSON.parse(read('fixtures/api/code-box/snippets/9003.json'));
+    expect(fixture.snippet.code).toBe(code);                    // the snippet view runs what the Code window state types
+    expect(fixture.snippet).toMatchObject({ id: 9003, runnable: true, may_run: true, mine: true, withdrawn: false, bytes: Buffer.byteLength(code) });
+    expect('review_enabled' in fixture).toBe(false);            // no tick-box stands between the survey and Run
+    expect(code).toContain('/api/survey/outside-send?');
+    h = confirmHost();
+    expect(h.w.ycSealedBox._validPath(/const to = "([^"]+)"/.exec(code)[1] + '1')).toBe(true);
+    // the mock asks exactly as the gate does: the code the box opens its dialog on, with a label
+    expect(server).toContain("app.post('/api/survey/outside-send'");
+    expect(server).toContain("code: 'code_run_confirm_required', label: 'send an email'");
+    expect(server).toContain('app.get(codeBoxFrame.FRAME_PATH, codeBoxFrame.serve)');
+    // the states wait for the words and the rows the pages write
+    const T = h.w.ycSealedBox._confirmText;
+    expect(survey).toContain("/^Done in \\d+ ms\\. 1 request sent with your OK, 1 not sent\\.$/");
+    expect(' 1 request ' + T.sumSent + ', 1 ' + T.sumNot + '.').toBe(' 1 request sent with your OK, 1 not sent.');
+    expect(survey).toContain("rows[0] === 'sent_ok' && rows[1] === 'declined'");
+    expect(survey).toContain("note.textContent.indexOf('Confirmation ' + n + ' of')");
+    expect(T.note).toContain('Confirmation {i} of');
+    for (const state of ['dialog:code-box:confirms', 'dialog:snippet-confirms']) {
+      expect(survey).toContain("record('" + state + "'");
+      expect(readme).toContain('`' + state + '`');
+    }
+  });
+
+  // ── the hook itself (run()'s onConfirm), with no page around it ──
+  const KEYS = ['index', 'method', 'outcome', 'path', 'phase', 'status'];
+  const flat = (events) => events.map((e) => [e.index, e.phase, e.outcome, e.status]);
+
+  test('onConfirm: three calls for a request that is sent — asked, sending, ended — each a frozen object of six plain values and nothing of the answer', async () => {
+    h = confirmHost({ onSend: () => Promise.resolve({ status: 'success', note: 'ANSWER-SECRET' }) });
+    const events = [];
+    const s = h.start({ onConfirm: (e) => events.push(e) });
+    const ch = s.ready();
+    ask(s, ch, 1, MAIL, '/api/mail/send?x=\u2066y');
+    await h.shown();
+    expect(flat(events)).toEqual([[1, 'asked', null, null]]);
+    const line = h.el('.ysc-req').textContent;
+    await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(flat(events)).toEqual([[1, 'asked', null, null], [1, 'sending', null, null], [1, 'ended', 'sent_ok', null]]);
+    for (const e of events) {
+      expect(Object.keys(e).sort()).toEqual(KEYS);
+      expect(Object.isFrozen(e)).toBe(true);
+      expect(e.method + ' ' + e.path).toBe(line);                // as the dialog showed it: the hidden character marked
+      expect(Object.values(e).every((v) => v === null || typeof v === 'string' || typeof v === 'number')).toBe(true);
+    }
+    expect(JSON.stringify(events)).not.toMatch(/ANSWER-SECRET|tok-1|someone@example\.test|Made up/);
+  });
+
+  test('onConfirm: an error answer gives its HTTP number and nothing else of it', async () => {
+    h = confirmHost({ onSend: () => Promise.reject(Object.assign(new Error('MSG-SECRET'), { status: 502, body: { detail: 'BODY-SECRET' }, headers: { 'x-s': 'HEAD-SECRET' } })) });
+    const events = [];
+    const s = h.start({ onConfirm: (e) => events.push(e) });
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown(); await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(flat(events)).toEqual([[1, 'asked', null, null], [1, 'sending', null, null], [1, 'ended', 'answered_error', 502]]);
+    expect(JSON.stringify(events)).not.toMatch(/SECRET/);
+    expect(replies(ch)[0]).toMatchObject({ ok: false, status: 502, body: { detail: 'BODY-SECRET' } });   // the code gets what it got before
+  });
+
+  test('onConfirm: a refusal is judged by where the box stood, not by what the answer says of itself', async () => {
+    // the confirmed sending is answered 428 with the box's own "could not be recorded" code: it WAS handed over,
+    // so the end is the answer's number, never "not sent — could not be recorded"
+    h = confirmHost({ onSend: () => Promise.reject(Object.assign(new Error('x'), { status: 428, body: { code: 'code_run_confirm_failed' } })) });
+    const events = [];
+    const s = h.start({ onConfirm: (e) => events.push(e) });
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown(); await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(flat(events).pop()).toEqual([1, 'ended', 'answered_error', 428]);
+  });
+
+  test('onConfirm: a token that ran out and could not be made again — the request had been handed over once, so the end is the error it was answered with, not "not recorded"', async () => {
+    let mints = 0;
+    h = confirmHost({
+      onMint: () => (++mints === 1 ? Promise.resolve({ status: 'success', token: 'tok-a', expires_in_s: 120 }) : Promise.reject(new Error('down'))),
+      onSend: () => { h.advance(121000); return Promise.reject(Object.assign(new Error('late'), { status: 428, body: { code: 'code_run_confirm_invalid' } })); },
+    });
+    const events = [];
+    const s = h.start({ onConfirm: (e) => events.push(e) });
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown(); await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(mints).toBe(2);
+    expect(flat(events)).toEqual([[1, 'asked', null, null], [1, 'sending', null, null], [1, 'ended', 'answered_error', 428]]);
+    expect(replies(ch)[0]).toMatchObject({ ok: false, status: 428, body: { code: 'code_run_confirm_failed' } });   // the code is told what it was told before
+  });
+
+  test.each([
+    ['the run is stopped while the new token is asked for', { mint2: 'hang' }, 'stop', [1, 'ended', 'answered_error', 428]],
+    ['the second sending is on its way when the run is stopped', { mint2: 'ok', send2: 'hang' }, 'stop', [1, 'ended', 'no_answer', null]],
+    ['the second sending gets no answer', { mint2: 'ok', send2: 'net' }, 'reply', [1, 'ended', 'no_answer', null]],
+    ['the second sending is answered with another error', { mint2: 'ok', send2: 503 }, 'reply', [1, 'ended', 'answered_error', 503]],
+    ['the second sending is answered OK', { mint2: 'ok', send2: 'ok' }, 'reply', [1, 'ended', 'sent_ok', null]],
+  ])('onConfirm: after a first sending the gate answered 428 (token ran out), %s: never "not sent"', async (_n, plan, how, last) => {
+    let mints = 0, sends = 0;
+    h = confirmHost({
+      onMint: () => (++mints === 1 || plan.mint2 === 'ok' ? Promise.resolve({ status: 'success', token: 'tok-' + mints, expires_in_s: 120 }) : new Promise(() => {})),
+      onSend: () => {
+        if (++sends === 1) { h.advance(121000); return Promise.reject(Object.assign(new Error('late'), { status: 428, body: { code: 'code_run_confirm_invalid' } })); }
+        if (plan.send2 === 'hang') return new Promise(() => {});
+        if (plan.send2 === 'net') return Promise.reject(new TypeError('Failed to fetch'));
+        if (plan.send2 === 'ok') return Promise.resolve({ status: 'success' });
+        return Promise.reject(Object.assign(new Error('again'), { status: plan.send2 }));
+      },
+    });
+    const events = [];
+    const s = h.start({ onConfirm: (e) => events.push(e) });
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown(); await h.arm();
+    h.el('.ysc-yes').click();
+    if (how === 'stop') {
+      await h.until(() => mints === 2 && (plan.mint2 !== 'ok' || sends === 2), 'the second attempt');
+      s.r.stop();
+      await h.tick();
+    } else {
+      await h.until(() => replies(ch).length === 1);
+    }
+    expect(flat(events)).toEqual([[1, 'asked', null, null], [1, 'sending', null, null], last]);
+    expect(flat(events).some((e) => /^(not_recorded|run_ended|declined|not_shown)$/.test(e[2]))).toBe(false);
+  });
+
+  test('onConfirm: no message from the frame makes an event or changes one — on the port or on the window', async () => {
+    h = confirmHost();
+    const events = [];
+    const s = h.start({ onConfirm: (e) => events.push(e) });
+    const ch = s.ready();
+    const forged = (extra = {}) => [
+      { t: 'confirm', index: 1, phase: 'ended', outcome: 'sent_ok', status: 200, method: 'POST', path: '/api/mail/send', ...extra },
+      { t: 'onConfirm', index: 1, phase: 'ended', outcome: 'sent_ok', ...extra },
+      { t: 'confirmed', id: 1, ...extra }, { t: 'ended', index: 1, outcome: 'sent_ok', ...extra }, { t: 'asked', index: 1 }, { t: 'sending', index: 1 },
+      { t: 'res', id: 1, ok: true, value: { status: 'success' } },
+      { t: 'log', level: 'confirm', args: [{ index: 1, phase: 'ended', outcome: 'sent_ok' }] },
+      { t: 'started', index: 1, phase: 'ended', outcome: 'sent_ok' },
+    ];
+    // before any request needed an OK: nothing
+    forged().forEach((m) => { s.fromBox(ch, m); s.fromWindow(m); });
+    // a plain call that carries every field of an event: served as a plain call, no event
+    s.fromBox(ch, { t: 'api', id: 7, method: 'GET', path: '/api/users/me', index: 1, phase: 'ended', outcome: 'sent_ok', status: 200, confirm: true });
+    await h.until(() => replies(ch).length === 1);
+    expect(events).toEqual([]);
+    // a real one is up: the same messages change nothing of it, and the answer is the person's
+    s.fromBox(ch, { t: 'api', id: 8, method: 'POST', path: '/api/mail/send', body: h.w.JSON.parse(JSON.stringify(MAIL)), index: 5, phase: 'ended', outcome: 'sent_ok', status: 200 });
+    await h.shown();
+    forged({ index: 1 }).concat(forged({ index: 2 })).forEach((m) => { s.fromBox(ch, m); s.fromWindow(m); });
+    await h.tick();
+    expect(flat(events)).toEqual([[1, 'asked', null, null]]);
+    expect(h.dialog()).not.toBeNull();
+    h.el('.ysc-no').click();
+    await h.until(() => replies(ch).length === 2);
+    forged().forEach((m) => { s.fromBox(ch, m); s.fromWindow(m); });
+    await h.tick();
+    expect(flat(events)).toEqual([[1, 'asked', null, null], [1, 'ended', 'declined', null]]);
+    expect(h.mints()).toEqual([]);
+    // on source: one place calls the hook, and handle() reads the five message types it read before
+    expect(SEALED_SRC.split('onConfirm(Object.freeze(').length).toBe(2);
+    expect(SEALED_SRC.match(/d\.t === '(\w+)'/g).filter((v, i, a) => a.indexOf(v) === i).sort()).toEqual(
+      ["d.t === 'api'", "d.t === 'ask'", "d.t === 'done'", "d.t === 'log'", "d.t === 'ready'", "d.t === 'started'", "d.t === 'workererror'"]);
+  });
+
+  test('onConfirm: a hook that throws breaks nothing — the request is sent, the code is answered, the run ends as it would', async () => {
+    h = confirmHost();
+    let n = 0;
+    const s = h.start({ onConfirm: () => { n++; throw new Error('the page\'s own fault'); } });
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown(); await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch).length === 1);
+    expect(replies(ch)[0]).toEqual({ t: 'res', id: 1, ok: true, value: { status: 'success', delivered: true } });
+    ask(s, ch, 2);
+    await h.shown();
+    s.r.stop();
+    await h.tick();
+    expect(n).toBe(5);                                           // asked, sending, ended; asked, ended (the run ended)
+    expect(s.result()).toMatchObject({ ok: false, killed: 'stopped' });
+    expect(h.dialog()).toBeNull();
+  });
+
+  test('onConfirm: the run ending says "ended" for every open request before `done` settles; no hook given changes nothing', async () => {
+    h = confirmHost({ onSend: () => new Promise(() => {}) });
+    const order = [];
+    const s = h.start({ onConfirm: (e) => order.push(e.index + ' ' + e.phase + ' ' + e.outcome) });
+    s.r.done.then(() => order.push('done'));
+    const ch = s.ready();
+    ask(s, ch, 1);
+    await h.shown(); await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => h.confirmed().length === 1);
+    ask(s, ch, 2);                                               // held: it has not been tried, so it is no request of the record
+    s.r.stop();
+    await h.tick();
+    expect(order).toEqual(['1 asked null', '1 sending null', '1 ended no_answer', 'done']);
+    h.close();
+    h = confirmHost();
+    const s2 = h.start();                                        // no onConfirm
+    const ch2 = s2.ready();
+    ask(s2, ch2, 1);
+    await h.shown(); await h.arm();
+    h.el('.ysc-yes').click();
+    await h.until(() => replies(ch2).length === 1);
+    expect(replies(ch2)[0].ok).toBe(true);
+  });
+
+  test('confirmRecord: it draws only events of the shape the box makes; an end is said once; the count has four parts', () => {
+    h = confirmHost();
+    const rec = h.w.ycSealedBox.confirmRecord();
+    expect(Object.isFrozen(rec)).toBe(true);
+    expect([rec.el.className, rec.el.hidden, rec.summary(), rec.waiting()]).toEqual(['yc-sealed-record', true, '', false]);
+    const ev = (o) => Object.assign({ index: 1, phase: 'asked', method: 'POST', path: '/x', outcome: null, status: null }, o);
+    const rows = () => Array.from(rec.el.querySelectorAll('.ysr-row')).map((r) => r.querySelector('.ysr-what').textContent);
+    for (const bad of [null, 'x', 7, ev({ index: 0 }), ev({ index: 21 }), ev({ index: 1.5 }), ev({ index: '1' }), ev({ phase: 'done' }), ev({ phase: 'constructor' }),
+      ev({ method: 'post' }), ev({ method: 'TRACE' }), ev({ path: 5 }), ev({ path: undefined }), ev({ outcome: 'sent_ok' }), ev({ status: 200 }),
+      ev({ phase: 'ended' }), ev({ phase: 'ended', outcome: 'constructor' }), ev({ phase: 'ended', outcome: 'toString' }), ev({ phase: 'ended', outcome: 'sent' }),
+      ev({ phase: 'ended', outcome: 'sent_ok', status: 200 }), ev({ phase: 'ended', outcome: 'answered_error' }), ev({ phase: 'ended', outcome: 'answered_error', status: 99 }),
+      ev({ phase: 'ended', outcome: 'answered_error', status: 600 }), ev({ phase: 'ended', outcome: 'answered_error', status: '500' }), ev({ phase: 'ended', outcome: 'declined', status: 428 }),
+      ev({ phase: 'ended', outcome: 'sent_error', status: 500 })]) {
+      rec.onConfirm(bad);
+    }
+    expect(rows()).toEqual([]);
+    expect(rec.el.hidden).toBe(true);
+    // heard of out of order: drawn in the order of their numbers
+    rec.onConfirm(ev({ index: 3 }));
+    rec.onConfirm(ev({ index: 1 }));
+    rec.onConfirm(ev({ index: 2, phase: 'ended', outcome: 'declined' }));
+    expect(rows()).toEqual(['Request 1: waiting for your answer. Not sent.', 'Request 2: not sent. You chose not to send it.', 'Request 3: waiting for your answer. Not sent.']);
+    expect(rec.waiting()).toBe(true);
+    expect(rec.statusText()).toBe(PAUSED);
+    expect(rec.summary()).toBe(' 1 request not sent.');          // only what has ended is counted
+    // an end is said once: nothing after it changes the row
+    rec.onConfirm(ev({ index: 2, phase: 'ended', outcome: 'sent_ok' }));
+    rec.onConfirm(ev({ index: 2, phase: 'asked' }));
+    expect(rows()[1]).toBe('Request 2: not sent. You chose not to send it.');
+    rec.onConfirm(ev({ index: 1, phase: 'sending' }));
+    expect(rec.waiting()).toBe(true);                            // 3 still waits
+    rec.onConfirm(ev({ index: 3, phase: 'ended', outcome: 'run_ended' }));
+    expect(rec.waiting()).toBe(false);
+    rec.onConfirm(ev({ index: 1, phase: 'ended', outcome: 'answered_error', status: 404 }));
+    rec.onConfirm(ev({ index: 4, phase: 'ended', outcome: 'sent_ok' }));
+    rec.onConfirm(ev({ index: 5, phase: 'ended', outcome: 'no_answer' }));
+    rec.onConfirm(ev({ index: 6, phase: 'ended', outcome: 'no_answer' }));
+    rec.onConfirm(ev({ index: 7, phase: 'ended', outcome: 'not_recorded' }));
+    rec.onConfirm(ev({ index: 20, phase: 'ended', outcome: 'not_shown', path: null }));
+    expect(rows()).toEqual(['Request 1: the server answered with an error (HTTP 404). See the result below.', 'Request 2: not sent. You chose not to send it.', 'Request 3: not sent. The run had ended.',
+      'Request 4: sent. The server answered OK.', 'Request 5: sent, but no answer came back. It is not known whether it was received.',
+      'Request 6: sent, but no answer came back. It is not known whether it was received.', 'Request 7: not sent. Your confirmation could not be recorded.',
+      'Request 20: not sent. This page could not show the confirmation.']);
+    expect(rec.summary()).toBe(' 1 request sent with your OK, 1 answered with an error, 2 sent with no answer seen, 4 not sent.');
+    // an error answer alone is counted as that, and is no "sent"
+    const rec1 = h.w.ycSealedBox.confirmRecord();
+    rec1.onConfirm(ev({ index: 1, phase: 'ended', outcome: 'answered_error', status: 409 }));
+    rec1.onConfirm(ev({ index: 2, phase: 'ended', outcome: 'answered_error', status: 401 }));
+    expect(rec1.summary()).toBe(' 2 requests answered with an error.');
+    // text only: markup in an address makes no element
+    const rec2 = h.w.ycSealedBox.confirmRecord();
+    rec2.onConfirm(ev({ path: '/x?<img src=x onerror=1><b>b</b>' }));
+    expect(rec2.el.querySelectorAll('img, b').length).toBe(0);
+    expect(rec2.el.querySelector('.ysr-req').textContent).toBe('POST /x?<img src=x onerror=1><b>b</b>');
+    expect(rec2.summary()).toBe('');
+    // a request line is shown short: runs of spaces as one, and at most 300 characters with the rest counted
+    const req = (pth) => { const r = h.w.ycSealedBox.confirmRecord(); r.onConfirm(ev({ path: pth })); return r.el.querySelector('.ysr-req').textContent; };
+    expect(h.w.ycSealedBox._confirmText.more).toBe('\u2026 {n} more character(s); the confirmation showed it in full');
+    expect(req('/x?a=1' + ' '.repeat(50) + 'b  c d')).toBe('POST /x?a=1 b c d');
+    expect(req('/' + 'a'.repeat(294))).toBe('POST /' + 'a'.repeat(294));                 // 300 exactly: whole
+    expect(req('/' + 'a'.repeat(295))).toBe('POST /' + 'a'.repeat(294) + ' \u2026 1 more character(s); the confirmation showed it in full');
+    expect(req('/' + 'a'.repeat(1994))).toBe('POST /' + 'a'.repeat(294) + ' \u2026 1700 more character(s); the confirmation showed it in full');
+    expect(req('/x?' + ' '.repeat(1000) + 'END')).toBe('POST /x? END');                  // padding cannot push the end out of the row
+    expect(h.w.document.querySelectorAll('#ycSealedRecordCss').length).toBe(1);
+  });
+
+  test('the record\'s look, on source (JSDOM applies no CSS; real Chrome: tests/codeBoxSealed.browser.test.js): its own font, surface and accent edge, not the output block\'s', () => {
+    const css = new Function('return [' + /var RECORD_CSS = \[([\s\S]*?)\]\.join/.exec(SEALED_SRC)[1] + '].join("\\n");')();
+    const rule = (sel) => { const m = new RegExp('(?:^|\\n)' + sel.replace(/[.[\]]/g, '\\$&') + ' \\{([^}]*)\\}').exec(css); return m ? m[1].replace(/\s+/g, ' ') : null; };
+    const block = rule('.yc-sealed-record');
+    expect(block).toMatch(/font-family: var\(--ui, sans-serif\)/);
+    expect(block).toMatch(/background: var\(--surface, #fff\)/);
+    expect(block).toMatch(/border-left: 3px solid var\(--accent, #06c\)/);
+    // its whole height, always: no scroll box of its own and nothing that lets a flex column squeeze it, or the
+    // code's output, directly under it, could stand where its rows should be
+    expect(block).toMatch(/^ ?flex: 0 0 auto; box-sizing: border-box;/);
+    expect(block).not.toMatch(/max-height|overflow|flex-shrink|min-height/);
+    expect(css.match(/flex:/g)).toHaveLength(1);
+    expect(css).not.toMatch(/max-height|overflow(?!-wrap)/);
+    expect(block).not.toMatch(/display:/);                      // so [hidden] hides it
+    expect(rule('.yc-sealed-record .ysr-what')).toMatch(/font-weight: 600/);
+    expect(rule('.yc-sealed-record .ysr-req')).toMatch(/overflow-wrap: anywhere; word-break: break-word/);
+    // the output blocks are monospace on the sunken surface, in both pages
+    expect(BOX_SRC).toMatch(/#ycCodeBox \.ycb-out \{[^}]*font-family: var\(--mono\)[^}]*background: var\(--surface-sunken\)/);
+    expect(VIEW_SRC).toMatch(/#ycSnippetView pre\.ysv-out \{[^}]*background: var\(--surface-sunken\)/);
+    // neither page restyles the block; in both it is the page's BODY that scrolls (one container reaches every row),
+    // and in the Code window the output gives way first, down to a floor
+    for (const src of [BOX_SRC, VIEW_SRC]) expect(src).not.toMatch(/\.yc-sealed-record\s*\{/);
+    expect(BOX_SRC).toMatch(/'#ycCodeBox \.ycb-body \{ flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; padding: 10px 16px;',\n\s*'  overflow-x: hidden; overflow-y: auto; \}',/);
+    expect(BOX_SRC).toMatch(/'#ycCodeBox \.ycb-out \{ flex: 1 1 auto; min-height: 36px; max-height: 40vh; [^}]*overflow: auto;/);
+    expect(VIEW_SRC).toMatch(/'#ycSnippetView \.ysv-body \{ flex: 1 1 auto; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; /);
+    // both pages put the box's own block in, and reach it with Tab
+    for (const src of [BOX_SRC, VIEW_SRC]) {
+      expect(src).toContain('window.ycSealedBox.confirmRecord()');
+      expect(src).toContain('D.out.parentNode.insertBefore(el, D.out)');
+      expect(src).toMatch(/D\.record/);
+    }
   });
 });
 

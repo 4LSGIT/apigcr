@@ -62,6 +62,11 @@
  * value as in page mode; a syntax error is reported by the box with the line
  * of the code. Console lines appear here only (not in DevTools).
  * What a sealed run asks for through apiSend is done as the user, sends included.
+ * A request of a sealed run that needed the person's OK is recorded on the
+ * page by the box, not by the code: its block (ycSealedBox.confirmRecord)
+ * stands above the output, the status line says "Paused: …" while one waits
+ * and ends with their count. The output block holds only what the code
+ * printed and returned.
  * A draft ticked Sealed is never run as page code: when the switch is
  * withdrawn under it (View-as began), Run refuses until Clear.
  * Page mode — the switch off, and everyone who is not shown it — is exactly
@@ -180,7 +185,10 @@
     '  border: 1px solid var(--border-strong); border-left: 3px solid var(--warn-fill); border-radius: var(--radius-sm);',
     '  overflow-wrap: anywhere; }',
     '#ycCodeBox .ycb-warn i { flex: 0 0 auto; margin-top: 2px; color: var(--warn); }',
-    '#ycCodeBox .ycb-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px 16px; }',
+    // The body scrolls when its parts cannot all fit (a short screen, a sealed run's record of confirmations above
+    // the output): the output gives way first, down to one line, and nothing is drawn under the foot.
+    '#ycCodeBox .ycb-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; padding: 10px 16px;',
+    '  overflow-x: hidden; overflow-y: auto; }',
     '#ycCodeBox textarea.ycb-code { flex: 0 0 auto; display: block; width: 100%; height: 220px; min-height: 120px; margin: 0;',
     '  padding: 8px 10px; box-sizing: border-box; resize: vertical; font-family: var(--mono);',
     '  font-size: 13px; line-height: 1.45; tab-size: 2; white-space: pre; overflow: auto; background: var(--surface); color: var(--text);',
@@ -188,7 +196,7 @@
     '#ycCodeBox textarea.ycb-code:focus { border-color: var(--accent); outline: 2px solid var(--accent-soft); }',
     '#ycCodeBox .ycb-status { flex: 0 0 auto; font-size: var(--fs-sm); color: var(--text-muted); overflow-wrap: anywhere; }',
     '#ycCodeBox .ycb-status:empty { display: none; }',
-    '#ycCodeBox .ycb-out { flex: 1 1 auto; min-height: 0; max-height: 40vh; margin: 0; padding: 8px 10px; overflow: auto;',
+    '#ycCodeBox .ycb-out { flex: 1 1 auto; min-height: 36px; max-height: 40vh; margin: 0; padding: 8px 10px; overflow: auto;',
     '  box-sizing: border-box; font-family: var(--mono); font-size: 12px; line-height: 1.45;',
     '  white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-sunken); color: var(--text);',
     '  border: 1px solid var(--border); border-radius: var(--radius-sm); }',
@@ -383,6 +391,7 @@
     D.out.textContent = '';
     D.out.hidden = true;
     D.out.classList.remove('is-error');
+    mountRecord(null);
     D.copy.hidden = true;
     D.run.disabled = false;
     D.clear.disabled = false;
@@ -458,6 +467,20 @@
     return local;
   }
 
+  // A sealed run's requests that needed the person's OK: the box's own record of them (public/js/ycSealedBox.js
+  // confirmRecord), a block of its own ABOVE the output — never text in the output, which is the code's.
+  function mountRecord(el) {
+    if (D.record && D.record.parentNode) D.record.parentNode.removeChild(D.record);
+    D.record = el || null;
+    if (el) D.out.parentNode.insertBefore(el, D.out);
+  }
+  function confirmHook(mine, run, rec) {
+    return function (event) {
+      rec.onConfirm(event);
+      if (S === mine && mine.run === run && mine.running) setStatus(rec.waiting() ? rec.statusText() : 'Running…');
+    };
+  }
+
   function renderRun(run) {
     show(run.logs + (run.result === null ? '' : (run.logs ? '\n' : '') + run.result), run.error);
   }
@@ -490,6 +513,7 @@
       // Sealed: the box compiles it for itself and reports the error with its line.
       if (!sealed) {
         setStatus(e && e.name === 'SyntaxError' ? 'Not run: the code has a syntax error.' : 'Not run: the code could not be compiled.');
+        mountRecord(null);                 // the output is replaced: the rows of the run before go with it
         show(formatError(e), true);
         return;
       }
@@ -498,6 +522,7 @@
     var run = mine.run = { logs: '', result: null, error: false, truncated: false };
     D.out.hidden = true;
     D.copy.hidden = true;
+    mountRecord(null);
     mine.text = '';
     D.run.disabled = true;
     D.clear.disabled = true;
@@ -527,11 +552,16 @@
     var t0 = Date.now();
     var ok = true, value, message;
     if (sealed) {
-      var outcome;
+      var outcome, record = null;
       try {
+        var boxOpts = { runId: r.run_id, onLog: runEmitter(mine, run) };
+        if (typeof window.ycSealedBox.confirmRecord === 'function') {
+          record = window.ycSealedBox.confirmRecord();
+          mountRecord(record.el);
+          boxOpts.onConfirm = confirmHook(mine, run, record);
+        }
         // one expression shows its value, as in page mode
-        var handle = window.ycSealedBox.run(compiled && compiled.expr ? 'return (' + compiled.text + '\n);' : code,
-          { runId: r.run_id, onLog: runEmitter(mine, run) });
+        var handle = window.ycSealedBox.run(compiled && compiled.expr ? 'return (' + compiled.text + '\n);' : code, boxOpts);
         mine.stop = handle.stop;
         D.stop.hidden = false;
         outcome = await handle.done;
@@ -553,6 +583,7 @@
           + (outcome.line ? '\n(line ' + outcome.line + ' of the code' + (compiled && compiled.expr ? ', run as one expression' : '') + ')' : '');
         message = 'Threw an error in ' + took + ' ms.';
       }
+      if (record) message += record.summary();   // nothing when no request of the run needed an OK
       run.error = !ok;
     } else {
       try {
@@ -606,6 +637,7 @@
     var list = [D.root.querySelector('.ycb-x')];
     if (!D.mode.hidden && !D.sealed.disabled) list.push(D.sealed);
     list.push(D.ta);
+    if (D.record && !D.record.hidden) list.push(D.record);
     if (!D.out.hidden) list.push(D.out);
     if (!D.copy.hidden) list.push(D.copy);
     if (!D.clear.disabled) list.push(D.clear);

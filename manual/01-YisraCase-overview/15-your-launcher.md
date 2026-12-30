@@ -608,6 +608,54 @@ Things to know about a sealed run:
   - You are asked for each such request separately. There is no "yes to
     all". A run is ended after 20 of these windows; a query in the database
     console counts as one of them.
+  - **The window tells you what became of each one.** While a request is
+    waiting for your answer, the line under the code reads "Paused: waiting
+    for your answer. The request that needs your OK has not been sent."
+    Above the result, a box headed "Requests in this run that needed your
+    OK. Written by YisraCase, not by the code." holds one line per request,
+    in order, with the request's method and address under it:
+    - "Request 1: sent. The server answered OK."
+    - "Request 1: the server answered with an error (HTTP 500). See the
+      result below." You chose to send it and the answer was an error; the
+      number says which. This line does not say "sent", because the window
+      cannot always tell: most often the request went out and the server
+      refused it or failed, but the same line appears when nothing went out
+      — you answered **No** to "the office is closed, send anyway?" (409),
+      you cancelled a password prompt (401), or the confirmation was no
+      longer good (428). The run's result, or a second look at the record
+      you meant to change, tells you which.
+    - "Request 1: sent, but no answer came back. It is not known whether it
+      was received." The connection failed, or the run ended while the
+      request was on its way. Check whether it arrived before sending again.
+    - "Request 1: not sent. You chose not to send it."
+    - "Request 1: not sent. Your confirmation could not be recorded." Nothing
+      went out; run the code again.
+    - "Request 1: not sent. This page could not show the confirmation."
+      Reload the page and run the code again.
+    - "Request 1: not sent. The run had ended." The run was over before the
+      request could go out: you pressed Stop or the run was ended before you
+      answered; the code itself finished without waiting for your answer;
+      you pressed Stop after **Send it** while your confirmation was still
+      being recorded; or the request was waiting its turn behind another
+      window when the run ended.
+
+    A request you agreed to that has once been handed over for sending is
+    never afterwards called "not sent": if the run ends or something fails
+    after that, its line says the error it was answered with, or that no
+    answer came back.
+
+    When the run ends, the line under the code adds the count, for example
+    "Done in 31 ms. 1 request sent with your OK, 1 not sent." Requests that
+    were answered with an error are counted apart ("1 answered with an
+    error"), and so are those with no answer seen. Trust this box
+    and that line, not what the code prints: the result under the box is the
+    code's own output, and code can print anything there, including a line
+    that reads like one of these. "Done" with a result of `undefined` only
+    means the code finished and returned nothing. A very long address is
+    shown by its first 300 characters, with the number left out; the
+    confirmation window showed it whole. **Copy output** copies the code's
+    messages and result only, not this box. If the box and the result do not
+    both fit, scroll the window: the box is never cut short to make room.
   The requests you are asked about:
   - an email, and a sending account's test message;
   - a text message;
@@ -760,7 +808,7 @@ Filing runs nothing.
   else in the window does nothing. **Run** runs the code as a sealed run,
   exactly as above: as you, with your access. A request it makes that sends
   to an address or number the code itself names is shown to you first, as
-  are the three exceptions listed above; any other change it makes is not. Read it first, and run it only if you asked your
+  are the three exceptions listed above; any other change it makes is not. What became of each such request is written above the result, as in the Code box (above). Read it first, and run it only if you asked your
   AI app for exactly this. If you cannot tell what it does, do not run it —
   ask IT.
 - **Only a superuser can run their own filed code, for now.** Everyone else

@@ -3100,6 +3100,88 @@ Nothing the box sends is read as an answer, a token or a header: the host
 builds the headers of every call itself, and the dialog is the shell's
 document, which the frame cannot reach. There is no "allow all".
 
+**What the page records for each confirmation.** The code's return value
+says nothing reliable about a request its person was asked about (a run that
+catches the refusal ends "Done", returning nothing), so the page says it
+itself, in the Code window and in the snippet view alike:
+
+- **While a request waits for its answer** the status line reads "Paused:
+  waiting for your answer. The request that needs your OK has not been
+  sent." It reads "Running…" again once the person has answered.
+- **One row per request**, in the order the requests needed an OK, in a
+  block of its own between the status line and the output: "Request N:"
+  and how it stands — waiting for the answer; being sent; **sent**, the
+  server answered OK; **the server answered with an error (HTTP N). See the
+  result below.**; **sent, but no answer came back** (it failed with no
+  answer, or the run ended while it was on its way: whether it arrived is
+  not known); **not sent** — the person chose not to; the confirmation
+  could not be recorded; the page could not show the confirmation; the run
+  had ended. Under those words, in a box of its own, the method and address
+  as the dialog's request line showed them (hidden characters marked) — no
+  content, and nothing of the answer. The row shows runs of spaces as one
+  and at most 300 characters, then "… N more character(s); the confirmation
+  showed it in full": the dialog is where the address is read whole.
+- **An error answer is not called "sent".** After the confirmed request is
+  handed to the shell's `apiSend`, an HTTP error can mean that nothing went
+  out: the person answered No to "the office is closed — send anyway?"
+  (`apiSend` throws its 409), cancelled the password prompt (the 401), or the
+  gate refused the confirmation (428). The host cannot tell those from a
+  route's own 409 / 401 / 428 except by a code in the answer, which it does
+  not trust (below), so the outcome `answered_error` says only what is
+  known: the number.
+- **Once handed over, never "not sent".** The host's mark that a confirmed
+  request was given to `apiSend` is never lowered. If the token had run out,
+  the gate answered 428 and a new token cannot be had — or the run ends
+  while one is asked for — the row reads the error the sending was answered
+  with; if a sending is on its way when the run ends, "no answer".
+- **The final status counts them**: "Done in 31 ms. 1 request sent with your
+  OK, 1 not sent." — four parts, each only when it is not zero: sent with
+  your OK, answered with an error, sent with no answer seen, not sent. A run
+  with no such request ends on the status it always had.
+- **Layout.** The block keeps its whole height and has no scroll of its own
+  (`flex: 0 0 auto`, no `max-height`, no `overflow`) in both pages: a block
+  that could be squeezed would show its heading with the code's output
+  directly under it. The page's body scrolls instead (`.ycb-body`,
+  `.ysv-body`); in the Code window the output gives way first, down to one
+  line (`min-height: 36px`). "Copy output" copies the code's output only.
+
+The host tells the page through `run()`'s `onConfirm(event)`: a frozen object
+of six plain values (`index`, `phase` — asked / sending / ended, `method`,
+`path`, `outcome`, `status`). The status is the HTTP number of an error
+answer only (`answered_error`): the shell's `apiSend` hands back no number
+for an answer without an error. The stored record of the run (`/finish`, `code_run_confirms`)
+is what it was; this is on the page only.
+
+**Why the code cannot imitate it.** (1) No message from the frame makes or
+changes an event: the one place that calls the hook is `confirmThenSend`,
+reached only when the shell's own `apiSend` was refused with the server's 428;
+the number is the host's counter and the outcome is what the host saw of its
+own dialog and its own request (judged by where the host stood — before or
+after handing the confirmed request to `apiSend` — never by a code in the
+answer, which a server response could carry); the port handler reads the
+same five message types as before, and none names a confirmation. (2) The
+rows are elements of the host's block (`ycSealedBox.confirmRecord()`, class
+`yc-sealed-record`), which stands outside the output block. Whatever the code
+prints or returns is `textContent` of the output block, so a printed line
+with the page's exact wording is still text inside that block, under the
+record: it makes no row and changes no count. The block has its own look —
+the interface font on the plain surface with an accent edge, where the
+output is monospace on the sunken surface — and a heading that says who
+wrote it ("Written by YisraCase, not by the code."). (3) In a row the page's
+words come first and the address after them in its own box, so an address
+spelled to read like an outcome cannot pass for one. (4) A run that ends
+says how every open request ended before its `done` settles, so the final
+status always has the whole count; an end is said once per request.
+
+What the code CAN do is make a row read worse than what happened, never
+better: by ending its run (returning, throwing) while a request waits for
+the person or is on its way, it makes that row read "not sent. The run had
+ended." or "sent, but no answer came back" where waiting would have shown
+the answer. No ending, message or answer makes a row read "sent. The server
+answered OK." except the shell's own `apiSend` returning without an error
+for the request the person agreed to. (A request that was on its way when
+the run ended may still arrive; the row says that it is not known.)
+
 **What this does not prove.** The server cannot know that a person pressed
 anything. The token proves that a request from the person's own session,
 *without* the run tag, asked for exactly this request to be allowed — and the
@@ -3361,11 +3443,20 @@ asked about),
 what counts as a yes, scrolling to the end, the decoded parameters, the
 letters line, the decoded path, the held queue and its release only after
 the confirmed request is answered, the caps, the clock, the re-mint only
-after the token's life, forged messages), and `tests/codeBoxSealed.browser.test.js` (real Chrome under the
+after the token's life, forged messages; the page's record of each
+confirmation under the real Code window and the real snippet view — each way
+a request can end, the error answers that may mean nothing went out (409,
+a cancelled 401, 428) beside 500 and 403, a request handed over and then
+refused for its token, the status while it waits and at the end, a printed
+look-alike line, a forged frame message, a hook that throws, a long or
+padded address), and `tests/codeBoxSealed.browser.test.js` (real Chrome under the
 snippet view: decline, accept after scrolling by keyboard, a box that holds
 the port and forges, a call posted while the dialog is open, an unlisted
-route sent with no dialog, six widths; a negative control with a server that
-does not ask).
+route sent with no dialog, the record's rows and its look against the
+output block's by computed style in light and dark, the Code window's
+record at its whole height above an output that fills 40vh with every row
+reached by scrolling the body at 1366x650 and 375x667, six widths; a
+negative control with a server that does not ask).
 
 ### 13.5 S3 — Casey's read of a filed snippet (built)
 

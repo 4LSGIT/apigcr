@@ -71,11 +71,16 @@ maybe('the sealed code box (real Chrome, subprocess)', () => {
   // under the real snippet view; the server judges with the real lib/codeRunRules.js and keeps one-use confirmations.
   // Also here, in real Chrome: long content keeps "Send it" off until it is scrolled to its end (by keyboard); a call
   // posted while the dialog is open is not sent until the answer; a write route on no list is sent with no question.
-  test('a call that reaches outside: declining rejects it and the run goes on; accepting sends the shown request once, only after it was scrolled to its end; the box cannot confirm, forge or skip; nothing else is sent while the dialog is open; an unlisted write route is not asked about; the dialog fits six widths', () => {
+  // The seventh: the page's own record of each request that asked for an OK — its rows and the count on the status
+  // line, and by getComputedStyle a font, weight, background and edge the output block does not have, light and dark.
+  // The eighth: in the Code window, under an output that fills its 40vh, the record keeps its whole height (never
+  // squeezed to its heading over the code's output) and every row is reached by scrolling the window's body alone,
+  // at 1366x650 and 375x667.
+  test('a call that reaches outside: declining rejects it and the run goes on; accepting sends the shown request once, only after it was scrolled to its end; the box cannot confirm, forge or skip; nothing else is sent while the dialog is open; an unlisted write route is not asked about; the page records what became of each request in a block that does not look like the output, and the Code window never squeezes that block; the dialog fits six widths', () => {
     const r = drive(['--suite', 'confirm']);
     expect(r.verdict.failures).toEqual([]);
     expect(r.verdict.ok).toBe(true);
-    expect(r.verdict.tests).toBe(6);
+    expect(r.verdict.tests).toBe(8);
     expect(r.status).toBe(0);
   }, 300000);
 

@@ -1,7 +1,9 @@
 /* public/js/ycSealedBox.js — the host side of a SEALED code run (snippet box S1).
  *
- *   window.ycSealedBox.run(code, { runId, onLog?, ask?, wallMs? })
+ *   window.ycSealedBox.run(code, { runId, onLog?, onConfirm?, ask?, wallMs? })
  *       → { done: Promise<result>, stop(reason?) }
+ *   window.ycSealedBox.confirmRecord()
+ *       → { el, onConfirm(event), waiting(), statusText(), summary() }   (THE PAGE'S RECORD, below)
  *   result: { ok, value, error, killed, line, calls, asks }
  *       ok true       the code finished; `value` is what it returned
  *       ok false      `error` is text; `killed` names why when the host ended
@@ -78,6 +80,69 @@
  * "confirmed": the only inputs are the server's 428 and the user's click.
  * ask() opens a prompt in the shell that shows the question as text and says
  * it comes from the running code. It never fires over an open popup (shellAsk).
+ *
+ * THE PAGE'S RECORD OF EACH CONFIRMATION. The code's own return value does not
+ * say what became of a request its user was asked about, so this file tells
+ * the page that started the run: opts.onConfirm(event), called by this file
+ * only, with a frozen object of six plain values —
+ *     index    1, 2, … in the order the run's requests needed an OK
+ *     phase    'asked'    its turn has come: the dialog is up, or waits for a
+ *                         popup of the shell's to close; nothing was sent
+ *              'sending'  the person pressed "Send it"; it is being sent
+ *              'ended'    how it ended: see outcome (said once per index)
+ *     method   one of the five, as the dialog's request line showed it
+ *     path     the address as the dialog's request line showed it (hidden
+ *              characters marked), or null where the page could not show one
+ *     outcome  null until 'ended', then one of
+ *              'sent_ok'      sent, and the server answered without an error
+ *              'answered_error' handed over for sending, and the answer was
+ *                             the error `status` (the HTTP number, 100–599).
+ *                             NOT called "sent": the shell's apiSend also ends
+ *                             that way when nothing went out (the person said
+ *                             no to "the office is closed — send anyway?" →
+ *                             409, cancelled the password prompt → 401, the
+ *                             gate refused the confirmation → 428), and this
+ *                             file cannot tell those from a route's own error
+ *                             except by a code in the answer, which it does
+ *                             not trust
+ *              'no_answer'    handed over for sending and no answer was seen
+ *                             (it failed with no answer, or the run ended
+ *                             first): whether it arrived is not known
+ *              'declined'     not sent: "Don't send", or Escape
+ *              'not_recorded' not sent: the confirmation could not be recorded
+ *              'not_shown'    not sent: this page could not show the dialog
+ *              'run_ended'    not sent: the run ended first
+ *     status   the HTTP number for 'answered_error', else null (the shell's
+ *              apiSend hands back no number for an answer without an error)
+ * Once a confirmed request has been handed to apiSend it is never afterwards
+ * called "not sent": if a new token is then needed and cannot be had, or the
+ * run ends, the end is the error that sending was answered with, or
+ * 'no_answer'. The code can make a row read 'run_ended' or 'no_answer' by
+ * ending its run early (a downgrade), never make one read 'sent_ok'.
+ * It carries NOTHING of an answer's content or headers and nothing the frame
+ * said but the method and address of its own request, which were checked and
+ * shown. NO MESSAGE FROM THE FRAME MAKES OR CHANGES AN EVENT: the one place
+ * that makes them is confirmThenSend, which is reached only when the shell's
+ * own apiSend was refused by the server with 428 `code_run_confirm_required`;
+ * the index is this file's counter, the outcome is what this file saw of its
+ * own dialog and of its own request, and handle() reads five message types,
+ * none of which names a confirmation. A run that ends says 'ended' for every
+ * request still open BEFORE `done` settles, so the page that awaits `done`
+ * has them all. A hook that throws is ignored, as onLog is.
+ * confirmRecord() is the page's side of it, kept here so that the Code window
+ * and the snippet view say it in the same words: `el` is a block the page
+ * puts ABOVE the code's output, with one row per request, written with
+ * textContent; statusText() is the line for the page's status while a request
+ * waits for its answer; summary() is the count added to the final status.
+ * The block never scrolls inside itself and never shrinks (the page around it
+ * scrolls): its rows cannot be squeezed out of sight above the code's output.
+ * A row shows at most RECORD_PATH_MAX characters of the request line, runs of
+ * spaces drawn as one, and says how many more the confirmation showed.
+ * The rows stand in an element of their own, outside the block that holds
+ * what the code printed and returned: a line the code prints, whatever its
+ * wording, is text inside that block and never a row here. In a row the
+ * page's words come FIRST and the address stands after them in a box of its
+ * own, so an address spelled to read like an outcome cannot pass for one.
  *
  * ENDING A RUN — Stop, the wall-clock limit, a cap, or done — terminates the
  * worker AND removes the frame. A new frame is made for every run, so nothing
@@ -217,7 +282,46 @@
     declined: 'You chose not to send this request.',
     failed: 'The request was not sent: your confirmation could not be recorded.',
     unavailable: 'The request was not sent: this page cannot show a confirmation.',
+    // the page's record of each confirmation (confirmRecord)
+    recordHead: 'Requests in this run that needed your OK. Written by YisraCase, not by the code.',
+    rowAsked: 'Request {i}: waiting for your answer. Not sent.',
+    rowSending: 'Request {i}: you chose to send it. It is being sent.',
+    row_sent_ok: 'Request {i}: sent. The server answered OK.',
+    row_answered_error: 'Request {i}: the server answered with an error (HTTP {status}). See the result below.',
+    row_no_answer: 'Request {i}: sent, but no answer came back. It is not known whether it was received.',
+    row_declined: 'Request {i}: not sent. You chose not to send it.',
+    row_not_recorded: 'Request {i}: not sent. Your confirmation could not be recorded.',
+    row_not_shown: 'Request {i}: not sent. This page could not show the confirmation.',
+    row_run_ended: 'Request {i}: not sent. The run had ended.',
+    paused: 'Paused: waiting for your answer. The request that needs your OK has not been sent.',
+    sumSent: 'sent with your OK',
+    sumError: 'answered with an error',
+    sumUnknown: 'sent with no answer seen',
+    more: '\u2026 {n} more character(s); the confirmation showed it in full',
+    sumNot: 'not sent',
   });
+  var PHASES = { asked: 1, sending: 1, ended: 1 };
+  var RECORD_PATH_MAX = 300;               // characters of a request line a row shows
+  var OUTCOMES = { sent_ok: 'sent', answered_error: 'error', no_answer: 'unknown', declined: 'not', not_recorded: 'not', not_shown: 'not', run_ended: 'not' };
+  var RECORD_CLASS = 'yc-sealed-record';
+  // Not scoped to a page's id: the same block stands in the Code window and in the snippet view. No rule here
+  // sets `display` on the block, so [hidden] hides it. It keeps its whole height in a flex column (flex: 0 0 auto)
+  // and has NO overflow or max-height of its own: a block that could be squeezed or scrolled inside itself would
+  // let the code's output, directly under it, stand where its rows should be. The page's body scrolls instead.
+  var RECORD_CSS = [
+    '.yc-sealed-record { flex: 0 0 auto; box-sizing: border-box; min-width: 0; padding: 8px 10px; text-align: left;',
+    '  font-family: var(--ui, sans-serif); font-size: var(--fs-sm, 13px); line-height: 1.4; color: var(--text, #111);',
+    '  background: var(--surface, #fff); border: 1px solid var(--border-strong, #888); border-left: 3px solid var(--accent, #06c);',
+    '  border-radius: var(--radius-sm, 4px); }',
+    '.yc-sealed-record:focus-visible { outline: 2px solid var(--accent, #06c); outline-offset: 1px; }',
+    '.yc-sealed-record .ysr-head { font-weight: 600; color: var(--text-muted, #555); overflow-wrap: anywhere; }',
+    '.yc-sealed-record .ysr-row { margin-top: 8px; min-width: 0; }',
+    '.yc-sealed-record .ysr-what { font-weight: 600; color: var(--text, #111); overflow-wrap: anywhere; }',
+    '.yc-sealed-record .ysr-req { margin-top: 2px; padding: 2px 6px; font-family: var(--mono, monospace); font-size: 12px; line-height: 1.45;',
+    '  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; color: var(--text-muted, #555);',
+    '  background: var(--surface-sunken, #f4f4f4); border: 1px dashed var(--border-strong, #888); border-radius: var(--radius-sm, 4px); }',
+    '.yc-sealed-record .ysr-req[hidden] { display: none; }',
+  ].join('\n');
   var CONFIRM_CSS = [
     '#ycSealedConfirm { position: fixed; inset: 0; z-index: 1056; display: flex; align-items: flex-start; justify-content: center;',
     '  padding: 8vh 16px 16px; box-sizing: border-box; }',
@@ -485,6 +589,77 @@
   function closeShellConfirm() {
     try { if (openConfirm) openConfirm.end(false); } catch (_) { /* gone */ }
   }
+  // ── the page's record of each confirmation ───────────────────────────
+  /** One event of run()'s onConfirm, as this file makes them — or null for anything else. */
+  function confirmEvent(ev) {
+    if (!ev || typeof ev !== 'object') return null;
+    if (!Number.isSafeInteger(ev.index) || ev.index < 1 || ev.index > LIMITS.confirms) return null;
+    if (PHASES[ev.phase] !== 1 || METHODS[ev.method] !== 1) return null;
+    if (ev.path !== null && typeof ev.path !== 'string') return null;
+    var ended = ev.phase === 'ended';
+    if (ended ? typeof ev.outcome !== 'string' || !Object.prototype.hasOwnProperty.call(OUTCOMES, ev.outcome) : ev.outcome !== null) return null;
+    var status = ev.status;
+    if (ended && ev.outcome === 'answered_error' ? !(Number.isSafeInteger(status) && status >= 100 && status <= 599) : status !== null) return null;
+    return ev;
+  }
+  /** A request line as a row shows it: runs of spaces as one (padding cannot lay out a line of its own), and cut. */
+  function shortLine(line) {
+    var t = line.replace(/ {2,}/g, ' ');
+    return t.length > RECORD_PATH_MAX ? t.slice(0, RECORD_PATH_MAX) + ' ' + fill(T.more, { n: t.length - RECORD_PATH_MAX }) : t;
+  }
+  /**
+   * What a page shows of one run's confirmations: give `onConfirm` to run() and put `el` above the code's output.
+   * → { el, onConfirm(event), waiting(), statusText(), summary() }. One per run; nothing in it comes from the code
+   * but the method and address the dialog showed.
+   */
+  function confirmRecord() {
+    if (!document.getElementById('ycSealedRecordCss')) {
+      var st = node('style');
+      st.id = 'ycSealedRecordCss';
+      st.textContent = RECORD_CSS;
+      document.head.appendChild(st);
+    }
+    var el = node('div', RECORD_CLASS);
+    el.hidden = true;
+    el.tabIndex = 0;                       // a stop for the keyboard: focus brings it into view in a page that scrolls
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', T.recordHead);
+    el.appendChild(node('div', 'ysr-head', T.recordHead));
+    var rows = [];                         // by index - 1: { phase, outcome, what, row }
+    function onConfirm(event) {
+      var ev = confirmEvent(event);
+      if (!ev) return;
+      var r = rows[ev.index - 1];
+      if (r && r.phase === 'ended') return;                  // how it ended is said once
+      if (!r) {
+        // Rows stand in the order of their numbers, whichever is heard of first.
+        r = rows[ev.index - 1] = { phase: null, outcome: null, row: node('div', 'ysr-row'), what: node('div', 'ysr-what'), req: node('div', 'ysr-req') };
+        r.row.appendChild(r.what);
+        r.row.appendChild(r.req);
+        var next = null;
+        for (var i = ev.index; i < rows.length && !next; i++) if (rows[i]) next = rows[i].row;
+        el.insertBefore(r.row, next);
+      }
+      r.phase = ev.phase;
+      r.outcome = ev.outcome;
+      r.row.setAttribute('data-phase', ev.phase);
+      if (ev.outcome) r.row.setAttribute('data-outcome', ev.outcome);
+      r.what.textContent = fill(ev.phase === 'asked' ? T.rowAsked : ev.phase === 'sending' ? T.rowSending : T['row_' + ev.outcome], { i: ev.index, status: ev.status });
+      r.req.textContent = ev.path === null ? '' : shortLine(ev.method + ' ' + ev.path);
+      r.req.hidden = ev.path === null;
+      el.hidden = false;
+    }
+    function waiting() { return rows.some(function (r) { return !!r && r.phase === 'asked'; }); }
+    function summary() {
+      var n = { sent: 0, error: 0, unknown: 0, not: 0 };
+      rows.forEach(function (r) { if (r && r.phase === 'ended') n[OUTCOMES[r.outcome]]++; });
+      var parts = [[n.sent, T.sumSent], [n.error, T.sumError], [n.unknown, T.sumUnknown], [n.not, T.sumNot]].filter(function (p) { return p[0] > 0; });
+      if (!parts.length) return '';
+      return ' ' + parts.map(function (p, i) { return p[0] + (i ? ' ' : p[0] === 1 ? ' request ' : ' requests ') + p[1]; }).join(', ') + '.';
+    }
+    return Object.freeze({ el: el, onConfirm: onConfirm, waiting: waiting, statusText: function () { return T.paused; }, summary: summary });
+  }
+
   /** SHA-256 of text, as lower-case hex — or a rejection where the page has no Web Crypto (then nothing is confirmed). */
   function sha256Hex(text) {
     var subtle = window.crypto && window.crypto.subtle;
@@ -503,6 +678,7 @@
     if (typeof code !== 'string') throw new Error('ycSealedBox: code must be a string');
     if (!Number.isSafeInteger(runId) || runId < 1) throw new Error('ycSealedBox: a run id is required');
     var onLog = typeof opts.onLog === 'function' ? opts.onLog : null;
+    var onConfirm = typeof opts.onConfirm === 'function' ? opts.onConfirm : null;
     var ask = typeof opts.ask === 'function' ? opts.ask : shellAsk;
     var ownAsk = ask === shellAsk;
     var wallMs = Number.isFinite(opts.wallMs) && opts.wallMs > 0 ? Math.min(opts.wallMs, LIMITS.wallMs) : LIMITS.wallMs;
@@ -514,6 +690,7 @@
     // A confirmation is up (or waiting for a prompt of the shell's to close): what the box posts is kept here, in
     // order, and nothing of it is sent or asked until the answer. Bounded by LIMITS.messages, counted on arrival.
     var waiting = false, held = [];
+    var openConfirms = [];               // confirmThenSend: one closer per request whose end has not been said
     var settle;
     var done = new Promise(function (res) { settle = res; });
 
@@ -547,6 +724,8 @@
       if (finished) return;
       finished = true;
       teardown();
+      // Every request still open is ended HERE, before `done` settles: the page that awaits `done` has them all.
+      openConfirms.slice().forEach(function (close) { close(); });
       result.calls = calls; result.asks = asks;
       settle(result);
     }
@@ -658,18 +837,54 @@
       }
       var pretty = json === null ? null : JSON.stringify(JSON.parse(json), null, 2);
       var overAt = Infinity;             // sendConfirmed: when the token last minted is over
+      // What the page that started the run is told (opts.onConfirm; the header, THE PAGE'S RECORD). Made HERE and
+      // nowhere else, from this function's own values: no message of the frame's reaches tell(). The address is
+      // the request line's own text. `handed` is true from the first moment the confirmed request is given to
+      // apiSend and is never lowered: after that no end reads "not sent". `seen`: the HTTP number the last such
+      // call was answered with (null while one is on its way, and when it failed with no answer), read where that
+      // call fails — never from a refusal this file makes itself (those carry 428 too).
+      var HT = window.ycHiddenText;
+      var shownPath = HT && typeof HT.scan === 'function' ? HT.scan(sendPath).text : null;
+      var handed = false, seen = null, over = false;
+      function tell(phase, outcome, status) {
+        if (over) return;
+        if (phase === 'ended') {
+          over = true;
+          var at = openConfirms.indexOf(endOpen);
+          if (at !== -1) openConfirms.splice(at, 1);
+        }
+        if (!onConfirm) return;
+        try {
+          onConfirm(Object.freeze({ index: index, phase: phase, method: c.method, path: shownPath,
+            outcome: outcome === undefined ? null : outcome, status: status === undefined ? null : status }));
+        } catch (_) { /* the page's own fault */ }
+      }
+      function endHanded() { if (seen !== null) tell('ended', 'answered_error', seen); else tell('ended', 'no_answer'); }
+      function endOpen() { if (handed) endHanded(); else tell('ended', 'run_ended'); }   // the run ended with this one open
+      openConfirms.push(endOpen);
       var answer = askChain.then(function () {
         if (finished) return false;
         pauseClock();
         waiting = true;
+        tell('asked');
         return shellConfirm({ label: label, method: c.method, path: sendPath, pretty: pretty, index: index }, function () { return !finished; });
       });
       // The person has answered: the run's clock goes again (the sending is the code's time, not the reader's).
       var sent = answer.then(function (yes) {
         startClock();
-        if (yes === null) throw declined('code_run_confirm_unavailable', T.unavailable);
-        if (yes !== true || finished) throw declined('code_run_declined', T.declined);
-        return sendConfirmed(REMINTS);
+        if (yes === null) { tell('ended', 'not_shown'); throw declined('code_run_confirm_unavailable', T.unavailable); }
+        if (yes !== true || finished) { tell('ended', finished ? 'run_ended' : 'declined'); throw declined('code_run_declined', T.declined); }
+        tell('sending');
+        return sendConfirmed(REMINTS).then(function (v) {
+          tell('ended', 'sent_ok');
+          return v;
+        }, function (err) {
+          // Judged by where this file stood, never by what the refusal says of itself: a server's answer could
+          // carry any code. An HTTP number is the shell's own reading of the answer (sendOnce: `seen`).
+          if (!handed) tell('ended', 'not_recorded');
+          else endHanded();
+          throw err;
+        });
       });
       // What the box posted meanwhile stays held, and the next dialog or ask() stays unopened, until `sent` is
       // settled: at once on "Don't send"; on "Send it" only when the confirmed request has been answered or has
@@ -695,7 +910,12 @@
           var h = {};
           h[HEADER] = String(runId);
           h[CONFIRM_HEADER] = token;
-          return window.apiSend(sendPath, c.method, json === null ? null : JSON.parse(json), h);
+          handed = true; seen = null;
+          return Promise.resolve(window.apiSend(sendPath, c.method, json === null ? null : JSON.parse(json), h)).then(null, function (err) {
+            var n = err && err.status;
+            seen = Number.isSafeInteger(n) && n >= 100 && n <= 599 ? n : null;
+            throw err;
+          });
         });
       }
       // A token is good for ONE sending that the route acts on. The shell's apiSend sends a request a second time
@@ -758,6 +978,7 @@
 
   window.ycSealedBox = Object.freeze({
     run: run,
+    confirmRecord: confirmRecord,
     FRAME_URL: FRAME_URL,
     HEADER: HEADER,
     LIMITS: LIMITS,

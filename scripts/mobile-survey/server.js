@@ -208,6 +208,28 @@ function createApp({ log = null } = {}) {
     res.json({ status: 'success', setting: { key: req.params[0], value: v.old_value ?? '', updated_at: new Date().toISOString() } });
   });
 
+  // A SEALED code run whose requests ask for the person's OK (dialog:code-box:confirms, dialog:snippet-confirms):
+  // the real frame document (lib/codeBoxFrame.js, as routes/api.codeBox.js serves it), a run opened as sealed —
+  // for a filed snippet, with the fixture's own code — one address that is asked about (428 until the request
+  // carries a confirmation), and the route that records a confirmation. Nothing here judges anything: the gate's
+  // rules are tests/codeRunGate.test.js; this is only enough of a server for the page to draw what it draws.
+  const codeBoxFrame = require(path.join(ROOT, 'lib', 'codeBoxFrame'));
+  app.get(codeBoxFrame.FRAME_PATH, codeBoxFrame.serve);
+  app.post('/api/code-box/runs', express.json(), (req, res, next) => {
+    const b = req.body || {};
+    if (b.mode !== 'sealed') return next();            // a page-mode run: the generic answer below, as before
+    const filed = b.snippet_id ? fixtureFor(`/api/code-box/snippets/${Number(b.snippet_id)}`) : null;
+    res.json({ status: 'success', run_id: 1, mode: 'sealed', lifetime_s: 1800,
+      ...(filed ? { snippet_id: filed.snippet.id, sha256: filed.snippet.sha256, code: filed.snippet.code } : {}) });
+  });
+  app.post(/^\/api\/code-box\/runs\/\d+\/confirm$/, (req, res) => res.json({ status: 'success', token: 'survey-confirmation', expires_in_s: 120 }));
+  app.post('/api/survey/outside-send', (req, res) => {
+    if (req.get('X-YC-Code-Run') && !req.get('X-YC-Code-Confirm')) {
+      return res.status(428).json({ error: 'This call needs your confirmation. It is sent only after you confirm it.', code: 'code_run_confirm_required', label: 'send an email' });
+    }
+    res.json({ status: 'success' });
+  });
+
   app.all(/^\/(api\/|admin\/|checklists(\/|$)|checkitems(\/|$))/, (req, res) => {
     let body = fixtureFor(req.path) || EMPTY;
     if (req.path === '/api/firm-data') {

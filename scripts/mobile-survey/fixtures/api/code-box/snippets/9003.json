@@ -1,0 +1,20 @@
+{
+ "status": "success",
+ "snippet": {
+  "id": 9003,
+  "title": "Send two made-up emails",
+  "purpose": "Sends two emails to a made-up address. Each one asks for your OK first.",
+  "client_name": "Example Assistant",
+  "created_at": "2026-12-30T15:04:05.000Z",
+  "version": 1,
+  "bytes": 412,
+  "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "code": "const to = \"/api/survey/outside-send?to=a.long.unbroken.address.that.must.wrap.inside.the.record.at.every.width@example.test&n=\";\nconst out = [];\nfor (const n of [1, 2]) {\n  try { await apiSend(to + n, \"POST\", { subject: \"Made up\" }); out.push(\"request \" + n + \" was answered\"); }\n  catch (e) { out.push(\"request \" + n + \": \" + e.message); }\n}\nconsole.log(\"Request 1: sent. The server answered OK.\");\nreturn out;",
+  "runnable": true,
+  "reason": null,
+  "withdrawn": false,
+  "newer_id": null,
+  "mine": true,
+  "may_run": true
+ }
+}

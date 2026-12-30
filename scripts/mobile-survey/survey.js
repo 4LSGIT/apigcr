@@ -104,6 +104,47 @@ function measureDoc() {
   return { docW: document.documentElement.scrollWidth, clientW: w, offenders: offenders.slice(0, 6), seen: seen.slice(0, 6) };
 }
 
+// The code of the two "requests that ask for an OK" states (dialog:code-box:confirms, and — as the code of
+// fixtures/api/code-box/snippets/9003.json, which tests/codeBoxSealed.test.js holds to this text —
+// dialog:snippet-confirms). The mock answers 428 to the address until the request carries a confirmation.
+const CONFIRM_RUN_CODE = [
+  'const to = "/api/survey/outside-send?to=a.long.unbroken.address.that.must.wrap.inside.the.record.at.every.width@example.test&n=";',
+  'const out = [];',
+  'for (const n of [1, 2]) {',
+  '  try { await apiSend(to + n, "POST", { subject: "Made up" }); out.push("request " + n + " was answered"); }',
+  '  catch (e) { out.push("request " + n + ": " + e.message); }',
+  '}',
+  'console.log("Request 1: sent. The server answered OK.");',
+  'return out;',
+].join('\n');
+
+// Answers the sealed run's two confirmations as a person would — "Send it" on the first once it is live, "Don't
+// send" on the second — and waits for the run's final status. → true only when the page then shows what the state
+// is for: the record's two rows (sent, then not sent) and the count on the status line. Every wait is bounded.
+async function answerConfirms(page, statusSel) {
+  const up = (n) => page.waitForFunction((n) => {
+    const note = document.querySelector('#ycSealedConfirm .ysc-note');
+    return !!note && note.textContent.indexOf('Confirmation ' + n + ' of') !== -1;
+  }, { timeout: 10000, polling: 100 }, n);
+  try {
+    await up(1);
+    await page.waitForFunction(() => {
+      const d = document.getElementById('ycSealedConfirm');
+      for (const s of ['.ysc-content', '.ysc-body']) { const el = d.querySelector(s); el.scrollTop = el.scrollHeight; }
+      return !d.querySelector('.ysc-yes').disabled;
+    }, { timeout: 8000, polling: 100 });
+    await page.evaluate(() => document.querySelector('#ycSealedConfirm .ysc-yes').click());
+    await up(2);
+    await page.evaluate(() => document.querySelector('#ycSealedConfirm .ysc-no').click());
+    await page.waitForFunction((sel) => /^Done in \d+ ms\. 1 request sent with your OK, 1 not sent\.$/.test(document.querySelector(sel).textContent), { timeout: 10000, polling: 100 }, statusSel);
+  } catch (_) { return false; }
+  await sleep(300);
+  return page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.yc-sealed-record:not([hidden]) .ysr-row')].map((r) => r.getAttribute('data-outcome'));
+    return rows.length === 2 && rows[0] === 'sent_ok' && rows[1] === 'declined' && !document.getElementById('ycSealedConfirm');
+  });
+}
+
 // A scroll box INSIDE a pane that scrolls sideways (scrollWidth past its
 // clientWidth). measureDoc can't see it: the box clips, so the document stays
 // the viewport's width. Used where a pane's whole body lives in one box —
@@ -1567,6 +1608,25 @@ async function walk(page, W, record) {
     cm.boxes = cbRan ? [await page.evaluate(measureBox, '#ycCodeBox .ycb-box'), await page.evaluate(measureBox, '#ycCodeBox .ycb-out')]
       : [{ sel: cbOpen ? '#ycCodeBox .ycb-out (the run did not produce its result)' : '#ycCodeBox (did not open)', missing: true }];
     await record('dialog:code-box', cm, await shot('dialog_code_box'));
+
+    // The same window, a SEALED run whose two requests each ask for the person's OK (the mock: server.js,
+    // /api/survey/outside-send): the first is agreed to, the second declined, so the page's own record of them —
+    // two rows above the output, each with a long unbroken address — and the count on the status line are on
+    // screen. The code also prints a line in the record's own words: it is text in the output block below.
+    const cbSealed = cbOpen && await page.evaluate((code) => {
+      const q = (s) => document.querySelector('#ycCodeBox ' + s);
+      q('.ycb-clear').click();
+      if (q('.ycb-mode').hidden) return false;
+      q('.ycb-sealed').click();
+      q('textarea').value = code;
+      q('.ycb-run').click();
+      return true;
+    }, CONFIRM_RUN_CODE);
+    const cbTold = cbSealed && await answerConfirms(page, '#ycCodeBox .ycb-status');
+    const cfm = await measure(page, null);
+    cfm.boxes = cbTold ? [await page.evaluate(measureBox, '#ycCodeBox .ycb-box'), await page.evaluate(measureBox, '#ycCodeBox .yc-sealed-record'), await page.evaluate(measureBox, '#ycCodeBox .ycb-out')]
+      : [{ sel: cbSealed ? '#ycCodeBox .yc-sealed-record (the sealed run did not end with one request sent and one not sent)' : '#ycCodeBox .ycb-sealed (the Sealed switch is not offered)', missing: true }];
+    await record('dialog:code-box:confirms', cfm, await shot('dialog_code_box_confirms'));
     await page.evaluate(() => window.ycCodeBox && ycCodeBox.close()); await sleep(200);
 
     // The view of ONE filed snippet (public/js/ycSnippetView.js), for code a
@@ -1601,6 +1661,25 @@ async function walk(page, W, record) {
       await record('dialog:snippet-ai:' + key, sm, await shot('dialog_snippet_ai_' + key));
       await page.evaluate(() => window.ycSnippetView && ycSnippetView.close()); await sleep(200);
     }
+
+    // A filed snippet RUN from its view (fixtures/api/code-box/snippets/9003.json: the code of CONFIRM_RUN_CODE,
+    // the person's own, no review): two requests ask for an OK, the first agreed to and the second declined — the
+    // record's two rows, the count on the status line and the output are on screen under the code.
+    await page.goto(new URL('/?snippet=9003', page.url()).href, { waitUntil: 'networkidle2' });
+    await page.waitForFunction(() => window.firmData && document.getElementById('appSidebar').style.display === 'flex', { timeout: 15000 });
+    const svDrawn = await page.waitForFunction(() => {
+      const run = document.querySelector('#ycSnippetView .ysv-run');
+      return !!run && !run.hidden && !run.disabled && document.querySelector('#ycSnippetView .ysv-code').textContent.length > 100;
+    }, { timeout: 10000 }).then(() => true, () => false);
+    if (svDrawn) await page.evaluate(() => document.querySelector('#ycSnippetView .ysv-run').click());
+    const svTold = svDrawn && await answerConfirms(page, '#ycSnippetView .ysv-status');
+    if (svTold) await page.evaluate(() => { const r = document.querySelector('#ycSnippetView .yc-sealed-record'); r.scrollIntoView({ block: 'center' }); });
+    await sleep(300);
+    const svm = await measure(page, null);
+    svm.boxes = svTold ? [await page.evaluate(measureBox, '#ycSnippetView .ysv-box'), await page.evaluate(measureBox, '#ycSnippetView .ysv-body'), await page.evaluate(measureBox, '#ycSnippetView .yc-sealed-record')]
+      : [{ sel: svDrawn ? '#ycSnippetView .yc-sealed-record (the run did not end with one request sent and one not sent)' : '#ycSnippetView (snippet 9003 was not drawn with Run)', missing: true }];
+    await record('dialog:snippet-confirms', svm, await shot('dialog_snippet_confirms'));
+    await page.evaluate(() => window.ycSnippetView && ycSnippetView.close()); await sleep(200);
   }
 }
 

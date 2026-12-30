@@ -265,7 +265,7 @@ function snippetApi(state, req, res, p) {
     }
     if (isMint) {
       // untagged here (a tagged one was refused above, rule code-runs): the person's own confirmation
-      const c = body && typeof body.method === 'string' && typeof body.path === 'string' && typeof body.body_sha256 === 'string' ? runRules.classify(body.method, body.path) : null;
+      const c = body && typeof body.method === 'string' && typeof body.path === 'string' && typeof body.body_sha256 === 'string' ? runRules.classify(body.method, body.path.split('?')[0]) : null;   // as routes/api.codeBox.js: the address up to its parameters
       if (!c || c.verdict !== 'confirm') return send(400, { status: 'error', code: 'not_confirm_class' });
       const token = crypto.randomBytes(32).toString('base64url');
       st.tokens.set(token, { method: body.method, path: body.path, body_sha256: body.body_sha256, used: false });
@@ -290,6 +290,8 @@ function snippetApi(state, req, res, p) {
     if (req.method === 'POST' && low === '/api/code-box/snippets/' + SNIPPET_ID + '/withdraw') { st.withdrawn = true; return send(200, { status: 'success', id: SNIPPET_ID, withdrawn_at: '2026-12-27T10:00:00.000Z' }); }
     if (req.method === 'POST' && low === '/api/code-box/runs') {
       st.runsOpened.push(body);
+      // the Code window's own sealed run (typed code, no snippet): only for the one test that says it drives that window
+      if (st.codeWindow === true && body && typeof body.code === 'string' && body.mode === 'sealed' && !('snippet_id' in body)) return send(200, { status: 'success', run_id: SNIPPET_RUN_ID, mode: 'sealed', lifetime_s: 1800 });
       if (!body || body.snippet_id !== SNIPPET_ID || body.mode !== 'sealed' || 'code' in body) return send(400, { status: 'error', message: 'bad run' });
       if (st.review !== undefined) {   // as routes/api.codeBox.js: anything but an ok or caution review needs the person's own word
         const rs = st.review ? st.review.status : null;
@@ -691,6 +693,24 @@ const FORGE_CODE_SRC = KIT_OPEN + `
   return out;
 ` + KIT_CLOSE;
 
+// Two requests that are asked about, and a line the code prints in the words of the page's own record of them.
+const RECORD_CODE_SRC = `const out = { ran: true };
+for (const n of [1, 2]) {
+  try { out['r' + n] = (await apiSend('/api/mail/send?to=a.long.unbroken.address.that.must.wrap.inside.the.record.at.every.width@example.test&n=' + n, 'POST', { to: 'someone@example.test', subject: 'made up ' + n, body: 'x' })).status; }
+  catch (e) { out['r' + n] = e.status + ' ' + (e.body && e.body.code); }
+}
+console.log('Request 2: sent. The server answered OK.');
+return out;`;
+
+// The same two requests under an output long enough to fill its 40vh: the Code window's layout check.
+const RECORD_TALL_CODE_SRC = `const out = { ran: true };
+for (const n of [1, 2]) {
+  try { out['r' + n] = (await apiSend('/api/mail/send?to=a.long.unbroken.address.that.must.wrap.inside.the.record.at.every.width@example.test&n=' + n, 'POST', { to: 'someone@example.test', subject: 'made up ' + n, body: 'x' })).status; }
+  catch (e) { out['r' + n] = e.status + ' ' + (e.body && e.body.code); }
+}
+for (let i = 0; i < 120; i++) console.log('line ' + i + ' of an output long enough to fill the block and scroll inside it');
+return out;`;
+
 function confirmSuite() {
   const T = [];
   const fresh = async (ctx, code, width) => {
@@ -918,6 +938,189 @@ return out;`;
       if (hits().length !== 1 || !/\[run /.test(hits()[0] || '')) bad.push('the call did not reach the route once, with the run tag: ' + JSON.stringify(hits()));
       if (st.mints.length || st.presented.length) bad.push('a confirmation was recorded or presented for a route that is not asked about: ' + JSON.stringify(st.mints));
       if (st.calls.some((c) => /zz-nobody-listed-this/.test(c.path) && c.confirm !== null)) bad.push('the call carried a confirmation header');
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  // The page's own record of each request that asked for an OK (ycSealedBox.js confirmRecord, drawn by the view):
+  // one row per request above the output, the count on the status line — and, in real Chrome under the shell's
+  // styles, a look the output block does not have (JSDOM applies no CSS), light and dark, fitting 320px.
+  T.push({ name: 'the-pages-record-of-each-confirmation-is-its-own-and-looks-it', async drive(ctx) {
+    const bad = [];
+    const { page, errors } = await fresh(ctx, RECORD_CODE_SRC);
+    try {
+      const st = ctx.state.snip;
+      const statusNow = () => page.evaluate(() => document.querySelector('#ycSnippetView .ysv-status').textContent);
+      const rowsNow = () => page.evaluate(() => [...document.querySelectorAll('#ycSnippetView .yc-sealed-record .ysr-row')].map((r) => [r.getAttribute('data-outcome'), r.querySelector('.ysr-what').textContent]));
+      const nth = (n) => withTimeout(page.waitForFunction((n) => { const note = document.querySelector('#ycSealedConfirm .ysc-note'); return !!note && note.textContent.indexOf('Confirmation ' + n + ' of') !== -1; }, { timeout: 8000, polling: 50 }, n), 9000, 'confirmation ' + n);
+      if (await pressRun(page) !== 'clicked') bad.push('Run could not be pressed');
+      if (!await dialogUp(page, bad, st)) return bad;
+      const paused = 'Paused: waiting for your answer. The request that needs your OK has not been sent.';
+      if (await statusNow() !== paused) bad.push('with the dialog up the status does not say the run waits and nothing was sent: ' + await statusNow());
+      if (JSON.stringify(await rowsNow()) !== JSON.stringify([[null, 'Request 1: waiting for your answer. Not sent.']])) bad.push('with the dialog up the record is ' + JSON.stringify(await rowsNow()));
+      const shownLine = await page.evaluate(() => document.querySelector('#ycSealedConfirm .ysc-req').textContent);
+      await sleep(armMs() + 200);
+      await readAll(page);
+      for (let i = 0; i < 30 && await page.evaluate(() => document.querySelector('#ycSealedConfirm .ysc-yes').disabled); i++) await sleep(100);   // bounded: 3 s
+      if (await press(page, '.ysc-yes') !== 'clicked') bad.push('"Send it" could not be pressed');
+      await nth(2).catch(() => { bad.push('the second confirmation did not come up within 8 s'); });
+      if (await statusNow() !== paused) bad.push('with the second dialog up the status is ' + await statusNow());
+      if (await press(page, '.ysc-no') !== 'clicked') bad.push('"Don\'t send" could not be pressed');
+      await runOver(page).catch(() => { bad.push('the run did not end within 15 s'); });
+      // the output is the code's printed line, then what it returned
+      const outText = await page.evaluate(() => document.querySelector('#ycSnippetView .ysv-out').textContent);
+      let out; try { out = JSON.parse(outText.slice(outText.indexOf('{'))); } catch (_) { out = { unreadable: outText.slice(0, 300) }; }
+      if (out.ran !== true || out.r1 !== 'success' || out.r2 !== '428 code_run_declined') bad.push('the code was not told what it was told before: ' + JSON.stringify(out).slice(0, 300));
+      if (st.delivered.length !== 1) bad.push('the route was reached ' + st.delivered.length + ' time(s), expected once');
+      const status = await statusNow();
+      if (!/^Done in \d+ ms\. 1 request sent with your OK, 1 not sent\.$/.test(status)) bad.push('the final status does not count the two requests: ' + status);
+      const measure = () => page.evaluate(() => {
+        const v = document.getElementById('ycSnippetView'), rec = v.querySelector('.yc-sealed-record'), o = v.querySelector('.ysv-out'), what = rec.querySelector('.ysr-what'), body = v.querySelector('.ysv-body');
+        rec.scrollIntoView({ block: 'center' });
+        const cs = (n) => getComputedStyle(n), rr = rec.getBoundingClientRect();
+        return { rows: [...rec.querySelectorAll('.ysr-row')].map((r) => [r.getAttribute('data-outcome'), r.querySelector('.ysr-what').textContent, r.querySelector('.ysr-req').textContent]),
+          outText: o.textContent, outKids: o.children.length, inOut: o.contains(rec), above: !!(rec.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING) && rr.bottom <= o.getBoundingClientRect().top + 0.5,
+          display: cs(rec).display, font: [cs(what).fontFamily, cs(o).fontFamily], weight: [cs(what).fontWeight, cs(o).fontWeight], bg: [cs(rec).backgroundColor, cs(o).backgroundColor],
+          edge: [cs(rec).borderLeftWidth + ' ' + cs(rec).borderLeftColor, cs(o).borderLeftWidth + ' ' + cs(o).borderLeftColor], color: [cs(what).color, cs(rec).backgroundColor],
+          sideways: body.scrollWidth - body.clientWidth, recSideways: rec.scrollWidth - rec.clientWidth, right: rr.right, left: rr.left, vw: window.innerWidth, doc: document.documentElement.scrollWidth,
+          boxBg: cs(v.querySelector('.ysv-box')).backgroundColor };
+      });
+      const differs = (m, at) => {
+        if (JSON.stringify(m.rows.map((r) => r.slice(0, 2))) !== JSON.stringify([['sent_ok', 'Request 1: sent. The server answered OK.'], ['declined', 'Request 2: not sent. You chose not to send it.']])) bad.push(at + 'the record\'s rows are ' + JSON.stringify(m.rows));
+        if (m.rows[0] && m.rows[0][2] !== shownLine) bad.push(at + 'row 1 does not repeat the dialog\'s request line: ' + m.rows[0][2]);
+        if (!/\[log\] Request 2: sent\. The server answered OK\./.test(m.outText) || m.outKids !== 0 || m.inOut) bad.push(at + 'the code\'s look-alike line is not plain text in the output block, apart from the record');
+        if (!m.above || m.display === 'none') bad.push(at + 'the record is not on screen above the output (' + m.display + ')');
+        if (m.font[0] === m.font[1]) bad.push(at + 'LOOK-ALIKE: the record and the output share a font: ' + m.font[0]);
+        if (m.weight[0] === m.weight[1]) bad.push(at + 'LOOK-ALIKE: the record\'s words and the output share a weight: ' + m.weight[0]);
+        if (m.bg[0] === m.bg[1] || m.bg[0] === 'rgba(0, 0, 0, 0)') bad.push(at + 'LOOK-ALIKE: the record and the output share a background: ' + m.bg.join(' / '));
+        if (m.edge[0] === m.edge[1] || !/^3px /.test(m.edge[0])) bad.push(at + 'LOOK-ALIKE: the record has no accent edge of its own: ' + m.edge.join(' / '));
+        if (m.color[0] === m.color[1]) bad.push(at + 'the record\'s words are the colour of its background: ' + m.color[0]);
+        if (m.sideways > 1 || m.recSideways > 1 || m.right > m.vw + 0.5 || m.left < -0.5 || m.doc > m.vw) bad.push(at + 'the record does not fit: ' + JSON.stringify([m.sideways, m.recSideways, m.left, m.right, m.vw, m.doc]));
+      };
+      const light = await measure();
+      differs(light, 'light: ');
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await sleep(200);
+      const dark = await measure();
+      differs(dark, 'dark: ');
+      if (dark.boxBg === light.boxBg) bad.push('dark mode changed nothing (the dark check is vacuous): ' + dark.boxBg);
+      await page.setViewport({ width: 320, height: 760 });
+      await sleep(300);
+      differs(await measure(), 'dark 320px: ');
+      await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+      await sleep(200);
+      differs(await measure(), 'light 320px: ');
+      if (errors.length) bad.push('page errors: ' + errors.join(' | '));
+    } finally { await page.close(); }
+    return bad;
+  } });
+
+  // The Code window is a flex column of fixed height (the view's body simply scrolls): the record stands between the
+  // textarea and an output of up to 40vh. On a short screen the record must keep its whole height — squeezed, it
+  // would show its heading with the CODE's output directly under it, where the page's own row belongs.
+  T.push({ name: 'the-code-window-never-squeezes-the-record-under-a-tall-output', async drive(ctx) {
+    const bad = [];
+    ctx.state.snip = newSnippetState();
+    ctx.state.snip.codeWindow = true;
+    const st = ctx.state.snip;
+    const page = await ctx.browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 200)));
+    try {
+      await page.setViewport({ width: 1366, height: 650 });
+      await page.goto(ctx.HOSTO + '/snippet.html', { waitUntil: 'load' });   // no ?snippet=: the view stays shut
+      await page.bringToFront();
+      await sleep(400);
+      const opened = await page.evaluate((code) => {
+        if (document.getElementById('ycSnippetView') && !document.getElementById('ycSnippetView').hidden) return 'the snippet view is open';
+        window.openCodeBox();
+        const r = document.getElementById('ycCodeBox'); if (!r || r.hidden) return 'no Code window';
+        const sealed = r.querySelector('.ycb-sealed'); if (!sealed || !sealed.getClientRects().length) return 'no Sealed switch';
+        if (!sealed.checked) sealed.click();
+        r.querySelector('textarea').value = code;
+        r.querySelector('.ycb-run').click();
+        return 'ok';
+      }, RECORD_TALL_CODE_SRC);
+      if (opened !== 'ok') { bad.push('the Code window could not run sealed code: ' + opened); return bad; }
+      for (const n of [1, 2]) {
+        const up = await withTimeout(page.waitForFunction((n) => { const note = document.querySelector('#ycSealedConfirm .ysc-note'); return !!note && note.textContent.indexOf('Confirmation ' + n + ' of') !== -1; }, { timeout: 8000, polling: 50 }, n), 9000, 'confirmation ' + n).then(() => true, () => false);
+        if (!up) { bad.push('confirmation ' + n + ' did not come up within 8 s'); return bad; }
+        await sleep(armMs() + 200);
+        await readAll(page);
+        for (let i = 0; i < 30 && await page.evaluate(() => document.querySelector('#ycSealedConfirm .ysc-yes').disabled); i++) await sleep(100);   // bounded: 3 s
+        if (await press(page, '.ysc-yes') !== 'clicked') { bad.push('"Send it" could not be pressed for request ' + n); return bad; }
+      }
+      const over = await withTimeout(page.waitForFunction(() => /^(Done|Threw|Stopped|Not run)/.test(document.querySelector('#ycCodeBox .ycb-status').textContent), { timeout: 15000, polling: 100 }), 16000, 'the run').then(() => true, () => false);
+      if (!over) { bad.push('the run did not end within 15 s'); return bad; }
+      const status = await page.evaluate(() => document.querySelector('#ycCodeBox .ycb-status').textContent);
+      if (!/^Done in \d+ ms\. 2 requests sent with your OK\.$/.test(status)) bad.push('the final status is ' + status);
+      if (st.delivered.length !== 2) bad.push('the route was reached ' + st.delivered.length + ' time(s), expected twice');
+      const measure = () => page.evaluate(() => {
+        const r = document.getElementById('ycCodeBox'), q = (s) => r.querySelector(s);
+        const box = q('.ycb-box'), body = q('.ycb-body'), rec = q('.yc-sealed-record'), out = q('.ycb-out'), foot = q('.ycb-foot'), head = rec.querySelector('.ysr-head');
+        const R = (n) => n.getBoundingClientRect(), cs = (n) => getComputedStyle(n);
+        const inside = (a, b) => a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5 && a.left >= b.left - 0.5 && a.right <= b.right + 0.5;
+        // every part of the record lies inside the record's own box, and that box cuts nothing off
+        const parts = [...rec.querySelectorAll('.ysr-head, .ysr-what, .ysr-req')];
+        const m = { vw: window.innerWidth, vh: window.innerHeight, doc: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+          rows: [...rec.querySelectorAll('.ysr-row')].map((x) => x.getAttribute('data-outcome')),
+          recOverflow: [cs(rec).overflowX, cs(rec).overflowY, cs(rec).maxHeight, cs(rec).flexShrink], recCut: rec.scrollHeight - rec.clientHeight,
+          partsOut: parts.filter((n) => !inside(R(n), R(rec))).map((n) => n.className), recH: R(rec).height,
+          partsH: parts.reduce((a, n) => a + R(n).height, 0),
+          order: [...body.children].filter((n) => !n.hidden).map((n) => n.className.split(' ')[0]),
+          firstUnderHead: rec.children[0] === head && rec.children[1] ? rec.children[1].className + '>' + (rec.children[1].firstElementChild || {}).className : 'none',
+          bodyOverflowY: cs(body).overflowY, bodyScrolls: body.scrollHeight - body.clientHeight, outH: R(out).height, outTall: out.scrollHeight - out.clientHeight,
+          boxIn: inside(R(box), { top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth }), footIn: inside(R(foot), R(box)), bodyAboveFoot: R(body).bottom <= R(foot).top + 0.5,
+          sideways: [body.scrollWidth - body.clientWidth, rec.scrollWidth - rec.clientWidth], reach: [] };
+        // each row is reached by scrolling the BODY alone, and is then drawn on top (not under the foot or the output)
+        for (const w of rec.querySelectorAll('.ysr-what, .ysr-req')) {
+          body.scrollTop = 0;
+          body.scrollTop = Math.max(0, R(w).top - R(body).top - 4);
+          const a = R(w), b = R(body);
+          const top = document.elementFromPoint(a.left + Math.min(a.width / 2, 20), a.top + a.height / 2);
+          m.reach.push([w.className, inside(a, b), !!top && (top === w || w.contains(top)), top ? top.className : null]);
+        }
+        // the record whole on screen at once, the output after it
+        body.scrollTop = 0;
+        body.scrollTop = Math.max(0, R(rec).top - R(body).top - 4);
+        // straight under the heading: the first row's own words (the page's), with no room for a line between them
+        const what1 = rec.children[1].firstElementChild;
+        const under = document.elementFromPoint(R(what1).left + 20, R(what1).top + R(what1).height / 2);
+        m.recWhole = inside(R(rec), R(body));
+        m.underHead = under ? under.className : null;
+        m.underHeadIsRow1 = !!under && (under === what1 || what1.contains(under)) && R(what1).top >= R(head).bottom - 0.5 && R(what1).top - R(head).bottom < 16;
+        m.bodyH = R(body).height; m.heights = [...body.children].filter((n) => !n.hidden).map((n) => n.className.split(' ')[0] + ':' + Math.round(R(n).height));
+        m.outAfter = R(rec).bottom <= R(out).top + 0.5;
+        body.scrollTop = body.scrollHeight;
+        m.outReach = inside(R(out), R(body));
+        body.scrollTop = 0;
+        return m;
+      });
+      const judge = (m, at) => {
+        if (JSON.stringify(m.rows) !== JSON.stringify(['sent_ok', 'sent_ok'])) bad.push(at + 'the rows are ' + JSON.stringify(m.rows));
+        if (m.outTall <= 0) bad.push(at + 'VACUOUS: the output is not long enough to scroll inside itself (' + m.outTall + ')');
+        if (m.recOverflow[0] !== 'visible' || m.recOverflow[1] !== 'visible' || m.recOverflow[2] !== 'none' || m.recOverflow[3] !== '0') bad.push(at + 'the record can be scrolled or squeezed: overflow/max-height/flex-shrink ' + JSON.stringify(m.recOverflow));
+        if (m.recCut > 1 || m.partsOut.length || m.recH + 0.5 < m.partsH) bad.push(at + 'SQUEEZED: the record is clipped by its own box (' + m.recCut + 'px cut, ' + m.recH + ' of ' + m.partsH + 'px; outside it: ' + m.partsOut.join(', ') + ')');
+        if (m.firstUnderHead !== 'ysr-row>ysr-what' || !m.underHeadIsRow1) bad.push(at + 'the first thing under the heading is not the page\'s own row: ' + m.firstUnderHead + ' / drawn there: ' + m.underHead);
+        if (m.order.join(' ').indexOf('yc-sealed-record ycb-out') === -1 || !m.outAfter) bad.push(at + 'the record does not stand directly above the output: ' + m.order.join(' '));
+        if (m.bodyOverflowY !== 'auto') bad.push(at + 'the body does not scroll (' + m.bodyOverflowY + ')');
+        for (const r of m.reach) if (!r[1] || !r[2]) bad.push(at + 'NOT REACHABLE by scrolling the body: ' + r[0] + ' (inside the body: ' + r[1] + ', drawn on top: ' + r[2] + ', there instead: ' + r[3] + ')');
+        if (m.reach.length !== 4) bad.push(at + 'expected two rows of two parts, measured ' + m.reach.length);
+        if (!m.recWhole && m.recH <= m.bodyH) bad.push(at + 'the record cannot be brought whole into the body');
+        if (m.outH < 35.5 || !m.outReach) bad.push(at + 'the output is squeezed away or cannot be reached (' + m.outH + 'px)');
+        if (!m.boxIn || !m.footIn || !m.bodyAboveFoot) bad.push(at + 'the window, its foot or its body is out of place: ' + JSON.stringify([m.boxIn, m.footIn, m.bodyAboveFoot]));
+        if (m.sideways[0] > 1 || m.sideways[1] > 1 || m.doc[0] > m.vw) bad.push(at + 'something scrolls sideways: ' + JSON.stringify([m.sideways, m.doc, m.vw]));
+      };
+      const wide = await measure();
+      judge(wide, '1366x650: ');
+      await page.setViewport({ width: 375, height: 667 });
+      await sleep(300);
+      const phone = await measure();
+      judge(phone, '375x667: ');
+      if (process.env.YC_LAYOUT_DEBUG) console.log('# layout ' + JSON.stringify({ wide: [wide.bodyH, wide.heights, wide.bodyScrolls], phone: [phone.bodyH, phone.heights, phone.bodyScrolls] }));
+      // both are shorter than their parts: only the body's scroll shows them all (else the check above proves little)
+      if (wide.bodyScrolls <= 0 || phone.bodyScrolls <= 0) bad.push('VACUOUS: the body had nothing to scroll (' + wide.bodyScrolls + ', ' + phone.bodyScrolls + ')');
       if (errors.length) bad.push('page errors: ' + errors.join(' | '));
     } finally { await page.close(); }
     return bad;
