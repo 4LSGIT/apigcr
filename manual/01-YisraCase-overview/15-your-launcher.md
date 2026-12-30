@@ -515,6 +515,8 @@ developer tools: handy when IT sends you a line to run, or for a quick
   while hidden. Closing during recording or execution does not cancel the run;
   **Run** and **Clear** stay disabled until execution finishes. **Clear** starts
   an empty draft. A page reload also clears it; drafts are held only in memory.
+  Signing out clears it too, and so does another person signing in on the same
+  page, so the next person never sees your code or its output in this window.
   A click outside the box does not close it.
 - **Things to know.** Code runs in the main app window (`window.top`), even
   when a case or contact pane is open.

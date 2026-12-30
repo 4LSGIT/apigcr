@@ -1968,6 +1968,7 @@ tests/codeBodyParity.test.js
 tests/codeBodySites.guest.test.js
 tests/codeBox.mysql.test.js
 tests/codeBox.test.js
+tests/codeBoxForget.test.js
 tests/codeBoxFrame.test.js
 tests/codeBoxSealed.browser.test.js
 tests/codeBoxSealed.test.js

@@ -3,6 +3,7 @@
  *
  *   window.ycCodeBox.open()    opens/resumes the local draft (no arguments)
  *   window.ycCodeBox.close()   closes it (a running snippet keeps running)
+ *   window.ycCodeBox.forget()  the shell's sign-out: drops the draft, the output and a run's rows, stops a sealed run
  *   window.ycCodeBox.isOpen()  → boolean
  *   window.openCodeBox()       the page call the launcher's `code` item makes
  *                              (featureRegistry.js; index.html NO_ELEMENT)
@@ -95,7 +96,7 @@
   var PLACEHOLDER_SEALED = "return await apiSend('/api/…')";
 
   var D = null;                    // the DOM, built on first open
-  var S = null;                    // draft/run retained until Clear or page reload
+  var S = null;                    // draft/run retained until Clear, forget() (sign-out) or page reload
 
   // ── evaluation (pure) ────────────────────────────────────────────────
   /** Compile code as an async function: one expression returns its value;
@@ -415,6 +416,27 @@
     } catch (_) { /* gone */ }
   }
 
+  // The shell's sign-out, and a sign-in as someone else: the draft, the output and the rows of a run are the
+  // person's who just left, never the next sign-in's. A sealed run is stopped; page code that is still running
+  // cannot be (it is the page's own), but nothing it prints or returns is drawn (S is no longer its session).
+  function forget() {
+    var s = S;
+    if (s && s.stop) { try { s.stop('stopped'); } catch (_) { /* gone */ } }
+    S = null;
+    if (!D) return;
+    document.removeEventListener('keydown', onGuardKey, true);
+    D.root.hidden = true;
+    D.ta.value = '';
+    D.status.textContent = '';
+    D.out.textContent = '';
+    D.out.hidden = true;
+    D.out.classList.remove('is-error');
+    mountRecord(null);
+    D.copy.hidden = true;
+    D.stop.hidden = true;
+    D.sealed.checked = false;
+  }
+
   function clear() {
     if (!S || S.running) return;
     var from = S.from;
@@ -569,7 +591,7 @@
         outcome = { ok: false, error: formatError(e), killed: null, line: null };
       }
       mine.stop = null;
-      D.stop.hidden = true;
+      if (S === mine) D.stop.hidden = true;   // after forget() the Stop button is another session's, or already hidden
       ok = outcome.ok === true;
       var took = Math.min(2147483647, Math.max(0, Date.now() - t0));
       if (ok) {
@@ -599,12 +621,17 @@
       run.result = ok ? format(value) : formatError(value);
       message = (ok ? 'Done' : 'Threw an error') + ' in ' + duration + ' ms.';
     }
-    renderRun(run);
-    mine.running = false;
-    D.run.disabled = false;
-    D.clear.disabled = false;
-    D.sealed.disabled = false;
-    setStatus(message + ' Recording outcome…');
+    // forget() (a sign-out) ended this session while the code ran: its output is nobody's on this page now.
+    // Nothing of it is drawn. The finish call below is still made, but after a sign-in as someone else the
+    // server does not take it (the run is not that person's), so such a run's row normally keeps no outcome.
+    if (S === mine) {
+      renderRun(run);
+      mine.running = false;
+      D.run.disabled = false;
+      D.clear.disabled = false;
+      D.sealed.disabled = false;
+      setStatus(message + ' Recording outcome…');
+    }
     // Outcome is best-effort AFTER execution: failure must never run the
     // snippet again or hide its result. Old servers have no run_id yet.
     try {
@@ -621,11 +648,13 @@
 
   function copyOutput() {
     if (!S) return;
-    var text = S.text;
-    var done = function () { setStatus('Output copied.'); };
+    var mine = S, text = S.text;
+    // the clipboard answers later (a permission prompt): by then forget() may have ended this session
+    var say = function (t) { if (S === mine) setStatus(t); };
+    var done = function () { say('Output copied.'); };
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done, function () { setStatus('Copy failed — select the output and copy it.'); });
+        navigator.clipboard.writeText(text).then(done, function () { say('Copy failed — select the output and copy it.'); });
         return;
       }
     } catch (_) { /* fall through */ }
@@ -697,7 +726,9 @@
   window.ycCodeBox = Object.freeze({
     open: open,
     close: close,
+    forget: forget,
     isOpen: function () { return !!S && !D.root.hidden; },
+    hasSession: function () { return !!S; },
     _compile: compile,
     _format: format,
     _formatError: formatError,          // these two: public/js/ycSnippetView.js shows a sealed run the same way

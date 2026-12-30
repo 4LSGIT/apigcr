@@ -8658,6 +8658,14 @@ async function login(username, password) {
           if (!was || !now || was.view_as === true || String(was.sub) !== String(now.sub)) window.ycDraftView.forget();
         }
       } catch (_) { try { window.ycDraftView.forget(); } catch (__) { } }
+      // And for the Code window, open or closed: its draft and output stay
+      // for the SAME person signing in again, and for nobody else.
+      try {
+        if (window.ycCodeBox && window.ycCodeBox.hasSession()) {
+          const was = getJwtPayload(AUTH_STATE.jwt), now = getJwtPayload(data.token);
+          if (!was || !now || was.view_as === true || String(was.sub) !== String(now.sub)) window.ycCodeBox.forget();
+        }
+      } catch (_) { try { window.ycCodeBox.forget(); } catch (__) { } }
       // Cache username for next login's prefill; password is never stored.
       AUTH_STATE.username = username;
       AUTH_STATE.jwt = data.token;
@@ -9109,6 +9117,11 @@ async function initAuth() {
       } catch (_) { }
       try {
         if (window.ycDraftView) window.ycDraftView.forget();
+      } catch (_) { }
+      // The Code window keeps its draft and output while the page lives
+      // (public/js/ycCodeBox.js): they go with the person too.
+      try {
+        if (window.ycCodeBox) window.ycCodeBox.forget();
       } catch (_) { }
 
       if (window.AUTH_STATE) {
