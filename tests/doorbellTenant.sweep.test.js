@@ -202,11 +202,11 @@ describe('who fans a tick out', () => {
     expect(filesWhere(/tickFanOut\.(plan|runAll)\(/)).toEqual(['routes/mailboxIngest.js', 'routes/process_jobs.js']);
     expect(linesWhere('routes/process_jobs.js', /tickFanOut\.(plan|runAll)\(/)).toEqual([
       "const fanOut = tickFanOut.plan(req, 'process-jobs');",
-      "const outcomes = await tickFanOut.runAll('process-jobs', fanOut, (t, db) => runJobPass(db), tenantWaitMs(fanOut.length));",
+      "outcomes = await tickFanOut.runAll('process-jobs', fanOut, (t, db) => runJobPass(db), tenantWaitMs(fanOut.length));",
     ]);
     expect(linesWhere('routes/mailboxIngest.js', /tickFanOut\.(plan|runAll)\(/)).toEqual([
       "const fanOut = staff ? null : tickFanOut.plan(req, 'mailbox-ingest');",
-      "const outcomes = await tickFanOut.runAll('mailbox-ingest', fanOut, (t, db) => runIngest(db, { budgetMs }), budgetMs + FANOUT_GRACE_MS);",
+      "outcomes = await tickFanOut.runAll('mailbox-ingest', fanOut, (t, db) => runIngest(db, { budgetMs: shares.get(t) }), waitFor);",
     ]);
   });
 
@@ -243,7 +243,7 @@ describe('who fans a tick out', () => {
     expect(src).toContain('if (timer) clearTimeout(timer);');
   });
 
-  test('the waits are the ruled ones: /process-jobs min(240 s, (900 − 60) s / N); /mailbox-ingest max(20 s, the run budget / N) + 30 s', () => {
+  test('the waits are the ruled ones: /process-jobs min(240 s, (900 − 60) s / N); /mailbox-ingest max(20 s, what is LEFT of the run budget / the tenants left) + 30 s, asked at each turn', () => {
     const pj = codeOf('routes/process_jobs.js');
     expect(pj).toContain('const TICK_DEADLINE_MS = 900_000;');
     expect(pj).toContain('const TICK_MARGIN_MS = 60_000;');
@@ -254,7 +254,11 @@ describe('who fans a tick out', () => {
     expect(mi).toContain("const { runIngest, resolveBudgetMs } = require('../services/mailbox/mailboxIngestService');");
     expect(mi).toContain('const FANOUT_BUDGET_MIN_MS = 20_000;');
     expect(mi).toContain('const FANOUT_GRACE_MS = 30_000;');
-    expect(mi).toContain('return Math.max(FANOUT_BUDGET_MIN_MS, Math.floor(resolveBudgetMs() / count));');
+    // H1: the share rolls forward (tests/mailboxIngest.fanOutBudget.test.js runs it on a fake clock)
+    expect(mi).toContain('return Math.max(FANOUT_BUDGET_MIN_MS, Math.floor(remainingMs / Math.max(1, tenantsLeft)));');
+    expect(mi).toContain('const totalMs = resolveBudgetMs();');
+    expect(mi).toContain('const share = tenantBudgetMs(totalMs - (Date.now() - startedAt), list.length - index);');
+    expect(mi).toContain('return share + FANOUT_GRACE_MS;');
     // the doorbell window the docs quote
     expect(require('../lib/taskQueue').ACCEL_WINDOW_MS).toBe(90000);
   });

@@ -1,7 +1,8 @@
 // tests/tenantLiteralOne.sweep.test.js
 //
 /**
- * Tenancy R0 — no code compares a tenant's id with the literal 1.
+ * Tenancy R0 — no code compares a tenant's id with the literal 1, and (H1)
+ * none keeps a tenant's id as a number in a named constant.
  *
  * "Tenant 1" was three things at once: the environment-wired (implicit)
  * tenant, the platform operator, and the first row of the registry. Since R0
@@ -45,12 +46,22 @@ const PATTERNS = [
   ['.id above 1', /\.id\s*(?:>|<=)\s*1\b(?!\s*[.\d])/],
   ['.id below 2', /\.id\s*(?:<|>=)\s*2\b(?!\s*[.\d])/],
   ['a tenant id parameter or variable set to 1', /\b(?:[\w$]*[Tt]enant[\w$]*(?:[iI]d|_id)|implicitId|platformId)\s*=(?!=)\s*1\b(?!\s*[.\d])/],
+  // H1: a NAMED CONSTANT that holds a tenant's id as a number, whatever the number. lib/roGrants.js had
+  // `const ENV_TENANT_ID = 1` for "the implicit tenant": no comparison with a literal anywhere, so nothing above saw
+  // it, and it stayed 1 when the wired tenant became 3. Caught: an upper-case name that says TENANT, IMPLICIT or
+  // WIRED and ends in _ID, assigned a whole number. Not caught, on purpose: lib/tenant.js's `PLATFORM_ID = 1` (the
+  // platform tenant IS 1, by definition) and its `IMPLICIT_ID = implicitIdFromEnv()` (asked, not written).
+  ['a named constant holding a tenant id as a number', /\b[A-Z0-9_$]*(?:TENANT|IMPLICIT|WIRED)[A-Z0-9_$]*_ID\s*=(?!=)\s*\d+\b(?!\s*[.\d])/],
   ['SQL: tenant_id = 1', /\btenant_id`?\s*(?:=|<>|!=|IN\s*\()\s*1\b/i],
   ['SQL: tenants … id = 1', /tenants`?\s+WHERE\s+`?id`?\s*(?:=|<>|!=)\s*1\b/i],
 ];
 
 // file → [[exact code that may stay, why]]
-const ALLOW = {};
+const ALLOW = {
+  'services/platform/migrateTenants.js': [
+    ['const PLATFORM_TENANT_ID = 1;', 'a copy of lib/tenant.js rules.PLATFORM_ID (the platform tenant is 1 by definition, not by environment); the file loads nothing but path, fs and crypto at module scope, and asks rules.IMPLICIT_ID lazily for the wired tenant'],
+  ],
+};
 
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
@@ -116,11 +127,12 @@ describe('no tenant id is compared with a literal 1', () => {
       'if (id === 1) return wired;', 'rows.filter((r) => id !== 1)', 'const t = tenantId || 1;', 'const t = req.tenantId ?? 1;', 'const t = row.tenant_id || 1;', 'const who = owner.id ?? 1;', 'const i = implicitId ?? 1;',
       'if (t.id > 1) other();', 'if (t.id <= 1) wired();', 'if (t.id < 2) wired();', 'if (t.id >= 2) other();',
       'async function inspect(conn, { masterDb, implicitId = 1 }) {', 'function f(tenantId = 1) {', 'let tenant_id = 1;',
+      'const ENV_TENANT_ID = 1;           // lib/tenant.js: the implicit tenant', 'const ENV_TENANT_ID = 3;', 'const WIRED_TENANT_ID = 3;', 'const IMPLICIT_ID = 1;', 'const FIRM_TENANT_ID=3;', 'let DEFAULT_TENANT_ID = 1;', 'const PLATFORM_TENANT_ID = 1;', 'const TENANT_ID = 2;',
     ]) expect([bad, hit(bad)]).toEqual([bad, true]);
     for (const fine of [
       '// if (tenant.id === 1) return;', ' * tenant.byId(1) is the platform tenant', 'const PLATFORM_ID = 1;', 'if (t.id === rules.IMPLICIT_ID) return;',
       'if (!Number.isSafeInteger(id) || id < 1) throw x;', 'if (tenants.length > 1) many();', 'if (rows.length === 1) one();', 'if (t.id === 10) x();', 'if (t.id === 1.5) x();',
-      'if (tenant.id === implicitId) {', 'if (Number(r.id) === implicitId) {', 'if (Number(r.n) === 1) one();', 'if (id === 10) x();', 'if (c.id < 1) return null;', 'if (g.id >= 1) ok();', 'const n = count || 1;', 'const PLATFORM_TENANT_ID = 1;', 'const tenantIds = 1 + n;', 'if (x.tenantId === implicitId) {', 'function f(tenantId = implicit().id) {', 'if (uuid === 1) x();', 'if (t.id > 10) x();', "db.query('… WHERE tenant_id = ?', [id])", 'const n = byId(id);', 'go(); // tenant.id === 1 once',
+      'if (tenant.id === implicitId) {', 'if (Number(r.id) === implicitId) {', 'if (Number(r.n) === 1) one();', 'if (id === 10) x();', 'if (c.id < 1) return null;', 'if (g.id >= 1) ok();', 'const n = count || 1;', 'const tenantIds = 1 + n;', 'const MAX_TENANTS_KEPT = 500;', 'const IMPLICIT_ID = implicitIdFromEnv();', 'const ENV_TENANT_ID = rules.IMPLICIT_ID;', 'if (id === ENV_TENANT_ID) x();', 'const TENANT_ID_MAX_LEN = 16;', 'const TENANT_IDLE_MS = 1000;', 'const ENV_TENANT_ID = 1.5;', 'if (x.tenantId === implicitId) {', 'function f(tenantId = implicit().id) {', 'if (uuid === 1) x();', 'if (t.id > 10) x();', "db.query('… WHERE tenant_id = ?', [id])", 'const n = byId(id);', 'go(); // tenant.id === 1 once',
     ]) expect([fine, hit(fine)]).toEqual([fine, false]);
   });
 });

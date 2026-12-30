@@ -193,9 +193,17 @@ describe('a load', () => {
     const p = reg.refresh();
     await jest.advanceTimersByTimeAsync(reg.LOAD_TIMEOUT_MS - 1);
     expect(reg._test().failures).toBe(0);                             // still waiting
+    expect(fate(db)).toEqual([[0, 0]]);
     await jest.advanceTimersByTimeAsync(2);
+    // a timeout is transient: the one second try, on a NEW connection, under the same bound
+    expect(reg._test().failures).toBe(0);
+    expect(fate(db)).toEqual([[0, 1], [0, 0]]);
+    await jest.advanceTimersByTimeAsync(reg.LOAD_TIMEOUT_MS - 3);
+    expect(reg._test().failures).toBe(0);
+    await jest.advanceTimersByTimeAsync(3);
     expect(await p).toBe(false);
-    expect(fate(db)).toEqual([[0, 1]]);
+    expect(fate(db)).toEqual([[0, 1], [0, 1]]);
+    expect(db.getConnection).toHaveBeenCalledTimes(2);                // and no third
     expect(tenant.all()).toEqual([tenant.implicit()]);
     expect(alertsOf(alert)).toEqual([{ db: SINK, kind: 'tenant_registry_load_failed', severity: 'warning', group_key: 'tenant_registry_load_failed', context: { code: 'REGISTRY_TIMEOUT', tenant_id: null, transient: true, consecutive: 1 } }]);
   });
@@ -207,10 +215,13 @@ describe('a load', () => {
     const db = stubDb(state);
     reg._test({ db });
     const p = reg.refresh();
+    const first = state.give;                                         // the first try's connection, owed
     await jest.advanceTimersByTimeAsync(reg.LOAD_TIMEOUT_MS + 1);
+    await jest.advanceTimersByTimeAsync(reg.LOAD_TIMEOUT_MS + 1);    // the second try waits out its own bound
     expect(await p).toBe(false);
     expect(alertsOf(alert)[0].context.code).toBe('REGISTRY_TIMEOUT');
-    state.give();
+    expect(state.give).not.toBe(first);
+    first();
     await jest.advanceTimersByTimeAsync(0);
     expect(fate(db)).toEqual([[0, 1]]);
     expect(db.query).not.toHaveBeenCalled();
@@ -259,26 +270,203 @@ describe('a load', () => {
 });
 
 describe('a failed or refused refresh keeps the last good registry', () => {
-  test('transient: a warning the first time, an error from the second in a row; a good load resets the count', async () => {
-    const { reg, tenant, alert } = fresh();
-    const state = { tenants: [ONE, row(2, 'acme', 'yc_acme')], hosts: [] };
-    reg._test({ db: stubDb(state) });
-    await reg.refresh();
+  const brief = (alert) => alertsOf(alert).map((a) => [a.severity, a.context.consecutive, a.context.code, a.context.transient]);
+  const errorLines = () => console.error.mock.calls.map((c) => c.join(' '));
+  const RESET = () => Object.assign(new Error('socket text that must not travel'), { code: 'ECONNRESET' });
+  const T0 = new Date('2026-12-30T10:00:00.000Z').getTime();
+  /** A loader with a good two-tenant load installed at T0 (fake clock; nothing here waits). */
+  async function loaded() {
+    jest.useFakeTimers({ now: T0 });
+    const f = fresh();
+    f.state = { tenants: [ONE, row(2, 'acme', 'yc_acme')], hosts: [] };
+    f.db = stubDb(f.state);
+    f.reg._test({ db: f.db });
+    expect(await f.reg.refresh()).toBe(true);
+    return f;
+  }
+
+  test('transient, the registry fresh: the FIRST failure in a row raises NO alert (logged and counted); the second is an error; a good load resets the count', async () => {
+    const { reg, tenant, alert, state } = await loaded();
     const acme = tenant.byId(2);
-    state.fail = Object.assign(new Error('socket text that must not travel'), { code: 'ECONNRESET' });
+    jest.setSystemTime(T0 + reg.TTL_MS);
+    state.fail = RESET();
     expect(await reg.refresh()).toBe(false);
+    expect(alert).not.toHaveBeenCalled();
+    expect(reg._test().failures).toBe(1);
+    expect(errorLines()).toEqual([
+      '[tenantRegistry] load failed (ECONNRESET) — trying once more',
+      '[tenantRegistry] load failed (ECONNRESET) — keeping the last good registry; consecutive failures: 1 (no alert: the first transient failure, and the registry is fresh)',
+    ]);
+    jest.setSystemTime(T0 + 2 * reg.TTL_MS);
     expect(await reg.refresh()).toBe(false);
     expect(tenant.all()).toEqual([tenant.implicit(), acme]);          // the last good registry
-    expect(alertsOf(alert).map((a) => [a.severity, a.context.consecutive, a.context.code, a.context.transient])).toEqual([
-      ['warning', 1, 'ECONNRESET', true], ['error', 2, 'ECONNRESET', true],
-    ]);
+    expect(brief(alert)).toEqual([['error', 2, 'ECONNRESET', true]]);
+    expect(alertsOf(alert)[0]).toMatchObject({ db: SINK, kind: 'tenant_registry_load_failed', group_key: 'tenant_registry_load_failed' });
+    expect(errorLines()[3]).toBe('[tenantRegistry] load failed (ECONNRESET) — keeping the last good registry; consecutive failures: 2');
     for (const [, o] of alert.mock.calls) expect(JSON.stringify(o)).not.toMatch(/socket text/);
+    expect(await reg.refresh()).toBe(false);
+    expect(brief(alert)[1]).toEqual(['error', 3, 'ECONNRESET', true]);
     state.fail = null;
     expect(await reg.refresh()).toBe(true);
     expect(reg._test().failures).toBe(0);
-    state.fail = Object.assign(new Error('x'), { code: 'ECONNRESET' });
-    await reg.refresh();
-    expect(alertsOf(alert)[2].severity).toBe('warning');               // first in a row again
+    state.fail = RESET();
+    expect(await reg.refresh()).toBe(false);
+    expect(alert).toHaveBeenCalledTimes(2);                           // first in a row again, fresh again: nothing
+    expect(reg._test().failures).toBe(1);
+  });
+
+  test('the quiet first failure is still in health(): the count and the code', async () => {
+    process.env.MASTER_DATABASE = 'yc_master';
+    const { reg, alert, state } = await loaded();
+    jest.setSystemTime(T0 + reg.TTL_MS);
+    state.fail = RESET();
+    expect(await reg.refresh()).toBe(false);
+    expect(alert).not.toHaveBeenCalled();
+    expect(reg.health()).toMatchObject({ consecutiveFailures: 1, lastErrorCode: 'ECONNRESET', lastOkAt: new Date(T0).toISOString(), lastLoadAt: new Date(T0 + reg.TTL_MS).toISOString() });
+  });
+
+  test('FRESH_MS is two reloads; at exactly that age the first transient failure is quiet, one ms past it a warning', async () => {
+    const a = await loaded();
+    expect(a.reg.FRESH_MS).toBe(2 * a.reg.TTL_MS);
+    jest.setSystemTime(T0 + a.reg.FRESH_MS);
+    a.state.fail = RESET();
+    expect(await a.reg.refresh()).toBe(false);
+    expect(a.alert).not.toHaveBeenCalled();
+    jest.useRealTimers();
+    mockAlert.mockReset();
+    const b = await loaded();
+    jest.setSystemTime(T0 + b.reg.FRESH_MS + 1);
+    b.state.fail = RESET();
+    expect(await b.reg.refresh()).toBe(false);
+    expect(brief(b.alert)).toEqual([['warning', 1, 'ECONNRESET', true]]);
+    expect(errorLines().filter((l) => /no alert/.test(l))).toHaveLength(1);       // a's line only
+    expect(await b.reg.refresh()).toBe(false);
+    expect(brief(b.alert)[1]).toEqual(['error', 2, 'ECONNRESET', true]);
+  });
+
+  test('a first transient failure with NO good load behind it, or with the clock set back before the last one, is a warning', async () => {
+    const { reg, alert } = fresh();
+    reg._test({ db: stubDb({ tenants: [ONE], hosts: [], fail: RESET() }) });
+    expect(await reg.refresh()).toBe(false);
+    expect(brief(alert)).toEqual([['warning', 1, 'ECONNRESET', true]]);
+    mockAlert.mockReset();
+    const b = await loaded();
+    jest.setSystemTime(T0 - 1);
+    b.state.fail = RESET();
+    expect(await b.reg.refresh()).toBe(false);
+    expect(brief(b.alert)).toEqual([['warning', 1, 'ECONNRESET', true]]);
+  });
+
+  test.each([
+    ['a timeout of a statement', 'PROTOCOL_SEQUENCE_TIMEOUT'],
+    ['a dial that timed out', 'ETIMEDOUT'],
+    ['a table altered under the snapshot', 'ER_TABLE_DEF_CHANGED'],
+  ])('%s is tried ONCE more in the same refresh, on a new connection; when that try is good the refresh is good and nothing is raised', async (_l, code) => {
+    const { reg, tenant, alert, state, db } = await loaded();
+    state.tenants = [ONE, row(2, 'acme', 'yc_acme'), row(3, 'elm', 'yc_elm')];
+    let n = 0;
+    db.query.mockImplementationOnce(async () => { n += 1; throw Object.assign(new Error('x'), { code }); });
+    expect(await reg.refresh()).toBe(true);
+    expect(n).toBe(1);
+    expect(tenant.all().map((t) => t.id)).toEqual([1, 2, 3]);         // the second try's read is what was installed
+    expect(fate(db)).toEqual([[1, 0], [0, 1], [1, 0]]);               // the good load, the failed try destroyed, the second released
+    expect(alert).not.toHaveBeenCalled();
+    expect(reg._test()).toMatchObject({ failures: 0, loads: 2 });
+    expect(errorLines()).toEqual([`[tenantRegistry] load failed (${code}) — trying once more`]);
+  });
+
+  test('a failure that is not transient is NOT tried again, and is an error at once though the registry is fresh', async () => {
+    const { reg, alert, state, db } = await loaded();
+    state.fail = Object.assign(new Error('denied'), { code: 'ER_TABLEACCESS_DENIED_ERROR' });
+    expect(await reg.refresh()).toBe(false);
+    expect(db.getConnection).toHaveBeenCalledTimes(2);                // the good load, then ONE try
+    expect(brief(alert)).toEqual([['error', 1, 'ER_TABLEACCESS_DENIED_ERROR', false]]);
+    expect(errorLines()).toEqual(['[tenantRegistry] load failed (ER_TABLEACCESS_DENIED_ERROR) — keeping the last good registry; consecutive failures: 1']);
+  });
+
+  test('a transient first try followed by a REFUSED second: the refusal is what is counted and alerted, as an error', async () => {
+    const { reg, tenant, alert, state, db } = await loaded();
+    db.query.mockImplementationOnce(async () => { throw RESET(); });
+    state.tenants = [];                                               // the implicit tenant's row gone: refused
+    expect(await reg.refresh()).toBe(false);
+    expect(db.getConnection).toHaveBeenCalledTimes(3);
+    expect(alertsOf(alert)).toHaveLength(1);
+    expect(alertsOf(alert)[0]).toMatchObject({ severity: 'error', context: { transient: false, consecutive: 1 } });
+    expect(alertsOf(alert)[0].context.code).toMatch(/^TENANT_REGISTRY_REFUSED:/);
+    expect(tenant.all().map((t) => t.id)).toEqual([1, 2]);
+  });
+
+  describe('quiet is not unseen: the same failure over and over, each healed by the next reload', () => {
+    /** A good load one second before `at`, then a refresh at `at` that fails both tries: one QUIET failure. */
+    async function blip(f, at) {
+      jest.setSystemTime(at - 1000);
+      f.state.fail = null;
+      expect(await f.reg.refresh()).toBe(true);
+      jest.setSystemTime(at);
+      f.state.fail = RESET();
+      expect(await f.reg.refresh()).toBe(false);
+      f.state.fail = null;
+    }
+    const MIN = 60 * 1000;
+
+    test('the numbers: 5 inside one hour', () => {
+      const { reg } = fresh();
+      expect([reg.QUIET_ALERT_AT, reg.QUIET_WINDOW_MS]).toEqual([5, 60 * MIN]);
+    });
+
+    test('the FIFTH quiet failure inside an hour raises the grouped warning, once: the sixth and seventh raise nothing; health() counts them', async () => {
+      process.env.MASTER_DATABASE = 'yc_master';
+      const f = await loaded();
+      for (let i = 1; i <= 4; i += 1) {
+        await blip(f, T0 + i * 10 * MIN);
+        expect([i, f.alert.mock.calls.length, f.reg.health().quietFailuresLastHour]).toEqual([i, 0, i]);
+      }
+      await blip(f, T0 + 50 * MIN);
+      expect(alertsOf(f.alert)).toEqual([{ db: SINK, kind: 'tenant_registry_load_failed', severity: 'warning', group_key: 'tenant_registry_load_failed', context: { code: 'ECONNRESET', tenant_id: null, transient: true, consecutive: 1, quiet_last_hour: 5 } }]);
+      expect(f.alert.mock.calls[0][1].message).toBe('code ECONNRESET; 5 failed reloads in the last hour, each healed by the next');
+      await blip(f, T0 + 55 * MIN);
+      await blip(f, T0 + 58 * MIN);
+      expect(f.alert).toHaveBeenCalledTimes(1);                         // once per hour, not once per failure
+      expect(f.reg.health().quietFailuresLastHour).toBe(7);
+    });
+
+    test('once per HOUR: still failing an hour after the warning, it is raised again — one ms short of the hour it is not', async () => {
+      const f = await loaded();
+      for (let i = 1; i <= 5; i += 1) await blip(f, T0 + i * 10 * MIN);        // the warning at T0 + 50 min
+      expect(f.alert).toHaveBeenCalledTimes(1);
+      for (const m of [62, 74, 86, 98]) await blip(f, T0 + m * MIN);
+      await blip(f, T0 + 110 * MIN - 1);                                         // five in the last hour, one ms inside the alerted hour
+      expect(f.alert).toHaveBeenCalledTimes(1);
+      await blip(f, T0 + 110 * MIN);
+      expect(f.alert).toHaveBeenCalledTimes(2);
+      expect(alertsOf(f.alert)[1]).toMatchObject({ severity: 'warning', context: { quiet_last_hour: 6 } });
+    });
+
+    test('the window is ROLLING: four an hour for hours never reaches five, and a failure exactly an hour old is no longer counted', async () => {
+      process.env.MASTER_DATABASE = 'yc_master';
+      const f = await loaded();
+      for (let i = 1; i <= 12; i += 1) await blip(f, T0 + i * 15 * MIN);
+      expect(f.alert).not.toHaveBeenCalled();
+      expect(f.reg.health().quietFailuresLastHour).toBe(4);
+      // read later, with nothing new: the count decays on its own
+      jest.setSystemTime(T0 + 12 * 15 * MIN + 60 * MIN - 1);
+      expect(f.reg.health().quietFailuresLastHour).toBe(1);
+      jest.setSystemTime(T0 + 12 * 15 * MIN + 60 * MIN);
+      expect(f.reg.health().quietFailuresLastHour).toBe(0);
+    });
+
+    test('only QUIET failures count: a second in a row (an error) and a non-transient one are alerted themselves and add nothing', async () => {
+      process.env.MASTER_DATABASE = 'yc_master';
+      const f = await loaded();
+      jest.setSystemTime(T0 + MIN);
+      f.state.fail = RESET();
+      expect(await f.reg.refresh()).toBe(false);                        // quiet
+      expect(await f.reg.refresh()).toBe(false);                        // error, alerted
+      f.state.fail = Object.assign(new Error('denied'), { code: 'ER_TABLEACCESS_DENIED_ERROR' });
+      expect(await f.reg.refresh()).toBe(false);                        // error, alerted
+      expect(f.reg.health().quietFailuresLastHour).toBe(1);
+      expect(brief(f.alert).map((a) => a[0])).toEqual(['error', 'error']);
+    });
   });
 
   test('a refused load is an error at once, names the rule and the tenant id, and changes nothing', async () => {
@@ -499,6 +687,21 @@ describe('boot', () => {
     reg._test({ stop: true });
   });
 
+  test('boot does not use the refresh\'s second try: a transient failure is read BOOT_ATTEMPTS times, not twice that', async () => {
+    jest.useFakeTimers();
+    process.env.MASTER_DATABASE = 'yc_master';
+    const { reg, alert } = fresh();
+    const db = stubDb({ tenants: [ONE], hosts: [], fail: Object.assign(new Error('x'), { code: 'ECONNRESET' }) });
+    reg._test({ db });
+    const p = reg.boot().then(() => 'booted', (e) => e);
+    await jest.advanceTimersByTimeAsync(reg.BOOT_RETRY_MS * reg.BOOT_ATTEMPTS);
+    expect((await p).code).toBe('TENANT_REGISTRY_BOOT_FAILED');
+    expect(db.getConnection).toHaveBeenCalledTimes(3);
+    expect(console.error.mock.calls.map((c) => c.join(' '))).toEqual([1, 2, 3].map((n) => `[tenantRegistry] boot load ${n}/3 failed (ECONNRESET)`));
+    expect(alert).not.toHaveBeenCalled();
+    expect(reg.health().quietFailuresLastHour).toBe(0);
+  });
+
   test('after BOOT_ATTEMPTS failures it rejects with TENANT_REGISTRY_BOOT_FAILED — no timer, nothing installed', async () => {
     jest.useFakeTimers();
     process.env.MASTER_DATABASE = 'yc_master';
@@ -529,7 +732,7 @@ describe('health() and masterDb(): the platform operator\'s read side (PC2)', ()
   test('switch set, no load yet: nulls and zeros', () => {
     process.env.MASTER_DATABASE = 'yc_master';
     const { reg } = fresh();
-    expect(reg.health()).toEqual({ enabled: true, loads: 0, lastLoadAt: null, lastOkAt: null, consecutiveFailures: 0, lastErrorCode: null, liveCount: null, docBucketColumn: null });
+    expect(reg.health()).toEqual({ enabled: true, loads: 0, lastLoadAt: null, lastOkAt: null, consecutiveFailures: 0, quietFailuresLastHour: 0, lastErrorCode: null, liveCount: null, docBucketColumn: null });
     expect(Object.isFrozen(reg.health())).toBe(true);
   });
 
@@ -541,7 +744,7 @@ describe('health() and masterDb(): the platform operator\'s read side (PC2)', ()
     const state = { tenants: [ONE, row(2, 'acme', 'yc_acme'), row(3, 'elm', 'yc_elm', 'provisioning')], hosts: [], noBucketColumn: true };
     reg._test({ db: stubDb(state) });
     expect(await reg.refresh()).toBe(true);
-    expect(reg.health()).toEqual({ enabled: true, loads: 1, lastLoadAt: '2026-12-29T10:00:00.000Z', lastOkAt: '2026-12-29T10:00:00.000Z', consecutiveFailures: 0, lastErrorCode: null, liveCount: 2, docBucketColumn: false });
+    expect(reg.health()).toEqual({ enabled: true, loads: 1, lastLoadAt: '2026-12-29T10:00:00.000Z', lastOkAt: '2026-12-29T10:00:00.000Z', consecutiveFailures: 0, quietFailuresLastHour: 0, lastErrorCode: null, liveCount: 2, docBucketColumn: false });
 
     jest.setSystemTime(new Date('2026-12-29T10:01:00.000Z'));
     // an engine's text names a host and an account: only the code may be kept
@@ -549,7 +752,7 @@ describe('health() and masterDb(): the platform operator\'s read side (PC2)', ()
     expect(await reg.refresh()).toBe(false);
     expect(await reg.refresh()).toBe(false);
     const h = reg.health();
-    expect(h).toEqual({ enabled: true, loads: 1, lastLoadAt: '2026-12-29T10:01:00.000Z', lastOkAt: '2026-12-29T10:00:00.000Z', consecutiveFailures: 2, lastErrorCode: 'ER_ACCESS_DENIED_ERROR', liveCount: 2, docBucketColumn: false });
+    expect(h).toEqual({ enabled: true, loads: 1, lastLoadAt: '2026-12-29T10:01:00.000Z', lastOkAt: '2026-12-29T10:00:00.000Z', consecutiveFailures: 2, quietFailuresLastHour: 0, lastErrorCode: 'ER_ACCESS_DENIED_ERROR', liveCount: 2, docBucketColumn: false });
     expect(JSON.stringify(h)).not.toMatch(/yc_master_ro|10\.9\.8\.7|Access denied/);
 
     // a code that is not a short token is not shown at all
@@ -560,7 +763,7 @@ describe('health() and masterDb(): the platform operator\'s read side (PC2)', ()
     jest.setSystemTime(new Date('2026-12-29T10:02:00.000Z'));
     state.fail = null; state.noBucketColumn = false;
     expect(await reg.refresh()).toBe(true);
-    expect(reg.health()).toEqual({ enabled: true, loads: 2, lastLoadAt: '2026-12-29T10:02:00.000Z', lastOkAt: '2026-12-29T10:02:00.000Z', consecutiveFailures: 0, lastErrorCode: null, liveCount: 2, docBucketColumn: true });
+    expect(reg.health()).toEqual({ enabled: true, loads: 2, lastLoadAt: '2026-12-29T10:02:00.000Z', lastOkAt: '2026-12-29T10:02:00.000Z', consecutiveFailures: 0, quietFailuresLastHour: 0, lastErrorCode: null, liveCount: 2, docBucketColumn: true });
   });
 
   test('a boot load that fails is said too', async () => {

@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-30T01:13:49.639Z
+-- Generated: 2026-12-30T08:07:12.863Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:164a1fe4175478024cb099e343a72b64
+-- Fingerprint: sha256:48a29c8cf20ca05ae48cc1e6008280d7
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3525,6 +3525,8 @@ CREATE TABLE `mcp_drafts` (
   `body` mediumtext COLLATE utf8mb4_general_ci NOT NULL COMMENT 'the message as PLAIN TEXT, written by the AI: at most 200,000 characters for an email, 1,000 for a text (checked by the writer). Never HTML: render it as text and send it as text (body_text / message), whatever it looks like',
   `in_reply_to_message_fk` bigint unsigned DEFAULT NULL COMMENT 'email only (NULL on a text): mail_messages.id of the stored message this answers, as POST /api/mail/send names it. No foreign key. The person could read that message when the draft was filed; the send route asks again',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'when it was filed (UTC)',
+  `send_started_at` datetime DEFAULT NULL COMMENT 'when the FIRST send was started from this draft: set once, by the owner''s own page just before it calls the send route (UTC), and never cleared. It says only that a send was STARTED: the message may or may not have gone out. sent_at is the record that it did. NULL: no send was started (send_starts is then 0)',
+  `send_starts` smallint unsigned NOT NULL DEFAULT '0' COMMENT 'how many times a send was started from this draft: raised by one each time the owner''s own page is about to call the send route, and only ever raised (the route refuses at 200). 0: none. Each page remembers the number its own start was given, so a number it does not know is a start made elsewhere: the draft is then shown with a warning and sent only after the person says they checked',
   `sent_at` datetime DEFAULT NULL COMMENT 'set once, when the person sent it (UTC). NULL at filing. Never set together with discarded_at (ck_mcp_drafts_one_end)',
   `discarded_at` datetime DEFAULT NULL COMMENT 'set once, when the person discarded it or it was removed unsent (UTC). NULL at filing. Never set together with sent_at (ck_mcp_drafts_one_end)',
   `provider_message_id` varchar(512) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'what was sent, as the send route answered: provider_message_id of POST /api/mail/send, or the provider''s id of the text. NULL until sent, and NULL when the route gave none. A reference for a person to trace, never compared',

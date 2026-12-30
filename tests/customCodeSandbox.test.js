@@ -244,7 +244,7 @@ describe('the flag', () => {
         [{ key: 'custom_code_child_process', value: 'yes' }]]) {
         firmConfig._test({ db: { query: async () => [rows] }, resetCache: true });
         await firmConfig.prime();
-        expect(firmConfig.cfg('custom_code_child_process')).not.toBe('0');
+        expect(firmConfig.platformCfg('custom_code_child_process')).not.toBe('0');
         const walled = await executeJob(job(walledProbe));
         expect([rows, walled]).toEqual([rows, expect.stringMatching(/^(undefined|threw)$/)]);
       }
@@ -261,19 +261,22 @@ describe('the flag', () => {
   test('a blank value falls through to the env var, so the kill switch is 0 and not blank', () => {
     // The sibling cloud_tasks_enabled trap, which the registry desc and the
     // firmConfig descriptor both call out.
-    const { cfg } = require(path.join(__dirname, '..', 'lib', 'firmConfig'));
+    // (The reader is platformCfg since tenancy H1: the flag is the
+    // operator's, tests/operatorSwitches.tenants.test.js.)
+    const { platformCfg } = require(path.join(__dirname, '..', 'lib', 'firmConfig'));
     process.env.CUSTOM_CODE_CHILD_PROCESS = '1';
-    expect(cfg('custom_code_child_process')).toBe('1');
+    expect(platformCfg('custom_code_child_process')).toBe('1');
     process.env.CUSTOM_CODE_CHILD_PROCESS = '0';
-    expect(cfg('custom_code_child_process')).toBe('0');
+    expect(platformCfg('custom_code_child_process')).toBe('0');
   });
 
   test('the key is registered in BOTH places, or every code step throws', () => {
-    // cfg() throws on an unknown key, so a registry entry without a
-    // firmConfig descriptor would break every code step at runtime while
-    // looking complete in the settings UI.
-    const { cfg } = require(path.join(__dirname, '..', 'lib', 'firmConfig'));
-    expect(() => cfg('custom_code_child_process')).not.toThrow();
+    // The reader throws on a key it does not know, so a registry entry
+    // without a firmConfig descriptor would break every code step at runtime
+    // while looking complete in the settings UI.
+    const { platformCfg, REGISTRY } = require(path.join(__dirname, '..', 'lib', 'firmConfig'));
+    expect(() => platformCfg('custom_code_child_process')).not.toThrow();
+    expect(Object.keys(REGISTRY)).toContain('custom_code_child_process');
     const { SETTINGS } = require(path.join(__dirname, '..', 'lib', 'settingsRegistry'));
     expect(Object.keys(SETTINGS)).toContain('custom_code_child_process');
     expect(SETTINGS.custom_code_child_process).toMatchObject({ kind: 'system', type: 'bool' });

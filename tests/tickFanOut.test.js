@@ -345,7 +345,54 @@ describe('two tenants in the registry', () => {
     test('refuses a budget that is not a positive number (a wait with no bound)', async () => {
       for (const bad of [0, -1, NaN, Infinity, undefined, '1000']) {
         await expect(tickFanOut.runAll('process-jobs', [A], async () => 1, bad, { getDb: () => ({}) })).rejects.toThrow(TypeError);
+        // before anything runs: with nobody to run for it is refused all the same
+        await expect(tickFanOut.runAll('process-jobs', [], async () => 1, bad, { getDb: () => ({}) })).rejects.toThrow(/budgetMs must be a positive number$/);
       }
+    });
+
+    // H1: the budget may be a function, asked when each tenant's turn starts (routes/mailboxIngest.js rolls its budget forward).
+    test('a FUNCTION budget is asked once per tenant, with (tenant, index, list), when that tenant\'s turn starts — not before', async () => {
+      const { getDb } = handles();
+      const events = [];
+      const list = [A, B];
+      const budget = jest.fn((t) => { events.push(`budget ${t.id}`); return 5000; });
+      const out = await tickFanOut.runAll('mailbox-ingest', list, async (t) => { events.push(`pass ${t.id}`); await new Promise((r) => setImmediate(r)); events.push(`done ${t.id}`); return 1; }, budget, { getDb });
+      expect(out.map((o) => o.ok)).toEqual([true, true]);
+      expect(events).toEqual(['budget 1', 'pass 1', 'done 1', 'budget 2', 'pass 2', 'done 2']);
+      expect(budget.mock.calls).toEqual([[A, 0, list], [B, 1, list]]);
+    });
+
+    test('a FUNCTION budget: each tenant is waited for ITS OWN time, and the log line says it', async () => {
+      jest.useFakeTimers();
+      const { getDb } = handles();
+      const ran = [];
+      const p = tickFanOut.runAll('mailbox-ingest', [A, B], (t) => { ran.push(t); return new Promise(() => {}); }, (t) => (t === A ? 1000 : 7000), { getDb });
+      await jest.advanceTimersByTimeAsync(999);
+      expect(ran).toEqual([A]);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(ran).toEqual([A, B]);
+      await jest.advanceTimersByTimeAsync(6999);
+      let settled = false;
+      p.then(() => { settled = true; });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);                           // B has 7 s, not A's one
+      await jest.advanceTimersByTimeAsync(1);
+      const out = await p;
+      expect(out).toEqual([{ of: A, ok: false, timedOut: true }, { of: B, ok: false, timedOut: true }]);
+      const lines = errSpy.mock.calls.map((c) => c.join(' '));
+      expect(lines.filter((l) => /outlasted its 1000 ms wait/.test(l))).toHaveLength(1);
+      expect(lines.filter((l) => /outlasted its 7000 ms wait/.test(l))).toHaveLength(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    test('a FUNCTION budget that answers something that is not a positive number rejects at that turn: the tenants before it ran, the rest do not', async () => {
+      const { getDb } = handles();
+      for (const bad of [0, -1, NaN, Infinity, undefined, '1000', null]) {
+        const ran = [];
+        await expect(tickFanOut.runAll('mailbox-ingest', [A, B, A], async (t) => { ran.push(t); return 1; }, (t, i) => (i === 1 ? bad : 5000), { getDb })).rejects.toThrow(TypeError);
+        expect([bad, ran]).toEqual([bad, [A]]);
+      }
+      expect(mockAlerts).toEqual([]);                        // a caller's bug, not a tenant's failure
     });
 
     test('an alert that cannot be raised does not stop the loop', async () => {
@@ -472,6 +519,25 @@ describe('two tenants in the registry', () => {
       const { getDb } = handles();
       const ran = [];
       const p = tickFanOut.runAll('process-jobs', [B, A], async (t) => { ran.push(t); return 1; }, 2000, { getDb });
+      await jest.advanceTimersByTimeAsync(1999);
+      expect(ran).toEqual([]);
+      await jest.advanceTimersByTimeAsync(1);
+      const out = await p;
+      expect(ran).toEqual([A]);
+      expect(out[0].ok).toBe(false);
+      expect(out[0].timedOut === true || (out[0].error && out[0].error.code === 'TENANT_SETTINGS_NOT_LOADED')).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+      settingsB.pending.resolve([[]]);
+      await jest.advanceTimersByTimeAsync(firmConfig.LOAD_WAIT_MS);
+      expect(ran).toEqual([A]);
+    });
+
+    test('a FUNCTION budget bounds the settings wait the same way: that tenant\'s own number, not another\'s', async () => {
+      jest.useFakeTimers();
+      cold('hang');
+      const { getDb } = handles();
+      const ran = [];
+      const p = tickFanOut.runAll('mailbox-ingest', [B, A], async (t) => { ran.push(t); return 1; }, (t) => (t === B ? 2000 : 60000), { getDb });
       await jest.advanceTimersByTimeAsync(1999);
       expect(ran).toEqual([]);
       await jest.advanceTimersByTimeAsync(1);

@@ -23,8 +23,9 @@
  *   - on tenant two's host: tenant two only; a staff token and an unscoped
  *     machine key on the implicit host: the implicit tenant only (the key
  *     raises tick_no_fanout, the staff token nothing).
- *   - the wait each tick asks for (N = 2): 240 s for /process-jobs; a 50 s
- *     run budget + 30 s for /mailbox-ingest.
+ *   - the wait each tick asks for (N = 2): 240 s for /process-jobs; for
+ *     /mailbox-ingest a run budget + 30 s, the budget rolling forward (50 s
+ *     for the first tenant, what is left for the second).
  *
  * HOW server.js LOADS HERE — the harness of tests/tenantChain.test.js:
  * `dotenv` is mocked (.env is never read: on a dev machine 127.0.0.1:3306 is
@@ -150,13 +151,19 @@ jest.mock('../services/mailbox/mailboxIngestService', () => ({
 
 const mockWaits = [];
 const mockShrink = { to: null };
+const mockRunAllRejects = { with: null };       // H1: a runAll that rejects (its caller's bug) must still be answered
 jest.mock('../lib/tickFanOut', () => {
   const real = jest.requireActual('../lib/tickFanOut');
   return Object.freeze({
     ...real,
+    // budgetMs is a number (/process-jobs) or a function asked per tenant (/mailbox-ingest, H1): then the
+    // waits it answered are recorded, in order.
     runAll: (tick, list, pass, budgetMs, opts) => {
-      mockWaits.push({ tick, budgetMs, tenants: list.map((t) => t.id) });
-      return real.runAll(tick, list, pass, mockShrink.to || budgetMs, opts);
+      const entry = { tick, budgetMs: typeof budgetMs === 'function' ? [] : budgetMs, tenants: list.map((t) => t.id) };
+      mockWaits.push(entry);
+      if (mockRunAllRejects.with) return Promise.reject(mockRunAllRejects.with);
+      const given = typeof budgetMs !== 'function' ? budgetMs : (t, i, l) => { const ms = budgetMs(t, i, l); entry.budgetMs.push(ms); return ms; };
+      return real.runAll(tick, list, pass, mockShrink.to || given, opts);
     },
   });
 });
@@ -213,6 +220,7 @@ beforeEach(() => {
   for (const p of [mockDb, mockSecondDb]) { p.queries.length = 0; p.claim = 'ok'; p.ingest = 'ok'; }
   mockOrder.length = 0; mockDrained.length = 0; mockIngest.length = 0; mockAlerts.length = 0; mockWaits.length = 0;
   mockShrink.to = null;
+  mockRunAllRejects.with = null;
   require('../lib/tickFanOut')._test({ resetFailures: true });
   delete process.env.MAILBOX_INGEST_BUDGET_MS;
   require('../routes/mailboxIngest')._resetStaffThrottle();
@@ -476,14 +484,38 @@ describe('the /process-jobs tick', () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+describe('a fan-out loop that REJECTS is answered, not left hanging (Express 4 answers nothing for a rejected async handler)', () => {
+  test.each([
+    ['/process-jobs', { error: 'Failed to claim jobs', code: null, detail: 'tickFanOut.runAll: budgetMs must answer a positive number for every tenant' }],
+    ['/mailbox-ingest', { error: 'Mailbox ingest run failed', code: null, detail: 'tickFanOut.runAll: budgetMs must answer a positive number for every tenant' }],
+  ])('%s: 500 in the route\'s own failure shape, logged', async (route, body) => {
+    mockRunAllRejects.with = new TypeError('tickFanOut.runAll: budgetMs must answer a positive number for every tenant');
+    const errs = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const r = await post(route, { headers: { 'x-api-key': mockKeys.fanout } });
+      expect(r.status).toBe(500);
+      expect(r.body).toEqual(body);
+      expect(mockWaits).toHaveLength(1);                                         // the fan-out path, not the one-tenant one
+      expect(errs.mock.calls.some((c) => /Claim failed|run failed/.test(String(c[0])))).toBe(true);
+    } finally { errs.mockRestore(); }
+  });
+});
+
+/** A share measured on a real clock: at most `figure`, and no more than `slack` ms under it. */
+const near = (ms, figure, slack = 1000) => { expect(ms).toBeLessThanOrEqual(figure); expect(ms).toBeGreaterThan(figure - slack); };
+
 describe('the /mailbox-ingest tick', () => {
   test('implicit host, the Scheduler\'s key: one run per tenant, in order, each on its own handle with its share of the budget', async () => {
     const r = await post('/mailbox-ingest', { headers: { 'x-api-key': mockKeys.fanout } });
     expect(r.status).toBe(200);
     expect(mockIngest.map((i) => i.db)).toEqual([mockDb, mockSecondDb]);
     expect(mockIngest.map((i) => i.ambient)).toEqual([A, B]);
-    expect(mockIngest.map((i) => i.opts)).toEqual([{ budgetMs: 50000 }, { budgetMs: 50000 }]);
-    expect(mockWaits).toEqual([{ tick: 'mailbox-ingest', budgetMs: 80000, tenants: [1, 2] }]);
+    // The share rolls forward (H1; exact, on a fake clock, in tests/mailboxIngest.fanOutBudget.test.js): half for
+    // the first, and for the second all that is left — the first run here took a moment of real time.
+    // (a real clock: a share may be a few ms under its figure; `near` allows a second)
+    near(mockIngest[0].opts.budgetMs, 50000);
+    near(mockIngest[1].opts.budgetMs, 100000, 5000);
+    expect(mockWaits).toEqual([{ tick: 'mailbox-ingest', budgetMs: [mockIngest[0].opts.budgetMs + 30000, mockIngest[1].opts.budgetMs + 30000], tenants: [1, 2] }]);
     expect(r.body).toEqual({
       skipped: false, mailboxes: 1, stored: 3, details: [{ mailbox: 'main inbox' }], durationMs: 1,
       tenants: [{ id: 1, ok: true, skipped: false, stored: 3 }, { id: 2, ok: true, skipped: false, stored: 5 }],
@@ -494,12 +526,14 @@ describe('the /mailbox-ingest tick', () => {
   test('the share is of the run\'s OWN budget: MAILBOX_INGEST_BUDGET_MS is honoured, and the floor is 20 s', async () => {
     process.env.MAILBOX_INGEST_BUDGET_MS = '60000';
     await post('/mailbox-ingest', { headers: { 'x-api-key': mockKeys.fanout } });
-    expect(mockIngest.map((i) => i.opts)).toEqual([{ budgetMs: 30000 }, { budgetMs: 30000 }]);
-    expect(mockWaits).toEqual([{ tick: 'mailbox-ingest', budgetMs: 60000, tenants: [1, 2] }]);
+    near(mockIngest[0].opts.budgetMs, 30000);
+    near(mockIngest[1].opts.budgetMs, 60000, 5000);
+    expect(mockWaits[0].budgetMs).toEqual([mockIngest[0].opts.budgetMs + 30000, mockIngest[1].opts.budgetMs + 30000]);
     process.env.MAILBOX_INGEST_BUDGET_MS = '30000'; mockIngest.length = 0; mockWaits.length = 0;
     await post('/mailbox-ingest', { headers: { 'x-api-key': mockKeys.fanout } });
-    expect(mockIngest.map((i) => i.opts)).toEqual([{ budgetMs: 20000 }, { budgetMs: 20000 }]);
-    expect(mockWaits[0].budgetMs).toBe(50000);
+    expect(mockIngest[0].opts).toEqual({ budgetMs: 20000 });                     // 15 s would be the half: the floor
+    near(mockIngest[1].opts.budgetMs, 30000, 5000);
+    expect(mockWaits[0].budgetMs[0]).toBe(50000);
   });
 
   test('tenant two\'s run throws: 200, the implicit tenant\'s summary, a code for tenant two; tenant one\'s throwing is today\'s 500 and tenant two still ran', async () => {

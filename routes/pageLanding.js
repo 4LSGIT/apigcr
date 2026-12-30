@@ -265,9 +265,10 @@ async function queueSubmission(db, page, input) {
 
 // The receiver's kill switch (routes/api.hooks.js asyncAckEnabled): only an
 // explicit '0' selects the old path; unset, blank or anything else queues.
+// The operator's switch, never the page's tenant's row (platformCfg).
 function asyncAckEnabled() {
-  const { cfg } = require('../lib/firmConfig');
-  return cfg('hook_async_ack') !== '0';
+  const { platformCfg } = require('../lib/firmConfig');
+  return platformCfg('hook_async_ack') !== '0';
 }
 
 /**

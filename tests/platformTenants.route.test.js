@@ -207,7 +207,7 @@ describe('tenant 1: superuserOnlyFor(platform)', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = await res.json();
-    expect(body.registry).toEqual({ enabled: true, loads: 0, lastLoadAt: null, lastOkAt: null, consecutiveFailures: 0, lastErrorCode: null, liveCount: null, docBucketColumn: null });
+    expect(body.registry).toEqual({ enabled: true, loads: 0, lastLoadAt: null, lastOkAt: null, consecutiveFailures: 0, quietFailuresLastHour: 0, lastErrorCode: null, liveCount: null, docBucketColumn: null });
     expect(body.tenants.map((t) => [t.id, t.slug, t.status, t.isImplicit, t.dbName, t.credentialRoles])).toEqual([[1, '4lsg', 'active', true, 'yc_one', []], [2, 'acme', 'provisioning', false, 'yc_acme', ['app']]]);
     expect(body.tenants[0].health).toMatchObject({ ok: true, error: null });
     expect(body.tenants[0].health.heartbeatAgeSec).toBeGreaterThanOrEqual(19);

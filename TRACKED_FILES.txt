@@ -2630,6 +2630,7 @@ tests/mailboxCreate.test.js
 tests/mailboxFetchMerge.test.js
 tests/mailboxGmailParity.console.test.js
 tests/mailboxHeaderNames.test.js
+tests/mailboxIngest.fanOutBudget.test.js
 tests/mailboxIngestStateComment.test.js
 tests/mailboxLogin.mysql.test.js
 tests/mailboxLogin.pane.test.js
@@ -2737,6 +2738,7 @@ tests/newCaseNewClient.test.js
 tests/newContactExistingCheck.test.js
 tests/noAmbientProbe.test.js
 tests/oauthService.lock.test.js
+tests/operatorSwitches.tenants.test.js
 tests/optout.mysql.test.js
 tests/optout.routes.test.js
 tests/optoutAck.test.js

@@ -17,9 +17,10 @@
  * (code MASTER_DB_ACCOUNT_MISSING) — the registry's boot then fails and the
  * process exits without serving.
  *
- * Reads only, one short read-only transaction a minute on one connection: no
- * transient-retry wrapper and no withTransaction (the loader keeps its last
- * good registry on any failure).
+ * Reads only, one short read-only transaction a minute on one connection,
+ * kept open between reloads (IDLE_TIMEOUT_MS): no transient-retry wrapper and
+ * no withTransaction (the loader tries a transient failure once more itself
+ * and keeps its last good registry on any failure).
  * It holds no tenant's data. The loader alone requires this file; the
  * platform operator's read-only Tenants routes (routes/admin.platform.js)
  * reach the pool through tenantRegistry.masterDb().
@@ -30,7 +31,18 @@ const mysql = require('mysql2');
 
 const CONNECTION_LIMIT = 2;
 const MAX_IDLE = 1;                 // < CONNECTION_LIMIT, or mysql2 never arms its idle sweeper (startup/db.js)
-const IDLE_TIMEOUT_MS = 30_000;
+// LONGER than the registry's reload interval (lib/tenantRegistry.js TTL_MS, a
+// minute), so the one connection is still there for the next reload. At 30 s
+// mysql2's sweeper (lib/base/pool.js _removeIdleTimeoutConnections: a free
+// connection whose lastActiveTime, set at release, is older than idleTimeout
+// is destroyed) closed it between every two reloads, so each reload dialled
+// and logged in again, and on Cloud Run, where the CPU is throttled between
+// requests, that dial sometimes outlasted the load's bound: five
+// tenant_registry_load_failed warnings in a day (2026-12-29), each healed by
+// the next reload. Five minutes rides over a reload that failed twice.
+// tests/dbMaster.test.js holds it against the loader's own numbers; a literal
+// here because this file is loaded alone, by the loader, lazily.
+const IDLE_TIMEOUT_MS = 5 * 60_000;
 
 const database = String(process.env.MASTER_DATABASE || '').trim();
 const user = String(process.env.MASTER_DB_USER || '').trim();

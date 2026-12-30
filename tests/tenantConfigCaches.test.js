@@ -248,7 +248,7 @@ describe('lib/firmConfig.js', () => {
 
   describe('platform config', () => {
     test('PLATFORM_KEYS is the short list, frozen', () => {
-      expect(firmConfig.PLATFORM_KEYS).toEqual(['front_door_mode', 'front_door_secret', 'front_door_secret_prev', 'app_url']);
+      expect(firmConfig.PLATFORM_KEYS).toEqual(['front_door_mode', 'front_door_secret', 'front_door_secret_prev', 'custom_code_child_process', 'hook_async_ack', 'app_url']);
       expect(Object.isFrozen(firmConfig.PLATFORM_KEYS)).toBe(true);
     });
 
@@ -279,7 +279,7 @@ describe('lib/firmConfig.js', () => {
       }
     });
 
-    test.each(['front_door_mode', 'front_door_secret', 'front_door_secret_prev'])('cfg(%j) throws — in a tenant\'s context too, and through cfgList / cfgJson', (key) => {
+    test.each(['front_door_mode', 'front_door_secret', 'front_door_secret_prev', 'custom_code_child_process', 'hook_async_ack'])('cfg(%j) throws — in a tenant\'s context too, and through cfgList / cfgJson', (key) => {
       for (const read of [firmConfig.cfg, firmConfig.cfgList, firmConfig.cfgJson]) {
         expect(() => read(key)).toThrow(/is platform config — read it with platformCfg\(\)/);
         expect(() => inA(() => read(key))).toThrow(/is platform config/);

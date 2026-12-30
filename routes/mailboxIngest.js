@@ -42,14 +42,22 @@
  * lib/tickFanOut.js: on the platform's host, from the Scheduler's kind of key,
  * with two or more tenants in the registry, the run happens once per tenant,
  * in order, each on that tenant's handle. Each tenant's run then gets a
- * smaller budget — the run budget above (MAILBOX_INGEST_BUDGET_MS, 100 s by
- * default) shared out, never under 20 s — and the tick waits that plus 30 s
- * for it (runIngest stops itself at its budget; the extra wait is for a run
- * that does not). The whole tick therefore ends within the budget plus 30 s
- * per tenant: 100 s as today when every run stops itself, 160 s at worst with
- * two tenants — past the 2-minute cadence, where the next tick's runs meet
- * the ingest lock and skip. That worst case needs a run that ignores its own
- * budget. The answer's top level is the implicit
+ * share of the run budget above (MAILBOX_INGEST_BUDGET_MS, 100 s by default),
+ * never under 20 s, and the tick waits that plus 30 s for it (runIngest stops
+ * itself at its budget; the extra wait is for a run that does not). The share
+ * ROLLS FORWARD: it is worked out when each tenant's turn starts, as what is
+ * LEFT of the budget divided by the tenants still to run — so a tenant with
+ * no mailboxes, which returns at once, leaves its time to the ones after it.
+ * (Shared out up front, three tenants gave the firm that runs last a third of
+ * the budget while the two before it used none.) The shares add up to at
+ * most the budget while the 20 s floor does not bind — up to 5 tenants at the
+ * default budget; past that the floor is what each gets. The whole tick ends
+ * within the budget plus 30 s per tenant: 100 s as today when every run stops
+ * itself; at worst 160 s with two tenants and 190 s with three — past the
+ * 2-minute cadence, where the next tick's runs meet the ingest lock and skip.
+ * That worst case needs runs that ignore their own budget. A runAll that
+ * REJECTS (its own bug, never a tenant's failure) is answered 500 like a run
+ * that could not start. The answer's top level is the implicit
  * tenant's summary as today; `tenants` (new, only when more than one ran)
  * holds one small entry each. A STAFF caller never fans out: Refresh runs the
  * caller's own tenant, and the staff throttle is kept per tenant. With one
@@ -79,8 +87,11 @@ let staffRunLimited = makeLimiter(STAFF_RUN_WINDOW_MS, STAFF_RUN_MAX);
 // and how much longer the tick waits for a run that has not stopped itself.
 const FANOUT_BUDGET_MIN_MS = 20_000;
 const FANOUT_GRACE_MS = 30_000;
-function tenantBudgetMs(count) {
-  return Math.max(FANOUT_BUDGET_MIN_MS, Math.floor(resolveBudgetMs() / count));
+// The share of a tenant whose turn starts now: what is left of the budget
+// over the tenants still to run, this one included; never under the minimum,
+// however little (or less than nothing) is left.
+function tenantBudgetMs(remainingMs, tenantsLeft) {
+  return Math.max(FANOUT_BUDGET_MIN_MS, Math.floor(remainingMs / Math.max(1, tenantsLeft)));
 }
 
 router.all('/mailbox-ingest', jwtOrApiKey, async function runMailboxIngest(req, res) {
@@ -92,8 +103,21 @@ router.all('/mailbox-ingest', jwtOrApiKey, async function runMailboxIngest(req, 
   }
   const fanOut = staff ? null : tickFanOut.plan(req, 'mailbox-ingest');
   if (fanOut) {
-    const budgetMs = tenantBudgetMs(fanOut.length);
-    const outcomes = await tickFanOut.runAll('mailbox-ingest', fanOut, (t, db) => runIngest(db, { budgetMs }), budgetMs + FANOUT_GRACE_MS);
+    const totalMs = resolveBudgetMs();
+    const startedAt = Date.now();
+    const shares = new Map();      // tenant → its run budget, set when its turn starts (runAll asks then)
+    const waitFor = (t, index, list) => {
+      const share = tenantBudgetMs(totalMs - (Date.now() - startedAt), list.length - index);
+      shares.set(t, share);
+      return share + FANOUT_GRACE_MS;
+    };
+    let outcomes;
+    try {
+      outcomes = await tickFanOut.runAll('mailbox-ingest', fanOut, (t, db) => runIngest(db, { budgetMs: shares.get(t) }), waitFor);
+    } catch (err) {
+      // Express 4 answers nothing for a rejected async handler: the Scheduler would wait out its deadline.
+      return runFailed(res, err);
+    }
     const own = tickFanOut.own(outcomes);
     if (own && !own.ok && !own.timedOut) return runFailed(res, own.error);
     const top = own && own.ok ? own.value : { skipped: true, reason: 'the run outlasted its wait' };
@@ -123,6 +147,8 @@ function runFailed(res, err) {
 }
 
 // Test hook (the api.mail.js _resetSendRateLimit precedent).
+router._tenantBudgetMs = tenantBudgetMs;
+router._fanOutLimits = Object.freeze({ FANOUT_BUDGET_MIN_MS, FANOUT_GRACE_MS });
 router._resetStaffThrottle = () => { staffRunLimited = makeLimiter(STAFF_RUN_WINDOW_MS, STAFF_RUN_MAX); };
 
 module.exports = router;

@@ -360,10 +360,12 @@ function retryLater(res) {
 // The ack-first kill switch. Deferred require: lib/firmConfig is loaded by the
 // app before any route runs, but this file is also mounted bare by tests.
 // Only an explicit '0' selects the split-phase path (settingsRegistry
-// hook_async_ack); unset, blank or anything else = ack first.
+// hook_async_ack); unset, blank or anything else = ack first. The switch is
+// the operator's (platformCfg, lib/firmConfig.js PLATFORM_ONLY_KEYS): the
+// receiving tenant's own row is not read.
 function asyncAckEnabled() {
-  const { cfg } = require('../lib/firmConfig');
-  return cfg('hook_async_ack') !== '0';
+  const { platformCfg } = require('../lib/firmConfig');
+  return platformCfg('hook_async_ack') !== '0';
 }
 
 // hooks.dedup_path (S3): a dot-path into the received event naming the

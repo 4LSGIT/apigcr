@@ -716,6 +716,33 @@ time-limited), never a bypass account.
   8, read 2026-12-19), so a task dispatches to its own tenant's `app_url` —
   and must stay unset: set, every task reaches one host and every other
   tenant's is refused there.
+- **The operator's two process switches are the wired firm's rows.**
+  `custom_code_child_process` and `hook_async_ack` are read from the WIRED
+  tenant's `app_settings` (`firmConfig.platformCfg()`), because that is where
+  the Platform settings section lives. So a superuser of the wired firm can
+  set `custom_code_child_process` = `'0'`, and that firm's
+  `automations.manage` holders then run standard code steps in-process, where
+  a `vm` escape reaches `process.env`: the master credentials key and the
+  loopback nonce, which is every tenant. The wired firm's superusers are
+  trusted as the operator until the Platform settings section moves to the
+  platform tenant; that move is the fix, and the read is the one line in
+  `platformCfg()`.
+- **Per-tenant settings the operator may have to own (tenancy H1 inventory,
+  2026-12-30) — an open question, nothing built.** Each of these is read from
+  the calling tenant's own `app_settings` row, and a tenant superuser can
+  write any row of its own (`edit: 'console'` keeps staff out, not the SU
+  console). The effect stays inside the tenant, so none is the breach
+  `custom_code_child_process` was; the question for each is who decides,
+  the operator or the firm. Feature gates: `mcp_oauth_enabled`,
+  `mcp_oauth_redirect_uris`, `mcp_oauth_client_hosts`, `mcp_snippets_enabled`,
+  `mcp_write_enabled`, `mcp_drafts_enabled`, `casey_snippet_review`,
+  `marketing_send_enabled`. Spend and sending limits, where the bill or the
+  sender reputation may be the operator's: `assistant_ai_monthly_cap_cents`,
+  `casey_v2_model`, `casey_v2_models`, `casey_web_lookup`,
+  `casey_web_lookup_model`, `mail_send_daily_budget`. A key ruled the
+  operator's is read through the registry or `firmConfig.platformCfg`, never
+  the tenant's row — as the two process switches are
+  (`tests/operatorSwitches.tenants.test.js`).
 - **Provisioning a tenant (T8e) — what is not built, and what is owed before
   the first real provision.** Built: `scripts/tenants.js` and
   `services/platform/provisionTenant.js`, run by hand (`ref/TENANCY_RUNBOOK.md`).

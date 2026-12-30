@@ -65,8 +65,10 @@
  *    services/ startup/. A tenant's credentials come from lib/tenantRegistry.js
  *    alone (tenantDb.claimCredentials), the cipher (lib/masterCredentials.js)
  *    is required by those two, and its key env is named in that one file.
- *    PLATFORM CONFIG (T3): firmConfig.platformCfg() has one caller,
- *    lib/frontDoor.js; the three front_door_* keys are named by three files;
+ *    PLATFORM CONFIG (T3, H1): firmConfig.platformCfg() has four callers,
+ *    lib/frontDoor.js and the three readers of the operator's two process
+ *    switches (lib/job_executor.js, routes/api.hooks.js,
+ *    routes/pageLanding.js); the three front_door_* keys are named by three files;
  *    and no test or script reads one through cfg() — it throws, and a gated
  *    suite CI skips would hide that.
  * 5. TESTS: a test that calls one of the four factories whose default is a
@@ -111,7 +113,8 @@ const REQUIRERS = {
   // R0: services/platform/migrateTenants.js and tenantOverview.js read rules.IMPLICIT_ID alone (which tenant is the environment-wired one)
   // T8d-5: services/platform/schemaDrift.js reads rules.IMPLICIT_ID alone, for the reference's name in its texts
   // R1: routes/api.firmData.js asks isPlatform(req.tenant) alone (the shell's `platform` fact)
-  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/admin.platform.js', 'routes/api.assets.js', 'routes/api.firmData.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'services/platform/migrateTenants.js', 'services/platform/provisionTenant.js', 'services/platform/schemaDrift.js', 'services/platform/tenantOverview.js', 'startup/init.js'],
+  // H1: lib/roGrants.js asks implicit() alone (whose read-only credential is the environment's)
+  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/roGrants.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/admin.platform.js', 'routes/api.assets.js', 'routes/api.firmData.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'services/platform/migrateTenants.js', 'services/platform/provisionTenant.js', 'services/platform/schemaDrift.js', 'services/platform/tenantOverview.js', 'startup/init.js'],
   tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/roGrants.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/admin.platform.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/gcsDocumentProvider.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
@@ -463,6 +466,7 @@ test('tenant.currentOrOnly is called by the two config caches, tenantDb.tenantFo
     'lib/firmConfig.js': [
       "return valueFor(tenant.currentOrOnly('cfg:' + key), key);",
       "const who = t === undefined ? tenant.currentOrOnly('cfg:' + key) : mustBeTenant(t);",   // rowState — lib/firmTime.js's door (T8d-2)
+      "return tenant.currentOrOnly('cfg:callerIsWired') === tenant.implicit();",   // H1: the legacy code path is the wired tenant's alone
       "stateOf(t === undefined ? tenant.currentOrOnly('cfg.invalidate') : mustBeTenant(t)).cacheAt = 0;",
       "const who = t === undefined ? tenant.currentOrOnly('cfg.prime') : mustBeTenant(t);",
       "const who = t === undefined ? tenant.currentOrOnly('cfg.ensureLoaded') : mustBeTenant(t);",
@@ -539,7 +543,7 @@ test('the front door reads PLATFORM config by name: platformCfg and forTenant(im
   expect(fd.match(/firmConfig\(\)\.\w+\([^)]*\)/g).sort()).toEqual(["firmConfig().cfgFor(t, 'app_url')", "firmConfig().ensureLoaded(t)", "firmConfig().platformCfg('app_url')", "firmConfig().platformCfg('front_door_mode')"]);
 });
 
-test('platformCfg has one caller, and the three front_door_* keys are named in code by three files only', () => {
+test('platformCfg has four callers (the front door, and the three readers of the operator\'s two process switches), and the three front_door_* keys are named in code by three files only', () => {
   const callers = [];
   const namers = [];
   for (const rel of files) {
@@ -547,7 +551,8 @@ test('platformCfg has one caller, and the three front_door_* keys are named in c
     if (/platformCfg\s*\(/.test(code) && rel !== 'lib/firmConfig.js') callers.push(rel);
     if (/['"`]front_door_(mode|secret|secret_prev)['"`]/.test(code) || /\bfront_door_(mode|secret|secret_prev)\s*:/.test(code)) namers.push(rel);
   }
-  expect(callers).toEqual(['lib/frontDoor.js']);
+  // tests/operatorSwitches.tenants.test.js pins which key each of the last three reads
+  expect(callers.sort()).toEqual(['lib/frontDoor.js', 'lib/job_executor.js', 'routes/api.hooks.js', 'routes/pageLanding.js']);
   // lib/firmConfig.js (REGISTRY + the platform list), lib/frontDoor.js (the reader), lib/settingsRegistry.js (the editor's definitions)
   expect(namers.sort()).toEqual(['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/settingsRegistry.js']);
 });

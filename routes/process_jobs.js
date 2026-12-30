@@ -819,7 +819,14 @@ function claimFailed(res, err) {
 router.all("/process-jobs", jwtOrApiKey, async (req, res) => {
   const fanOut = tickFanOut.plan(req, 'process-jobs');
   if (fanOut) {
-    const outcomes = await tickFanOut.runAll('process-jobs', fanOut, (t, db) => runJobPass(db), tenantWaitMs(fanOut.length));
+    let outcomes;
+    try {
+      outcomes = await tickFanOut.runAll('process-jobs', fanOut, (t, db) => runJobPass(db), tenantWaitMs(fanOut.length));
+    } catch (err) {
+      // Express 4 answers nothing for a rejected async handler: the Scheduler would wait out its deadline.
+      // runAll rejects only for its own caller's bug (a wait that is no number), never for a tenant's failure.
+      return claimFailed(res, err || {});
+    }
     const own = tickFanOut.own(outcomes);
     if (own && !own.ok && !own.timedOut) return claimFailed(res, own.error);
     const top = own && own.ok ? own.value : { processed: 0, results: [] };

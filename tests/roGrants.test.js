@@ -13,6 +13,10 @@ jest.mock('../lib/alerting', () => ({ alert: (...a) => mockAlert(...a) }));
 jest.mock('../lib/platformDb', () => ({ platformDb: () => mockSink, codeOf: jest.requireActual('../lib/platformDb').codeOf }));
 // whose pool it is: a pool here says so itself (`tenant`); production asks lib/tenantDb.js
 jest.mock('../lib/tenantDb', () => ({ tenantOf: (h) => (h && h.tenant) || null }));
+// which tenant is the environment-wired one: 1 unless a test says otherwise (production asks lib/tenant.js, which
+// reads env IMPLICIT_TENANT_ID once at load — 3 since the firm was renumbered)
+const mockImplicit = { id: 1 };
+jest.mock('../lib/tenant', () => ({ implicit: () => mockImplicit }));
 
 const { SECRET_TABLES, SENSITIVE_TABLES } = require('../lib/sqlGuard');
 const ro = require('../lib/roGrants');
@@ -502,6 +506,33 @@ describe('reconcile and reconcileSoon', () => {
   describe('whether a tenant has upkeep is decided on its own pools', () => {
     const NO_CRED = [['user_ro', 'password_ro'], ['password_ro'], ['user_ro']].map((gone) => { const env = { ...ENV }; for (const k of gone) delete env[k]; return env; });
     const RO_OK = (more) => pool('ro@%', { tables: ['cases', 'users'], grants: on('cases', 'users'), ...more });
+
+    afterEach(() => { mockImplicit.id = 1; });
+
+    // H1: the id was a constant 1 in lib/roGrants.js and stayed 1 when the wired tenant became 3.
+    test('the WIRED tenant is asked for, not written: wired as tenant 3, tenant 3 is skipped while the credential is unset and tenant 1 is kept up', async () => {
+      mockImplicit.id = 3;
+      for (const env of NO_CRED) {
+        const app = pool('app@%', APP);
+        const wired = RO_OK({ tenant: { id: 3 } });
+        await expect(ro.reconcile(app, wired, { env })).resolves.toEqual({ skipped: 'no read-only account configured' });
+        await expect(ro.reconcileSoon(app, RO_OK({ tenant: { id: 3 } }), { env, now: 1 })).resolves.toEqual({ skipped: 'no read-only account configured' });
+        expect([app.lent, wired.lent]).toEqual([0, 0]);
+        // tenant 1 is the platform tenant there: its credential is the registry's, and its pool is kept up
+        await expect(ro.reconcile(pool('app@%', APP), RO_OK({ tenant: { id: 1 } }), { env })).resolves.toEqual({ granted: [G_LATE] });
+        await expect(ro.reconcileSoon(pool('app@%', APP), RO_OK({ tenant: { id: 1 } }), { env, now: 1 })).resolves.toEqual({ granted: [G_LATE] });
+      }
+      // a pool of no known tenant is nobody's environment
+      await expect(ro.reconcile(pool('app@%', APP), RO_OK({}), { env: NO_CRED[0] })).resolves.toEqual({ granted: [G_LATE] });
+      // with the credential set the wired tenant is kept up like any other
+      await expect(ro.reconcile(pool('app@%', APP), RO_OK({ tenant: { id: 3 } }), { env: ENV })).resolves.toEqual({ granted: [G_LATE] });
+    });
+
+    test('no tenant id is written in lib/roGrants.js: it asks lib/tenant.js implicit()', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'roGrants.js'), 'utf8');
+      expect(src).toContain("return tenantIdOf(pool) === require('./tenant').implicit().id;");
+      expect(src).not.toMatch(/TENANT_ID\s*=\s*\d/);
+    });
 
     test('tenant 1, whose credential is the environment\'s: skipped while it is unset, nothing asked', async () => {
       const app = pool('app@%', APP);

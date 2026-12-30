@@ -393,12 +393,16 @@ describe('a registry made before the column', () => {
     state.tenants = [ONE];
     expect(await s.reg.refresh()).toBe(false);
     expect(s.tenant.record(s.tenant.byId(2)).docBucket).toBe(GOOD);
-    expect(alerts().map((a) => a.kind)).toEqual(['tenant_registry_load_failed']);
+    // a first transient failure with a fresh registry is counted, not alerted (tests/tenantRegistry.test.js); the second is
+    expect(s.reg._test().failures).toBe(1);
+    expect(alerts()).toEqual([]);
+    expect(await s.reg.refresh()).toBe(false);
+    expect(alerts().map((a) => [a.kind, a.severity])).toEqual([['tenant_registry_load_failed', 'error']]);
   });
 });
 
 describe('the migration running under a load', () => {
-  test('the engine refusing a read because `tenants` was altered after the snapshot (ER_TABLE_DEF_CHANGED) is a transient failure: a warning the first time, the last good registry kept, the next load reads', async () => {
+  test('the engine refusing a read because `tenants` was altered after the snapshot (ER_TABLE_DEF_CHANGED) is a transient failure: tried once more, counted and (the registry being fresh) not alerted the first time, the last good registry kept, the next load reads', async () => {
     const s = fresh();
     const state = { tenants: [ONE, row(2, 'acme', 'yc_acme', null)], noBucketColumn: true };
     s.reg._test({ db: stubDb(state) });
@@ -407,8 +411,11 @@ describe('the migration running under a load', () => {
     state.failOn = / FROM tenants ORDER BY id$/;
     state.failWith = Object.assign(new Error('Table definition has changed, please retry transaction'), { code: 'ER_TABLE_DEF_CHANGED', errno: 1412 });
     expect(await s.reg.refresh()).toBe(false);
-    expect(alerts()).toEqual([{ kind: 'tenant_registry_load_failed', severity: 'warning', group_key: 'tenant_registry_load_failed', context: { code: 'ER_TABLE_DEF_CHANGED', tenant_id: null, transient: true, consecutive: 1 } }]);
+    expect(alerts()).toEqual([]);
+    expect(s.reg._test().failures).toBe(1);
     expect(s.tenant.all().map((t) => t.id)).toEqual([1, 2]);
+    expect(await s.reg.refresh()).toBe(false);
+    expect(alerts()).toEqual([{ kind: 'tenant_registry_load_failed', severity: 'error', group_key: 'tenant_registry_load_failed', context: { code: 'ER_TABLE_DEF_CHANGED', tenant_id: null, transient: true, consecutive: 2 } }]);
     state.failOn = null;
     state.noBucketColumn = false;
     state.tenants = [ONE, row(2, 'acme', 'yc_acme', GOOD)];

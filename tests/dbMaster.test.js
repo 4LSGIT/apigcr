@@ -46,10 +46,23 @@ test('built from the MASTER_* account and schema on the main pool\'s host — ne
   expect(mockPools[0].config).toEqual({
     host: 'db.example.test', user: 'yc_registry', password: 'reg-pw', database: 'yc_master', timezone: 'Z',
     connectionLimit: 2, waitForConnections: true, queueLimit: 0, enableKeepAlive: true, keepAliveInitialDelay: 10000,
-    maxIdle: 1, idleTimeout: 30000,
+    maxIdle: 1, idleTimeout: 300000,
   });
   expect(mod).toEqual({ __promiseOf: mockPools[0] });
   expect(mockUnref).toHaveBeenCalledWith(mockPools[0]);
+});
+
+test('the idle timeout outlasts the registry\'s reload interval, so the one connection is reused and not dialled again each minute', () => {
+  load({ ...MAIN, MASTER_DATABASE: 'yc_master', MASTER_DB_USER: 'yc_registry', MASTER_DB_PASSWORD: 'reg-pw' });
+  let reg;
+  jest.isolateModules(() => { reg = require('../lib/tenantRegistry'); });
+  const { idleTimeout, maxIdle, connectionLimit } = mockPools[0].config;
+  expect(reg.TTL_MS).toBe(60000);
+  // two reload intervals and both tries of a failed reload: a reload that fires late still finds it
+  expect(idleTimeout).toBeGreaterThanOrEqual(2 * reg.TTL_MS + 2 * reg.LOAD_TIMEOUT_MS);
+  // mysql2 arms its idle sweeper only when maxIdle < connectionLimit, and keeps maxIdle free connections: one
+  expect(maxIdle).toBe(1);
+  expect(maxIdle).toBeLessThan(connectionLimit);
 });
 
 test('on Cloud Run it takes the same socket as the main pool', () => {

@@ -2356,8 +2356,10 @@ detached. Scheduling types: `one_time`, `recurring` (cron,
 `max_executions`/`expires_at`); execution flavors in `data.type`: `webhook`,
 `internal_function`, `custom_code` (vm, or QuickJS/WASM guest when config has
 `code_mode:'safe'`; 60s default timeout — lib/job_executor; a standard step's
-vm runs in the scrubbed child unless `custom_code_child_process` is
-explicitly `'0'` — absent fails closed to the child). Engine-internal:
+vm runs in the scrubbed child unless the operator's `custom_code_child_process`
+(the wired tenant's row, `firmConfig.platformCfg` — never the step's own
+tenant's) is explicitly `'0'` AND the step is the wired tenant's: any other
+tenant's standard step runs in the child whatever the switch says — absent fails closed to the child). Engine-internal:
 `workflow_resume`, `sequence_step` (hidden from list unless
 `?internal=true`). App-managed: `task_due_reminder`, `task_start_reminder`,
 `held_message` / `held_call` (§9), `hook_retry` (ONE retry at +60 s — the row's `max_attempts`/`backoff_seconds`
@@ -2693,7 +2695,7 @@ already CLAIMED (`hookService.recordExecution` `claimed:true`), so the drain
 never touches them; `executeHook({executionId})` skips its INSERT and the
 capture intercept (capture is a receive-time decision) and stamps
 `completed_at` on every terminal UPDATE. Kill switch: registry
-`hook_async_ack` — only `'0'` selects the 08-24 split-phase receiver (fast
+`hook_async_ack` (the operator's: the wired tenant's row, `platformCfg`) — only `'0'` selects the 08-24 split-phase receiver (fast
 targets before the answer). Why: RingCentral requires the 200 within 3000 ms
 and blacklists after ~10 min of late answers; one slow body (≤ 15 s) or a
 saturated hooks lane used to make every RC answer late. Measured before the
@@ -3567,8 +3569,9 @@ further tenant's database needs its own run) and also gives the app account
 GRANT OPTION there; from then on the app keeps the grants: `reconcile` at boot
 and `reconcileSoon` before a query grant a table a migration added — on the
 Cloud Run service only, never from a developer's machine, and for a tenant
-on the pools it is handed (env `user_ro` / `password_ro` are tenant 1's
-credential and decide for tenant 1 alone). A read-only pool that is the app's
+on the pools it is handed (env `user_ro` / `password_ro` are the implicit,
+environment-wired tenant's credential and decide for that tenant alone —
+`tenant.implicit()`, whatever its id). A read-only pool that is the app's
 own pool, or is signed in as the app account, is never skipped: the look
 throws `RO_GRANTS_SAME_ACCOUNT` and that is alerted. At boot a read of
 the schema may take 20 s and a look that times out or loses its connection is
@@ -6018,7 +6021,9 @@ allowed, inner wins.
 - **Never compare a tenant id with a literal 1** — ask `implicit()` /
   `platform()` or read the rule: `tests/tenantLiteralOne.sweep.test.js` fails
   on one in `lib/ routes/ services/ startup/ scripts/tenants.js
-  scripts/ycMaster*.js`.
+  scripts/ycMaster*.js`, and on a named constant that holds a tenant's id as
+  a number (`const ENV_TENANT_ID = 1` in `lib/roGrants.js` survived the
+  renumbering unseen: no comparison in it names a literal).
 - **A changed id is a changed identity for everything minted before**: a
   token's `tn`, a task's name and header, a MAC's input. A process that holds
   the old id is refused every registry load once the row has moved
@@ -6136,9 +6141,17 @@ COMMENTs are the schema's documentation).
   instance accepts it — a split fleet. Never rename or reuse a slug; if it
   happened, restart every instance.
 - **Failure policy.** A refresh that fails or is refused keeps the last good
-  registry and alerts on the platform sink (`tenant_registry_load_failed`: the
-  first transient failure in a row a warning, a repeat or a refusal an error;
-  a code and a tenant id only). A tenant that stops being live is applied and
+  registry, is logged and counted (`health()`), and alerts on the platform
+  sink (`tenant_registry_load_failed`: a repeat in a row or a refusal an
+  error; the first transient failure in a row NO alert while the last good
+  load is at most two reload intervals old, `FRESH_MS`, else a warning; a
+  code and a tenant id only). A transient failure is tried once more inside
+  the same refresh before it counts. Quiet failures are counted over a
+  rolling hour (`health().quietFailuresLastHour`); five inside one hour raise
+  the same grouped warning, once per hour. The registry pool keeps its one
+  connection between reloads (`startup/dbMaster.js` `IDLE_TIMEOUT_MS`, longer
+  than the reload interval: at 30 s every reload dialled again, and on Cloud
+  Run that dial sometimes timed out, five false warnings in a day). A tenant that stops being live is applied and
   alerted as an error (`tenant_registry_tenant_left`); `active → suspended` is
   not that. A live tenant that is set aside has left the same way, and its
   quarantine alert stands for that one.
@@ -6975,9 +6988,27 @@ host list's time limit are per tenant and unchanged.
   secret are known), so everything it reads is the platform's, read for
   `tenant.implicit()` BY NAME: `firmConfig.platformCfg(key)` (keys
   `front_door_mode`, `front_door_secret`, `front_door_secret_prev`, `app_url`
-  — any other key throws; one caller, `lib/frontDoor.js`) and
+  — any other key throws; its caller, `lib/frontDoor.js`) and
   `publicHosts.forTenant(tenant.implicit())`. `cfg('front_door_*')` THROWS;
-  `cfg('app_url')` stays an ordinary tenant read everywhere else. Consequence
+  `cfg('app_url')` stays an ordinary tenant read everywhere else.
+  The same reader holds the operator's two PROCESS switches,
+  `custom_code_child_process` (read by `lib/job_executor.js`) and
+  `hook_async_ack` (`routes/api.hooks.js`, `routes/pageLanding.js`): one
+  process serves every tenant, so they are read from the wired tenant's rows
+  whichever tenant's step or hook it is, and `cfg()` / `cfgFor()` /
+  `rowState()` THROW on them. A tenant's own row for either key is ignored:
+  a tenant superuser can write any row of its own `app_settings` (the SU
+  console), and `custom_code_child_process` = `'0'` is the in-process path
+  whose `vm` escape reaches `process.env`. Unread (the wired tenant's
+  settings not loaded) is not `'0'`: the child runs, the receiver acks first.
+  The operator's own `'0'` for `custom_code_child_process` reaches the WIRED
+  tenant's steps only (`firmConfig.callerIsWired()`; a step with no nameable
+  tenant counts as not wired): the legacy path does not exist for another
+  tenant.
+  A new switch over the PROCESS (where code runs, what the whole service
+  does) joins `PLATFORM_ONLY_KEYS` in `lib/firmConfig.js`, never an ambient
+  `cfg()` (`tests/operatorSwitches.tenants.test.js`). `platformCfg` is the
+  one place that says the operator's settings are the wired tenant's. Consequence
   until `yc_master` (T8): the gate knows the implicit tenant's hosts only, so
   another tenant's host reads `unknown` — 421 in accept and enforce alike, the
   closed direction (`tests/frontDoor.tenants.test.js`).
@@ -7144,7 +7175,12 @@ name — or skipped with nothing connected; it drops only what it created).
   timer.
 - **A timeout is a wait, not a stop.** Per-tenant wait: `/process-jobs`
   min(240 s, 840 s / N) against the job's 900 s deadline; `/mailbox-ingest`
-  a run budget of max(20 s, `MAILBOX_INGEST_BUDGET_MS` / N) plus 30 s. `runJobPass` cannot be
+  a run budget plus 30 s, the run budget ROLLING FORWARD: worked out when each
+  tenant's turn starts, max(20 s, what is left of `MAILBOX_INGEST_BUDGET_MS` /
+  the tenants still to run), so a tenant with no mailboxes leaves its time to
+  the ones after it (`tickFanOut.runAll` takes the wait as a number or as a
+  function asked per turn; the whole tick's bound is unchanged,
+  `tests/mailboxIngest.fanOutBudget.test.js`). `runJobPass` cannot be
   cancelled: past its wait the loop moves on and the pass keeps running, so
   two tenants' passes can overlap in one process; its unfinished rows come
   back through the 15-minute recoveries. `ref/plans.md` holds the real fixes.
