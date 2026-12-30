@@ -836,7 +836,7 @@ describe('the call log', () => {
       const built = code.filter((l) => /A\.bad\(|new Error\(|err\(`/.test(l)).flatMap((l) => l.match(/\$\{[^}]+\}/g) || []);
       expect([f, [...new Set(built)].sort()]).toEqual([f, f.endsWith('draftTools.js')
         ? ['${FIELDS.join(\', \')}', '${S.EMAIL_BODY_MAX}', '${S.EMAIL_RECIPIENTS_MAX}', '${S.SMS_BODY_MAX}', '${S.SUBJECT_MAX}', '${held.value.limit}', '${k}', '${name}', '${unknown === 1 ? \' is\' : \'s are\'}', '${unknown}', '${what}']
-        : ['${TABLE}']]);
+        : ['${REFERENCE_MAX}', '${TABLE}']]);   // REFERENCE_MAX: a constant, in the send record's own refusal (D2)
     }
   });
 

@@ -147,6 +147,28 @@ describe('the consent routes, for a connection that acts as an AI user', () => {
       }
     });
 
+    test('message drafts (D2): while the firm has them on, the person\'s own `read` text ends by saying the app can prepare a draft they send themselves; off, unreadable or any other value, it does not — and the AI user\'s text never says it', async () => {
+      const { LEVEL_TEXT, AI_LEVEL_TEXT, READ_DRAFTS, READ_FILING } = require('../routes/api.mcpOauthConsent')._test;
+      expect(READ_DRAFTS).toBe(' It can also prepare a draft of one email or one text for you: nothing is sent when it does. You open the draft in YisraCase, read it, change it if you wish, and send it yourself or not.');
+      expect(LEVEL_TEXT.read.text).not.toMatch(/draft/i);
+      db.settings.mcp_write_enabled = '1';
+      for (const [value, on] of [['1', true], ['0', false], [undefined, false], ['true', false], ['yes', false], [' 1', false]]) {
+        if (value === undefined) delete db.settings.mcp_drafts_enabled; else db.settings.mcp_drafts_enabled = value;
+        const r = await show({ token: login(6) });
+        expect([value, r.status, r.json.levels[0].text]).toEqual([value, 200, LEVEL_TEXT.read.text + (on ? READ_DRAFTS : '')]);
+        expect([value, r.json.levels[1].text]).toEqual([value, LEVEL_TEXT.write.text]);                               // `read` only
+        expect([value, r.json.actAs.levels.map((l) => l.text)]).toEqual([value, [AI_LEVEL_TEXT.read.text, AI_LEVEL_TEXT.write.text]]);   // an AI user's connection files no draft
+      }
+      // beside filed code: each sentence by its own switch, code first
+      db.settings.mcp_drafts_enabled = '1'; db.settings.mcp_snippets_enabled = '1';
+      expect((await show({ token: login(6) })).json.levels[0].text).toBe(LEVEL_TEXT.read.text + READ_FILING + READ_DRAFTS);
+      // a setting that cannot be read is off
+      const real = db.query;
+      db.query = async (sql, params) => { if (/FROM app_settings WHERE `key` = \? LIMIT 1/.test(String(sql)) && params[0] === 'mcp_drafts_enabled') throw new Error('down'); return real(sql, params); };
+      db.settings.mcp_snippets_enabled = '0';
+      expect((await show({ token: login(6) })).json.levels[0].text).toBe(LEVEL_TEXT.read.text);
+    });
+
     test('anyone who is not a superuser by the ROW: no such key, and the AI users are not even asked for — whatever the token claims', async () => {
       for (const token of [login(7), login(7, { roles: ['staff', 'su'] })]) {
         db.statements.length = 0;

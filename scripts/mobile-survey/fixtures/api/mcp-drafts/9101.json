@@ -1,0 +1,54 @@
+{
+  "status": "success",
+  "draft": {
+    "id": 9101,
+    "channel": "email",
+    "state": "waiting",
+    "created_at": "2026-12-29T15:04:05.000Z",
+    "sent_at": null,
+    "discarded_at": null,
+    "send_started_at": null,
+    "send_starts": 0,
+    "client_name": "Example AI Assistant for Law Offices (desktop app) https://ai.example.test/a-long-unbroken-address-in-the-name-the-app-gave-itself",
+    "from": {
+      "id": 3,
+      "address": "office-of-the-example-law-firm@mail.example.test",
+      "name": "Example Law Office, Front Desk and Intake",
+      "can_send": true,
+      "why": null,
+      "why_text": null,
+      "signature": true
+    },
+    "recipients": {
+      "to": [
+        "jane.example-hyphenated@mail.example.test",
+        "a.stranger.with.a.very.long.address.and.no.break@subdomain.mail.example.test"
+      ],
+      "cc": []
+    },
+    "who": [
+      {
+        "value": "jane.example-hyphenated@mail.example.test",
+        "contacts": [
+          {
+            "contact_id": 41,
+            "name": "Jane Example-Hyphenated"
+          }
+        ]
+      },
+      {
+        "value": "a.stranger.with.a.very.long.address.and.no.break@subdomain.mail.example.test",
+        "contacts": null
+      }
+    ],
+    "subject": "Your hearing on Monday, January 4, at 9:00 AM: what to bring, where to go and whom to call if you cannot come",
+    "body": "Dear Ms. Example-Hyphenated,\n\nThank you for your call this morning. Your hearing is on Monday, January 4, at 9:00 AM, in courtroom 1234 of the Example Federal Building, 555 Example Avenue. Please bring a photo ID and your Social Security card.\n\nYou can read the notice here: https://app.example.test/a-very-long-address-with-no-break-in-it-at-all/that-goes-on-and-on-and-on/0123456789012345678901234567890123456789\n\nIf you cannot come, call the office at (248) 555-0100 as soon as you know.\n\nSincerely,\nDana Example\nExample Law Office",
+    "in_reply_to_message_fk": null,
+    "reply": null,
+    "limits": {
+      "recipients_max": 5,
+      "subject_max": 500,
+      "body_max": 200000
+    }
+  }
+}

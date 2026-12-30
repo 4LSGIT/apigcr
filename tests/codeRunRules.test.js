@@ -38,6 +38,11 @@ describe('never-allowed routes', () => {
     ['GET', '/API/Code-Box/Snippets/5/', 'code-runs'],
     ['GET', '/api/code-box/snippets', 'code-runs'],
     ['GET', '/code-box/frame', 'code-runs'],
+    ['GET', '/api/mcp-drafts/5', 'message-drafts'],
+    ['POST', '/api/mcp-drafts/5/who', 'message-drafts'],
+    ['POST', '/api/mcp-drafts/5/sending', 'message-drafts'],
+    ['POST', '/api/mcp-drafts/5/discard', 'message-drafts'],
+    ['POST', '/api/mcp-drafts/5/sent', 'message-drafts'],
     ['POST', '/api/readonly-keys', 'keys'],
     ['GET', '/api/readonly-keys', 'keys'],
     ['POST', '/api/readonly-keys/3/renew', 'keys'],
@@ -188,7 +193,7 @@ describe('what stays open', () => {
   test('the list is exactly these rule names (a change is a deliberate review)', () => {
     expect(rules.RULES.map((r) => r.name)).toEqual([
       'sign-in', 'sign-in', 'own-account', 'step-up', 'view-as', 'ai-connector', 'ai-connector', 'ai-connector',
-      'code-runs', 'code-runs', 'keys', 'keys', 'logins', 'secrets', 'secrets', 'mail-host', 'secrets', 'secrets', 'secrets', 'links',
+      'code-runs', 'code-runs', 'message-drafts', 'keys', 'keys', 'logins', 'secrets', 'secrets', 'mail-host', 'secrets', 'secrets', 'secrets', 'links',
       'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call', 'outside-call',
       'outside-call', 'outside-call',
     ]);

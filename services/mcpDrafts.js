@@ -23,8 +23,29 @@
 //     a limit exactly one is written. The counts are the table's own, not
 //     the call log's: a draft that was filed counts whether or not its log
 //     row was closed.
-//   - sent_at, discarded_at and provider_message_id are written by nothing
-//     here: the view, Send, the status tool and the cleanup are later slices.
+//   - THE PERSON'S OWN READ AND ENDS (D2: routes/api.mcpDrafts.js, the view
+//     public/js/ycDraftView.js). readOwned, markSendingOwned, discardOwned
+//     and markSentOwned name the row by id AND user_id, so another person's
+//     draft is no row. discarded_at and sent_at are each written ONCE, by one
+//     conditional UPDATE that needs both still NULL: of a discard and a
+//     send-record at once exactly one writes. markSentOwned RECORDS a send
+//     the person's own request to the send route already made; it sends
+//     nothing. No row is ever deleted (the hourly filing limit counts rows).
+//   - send_started_at and send_starts (scripts/mcpDraftsD2Migrate.js) are
+//     written by markSendingOwned, while the draft waits: the time ONCE (the
+//     first start), the count raised by one on EVERY call and never lowered.
+//     Each call is handed ITS OWN count by the statement that wrote it
+//     (LAST_INSERT_ID(expr), read from that statement's own result): of two
+//     calls at once the two counts differ. They say that a send was STARTED,
+//     not that one went out. At SEND_STARTS_MAX the statement writes nothing.
+//     Every statement of the person's own read names the columns: on a schema
+//     where the migration has not run they all fail (ER_BAD_FIELD_ERROR, not
+//     caught here), so no draft is shown and none can be sent — never a Send
+//     without the mark.
+//   - whoseEmails: the contact(s) an address belongs to, by the statement the
+//     mail hub's own "people in this conversation" uses (mailReadService:
+//     contact_emails.email = the address, the row still active). A phone
+//     number is phoneCommsService.contactsFor. Exact matches only.
 'use strict';
 
 const TABLE = 'mcp_drafts';
@@ -39,6 +60,7 @@ const EMAIL_RECIPIENTS_MAX = 5;     // To and Cc together, after one address is 
 const SUBJECT_MAX = 500;            // characters, one line
 const EMAIL_BODY_MAX = 200000;      // characters
 const SMS_BODY_MAX = 1000;          // characters, trimmed
+const REFERENCE_MAX = 512;          // characters of provider_message_id (the column's size)
 
 // Is filing switched on? Only when the setting's row is exactly '1'. Read on every call, no cache.
 async function enabled(db) {
@@ -167,7 +189,99 @@ async function fileWithinLimit(conn, { userId, grantId, channel, fromId, recipie
   }
 }
 
+// ── the person's own read and the two ends (D2) ───────────────────────────────
+const OWN_COLUMNS = 'id, grant_id, user_id, channel, from_id, recipients, subject, body, in_reply_to_message_fk, created_at, send_started_at, send_starts, sent_at, discarded_at';
+
+// The draft `id` of person `userId` as stored, or null. Both are ids before any statement.
+async function readOwned(db, id, userId) {
+  if (!isId(id) || !isId(userId)) return null;
+  const [[row]] = await db.query(`SELECT ${OWN_COLUMNS} FROM ${TABLE} WHERE id = ? AND user_id = ? LIMIT 1`, [id, userId]);
+  return row || null;
+}
+
+// The recipients column → { to: [address…], cc: [address…] } | { to: 'ten digits' }, or null when it is not in the
+// channel's shape (the column is JSON: the engine hands it back parsed; text is read as JSON).
+function recipientsOf(row) {
+  let r = row ? row.recipients : null;
+  if (typeof r === 'string') { try { r = JSON.parse(r); } catch (_) { return null; } }
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const texts = (a) => Array.isArray(a) && a.every((x) => typeof x === 'string' && x.length > 0);
+  if (row.channel === 'email') return texts(r.to) && r.to.length >= 1 && texts(r.cc === undefined ? [] : r.cc) ? { to: r.to.slice(), cc: (r.cc || []).slice() } : null;
+  if (row.channel === 'sms') return typeof r.to === 'string' && r.to.length > 0 ? { to: r.to } : null;
+  return null;
+}
+
+// The name the filing connection's app gave itself (mcp_clients.client_name: its own word, unverified), or null.
+async function clientNameOf(db, grantId) {
+  if (!isId(grantId)) return null;
+  const [[r]] = await db.query('SELECT c.client_name FROM mcp_grants g JOIN mcp_clients c ON c.id = g.mcp_client_id WHERE g.id = ? LIMIT 1', [grantId]);
+  return r && r.client_name != null && String(r.client_name).trim() ? String(r.client_name) : null;
+}
+
+// A send is about to be started from this draft: one conditional UPDATE, only while the draft waits and the count is
+// below its limit → the row afterwards, or null. The time is set by the first start and kept; the count goes up by one.
+// `count` is THIS call's own count, or null when it wrote nothing: LAST_INSERT_ID(expr) makes the new value part of the
+// statement's own result (insertId), so no second read — which another call could get in front of — decides it.
+const SEND_STARTS_MAX = 200;
+const MARK_SQL = `UPDATE ${TABLE} SET send_started_at = COALESCE(send_started_at, UTC_TIMESTAMP()), send_starts = LAST_INSERT_ID(send_starts + 1) `
+  + `WHERE id = ? AND user_id = ? AND sent_at IS NULL AND discarded_at IS NULL AND send_starts < ${SEND_STARTS_MAX}`;
+async function markSendingOwned(db, { id, userId }) {
+  if (!isId(id) || !isId(userId)) return null;
+  const [r] = await db.query(MARK_SQL, [id, userId]);
+  const wrote = !!r && r.affectedRows === 1;
+  const count = wrote ? Number(r.insertId) : null;
+  if (wrote && !(Number.isSafeInteger(count) && count >= 1 && count <= SEND_STARTS_MAX)) throw new Error(`${TABLE}: the start was written and its count was not answered`);
+  const ends = await endsOf(db, id, userId, wrote);
+  return ends ? { ...ends, count } : null;
+}
+
+// Discard: one conditional UPDATE → the row's ends as they are afterwards, or null (no such draft of this person).
+// { id, send_started_at, send_starts, sent_at, discarded_at, wrote } — `wrote` says this call set discarded_at.
+async function discardOwned(db, { id, userId }) {
+  if (!isId(id) || !isId(userId)) return null;
+  const [r] = await db.query(`UPDATE ${TABLE} SET discarded_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ? AND sent_at IS NULL AND discarded_at IS NULL`, [id, userId]);
+  return endsOf(db, id, userId, !!(r && r.affectedRows));
+}
+
+// Record a send the person already made: one conditional UPDATE, the same shape of answer. `reference` is text
+// (at most REFERENCE_MAX characters) or null — a type this function names before the statement.
+async function markSentOwned(db, { id, userId, reference }) {
+  if (!isId(id) || !isId(userId)) return null;
+  if (reference != null && (typeof reference !== 'string' || reference.length > REFERENCE_MAX)) throw new Error(`${TABLE}: the reference is text of at most ${REFERENCE_MAX} characters`);
+  const [r] = await db.query(`UPDATE ${TABLE} SET sent_at = UTC_TIMESTAMP(), provider_message_id = ? WHERE id = ? AND user_id = ? AND sent_at IS NULL AND discarded_at IS NULL`,
+    [reference == null || reference === '' ? null : reference, id, userId]);
+  return endsOf(db, id, userId, !!(r && r.affectedRows));
+}
+
+async function endsOf(db, id, userId, wrote) {
+  const [[row]] = await db.query(`SELECT id, send_started_at, send_starts, sent_at, discarded_at FROM ${TABLE} WHERE id = ? AND user_id = ? LIMIT 1`, [id, userId]);
+  return row ? { id: Number(row.id), send_started_at: row.send_started_at, send_starts: Number(row.send_starts), sent_at: row.sent_at, discarded_at: row.discarded_at, wrote } : null;
+}
+
+// address (lower case) → [{ contact_id, name }] for the addresses given, through the ACTIVE contact_emails rows of
+// each — the mail hub's own statement (mailReadService, "people in this conversation"). An exact comparison under
+// the column's collation; an address nobody holds is absent. Every entry is text before the statement.
+async function whoseEmails(db, emails) {
+  const list = [...new Set((Array.isArray(emails) ? emails : []).filter((e) => typeof e === 'string' && e.length > 0 && e.length <= 254).map((e) => e.toLowerCase()))];
+  const out = new Map();
+  if (!list.length) return out;
+  const [rows] = await db.query(
+    `SELECT ce.email, c.contact_id, c.contact_name
+       FROM contact_emails ce
+       JOIN contacts c ON c.contact_id = ce.contact_id
+      WHERE ce.email IN (?) AND ce.end_date IS NULL
+      ORDER BY c.contact_id`,
+    [list]);
+  for (const r of rows) {
+    const k = String(r.email).toLowerCase();
+    if (!out.has(k)) out.set(k, []);
+    out.get(k).push({ contact_id: Number(r.contact_id), name: r.contact_name == null || r.contact_name === '' ? null : String(r.contact_name) });
+  }
+  return out;
+}
+
 module.exports = {
+  readOwned, recipientsOf, clientNameOf, markSendingOwned, discardOwned, markSentOwned, whoseEmails, REFERENCE_MAX, SEND_STARTS_MAX, MARK_SQL,
   TABLE, ENABLED_SETTING, CHANNELS, HOUR_LIMIT, HELD_LIMIT, EMAIL_RECIPIENTS_MAX, SUBJECT_MAX, EMAIL_BODY_MAX, SMS_BODY_MAX,
   enabled, tableMissing, filerIsPerson, superuserSender, lockName, filedLastHour, heldBy, recipientsJson, fileWithinLimit,
 };

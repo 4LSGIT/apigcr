@@ -267,7 +267,7 @@ d('message drafts D1: filing a draft for the person, on real MySQL', () => {
       expect([applied.ok, applied.created, await exists()]).toEqual([true, true, true]);
       expect(applied.line).toMatch(/^GO — migration applied\./);
       const c = await pool.getConnection();
-      try { expect(await script.draftsState(c)).toEqual({ exists: true, problems: [] }); } finally { c.release(); }
+      try { expect(await script.draftsState(c)).toEqual({ exists: true, problems: [], d2: false }); } finally { c.release(); }
       // the engine enforces each CHECK it was given
       const checks = await q("SELECT CONSTRAINT_NAME AS n, ENFORCED AS e FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mcp_drafts' AND CONSTRAINT_TYPE = 'CHECK' ORDER BY 1");
       expect(checks.map((x) => `${x.n} ${x.e}`)).toEqual(['ck_mcp_drafts_channel YES', 'ck_mcp_drafts_email_only YES', 'ck_mcp_drafts_one_end YES']);
@@ -291,6 +291,68 @@ d('message drafts D1: filing a draft for the person, on real MySQL', () => {
         await q('ALTER TABLE mcp_drafts ADD CONSTRAINT ck_mcp_drafts_one_end CHECK (sent_at IS NULL OR discarded_at IS NULL)');
       }
       expect((await runOn({})).ok).toBe(true);
+    });
+
+    // The later migration (scripts/mcpDraftsD2Migrate.js: mcp_drafts.send_started_at and send_starts), on the engine, over the table
+    // exactly as this script made it. From here on every test below runs on the table WITH the two columns.
+    test('the later migration adds its two columns instantly, in one statement; then THIS script still says GO and alters nothing', async () => {
+      const D2 = require('../scripts/mcpDraftsD2Migrate');
+      const runD2 = async (opts) => { const c = await pool.getConnection(); const out = []; try { const r = await D2.run(c, { ...opts, say: (l) => out.push(String(l)) }); return { ...r, out: out.join('\n') }; } finally { c.release(); } };
+      const columns = async () => (await q("SELECT COLUMN_NAME AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mcp_drafts' ORDER BY ORDINAL_POSITION")).map((r) => r.n);
+      await q(`INSERT INTO mcp_drafts (grant_id, user_id, channel, from_id, recipients, body, created_at) VALUES (?, ?, 'sms', ?, '{"to": "2485550123"}', 'kept', UTC_TIMESTAMP())`, [GRANT.dana1, DANA, LINE]);
+
+      // a table of another shape is not altered
+      await q('ALTER TABLE mcp_drafts DROP CHECK ck_mcp_drafts_one_end');
+      try {
+        const no = await runD2({ apply: true });
+        expect([no.ok, no.added]).toEqual([false, false]);
+        expect(no.line).toMatch(/^NO-GO — mcp_drafts is neither as scripts\/mcpDraftsD1Migrate\.js creates it nor that with send_started_at and send_starts after created_at/);
+        expect(await columns()).toEqual(script.COLUMNS.map((c) => c.name));
+      } finally {
+        await q('ALTER TABLE mcp_drafts ADD CONSTRAINT ck_mcp_drafts_one_end CHECK (sent_at IS NULL OR discarded_at IS NULL)');
+      }
+
+      const check = await runD2({});
+      expect([check.ok, check.added]).toEqual([true, false]);
+      expect(check.line).toMatch(/^GO — CHECK passed, nothing written\./);
+      expect(await columns()).toEqual(script.COLUMNS.map((c) => c.name));
+
+      const applied = await runD2({ apply: true });
+      expect([applied.ok, applied.added]).toEqual([true, true]);
+      expect(applied.line).toMatch(/^GO — migration applied\./);
+      expect(await columns()).toEqual(script.COLUMNS_D2.map((c) => c.name));
+      // instantly: the table was not rebuilt (one new row version, the engine's own count), and the row it held is as it was
+      const [meta] = await q("SELECT TOTAL_ROW_VERSIONS AS v FROM information_schema.INNODB_TABLES WHERE NAME = CONCAT(DATABASE(), '/mcp_drafts')");
+      expect(Number(meta.v)).toBe(1);
+      expect(await q('SELECT body, send_started_at, send_starts, sent_at, discarded_at FROM mcp_drafts')).toEqual([{ body: 'kept', send_started_at: null, send_starts: 0, sent_at: null, discarded_at: null }]);
+
+      for (const opts of [{}, { apply: true }]) {
+        const again = await runD2(opts);
+        expect([again.ok, again.added, again.line]).toEqual([true, false, 'GO — the two columns are in place as expected; nothing to apply. Next: land + deploy message drafts D2.']);
+      }
+      // and the script that made the table: GO, nothing created, nothing altered — in CHECK and in --apply
+      for (const opts of [{}, { apply: true }]) {
+        const d1 = await runOn(opts);
+        expect([d1.ok, d1.created, d1.line]).toEqual([true, false, 'GO — mcp_drafts is in place as expected, with the columns send_started_at and send_starts that scripts/mcpDraftsD2Migrate.js adds; nothing to apply, nothing altered.']);
+      }
+      expect(await columns()).toEqual(script.COLUMNS_D2.map((c) => c.name));
+      // one of the two without the other is a shape NEITHER script knows: both refuse, neither alters
+      for (const alone of ['send_started_at', 'send_starts']) {
+        await q(`ALTER TABLE mcp_drafts DROP COLUMN ${alone === 'send_started_at' ? 'send_starts' : 'send_started_at'}`);
+        const left = await columns();
+        const no2 = await runD2({ apply: true });
+        const no1 = await runOn({ apply: true });
+        expect([alone, no2.ok, no2.added, no1.ok, no1.created]).toEqual([alone, false, false, false, false]);
+        expect(no1.line).toBe('NO-GO — mcp_drafts is there with another shape (above); this script never alters a table. Nothing was changed.');
+        expect(await columns()).toEqual(left);
+        // back to the first shape, and the migration again: the pair, as before
+        await q(`ALTER TABLE mcp_drafts DROP COLUMN ${alone}`);
+        expect((await runD2({ apply: true })).ok).toBe(true);
+        expect(await columns()).toEqual(script.COLUMNS_D2.map((c) => c.name));
+      }
+      const c = await pool.getConnection();
+      try { expect(await script.draftsState(c)).toEqual({ exists: true, problems: [], d2: true }); } finally { c.release(); }
+      await q('DELETE FROM mcp_drafts');
     });
   });
 

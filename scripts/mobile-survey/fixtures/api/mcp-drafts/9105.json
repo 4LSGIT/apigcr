@@ -1,0 +1,69 @@
+{
+  "status": "success",
+  "draft": {
+    "id": 9105,
+    "channel": "email",
+    "state": "waiting",
+    "created_at": "2026-12-30T08:00:00.000Z",
+    "sent_at": null,
+    "discarded_at": null,
+    "send_started_at": "2026-12-30T08:15:00.000Z",
+    "send_starts": 1,
+    "client_name": "Example AI",
+    "from": {
+      "id": 3,
+      "address": "office-of-the-example-law-firm@mail.example.test",
+      "name": "Example Law Office, Front Desk and Intake",
+      "can_send": true,
+      "why": null,
+      "why_text": null,
+      "signature": false
+    },
+    "recipients": {
+      "to": [
+        "jörg.example-with-a-long-local-part@mail.example.test",
+        "accounts-payable@example.test"
+      ],
+      "cc": [
+        "partner@example.test"
+      ]
+    },
+    "who": [
+      {
+        "value": "jörg.example-with-a-long-local-part@mail.example.test",
+        "contacts": [
+          {
+            "contact_id": 1048576,
+            "name": "Jörg Example-Hyphenated of the Example Family Trust, Trustee"
+          }
+        ]
+      },
+      {
+        "value": "accounts-payable@example.test",
+        "contacts": null
+      },
+      {
+        "value": "partner@example.test",
+        "contacts": [
+          {
+            "contact_id": 43,
+            "name": ""
+          }
+        ]
+      }
+    ],
+    "subject": "Re: A question about my hearing date and what I should bring with me on the day",
+    "body": "Dear Ms. Example-Hyphenated,\n\nYes: Monday at 9:00 AM. Bring a photo ID and the notice you were sent.\n\nDana Example",
+    "in_reply_to_message_fk": 900,
+    "reply": {
+      "from": "Jane Example-Hyphenated <jane.example-hyphenated@mail.example.test>",
+      "subject": "A question about my hearing date and what I should bring with me on the day",
+      "date": "2026-12-28T09:30:00.000Z"
+    },
+    "limits": {
+      "recipients_max": 5,
+      "subject_max": 500,
+      "body_max": 200000
+    }
+  }
+}

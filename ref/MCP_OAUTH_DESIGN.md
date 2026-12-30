@@ -4451,9 +4451,10 @@ it) and `tests/aiUserB2Comments.mysql.test.js` (real MySQL).
 ## 15. Message drafts
 
 A connection can FILE one email or one text for the person it acts as, to
-read, change and send themselves. This section records the first slice (D1):
-the table and the filing tool. Nothing in it sends, and nothing yet reads a
-draft back.
+read, change and send themselves. Two slices are built: D1, the table and the
+filing tool (§15.1), and D2, the view the link opens and its Send (§15.2).
+No code of either sends a draft: the send is the person's own request to the
+ordinary send routes, from their own signed-in page.
 
 ### 15.1 D1 — filing (built)
 
@@ -4461,16 +4462,26 @@ draft back.
   only while the setting `mcp_drafts_enabled` is exactly `1` (a superuser's
   to set; a missing row is off; no row is seeded). Off, it is absent from the
   tool list and from `whoami`, and a call by name is a `refused` row answered
-  in words. The setting is left off until the view of §15.2 exists: until
-  then the link a filing returns opens nothing.
+  in words. The same setting closes the view's routes (§15.2). It is off
+  until a superuser switches it on.
 - **The table `mcp_drafts`** (`scripts/mcpDraftsD1Migrate.js`, recorded in
   `ref/migrations/2026-12-30_mcp_drafts_d1.sql`; sensitive tier in
   `lib/sqlGuard.js`; not in the report manifest): the owner (`user_id`, the
   person the filing connection acts as), the connection (`grant_id`, a
   foreign key with no cascade), `channel` (`email` | `sms`), `from_id` (a
   mailbox for an email, a phone line for a text), `recipients`, `subject`,
-  `body`, `in_reply_to_message_fk`, `created_at`, and three columns no code
-  writes yet: `sent_at`, `discarded_at` and `provider_message_id`. Three
+  `body`, `in_reply_to_message_fk`, `created_at`, and three columns that are
+  NULL at filing and written by §15.2: `sent_at`, `discarded_at` and
+  `provider_message_id`. A second migration
+  (`scripts/mcpDraftsD2Migrate.js`, recorded in
+  `ref/migrations/2026-12-30_mcp_drafts_d2_send_started.sql`) adds two more
+  in one statement, after `created_at`: `send_started_at` (NULL at filing;
+  the time of the FIRST started send, set once by §15.2's mark, never
+  cleared) and `send_starts` (`smallint unsigned NOT NULL DEFAULT 0`: how
+  many sends were started, only ever raised, refused at 200). It runs on
+  every tenant schema before the D2 code is deployed. The D1 script knows
+  the table in both shapes — with both columns or with neither; one of the
+  two alone is a shape neither script knows — and alters neither. Three
   CHECK constraints: the channel is exactly one of the two words, compared as
   bytes; `sent_at` and `discarded_at` are never both set; a text has no
   subject and no message it answers. No column holds a secret. The script is
@@ -4569,25 +4580,266 @@ draft back.
   one message per draft, plain text, it cannot send, give the person the
   link, and the person must open the link signed in.
 
-### 15.2 Not built
+### 15.2 D2 — the view and Send (built)
 
-- **The view**: nothing serves `/?draft=<id>` and no route reads a draft.
-- **The send**: no code hands a draft to `POST /api/mail/send` or
-  `POST /api/phone-lines/:id/sms`, and `sent_at` and `provider_message_id`
-  are never written.
+`https://<host>/?draft=<id>` opens ONE view of the draft for its owner
+(`public/js/ycDraftView.js`, loaded by `public/index.html`), over five routes
+(`routes/api.mcpDrafts.js`, on `services/mcpDrafts.js`). It is built on the
+filed snippet's view (§13.3) and keeps its rules; what differs is said here.
+
+- **One door.** The id is read from the page's own address once, when the
+  module loads (one `draft` parameter, digits), kept in a closure, opened by
+  `ycDraftView.openPending()` after sign-in (no arguments), used up, and the
+  parameter taken out of the bar; `forget()` at sign-out, and at a sign-in as
+  somebody else, drops it and closes the view. It is in no storage. An
+  address that names a filed snippet too opens the snippet's view only: the
+  two are never open together, and the draft's id is dropped.
+- **The owner's alone, with ONE 404.** `GET /api/mcp-drafts/:id` answers the
+  person whose connection filed the draft. Everything else the handlers
+  meet is the same status and the same bytes from all five routes: an id
+  that is not a whole number above zero, no such draft, another person's (a
+  superuser's included), the setting not `1`, the table not there, View-as,
+  a connected app's token, an AI user. The setting is therefore a kill
+  switch for the view as well as for filing.
+- **What the gate answers before a handler runs** (`lib/auth.requireAuth.js`),
+  none of it depending on the id: no sign-in is 401; a connected app's token
+  is 403 with code `mcp_grant_refused` (the grant rule,
+  `lib/mcpGrantRule.js`: these paths are `NEVER_PROPOSABLE`); a POST from a
+  read-only View-as session is 403 with code `view_as_read_only`
+  (`lib/auth.impersonation.js`). So the handlers' own 404 clauses for a
+  connection's token and for View-as are defence in depth: a read-only
+  View-as GET and a live View-as session do reach a handler and get the
+  404, and the clause for a connection's token holds only if the gate above
+  it ever lets one through.
+- **Before the second migration has run** on a schema the code fails
+  closed: every statement that reads a person's own draft names
+  `send_started_at` and `send_starts`, so with the setting on all five
+  routes answer 500 with their own short sentence (the engine's
+  `ER_BAD_FIELD_ERROR` is not caught, and is not the missing-table case,
+  which is the 404). With the setting off they answer the 404 before any
+  statement on the table, as always. No draft is shown, no mark can be
+  made, and so nothing can be sent. Filing names neither column and works
+  as before.
+- **What GET answers** beside the stored draft: the filing app's name (its
+  own word); `from` — the address or number and its name, whether this
+  person can send from it NOW, and if not which of three reasons
+  (`no_access`, with no address in the answer, the same for a mailbox or
+  line that does not exist; `read_only`; `cannot_send` with the service's
+  sentence). It is asked with the person's own access, the superuser's
+  bypass included, because this is their own sign-in and not a connection's
+  request (`mailboxSendService.listIdentities`, the mail hub's own picker;
+  `mailboxService.getAccess` and `phoneCommsService.loadLine`). `who` — for
+  each recipient the contact it belongs to, or null — by the two statements
+  the hubs already use: the ACTIVE `contact_emails` row of that address
+  (`whoseEmails`) and `phoneCommsService.contactsFor` (the active number);
+  exact comparisons, never a search. `reply` — the sender, subject and date
+  of the message an email answers, when the person can read it by the send
+  route's own test (`loadParent`), else `{unavailable: true}`, with which
+  the view offers no Send.
+- **`POST …/who`** `{values: [1 to 5 texts]}` makes the same lookup for
+  recipients the person typed. Owner only. A value that is not text is a
+  400 before any statement.
+- **`POST …/sending`** is the mark the view makes just before it calls a
+  send route: ONE conditional UPDATE, for the owner's row and only while
+  the draft waits — `send_started_at = COALESCE(send_started_at,
+  UTC_TIMESTAMP()), send_starts = LAST_INSERT_ID(send_starts + 1) … AND
+  send_starts < 200`. The time of the first start is kept; the count goes
+  up by one on every call and never down. It takes no body. It answers
+  `{status: 'success', id, state: 'waiting', send_started_at, send_starts}`
+  where `send_starts` is THIS call's own count: `LAST_INSERT_ID(expr)`
+  makes the new value part of the statement's own result (`insertId`), so
+  no second read — which another call could get in front of — decides it,
+  and of many calls at once each is told a different number (twelve at
+  once answer 1 to 12 on the engine). 409 `draft_sent` / `draft_discarded`
+  for a draft at an end; 409 `draft_start_limit` at 200 starts, where the
+  statement writes nothing, so the column cannot overflow (the draft can
+  still be discarded); the one 404 otherwise. Neither column is ever
+  cleared or lowered. They say that a send was STARTED, never that a
+  message went out; `sent_at` is the record of that. GET answers both, and
+  the discard's answer carries the count.
+- **`POST …/discard`** sets `discarded_at` and **`POST …/sent`**
+  `{provider_message_id?}` sets `sent_at` and the reference, each by ONE
+  conditional UPDATE that needs both ends still NULL, for the owner's row.
+  Each is idempotent (a second call answers what the first wrote); a sent
+  draft is not discarded and a discarded one takes no send record (409
+  `draft_sent` / `draft_discarded`). Of the two at once exactly one writes.
+  No row is deleted. **`/sent` is a record and sends nothing**: it writes
+  down that the person's own request to a send route succeeded. Calling it
+  without having sent marks a draft sent that was not — the owner's own
+  draft only, and no message leaves.
+- **Everything from the draft is text.** What cannot be changed (From, the
+  app's name, the message answered, whose each address is) is written with
+  `textContent`, hidden and direction-changing characters shown as
+  `⟨U+202E⟩` (`public/js/ycHiddenText.js`). To, Cc, Subject and the message
+  are the values of plain textareas — never `contenteditable`, never
+  markup — and when what is about to be sent holds such a character a block
+  says so and shows each field marked.
+- **Whose each address is.** Each recipient is written out in full under
+  its field, once: an address that appears twice in To and Cc, in any case,
+  is one recipient, To before Cc, as the send route counts it
+  (`validateSendBody`), so the rows shown are the recipients sent. A row
+  reads the page's words first ("a contact in YisraCase, named:") and then
+  the contact's name in a box of its own with the contact's id beside it, so
+  that a contact's name cannot pass for the page's words. A found contact
+  gets no look of its own — the page vouches for nobody; only "not a contact
+  in YisraCase", "changed by you, not checked" (a typed recipient, until the
+  server was asked when the field is left; it never keeps another address's
+  answer) and an address holding a letter that is not a plain English
+  letter (`ycHiddenText.hasOtherLetters`: "check it character by
+  character") are set apart. For a reply, when no recipient in To or Cc is
+  the address of the message's sender (compared without regard to case), a
+  notice above the recipients says "This reply does not go to the person
+  who wrote the message it answers." When that address cannot be read from
+  the stored sender line (none, cut off, or not an address), the check
+  cannot be made and the notice says so instead of staying silent: "The
+  address of the person who wrote the message this answers could not be
+  read. Check who this goes to."
+- **It is not a compose box.** The view puts nothing into a box the person
+  takes for their own typing: it is headed as a draft an AI connection
+  wrote, From is fixed, and what the person changes lives on the page only —
+  nothing is saved back to the draft.
+- **Send is the ordinary send.** The view calls `POST /api/mail/send` or
+  `POST /api/phone-lines/:id/sms` through the shell's `apiSend`, by way of
+  `ycOptoutAck.send` as the compose boxes do, so the access check, the
+  superuser's password step, the opted-out question, the question asked
+  while the firm is closed and the rate limits are those routes' own; the
+  two routes and their services are unchanged. An email goes as `body_text`,
+  never `body_html`. A reply names `in_reply_to_message_fk` and says
+  `quote_original: false`, because the view never showed the original's
+  text. The mailbox's signature is added as the hub's composer adds it by
+  default (`signature: true` when the mailbox has one of its own); the view
+  says so and has a tick-box to leave it off. No Bcc, no attachment.
+- **What is sent is what the boxes hold.** At Send the view reads the four
+  boxes and the signature tick again. If they are not what it last drew
+  from, it validates and redraws from them; and if the recipients are not
+  the ones the rows under them showed, it sends nothing, asks the server
+  about them, and says "The recipients changed. Check them and press Send
+  again."
+- **Sent once.** Before a send the view reads the draft again: sent or
+  discarded meanwhile, the sender no longer sendable, or the one 404, is
+  shown as that and nothing is sent. Then it makes the mark
+  (`POST …/sending`) and calls the send route ONLY when the mark succeeded
+  AND its count is exactly one more than the count the second read just
+  showed; a failed mark reads "Not sent: the draft could not be marked. Try
+  again.", the limit of starts has its own sentence, and nothing is
+  dispatched. The send carries an `Idempotency-Key`
+  (`lib/requestIdempotency.js`, per user and route) of
+  `mcpdraft:<id>:<40 hex of SHA-256 of [path, body]>`: a second press, a
+  retry or another tab with the same words is answered with the first
+  result. The button, Discard and Close are off while a send is going.
+- **A send this page does not account for.** The page remembers the count
+  the server gave its OWN latest start (`myStart`, for as long as the page
+  is open). On open and on every second read: a count of 0 is clean; a
+  count equal to `myStart` means this page made the latest start, and it
+  knows what became of that one start — its own, not any start made
+  elsewhere before it; ANY other count is a start made elsewhere, or
+  after this page's own. Such a draft is shown with a warning ("A send from
+  this draft was started {when}. It may or may not have gone out. Look in
+  the mailbox or the conversation before you send it."), and Send is off
+  until the person ticks the box below. After its own mark is answered
+  count c, the page goes on to the send route only if c is the count just
+  read plus one; otherwise another start got in between, and it stops with
+  the same warning (the tick, and another press, start again). A tick
+  answers for the count the page showed when it was given: a count that
+  moved since stops a ticked press too. So: of two windows that press Send
+  at the same moment the one given the lower count sends and the other
+  stops; a window that was refused cleanly and still reads "Nobody has
+  sent it" meets the warning on its next press if another window started a
+  send meanwhile, and dispatches nothing; a reloaded page, and a page whose
+  mark was written but whose answer was lost, meet it too.
+- **What the person is told.** A refusal made before anything was dispatched
+  (any 4xx, a declined question, a cancelled password step) reads "Not
+  sent" with the route's words. No answer, a 5xx or an idempotency 409
+  reads that it is NOT KNOWN whether the message went; a 5xx with words —
+  whatever they say, "not sent" included — reads "The server reported a
+  failure: <its words>. YisraCase cannot be sure nothing went out. Look in
+  the mailbox or the conversation before you send it again." Every status
+  is scrolled into view inside the column. While an attempt is unknown —
+  on this page, or by a count of starts this page does not account for, as
+  last read from GET, the mark or the discard's answer — no sentence says
+  the draft was not sent: the first line drops "Nobody has sent it", a later "Not sent"
+  about one press carries "An earlier attempt … may or may not have sent
+  this message" under it, the Discard question says discarding does not
+  take back a message that went out, a discarded draft reads "Discarded
+  {when}. An earlier attempt may or may not have sent it.", and a draft
+  that stops opening reads the same instead of "Nothing was sent". Send
+  stays off until the person ticks "I have checked, and this message did
+  not go out. Let me send it.", one tick for one send. A ticked start made
+  over a start from elsewhere makes the count this page's own, so no
+  further tick is asked; but that earlier start's end rests on the tick
+  alone, so for as long as the page is open (`vouched`, kept as `myStart`
+  is) the same sentences stay in the "may or may not" form: the first
+  line, the line under a "Not sent", the Discard question, the discarded
+  text and the text of a draft that stops opening. It changes words only,
+  never whether the page sends or asks. At a count of 200 — read from GET,
+  from the mark's answer or from `draft_start_limit` — the draft is shown
+  without Send, with "A send was started from this draft too many times.
+  It can no longer be sent from here. Discard it and ask your AI app
+  again."; Discard stays.
+- **A ticked send has a key of its own.** The send routes keep a key's
+  claim after a failure they cannot vouch for — the text route releases it
+  only on a refusal (`releaseOnRefusalOnly`, `routes/api.phoneComms.js`),
+  the mail route only on an error raised before dispatch
+  (`releaseBeforeDispatch`, `routes/api.mail.js`) — so the first key would
+  be answered 409 for good. A send made with the tick is the person's
+  deliberate new send and carries the same key plus `:r<n>.<page>`: `n`
+  counts the ticked sends of this draft from this page that have settled
+  (a double press is one send: the same `n` until it settles); `page` is
+  eight hex digits drawn when the script loaded, so a reloaded page never
+  meets its own earlier claim. The key is at most 80 characters, inside
+  `KEY_RE`'s 100 and of its alphabet: 9 for the prefix, at most 16 digits
+  of id (the view's and the route's `ID_RE`), 1, 40 hex, 2 for `:r`, at
+  most 3 digits of `n` (a ticked send needs a start, and starts end at
+  200), 1, and 8 hex. After a success the view posts `…/sent`;
+  when that fails it says the message WAS sent and the record was not
+  made, and offers no Send.
+- **A sign-in on the same tab while a send is in flight.** The shell's
+  `apiSend` re-signs-in on a 401 and repeats the request: if another person
+  signs in on that tab at that moment, the request in flight goes as
+  whoever signed in. That is true of every compose box in the shell and is
+  not changed here; the draft's own routes then answer that person the one
+  404.
+- **Closed to everything else that calls routes.** `/api/mcp-drafts` is in
+  `lib/caseySensitivity.js` `NEVER_PROPOSABLE` (no Casey card, and no level
+  of a connection reaches it through `api_get` or `api_write`:
+  `lib/mcpGrantRule.js`) and in `lib/codeRunRules.js` (rule
+  `message-drafts`: a sealed run may call none of it). Not a sync-bus
+  entity. The request log holds each call, as for the snippet's routes; no
+  body is stored by these routes.
+- **The consent screen** says, under "Look things up", while the setting is
+  `1` and the connection is a person's: that the app can prepare a draft of
+  one email or one text, that nothing is sent when it does, and that the
+  person opens, reads, changes and sends it themselves or not
+  (`routes/api.mcpOauthConsent.js` `READ_DRAFTS`).
+
+### 15.3 Not built
+
+- **A list** of a person's drafts, and any notice (a toast, a badge) that
+  one is waiting: a draft is reached by its link only.
 - **A status tool**: a connection cannot ask what became of a draft, or list
   or withdraw one.
-- **Cleanup**: no job discards or removes an old draft; `discarded_at` is
-  never written.
+- **Cleanup**: no job discards or removes an old draft.
 - **Follow-up items** for a draft left unsent, **attachments**, and drafts
   filed by an **AI user's connection**.
-- **The consent screen's wording** for `read` ("Look things up", §5) does
-  not yet say that a connection can prepare message drafts. The slice that
-  builds the view adds it; the setting stays off until both exist.
+- **Saving the person's changes** to the draft.
 
 **Tests.** `tests/mcpDraftTools.test.js` (the tool and the service on a
 scripted database), `tests/mcpDraftsD1.migrate.test.js` (the script on a
 scripted connection) and `tests/mcpDrafts.mysql.test.js` (real MySQL: the
 migration, the CHECK constraints and the foreign key, wrong-typed fields,
 the row as stored, the access rules on the real grant tables, the limit
-under calls at once).
+under calls at once; and the second migration over the table the first
+made: added instantly, read back, and the first script still GO). D2:
+`tests/mcpDraftsD2.migrate.test.js` (the second script on a scripted
+connection), `tests/mcpDraftView.routes.test.js` (the five routes on a
+scripted database: the one 404, typed values, the mark and its count as the
+statement answers it, the limit, the two ends, a schema without the columns, and that Casey, a connection and a sealed run
+reach none of them), `tests/mcpDraftView.mysql.test.js` (real MySQL: owner
+only, the access answers on the real grant tables, the contact lookups on
+the real columns, twelve marks at once answered twelve different counts, the
+limit, discard and the send record at once, the columns dropped), `tests/draftView.test.js` (the real
+view in jsdom over a stand-in that keeps a key's claim as the send routes
+do: the door, hostile text, the exact requests, every outcome of a send,
+the ticked key, the mark, two real views on one stand-in server, the two
+questions through the shell's real `apiSend`) and `tests/draftView.browser.test.js` (real Chrome at 375x667:
+after a failed send the status line is inside the visible column).

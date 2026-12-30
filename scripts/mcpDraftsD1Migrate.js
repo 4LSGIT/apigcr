@@ -26,9 +26,16 @@
 //   ck_mcp_drafts_email_only  subject and in_reply_to_message_fk are an
 //                             email's: NULL on a text
 //
-// The columns sent_at, discarded_at and provider_message_id are written by
-// nothing yet (the view and Send are a later slice): they are made now so
-// that slice needs no second migration.
+// The columns sent_at, discarded_at and provider_message_id are NULL at
+// filing; the view and Send (message drafts D2, routes/api.mcpDrafts.js)
+// write them.
+//
+// A LATER MIGRATION ADDS TWO COLUMNS: scripts/mcpDraftsD2Migrate.js adds
+// send_started_at and send_starts after created_at. This script creates the
+// D1 shape, as it always did, and takes the table WITH that pair as its own
+// shape too (SHAPE_D2 below): run after D2 it says GO, nothing to apply, and
+// alters nothing. It never adds or drops either column. Both or neither: a
+// table with one of the two is not a shape this script knows.
 //
 // DEPLOY ORDER (SQL first): run THIS on every tenant schema, then land +
 // deploy message drafts D1. Deployed first, the tool stays closed either way —
@@ -50,7 +57,8 @@
 // expected, or when it is present with EXACTLY this shape — columns and their
 // order, types, nullability, defaults, collations, comments, every key (and no
 // other), the foreign key, the three CHECK constraints (and no other), the
-// table's collation and comment. A table that is there with any other shape is
+// table's collation and comment. (That shape, or the same with the one column scripts/mcpDraftsD2Migrate.js
+// adds.) A table that is there with any other shape is
 // a NO-GO, never altered. A failed CREATE leaves nothing behind, so a run that
 // stopped is simply run again. One connection, lock_wait_timeout 5: the
 // foreign key takes a metadata lock on mcp_grants, and one queued behind a
@@ -85,6 +93,16 @@ const COLUMNS = Object.freeze([
   { name: 'discarded_at', type: 'datetime', comment: 'set once, when the person discarded it or it was removed unsent (UTC). NULL at filing. Never set together with sent_at (ck_mcp_drafts_one_end)' },
   { name: 'provider_message_id', type: 'varchar(512)', comment: 'what was sent, as the send route answered: provider_message_id of POST /api/mail/send, or the provider\'s id of the text. NULL until sent, and NULL when the route gave none. A reference for a person to trace, never compared' },
 ]);
+// The two columns a later migration adds (scripts/mcpDraftsD2Migrate.js, message drafts D2), and where. Kept here so
+// that this script knows the table with them, and so that the two scripts read ONE definition.
+const SEND_STARTED = Object.freeze({ name: 'send_started_at', type: 'datetime', after: 'created_at',
+  comment: 'when the FIRST send was started from this draft: set once, by the owner\'s own page just before it calls the send route (UTC), and never cleared. It says only that a send was STARTED: the message may or may not have gone out. '
+    + 'sent_at is the record that it did. NULL: no send was started (send_starts is then 0)' });
+const SEND_STARTS = Object.freeze({ name: 'send_starts', type: 'smallint unsigned', notNull: true, dflt: '0', after: 'send_started_at',
+  comment: 'how many times a send was started from this draft: raised by one each time the owner\'s own page is about to call the send route, and only ever raised (the route refuses at 200). 0: none. '
+    + 'Each page remembers the number its own start was given, so a number it does not know is a start made elsewhere: the draft is then shown with a warning and sent only after the person says they checked' });
+const D2_COLUMNS = Object.freeze([SEND_STARTED, SEND_STARTS]);
+const COLUMNS_D2 = Object.freeze(COLUMNS.flatMap((c) => (c.name === SEND_STARTED.after ? [c, ...D2_COLUMNS] : [c])));
 const INDEXES = Object.freeze({
   PRIMARY: { cols: ['id'], unique: true },
   idx_mcp_drafts_user: { cols: ['user_id', 'created_at'], unique: false },
@@ -141,6 +159,12 @@ const SHAPE = Object.freeze({
   fks: FKS,
 });
 
+const shapeOf = (columns) => Object.freeze({ ...SHAPE, columns: columns.map((c) => ({
+  name: c.name, type: c.type, nullable: c.notNull ? 'NO' : 'YES', dflt: c.dflt || null, coll: TEXTUAL.test(c.type) ? GC : null,
+  extra: c.autoInc ? 'auto_increment' : c.dflt === 'CURRENT_TIMESTAMP' ? 'DEFAULT_GENERATED' : '', comment: c.comment || '' })) });
+// The table once scripts/mcpDraftsD2Migrate.js has run: the same, with send_started_at after created_at.
+const SHAPE_D2 = shapeOf(COLUMNS_D2);
+
 // A CHECK clause as the server stores it → one spelling: no charset introducer, no escaped quote, single spaces.
 const checkText = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().replace(/_utf8mb4\\?'/g, "'").replace(/\\'/g, "'");
 
@@ -165,11 +189,17 @@ async function checkProblems(conn) {
   return problems;
 }
 
-// The whole table, live → { exists, problems }: tableState's read-back and the CHECK constraints.
+// The whole table, live → { exists, problems, d2 }: tableState's read-back and the CHECK constraints. The table is
+// as expected in EITHER of its two shapes — as this script creates it, or with the two columns the D2 migration adds
+// (d2: true). When it is neither, the problems named are those against the shape this script creates.
 async function draftsState(conn) {
   const st = await tableState(conn, TABLE, SHAPE);
   if (!st.exists) return st;
-  return { exists: true, problems: [...st.problems, ...await checkProblems(conn)] };
+  const checks = await checkProblems(conn);
+  if (!st.problems.length) return { exists: true, problems: checks, d2: false };
+  const later = await tableState(conn, TABLE, SHAPE_D2);
+  if (!later.problems.length) return { exists: true, problems: checks, d2: true };
+  return { exists: true, problems: [...st.problems, ...checks], d2: false };
 }
 
 // What the CREATE rests on, live → the problems (none = it may run).
@@ -199,6 +229,7 @@ async function run(conn, { apply = false, say = console.log, self = SELF } = {})
     st.problems.forEach((x) => say(`  ✗ ${x}`));
     return end(false, `NO-GO — ${TABLE} is there with another shape (above); this script never alters a table. Nothing was changed.`);
   }
+  if (st.exists && st.d2) return end(true, `GO — ${TABLE} is in place as expected, with the columns ${D2_COLUMNS.map((c) => c.name).join(' and ')} that scripts/mcpDraftsD2Migrate.js adds; nothing to apply, nothing altered.`);
   if (st.exists) return end(true, `GO — ${TABLE} is in place as expected; nothing to apply. Next: land + deploy message drafts D1.`);
 
   const base = await baseProblems(conn);
@@ -238,7 +269,7 @@ function parseArgs(argv) {
   return out;
 }
 
-module.exports = { run, draftsState, checkProblems, baseProblems, parseArgs, checkText, TABLE, CREATE_SQL, SHAPE, COLUMNS, INDEXES, FKS, CHECKS };
+module.exports = { run, draftsState, checkProblems, baseProblems, parseArgs, checkText, TABLE, CREATE_SQL, SHAPE, SHAPE_D2, SEND_STARTED, SEND_STARTS, D2_COLUMNS, COLUMNS, COLUMNS_D2, INDEXES, FKS, CHECKS };
 
 // ─────────────────────────────────────────────────────────────
 // CLI

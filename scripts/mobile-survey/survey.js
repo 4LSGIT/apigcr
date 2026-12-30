@@ -1680,6 +1680,50 @@ async function walk(page, W, record) {
       : [{ sel: svDrawn ? '#ycSnippetView .yc-sealed-record (the run did not end with one request sent and one not sent)' : '#ycSnippetView (snippet 9003 was not drawn with Run)', missing: true }];
     await record('dialog:snippet-confirms', svm, await shot('dialog_snippet_confirms'));
     await page.evaluate(() => window.ycSnippetView && ycSnippetView.close()); await sleep(200);
+
+    // The view of ONE message draft an AI connection filed (public/js/ycDraftView.js; fixtures/api/mcp-drafts/):
+    // an email with one recipient who is a contact and one who is not (9101 — a long app name, a long sender, a long
+    // unbroken address, a long subject), a reply (9102 — the message it answers; Cc; no signature), a text (9103)
+    // a draft already sent (9104 — one sentence, no Send, no Discard), and a reply from which a send was STARTED
+    // before (9105 — the warning, the tick-box above the buttons with Send off, the notice that the reply does not go
+    // to the sender, an address with a letter that is not a plain English one, a long contact name in its box, a
+    // contact with no name). Like the snippet's view it has ONE way
+    // in, ?draft=<digits> in the page's own address, so each state is its own page load. The step fails when the
+    // view did not draw the fixture, or drew Send where the fixture means none.
+    for (const [key, id, send] of [['email', 9101, true], ['reply', 9102, true], ['text', 9103, true], ['sent', 9104, false], ['started', 9105, true]]) {
+      await page.goto(new URL('/?draft=' + id, page.url()).href, { waitUntil: 'networkidle2' });
+      await page.waitForFunction(() => window.firmData && document.getElementById('appSidebar').style.display === 'flex', { timeout: 15000 });
+      const drawn = await page.waitForFunction(() => {
+        const v = document.getElementById('ycDraftView');
+        const text = v && !v.hidden && v.querySelector('[data-ydv-field="body"]');
+        return !!text && text.value.length > 50 && v.querySelectorAll('.ydv-who-to .ydv-who-row').length > 0;
+      }, { timeout: 10000 }).then(() => true, () => false);
+      await sleep(400);
+      const dm = await measure(page, null);
+      const asMeant = drawn && await page.evaluate((send, key) => {
+        const v = document.getElementById('ycDraftView');
+        const off = (sel) => { const n = v.querySelector(sel); return !n || n.hidden || n.closest('[hidden]') !== null; };
+        return off('.ydv-send') === !send && off('.ydv-discard') === !send && off('.ydv-state') === send
+          && off('.ydv-f-reply') === (key !== 'reply' && key !== 'started') && off('.ydv-f-subject') === (key === 'text')
+          && off('.ydv-started') === (key !== 'started') && off('.ydv-replyto') === (key !== 'started') && off('.ydv-ack') === (key !== 'started')
+          && (key !== 'started' || (v.querySelector('.ydv-send').disabled === true && v.querySelectorAll('.ydv-who-flag').length === 1
+            && v.querySelectorAll('.ydv-who-name').length === 1 && v.querySelectorAll('.ydv-who-noname').length === 1))
+          && (key !== 'email' || (v.querySelectorAll('.ydv-who-row.is-known').length === 1 && v.querySelectorAll('.ydv-who-row.is-unknown').length === 1));
+      }, send, key);
+      dm.boxes = asMeant ? [await page.evaluate(measureBox, '#ycDraftView .ydv-box'), await page.evaluate(measureBox, '#ycDraftView .ydv-body'), await page.evaluate(measureBox, '#ycDraftView .ydv-foot')]
+        : [{ sel: drawn ? `#ycDraftView (the ${key} state is not as the fixture says)` : `#ycDraftView (draft ${id} was not drawn)`, missing: true }];
+      await record('dialog:draft:' + key, dm, await shot('dialog_draft_' + key));
+      // The recipient rows sit below the first screen of a long draft: a second shot of the started state with the
+      // reply notice at the top of the column, so the rows under To and Cc are in the picture for the eye check.
+      if (key === 'started' && asMeant) {
+        await page.evaluate(() => document.querySelector('#ycDraftView .ydv-replyto').scrollIntoView({ block: 'start' }));
+        await sleep(200);
+        const rm = await measure(page, null);
+        rm.boxes = [await page.evaluate(measureBox, '#ycDraftView .ydv-who-to'), await page.evaluate(measureBox, '#ycDraftView .ydv-who-cc'), await page.evaluate(measureBox, '#ycDraftView .ydv-replyto')];
+        await record('dialog:draft:started:rows', rm, await shot('dialog_draft_started_rows'));
+      }
+      await page.evaluate(() => window.ycDraftView && ycDraftView.close()); await sleep(200);
+    }
   }
 }
 

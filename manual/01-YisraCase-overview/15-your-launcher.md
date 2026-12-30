@@ -862,6 +862,121 @@ its connection; the code is never shown as your own. You run it as yourself,
 with your own access. The superuser who approved the connection can discard
 it; a named person cannot.
 
+### A message draft from an AI connection
+
+This is built but switched off, and IT will say when that changes. Until
+then an AI app you have connected cannot prepare a draft, and a link of this
+kind shows none.
+
+Once it is on, an AI app you connected can write one email or one text for
+you and file it as a draft. It gives you a link. Filing sends nothing.
+
+- **The link opens the draft for you alone.** Sign in if you are asked. It
+  opens for the person whose connection filed it and for nobody else, a
+  superuser included; anyone else is told that no draft opens from the link
+  for their account.
+- **What you see.** The name the AI app gave itself, on its own line (its
+  own word, not verified); whether it is an email or a text and when it was
+  filed; the mailbox or phone line it would go **From**; **To** (and **Cc**
+  and **Subject** for an email); and the message. For an answer to an
+  earlier email, the sender, subject and date of that email are shown; its
+  text is not quoted in what you send.
+- **Check who it goes to.** Under To and Cc each address or number is
+  written out in full, once, even if it was typed twice. Beside it the page
+  says **a contact in YisraCase, named:** and then shows that contact's name
+  in a box of its own, with the contact's number; or, set apart, **not a
+  contact in YisraCase**. The box is there so that a contact's name is never
+  taken for something the page itself says. A name in the box does not mean
+  the address is right or safe: the page vouches for nobody. A draft can be
+  addressed to someone the firm has never heard of: read the address
+  itself, not only the name.
+- **An address with unusual letters is flagged.** If an address holds a
+  letter that is not a plain English letter (some look exactly like English
+  ones), the page says so under it. Check that address character by
+  character.
+- **A reply that does not go back to the sender says so.** When the draft
+  answers an email and none of its recipients is the person who wrote that
+  email, a notice above To says **This reply does not go to the person who
+  wrote the message it answers.** When YisraCase cannot read the address of
+  the person who wrote that email, it cannot make that check, and the notice
+  says so instead: **The address of the person who wrote the message this
+  answers could not be read. Check who this goes to.**
+- **It is text, and only text.** Nothing in a draft is a link, a picture or
+  a button. If the draft holds hidden or direction-changing characters, a
+  block says so and shows where they are; take them out unless you put them
+  there.
+- **You can change it.** Everything except From: the recipients, the
+  subject, the message. An address you type reads **changed by you, not
+  checked** until you leave the field, and then says whose it is.
+- **Your changes are not saved.** They stay on this page: they are not
+  written to the draft, the AI app does not see them, and closing or
+  reloading the page drops them. Open the link again and you see the draft
+  as it was filed. To send from another mailbox or line, discard the draft
+  and ask the AI app again.
+- **What is sent is what the boxes show when you press Send.** If the
+  recipients in the boxes are not the ones written out under them, nothing
+  is sent: the page writes them out again and says **The recipients
+  changed. Check them and press Send again.**
+- **Nothing is sent until you press Send**, and then it is sent by you: an
+  ordinary email from that mailbox, or an ordinary text from that line,
+  logged like any other. For an email the mailbox's signature is added
+  unless you untick the box; when the mailbox has none, the page says so.
+  If a recipient has opted out you are asked, as on any send; so too if the
+  firm is closed. A superuser may be asked for their password.
+- **It is sent once.** Pressing Send twice sends one message. Afterwards
+  the page says **Sent**, and the link shows the draft as sent with the
+  time.
+- **If it says "Not sent"**, that press sent nothing; the reason is beside
+  it, and you can correct the draft and press Send again. A draft from which
+  a send was started 200 times can no longer be sent: the Send button is
+  gone, so discard it and ask your AI app for it again.
+- **If it says it is not known whether the message was sent**, or that
+  **the server reported a failure** and YisraCase cannot be sure nothing
+  went out, the message may have gone. Do not press Send again. Look in the
+  mailbox's Sent folder or the text conversation first.
+- **If it says a send from this draft was started** at some time, a send
+  was begun from this draft that this page does not know the end of: in
+  another window, before you reloaded the page, or in an attempt that never
+  answered. YisraCase records that a send was started, and how many were,
+  not whether one arrived. Look in the mailbox's Sent folder or the text
+  conversation before you do anything. The warning also shows when the
+  earlier attempt cannot have sent anything, because the page you are
+  looking at was not the one that made it: you answered No when asked
+  about sending while the firm is closed, or to a recipient who opted out;
+  you cancelled the password prompt; the send was refused with a reason
+  ("Not sent. The server answered: …"); or the page lost its connection
+  just before sending. If you know that is what happened, nothing went
+  out, and the tick below is simply true.
+- **If two windows hold the same draft** and you press Send in both, one
+  sends and the other stops with that warning. A window that still reads
+  "Nobody has sent it" after you tried from another one will say so as soon
+  as you press Send there, and will send nothing until you tick the box.
+- **The tick-box "I have checked, and this message did not go out. Let me
+  send it."** appears in both of those cases, and Send stays off until you
+  tick it. Ticking it is your statement that you looked and the message is
+  not there. YisraCase cannot check that for you: if you tick it and the
+  first message did go, the recipient gets it twice. One tick allows one
+  send. While this is open, the page does not say that the draft "was not
+  sent": a "Not sent" about one press (an empty subject, say) is followed by
+  a line that an earlier attempt may or may not have sent it, and discarding
+  it does not take back a message that already went. A window that has not
+  yet learned of an attempt made elsewhere still shows its earlier words
+  until you press Send or Discard there.
+- **If it says the message WAS sent but could not be recorded**, it went
+  out. The link may still show the draft as waiting; do not send it again.
+- **Discard** ends the draft for good, after asking you. A discarded draft
+  can still be read from its link and can no longer be sent.
+- **When there is no Send button**, the page says why: the draft was already
+  sent or discarded; you can no longer send from that mailbox or line (your
+  access changed, or it was switched off); or the email it answers can no
+  longer be read by you. Discard it and ask the AI app again.
+- **Esc** closes a draft you have not changed. After a change it tells you
+  to press **Close**, so that one key does not drop what you typed.
+
+There is no list of drafts: keep the link the AI app gives you. Up to 20
+drafts an hour can be filed through one connection, and 50 can wait unsent;
+past that the AI app is told to ask you to send or discard some.
+
 ## What your firm controls
 
 Your firm's launcher settings (More → YisraCase Config → Firm, see

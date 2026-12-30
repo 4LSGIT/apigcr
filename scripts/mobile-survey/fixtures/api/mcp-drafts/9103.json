@@ -1,0 +1,45 @@
+{
+  "status": "success",
+  "draft": {
+    "id": 9103,
+    "channel": "sms",
+    "state": "waiting",
+    "created_at": "2026-12-29T17:00:00.000Z",
+    "sent_at": null,
+    "discarded_at": null,
+    "send_started_at": null,
+    "send_starts": 0,
+    "client_name": "Example AI",
+    "from": {
+      "id": 2,
+      "address": "2485550100",
+      "name": "Front desk",
+      "can_send": true,
+      "why": null,
+      "why_text": null
+    },
+    "recipients": {
+      "to": "2485550123"
+    },
+    "who": [
+      {
+        "value": "2485550123",
+        "contacts": [
+          {
+            "contact_id": 41,
+            "name": "Jane Example-Hyphenated"
+          }
+        ]
+      }
+    ],
+    "subject": null,
+    "body": "Example Law Office: your hearing is on Monday, January 4, at 9:00 AM. Bring a photo ID. Call (248) 555-0100 if you cannot come.",
+    "in_reply_to_message_fk": null,
+    "reply": null,
+    "limits": {
+      "recipients_max": 1,
+      "subject_max": 500,
+      "body_max": 1000
+    }
+  }
+}

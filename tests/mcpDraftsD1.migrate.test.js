@@ -95,10 +95,19 @@ describe('the table', () => {
     // the INSERT names none of the three, so each is NULL on a filed row
     const code = fs.readFileSync(path.join(ROOT, 'services', 'mcpDrafts.js'), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
     expect(code).toContain('INSERT INTO ${TABLE} (grant_id, user_id, channel, from_id, recipients, subject, body, in_reply_to_message_fk, created_at)');
-    // and nothing there writes them: the two ends are READ once, by the count of drafts waiting; the reference is not named at all
-    expect(code).not.toMatch(/provider_message_id|\bUPDATE\b|\bDELETE\b|(sent_at|discarded_at)\s*=[^=]/);
-    expect(code.match(/sent_at|discarded_at/g)).toEqual(['sent_at', 'discarded_at']);
     expect(code).toContain('WHERE user_id = ? AND sent_at IS NULL AND discarded_at IS NULL');
+    // They are written afterwards by exactly two statements (D2: the person's discard, and the record of the person's own
+    // send), each for the owner's row and only while BOTH ends are still NULL — so one of them writes, never both. No DELETE.
+    // The first statement is the mark that a send was started (the two columns scripts/mcpDraftsD2Migrate.js adds):
+    // only while the draft waits and below the limit of starts; the first time is kept, the count goes up by one, and it writes neither end.
+    expect(code.match(/\bUPDATE\b[^\n]*/g)).toEqual([
+      'UPDATE ${TABLE} SET send_started_at = COALESCE(send_started_at, UTC_TIMESTAMP()), send_starts = LAST_INSERT_ID(send_starts + 1) `',
+      'UPDATE ${TABLE} SET discarded_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ? AND sent_at IS NULL AND discarded_at IS NULL`, [id, userId]);',
+      'UPDATE ${TABLE} SET sent_at = UTC_TIMESTAMP(), provider_message_id = ? WHERE id = ? AND user_id = ? AND sent_at IS NULL AND discarded_at IS NULL`,',
+    ]);
+    expect(code).not.toMatch(/\bDELETE\b/);
+    expect(code).toContain("+ `WHERE id = ? AND user_id = ? AND sent_at IS NULL AND discarded_at IS NULL AND send_starts < ${SEND_STARTS_MAX}`;");
+    expect(code.match(/\b(sent_at|discarded_at|provider_message_id|send_started_at|send_starts)\s*=[^=]/g)).toEqual(['send_started_at = ', 'send_starts = ', 'discarded_at = ', 'sent_at = ', 'provider_message_id = ']);
   });
 
   test('the keys: one person\'s drafts by time, one connection\'s filings by time; one foreign key, to the grant', () => {
@@ -175,8 +184,10 @@ describe('the table', () => {
     const there = tableOf('mcp_drafts');
     if (there) {
       const names = there.filter((l) => /^  `\w+` /.test(l)).map((l) => /^  `(\w+)` /.exec(l)[1]);
-      expect(names).toEqual(M.COLUMNS.map((c) => c.name));
-      for (const c of M.COLUMNS.filter((x) => x.comment)) expect([c.name, col('mcp_drafts', c.name).includes("COMMENT '" + c.comment.replace(/'/g, "''") + "'")]).toEqual([c.name, true]);
+      // … in either of its two shapes: as this script creates it, or with the two columns scripts/mcpDraftsD2Migrate.js adds (both or neither)
+      const d2 = M.D2_COLUMNS.some((c) => names.includes(c.name));
+      expect(names).toEqual((d2 ? M.COLUMNS_D2 : M.COLUMNS).map((c) => c.name));
+      for (const c of (d2 ? M.COLUMNS_D2 : M.COLUMNS).filter((x) => x.comment)) expect([c.name, col('mcp_drafts', c.name).includes("COMMENT '" + c.comment.replace(/'/g, "''") + "'")]).toEqual([c.name, true]);
     }
   });
 
@@ -296,6 +307,75 @@ describe('--apply', () => {
       expect(r.out).toMatch(problem);
       expect(writes(conn)).toEqual([]);
     }
+  });
+
+  // A LATER migration adds two columns (scripts/mcpDraftsD2Migrate.js). This script, run afterwards — by hand, or by the
+  // per-tenant runner going over every schema again — must neither call that a NO-GO nor undo it.
+  const withColumn = () => { const t = asWritten(); t.columns = M.SHAPE_D2.columns.map((c) => ({ ...c })); return t; };
+  test('the second shape is the first with TWO columns more, after created_at: the time (nullable datetime, no default) and the count (smallint unsigned, NOT NULL, default 0), each with a comment', () => {
+    expect(M.COLUMNS_D2.map((c) => c.name)).toEqual([
+      'id', 'grant_id', 'user_id', 'channel', 'from_id', 'recipients', 'subject', 'body', 'in_reply_to_message_fk',
+      'created_at', 'send_started_at', 'send_starts', 'sent_at', 'discarded_at', 'provider_message_id',
+    ]);
+    expect(M.COLUMNS_D2.filter((c) => c.name !== 'send_started_at' && c.name !== 'send_starts')).toEqual([...M.COLUMNS]);
+    expect(M.D2_COLUMNS).toEqual([M.SEND_STARTED, M.SEND_STARTS]);
+    expect([M.SEND_STARTED.name, M.SEND_STARTED.type, !!M.SEND_STARTED.notNull, M.SEND_STARTED.after]).toEqual(['send_started_at', 'datetime', false, 'created_at']);
+    expect([M.SEND_STARTS.name, M.SEND_STARTS.type, M.SEND_STARTS.notNull, M.SEND_STARTS.dflt, M.SEND_STARTS.after]).toEqual(['send_starts', 'smallint unsigned', true, '0', 'send_started_at']);
+    expect(M.SHAPE_D2.columns.find((c) => c.name === 'send_started_at')).toEqual({ name: 'send_started_at', type: 'datetime', nullable: 'YES', dflt: null, coll: null, extra: '', comment: M.SEND_STARTED.comment });
+    expect(M.SHAPE_D2.columns.find((c) => c.name === 'send_starts')).toEqual({ name: 'send_starts', type: 'smallint unsigned', nullable: 'NO', dflt: '0', coll: null, extra: '', comment: M.SEND_STARTS.comment });
+    expect({ ...M.SHAPE_D2, columns: null }).toEqual({ ...M.SHAPE, columns: null });
+    expect(M.SEND_STARTED.comment).toContain('set once');
+    expect(M.SEND_STARTED.comment).toContain('never cleared');
+    expect(M.SEND_STARTED.comment).toContain('the message may or may not have gone out');
+    expect(M.SEND_STARTS.comment).toContain('only ever raised');
+    for (const c of M.D2_COLUMNS) expect(c.comment.length).toBeLessThanOrEqual(1024);
+  });
+
+  test('the table WITH those two columns: GO, in CHECK and in --apply — nothing created, nothing altered, nothing dropped', async () => {
+    for (const apply of [false, true]) {
+      const conn = fakeConn({ table: withColumn() });
+      const r = await run(conn, apply);
+      expect([r.ok, r.created, r.line]).toEqual([true, false, 'GO — mcp_drafts is in place as expected, with the columns send_started_at and send_starts that scripts/mcpDraftsD2Migrate.js adds; nothing to apply, nothing altered.']);
+      expect(writes(conn)).toEqual([]);
+      expect(conn.table.columns.map((c) => c.name)).toEqual(M.COLUMNS_D2.map((c) => c.name));
+    }
+  });
+
+  test.each([
+    ['in another place', (t) => { const i = t.columns.findIndex((c) => c.name === 'send_started_at'); const [c] = t.columns.splice(i, 1); t.columns.push(c); }, /^mcp_drafts columns are \(/],
+    ['of another type', (t) => { t.columns.find((c) => c.name === 'send_started_at').type = 'timestamp'; }, /^mcp_drafts columns are \(/],
+    ['that refuses NULL', (t) => { t.columns.find((c) => c.name === 'send_started_at').nullable = 'NO'; }, /^mcp_drafts columns are \(/],
+    ['with another comment', (t) => { t.columns.find((c) => c.name === 'send_started_at').comment = 'x'; }, /^mcp_drafts columns are \(/],
+    ['but not the count (one of the two alone)', (t) => { t.columns = t.columns.filter((c) => c.name !== 'send_starts'); }, /^mcp_drafts columns are \(/],
+    ['but the count without the time (one of the two alone)', (t) => { t.columns = t.columns.filter((c) => c.name !== 'send_started_at'); }, /^mcp_drafts columns are \(/],
+    ['and the count taking NULL', (t) => { t.columns.find((c) => c.name === 'send_starts').nullable = 'YES'; }, /^mcp_drafts columns are \(/],
+    ['and the count of another type', (t) => { t.columns.find((c) => c.name === 'send_starts').type = 'int'; }, /^mcp_drafts columns are \(/],
+    ['and the count with another default', (t) => { t.columns.find((c) => c.name === 'send_starts').dflt = null; }, /^mcp_drafts columns are \(/],
+    ['and a CHECK missing', (t) => { t.checks = t.checks.filter((c) => c.name !== 'ck_mcp_drafts_one_end'); }, 'mcp_drafts: the CHECK constraint ck_mcp_drafts_one_end is missing'],
+    ['and a second unknown column', (t) => { t.columns.push({ name: 'extra', type: 'int', nullable: 'YES', dflt: null, coll: null, extra: '', comment: '' }); }, /^mcp_drafts columns are \(/],
+  ])('the table with the time column %s is still another shape: NO-GO, nothing sent', async (_n, change, problem) => {
+    for (const apply of [false, true]) {
+      const table = withColumn(); change(table);
+      const conn = fakeConn({ table });
+      const r = await run(conn, apply);
+      expect([r.ok, r.created, r.line]).toEqual([false, false, 'NO-GO — mcp_drafts is there with another shape (above); this script never alters a table. Nothing was changed.']);
+      const said = r.out.split('\n').filter((l) => l.startsWith('  ✗ ')).map((l) => l.slice(4));
+      expect(said.some((l) => (typeof problem === 'string' ? l === problem : problem.test(l)))).toBe(true);
+      expect(writes(conn)).toEqual([]);
+    }
+  });
+
+  test('on an empty schema it still creates the FIRST shape: the statement names neither added column, and it reads back without them', async () => {
+    expect(M.CREATE_SQL).not.toMatch(/send_started_at|send_starts/);
+    expect(M.CREATE_SQL.match(/^  [a-z_]+ /gm).map((l) => l.trim())).toEqual(M.COLUMNS.map((c) => c.name));
+    const conn = fakeConn();
+    const r = await run(conn, true);
+    expect([r.ok, r.created]).toEqual([true, true]);
+    expect(conn.table.columns.map((c) => c.name)).toEqual(M.COLUMNS.map((c) => c.name));
+    expect(r.line).toMatch(/^GO — migration applied\./);
+    // the script holds no statement that could alter or drop
+    const code = fs.readFileSync(SCRIPT, 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+    expect(code).not.toMatch(/\b(ALTER|DROP)\b/);
   });
 
   test('checkText: a stored clause in one spelling', () => {

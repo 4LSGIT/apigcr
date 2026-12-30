@@ -3614,6 +3614,16 @@
        from ?snippet=<digits> when it loads; loadUserContext() opens it after
        sign-in (window.ycSnippetView.openPending — no arguments, no other way in). -->
   <script src="/js/ycSnippetView.js"></script>
+  <!-- The opted-out warning the send routes answer with, turned into a
+       question and one resend (window.ycOptoutAck): the draft view below
+       sends through it, as the compose boxes in the panes do. -->
+  <script src="/js/optoutAck.js"></script>
+  <!-- The view of ONE message draft an AI connection filed for the signed-in
+       person: read, change, Send under their own login, or Discard. Nothing is
+       sent on open. It reads its own id from ?draft=<digits> when it loads;
+       loadUserContext() opens it after sign-in (window.ycDraftView.openPending
+       — no arguments, no other way in), after the snippet view: one at a time. -->
+  <script src="/js/ycDraftView.js"></script>
 
   <div id="tabBills" class="tab-main">
     <h1><i class="fa-solid fa-file-invoice-dollar"></i> Billing <i class="fa-solid fa-file-invoice-dollar"></i></h1>
@@ -8641,6 +8651,13 @@ async function login(username, password) {
           if (!was || !now || was.view_as === true || String(was.sub) !== String(now.sub)) window.ycSnippetView.forget();
         }
       } catch (_) { try { window.ycSnippetView.forget(); } catch (__) { } }
+      // The same for a message draft on screen (public/js/ycDraftView.js).
+      try {
+        if (window.ycDraftView && window.ycDraftView.isOpen()) {
+          const was = getJwtPayload(AUTH_STATE.jwt), now = getJwtPayload(data.token);
+          if (!was || !now || was.view_as === true || String(was.sub) !== String(now.sub)) window.ycDraftView.forget();
+        }
+      } catch (_) { try { window.ycDraftView.forget(); } catch (__) { } }
       // Cache username for next login's prefill; password is never stored.
       AUTH_STATE.username = username;
       AUTH_STATE.jwt = data.token;
@@ -8991,6 +9008,12 @@ async function initAuth() {
         // parameter out of the bar and shows the snippet. Nothing runs.
         try { if (window.ycSnippetView) window.ycSnippetView.openPending(); }
         catch (err) { console.error("[snippet] open failed:", err); }
+        // ?draft=<digits>: a message draft an AI connection filed for THIS
+        // person (public/js/ycDraftView.js), read from the address by the
+        // module itself. Nothing is sent. After the snippet: when that view
+        // opened, this one does not (one at a time) and its id is dropped.
+        try { if (window.ycDraftView) window.ycDraftView.openPending(); }
+        catch (err) { console.error("[draft] open failed:", err); }
       })();
       if (params.tasks) {
         // Preload the tasks iframe (old behaviour preloaded the table data).
@@ -9083,6 +9106,9 @@ async function initAuth() {
       // is the person's who just left: never the next sign-in's.
       try {
         if (window.ycSnippetView) window.ycSnippetView.forget();
+      } catch (_) { }
+      try {
+        if (window.ycDraftView) window.ycDraftView.forget();
       } catch (_) { }
 
       if (window.AUTH_STATE) {
@@ -9489,6 +9515,10 @@ async function initAuth() {
                        when it loads (never from `params`); opened after
                        sign-in by ycSnippetView.openPending(), which shows
                        the person's own filed snippet and runs nothing
+         draft         digits only, read by public/js/ycDraftView.js itself
+                       when it loads (never from `params`); opened after
+                       sign-in by ycDraftView.openPending(), which shows the
+                       person's own filed message draft and sends nothing
        Every one-shot param is dropped from the bar by the first sync.
 
        Side-effects worth knowing about, both good:

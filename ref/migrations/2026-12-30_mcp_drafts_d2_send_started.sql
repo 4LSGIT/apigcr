@@ -1,0 +1,29 @@
+-- Message drafts D2 — two columns on mcp_drafts (ref/MCP_OAUTH_DESIGN.md §15.2):
+--   send_started_at  when the FIRST send was STARTED from a draft. Set once, by the
+--                    owner's own page just before it calls the send route (UTC);
+--                    never cleared. It says only that a send was started: the
+--                    message may or may not have gone out. sent_at is the record
+--                    that it did.
+--   send_starts      how many times a send was started; only ever raised. A page
+--                    remembers the number its own start was given, so a number it
+--                    does not know is a start made elsewhere.
+--
+-- DEPLOY ORDER — THE HOUSE ORDER: THIS FIRST, ON EVERY TENANT SCHEMA, THEN THE CODE.
+--   1. node scripts/tenants.js migrate scripts/mcpDraftsD2Migrate.js           (CHECK, every tenant)
+--   2. node scripts/tenants.js migrate scripts/mcpDraftsD2Migrate.js --apply
+--      (one schema alone: node scripts/mcpDraftsD2Migrate.js [--database <schema>] [--apply])
+--   3. land + deploy message drafts D2
+-- Deployed first, the code fails closed: every statement of the draft's own
+-- routes names the columns, so without them each answers 500 and the view shows
+-- no draft and no Send; filing a draft works as before. The setting
+-- mcp_drafts_enabled is off until this has run.
+--
+-- Run it through the script, not the SU console: the script sets
+-- lock_wait_timeout, reads the live state first, refuses a table that is
+-- neither the D1 shape nor that with these two columns, verifies the whole table
+-- afterwards, and may be run again. ALGORITHM=INSTANT is written out: a server
+-- that cannot add the columns as a metadata-only change refuses the statement.
+-- scripts/mcpDraftsD1Migrate.js knows the table with these columns and says GO.
+-- The statement below is the script's own, byte for byte
+-- (tests/mcpDraftsD2.migrate.test.js compares the two).
+ALTER TABLE mcp_drafts ADD COLUMN send_started_at datetime DEFAULT NULL COMMENT 'when the FIRST send was started from this draft: set once, by the owner''s own page just before it calls the send route (UTC), and never cleared. It says only that a send was STARTED: the message may or may not have gone out. sent_at is the record that it did. NULL: no send was started (send_starts is then 0)' AFTER created_at, ADD COLUMN send_starts smallint unsigned NOT NULL DEFAULT 0 COMMENT 'how many times a send was started from this draft: raised by one each time the owner''s own page is about to call the send route, and only ever raised (the route refuses at 200). 0: none. Each page remembers the number its own start was given, so a number it does not know is a start made elsewhere: the draft is then shown with a warning and sent only after the person says they checked' AFTER send_started_at, ALGORITHM=INSTANT;

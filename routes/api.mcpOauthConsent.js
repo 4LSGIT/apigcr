@@ -161,6 +161,15 @@ async function filingOn(db) {
   try { return await require('../services/mcpSnippets').enabled(db) === true; } catch (_) { return false; }   // lazy require (convention)
 }
 
+// Said for `read` ONLY while message drafts are switched on (the setting mcp_drafts_enabled, read per request):
+// draft_message rides the read level (services/mcp/draftTools.js DRAFT_LEVEL). Said to a person connecting the app
+// as themselves, never for a connection that acts as an AI user: such a connection files no draft.
+const READ_DRAFTS = ' It can also prepare a draft of one email or one text for you: nothing is sent when it does. You open the draft in YisraCase, read it, change it if you wish, and send it yourself or not.';
+/** Are message drafts on? Anything that cannot be read is off. */
+async function draftsOn(db) {
+  try { return await require('../services/mcpDrafts').enabled(db) === true; } catch (_) { return false; }   // lazy require (convention)
+}
+
 const GONE = 'This sign-in request has expired or was already answered. Start again from your AI app.';
 const SIGN_IN_AGAIN = 'Your password has changed since you signed in. Sign out of YisraCase, sign in again, then start again from your AI app.';
 const RESET_FIX = 'Your forgotten-password link is emailed to an address YisraCase itself reads. '
@@ -252,6 +261,7 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
     try { clientHost = new URL(r.clientId).hostname; } catch (_) { /* shown as unknown */ }
     const loopback = (u) => /^http:\/\/(localhost|127\.0\.0\.1)(?=[:/])/.test(String(u));
     const filing = await filingOn(req.db);
+    const drafting = await draftsOn(req.db);
     const writing = mcpLevels.isShipped(mcpLevels.WRITE) && await writeOn(req.db) === true;
     // A superuser may connect the app as an AI user instead (§14.11): offered only while an active one exists.
     const aiUsers = rowIsSuperuser(gate.user) ? await tokens.aiUsersToActAs(req.db) : [];
@@ -270,7 +280,7 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
       // `write` is offered only while the firm's switch is on, read now.
       levels: CONSENT_LEVELS.filter((id) => id !== mcpLevels.WRITE || writing).map((id) => {
         const t = LEVEL_TEXT[id] || { label: id, text: '' };
-        return { id, label: t.label, text: t.text + (filing && id === 'read' ? READ_FILING : ''), ...(PASSWORD_LEVELS.includes(id) ? { password: true } : {}) };
+        return { id, label: t.label, text: t.text + (filing && id === 'read' ? READ_FILING : '') + (drafting && id === 'read' ? READ_DRAFTS : ''), ...(PASSWORD_LEVELS.includes(id) ? { password: true } : {}) };
       }),
       // The app asked for the developer level. It is never ticked here; the pane says where it is added — to its holder only.
       devLater: String(r.scope || '').split(' ').includes(mcpLevels.DEV) && mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(gate.user),
@@ -482,4 +492,4 @@ router.post('/api/mcp-oauth/consent-dev', staff, async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports._test = { READ_FILING, AI_READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED, WRITE_OFF, WRITE_NEEDS_READ, WRITE_PASSWORD_ASK, PASSWORD_LEVELS, AI_REFUSED, AI_NOT_SET_UP, AI_LEVEL_TEXT };
+module.exports._test = { READ_FILING, READ_DRAFTS, AI_READ_FILING, LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED, WRITE_OFF, WRITE_NEEDS_READ, WRITE_PASSWORD_ASK, PASSWORD_LEVELS, AI_REFUSED, AI_NOT_SET_UP, AI_LEVEL_TEXT };

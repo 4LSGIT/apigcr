@@ -256,7 +256,10 @@ describe('the shell (public/index.html): where the view is loaded, opened and fo
       }
     };
     walk(path.join(ROOT, 'public'));
-    expect(hits.sort()).toEqual(['index.html', 'js/ycCodeBox.js', 'js/ycSnippetView.js']);
+    expect(hits.sort()).toEqual(['index.html', 'js/ycCodeBox.js', 'js/ycDraftView.js', 'js/ycSnippetView.js']);
+    // the message draft's view (public/js/ycDraftView.js) only ASKS whether this one is open, so that the two are never open together
+    const DRAFT_SRC = read('public/js/ycDraftView.js').split('\n').filter((l) => !/^\s*(\/\*|\*|\/\/)/.test(l)).join('\n');
+    expect(DRAFT_SRC.match(/ycSnippetView[.\w]*(\([^)]*\))?/g)).toEqual(['ycSnippetView', 'ycSnippetView.isOpen', 'ycSnippetView.isOpen()']);
     // the Code window names it in its header comment only
     expect(BOX_SRC.split('\n').filter((l) => l.includes('ycSnippetView')).every((l) => /^\s*\*|\/\/ these two: public\/js\/ycSnippetView\.js/.test(l))).toBe(true);
     expect(BOX_SRC).not.toMatch(/window\.ycSnippetView|ycSnippetView\.(?!js\b)/);

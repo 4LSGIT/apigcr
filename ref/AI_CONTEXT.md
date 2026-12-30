@@ -1766,12 +1766,35 @@ inputs are not runnable), never deleted; `replaces` is looked up after every
 limit; the call log holds the SHA-256, not the code.
 `ref/MCP_OAUTH_DESIGN.md` §13.2.
 
-**Message drafts (D1):** a connected AI app files ONE email or ONE text for
+**Message drafts (D1, D2):** a connected AI app files ONE email or ONE text for
 its person with `draft_message` (`services/mcp/draftTools.js` over
 `services/mcpDrafts.js`, table `mcp_drafts`, sensitive tier), offered only
-while `mcp_drafts_enabled` is `1`. The setting stays off: no view, send,
-status tool or cleanup is built, so the link (`/?draft=<id>`) opens nothing
-yet. Invariants: filing sends nothing and no code sends a draft; the owner is
+while `mcp_drafts_enabled` is `1` (off until a superuser sets it; no list,
+status tool or cleanup is built). The link (`/?draft=<id>`) opens ONE view
+for the owner (`public/js/ycDraftView.js` over `routes/api.mcpDrafts.js`;
+one door, as the snippet view's) where the person reads, changes and sends
+it. Invariants of the view: one byte-identical 404 for every "no", the
+setting off included; everything from the draft is text; the send is the
+person's own request to `POST /api/mail/send` / `POST
+/api/phone-lines/:id/sms` through `apiSend` (`body_text`, never HTML; a
+reply is not quoted) with an Idempotency-Key of the draft id and a hash of
+what is sent; `POST …/sent` only records; discard and the send record are
+conditional UPDATEs, exactly one wins; the routes are closed to Casey, to a
+connection's `api_get` / `api_write` and to a sealed run. Before a send the
+view MARKS the draft (`POST …/sending`: `mcp_drafts.send_started_at` set
+once, `send_starts` raised by one on every call and answered as that call's
+OWN count through `LAST_INSERT_ID(expr)`, refused at 200; neither is ever
+cleared; `scripts/mcpDraftsD2Migrate.js`, run before the code) and calls the
+send route only when the mark succeeded and its count is the count just
+read plus one. The page remembers the count of its own latest start: any
+other non-zero count is a start it does not account for. Such a draft, and
+an attempt whose answer is unknown, are shown as "may or may not have gone
+out" — never as "not sent" — and need the person's tick, after which the
+send carries its own key (`…:r<n>.<page>`), because the send routes keep the
+first key's claim. Every read of a person's own draft names the two columns:
+without the migration, with the setting on, the five routes answer 500 and
+nothing can be sent.
+Invariants of filing: filing sends nothing and no code sends a draft; the owner is
 the connection's person, never an argument; the body is plain text; the
 person must hold Send on the mailbox or line at filing, asked as the send
 routes ask, and no access reads exactly as no such mailbox or line — a
@@ -1782,7 +1805,7 @@ user's connection files none; 20 an hour per connection and 50 waiting per
 person, both counted in the table under the person's named lock, with the
 transaction on the connection that holds it (one pooled connection per
 filing); the call log holds no text or recipient, in `args` or in `error`.
-`ref/MCP_OAUTH_DESIGN.md` §15.
+`ref/MCP_OAUTH_DESIGN.md` §15 (§15.2 is the view).
 
 **The snippet link and view (snippet box S2b):** `/?snippet=<digits>` opens
 ONE view for the snippet's owner or a person the owner named (`public/js/ycSnippetView.js`, called from

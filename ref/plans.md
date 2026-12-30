@@ -5212,3 +5212,52 @@ appointment came from"). The rest:
 - **Whether a void timestamp is always in the office's offset** was seen in the
   firm's data, not found in Clio's documentation; a UTC stamp would date a
   reversal a day late for an evening void.
+
+## From the message drafts arc — D2 the view and Send (2026-12-30) — deferred
+
+`ref/MCP_OAUTH_DESIGN.md` §15.3 is the list; the reasons and the shapes:
+
+- **A list of a person's drafts, and a notice that one is waiting.** A draft
+  is reached by its link only. A list (More, or the AI connections page) is
+  one owner-only read over `idx_mcp_drafts_user`; a toast or badge needs a
+  poll or a place in the sign-in boot.
+- **The mark of a started send is never released, and the tick is the
+  person's word.** `mcp_drafts.send_starts` counts every started send and
+  is never lowered; each page knows only the count of its own latest start.
+  Of two windows that press Send at the same moment — with the same words
+  or different ones — the one given the lower count sends and the other is
+  stopped and warned; a window that another window's later start overtook
+  is warned on its next press. Until that window reads the draft again (a
+  press, or its Discard) it still shows the plain Discard question, "It
+  will not be sent, …"; what it says AFTER the discard is right, because
+  the discard's answer carries the count. What remains: (1) the warning is lifted by
+  the person's own tick, which YisraCase cannot check, so a person who ticks
+  it in the second window while the first window's message is still on its
+  way sends twice; a check against `email_log` / `phone_event_log` before a
+  ticked send would narrow that. (2) The warning shows, and the tick is
+  asked, in cases where nothing can have gone out, because the count says
+  only that a send was STARTED: after the "firm is closed" question or the
+  opted-out question was answered No; after the superuser's password step
+  was cancelled; after any refusal by the send route (a 4xx); and after a
+  mark that was written but whose answer was lost, where the send route was
+  never called at all. The page that made such a start knows it sent
+  nothing and may send again without the tick (but for the lost answer,
+  where it cannot know its own count); every OTHER window and every reload
+  sees a start it does not account for and asks. In each of those cases the
+  tick is simply true. Recording the outcome of a start on the row (a
+  refusal releases it) would end that, at the price of a second writer and
+  of trusting the page's report of its own send. (3) A page that made the
+  latest start and then got no answer keeps its own warning for as long as
+  it is open; the count adds nothing there. (4) The count stops at 200:
+  after that the draft can only be discarded and asked for again.
+- **`POST /api/mcp-drafts/:id/sent` trusts its caller**: it records that the
+  owner's own send succeeded and cannot check it. Only the owner's own draft
+  can be marked, and nothing leaves. A check against `email_log` /
+  `phone_event_log` by the reference is the fix if the record is ever relied
+  on.
+- **A status tool** for the connection (what became of a draft; withdraw
+  one), **cleanup** of old drafts, **follow-up items** for one left unsent,
+  **attachments**, drafts filed by an **AI user's connection**, and
+  **saving the person's changes** to the draft.
+- **The contact shown for a recipient is the active holder only.** An ended
+  address or number reads "not a contact in YisraCase".
