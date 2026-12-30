@@ -183,6 +183,9 @@ async function fetchBlob() {
   const data = await api('/api/app-settings');
   const row = (data.settings || []).find(r => r.key === 'fe-case_types');
   if (!row) throw new Error('fe-case_types setting not found');
+  // A firm that has saved no types yet: the list serves the registered key with
+  // no row behind it (value null). That is "no types" - the first save makes the row.
+  if (row.value == null || String(row.value).trim() === '') return [];
   let map;
   try { map = JSON.parse(row.value); } catch { map = null; }
   if (!map || Array.isArray(map) || typeof map !== 'object') {

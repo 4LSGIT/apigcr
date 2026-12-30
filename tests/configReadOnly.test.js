@@ -132,10 +132,10 @@ const CAL_TYPES = [
     refs: { total: 3, events: 3, appts: 0, booking_views: 0, ai_match_types: 0 } },
 ];
 
-function makeBackend() {
+function makeBackend({ caseTypesValue = JSON.stringify(CASE_TYPES) } = {}) {
   const calls = [];
   const GET = {
-    '/api/app-settings': () => ({ status: 'success', settings: [{ key: 'fe-case_types', value: JSON.stringify(CASE_TYPES) }] }),
+    '/api/app-settings': () => ({ status: 'success', settings: [{ key: 'fe-case_types', value: caseTypesValue }] }),
     '/api/pipeline-admin/usage': () => ({ cases: 0, templates: 0 }),
     '/api/pipeline-admin/templates': () => ({ templates: [clone(TEMPLATE)] }),
     '/api/pipeline-admin/templates/1/stages': () => ({ template: clone(TEMPLATE), stages: [STAGE(11, 1, { req_count: 1 }), STAGE(12, 2, { lane: 'offramp' })] }),
@@ -166,10 +166,10 @@ function makeBackend() {
 }
 
 // ── The frame ──────────────────────────────────────────────────────────────
-async function bootPage(name, { canEdit = false } = {}) {
+async function bootPage(name, { canEdit = false, caseTypesValue } = {}) {
   const vc = new VirtualConsole();   // quiet: the pages log their (expected) refusals
   const top = new JSDOM('<!DOCTYPE html><html><body></body></html>', { runScripts: 'dangerously', url: 'https://app.test/', pretendToBeVisual: true, virtualConsole: vc }).window;
-  const backend = makeBackend();
+  const backend = makeBackend(caseTypesValue === undefined ? {} : { caseTypesValue });
   const state = { canEdit };
   const topbar = [];
   top.apiSend = backend.api;
@@ -444,6 +444,27 @@ describe('viewing still works read-only', () => {
     const t = await bootPage('types');
     expect(t.$$('.type-name').map((e) => e.firstChild.textContent.trim())).toEqual(['Bankruptcy', 'Civil']);
     expect(t.$$('.sub-name').map((e) => e.textContent)).toEqual(['Chapter 7', 'Chapter 13']);
+    t.top.close();
+  });
+
+  // A tenant born from the template has no fe-case_types row: the settings list
+  // serves the registered key with value null. Found on the platform tenant, 2026-12-30.
+  test.each([['no row (null)', null], ['a blank row', ''], ['a row of spaces', '  ']])('types.html: %s is "no case types yet", and the first type is saved', async (_n, value) => {
+    const t = await bootPage('types', { canEdit: true, caseTypesValue: value });
+    expect(t.$('#list .empty-state').textContent).toContain('No case types yet');
+    expect(t.$('#list').textContent).not.toContain('fe-case_types');
+    t.w.Swal.fire = async () => ({ isConfirmed: true, value: 'Consulting' });
+    await t.w.addType();
+    await flush();
+    const put = t.backend.calls.filter((c) => c.method === 'PUT');
+    expect(put.map((c) => [c.endpoint, c.payload])).toEqual([['/api/app-settings/fe-case_types', { value: '{"Consulting":[]}' }]]);
+    t.top.close();
+  });
+
+  test.each([['an array', '["a"]'], ['not JSON', '{oops'], ['a number', '7']])('types.html: a stored row that is %s is still refused, and names the row', async (_n, value) => {
+    const t = await bootPage('types', { canEdit: true, caseTypesValue: value });
+    expect(t.$('#list').textContent).toContain('fe-case_types is not a');
+    expect(t.$$('.type-name')).toEqual([]);
     t.top.close();
   });
 
