@@ -91,7 +91,7 @@ entry is. Cron times are UTC.
 | `comms_summarize_sweep` | `*/2 * * * *` | Summarizes transcribed calls (off unless `comms_summarize_mode` says otherwise) |
 | `cta_expiry_sweep` | `*/5 * * * *` | Expires lapsed CTA links; fires their timeout plans |
 | `documents_sync` | `*/10 * * * *` | One bounded increment of the Dropbox→documents sync |
-| `run_error_sweep` | `*/15 * * * *` | Retries and ages out failed jobs |
+| `run_error_sweep` | `*/15 * * * *` | Scans the automation failure tables into System Alerts and mails one grouped digest of what is new |
 | `documents_refresh_case_cache` | `0 */4 * * *` | Rebuilds the case-folder cache |
 | `refresh_expiring_oauth_credentials` | `0 7 * * *` | Renews OAuth credentials before they lapse |
 | `sweep_trigger_executions` | `0 7 * * *` | Trigger-execution retention |

@@ -874,6 +874,31 @@ time-limited), never a bypass account.
   - **R2 — the alert sink.** Where the operator's alerts are written and
     mailed from, the last-resort slot and the operator's address
     (`lib/alerting.js`, `lib/alertLastResort.js`, `lib/platformDb.js`).
+    What the platform tenant needs before it can mail an alert, the script
+    that seeds its sweep job (`scripts/tenantAlertSweepSeed.js`) and the
+    read-only gate (`scripts/tenantAlertReadiness.js`, GO = it can deliver)
+    are in `ref/TENANCY_RUNBOOK.md` "Alert mail on the platform tenant";
+    the sink does not move before that gate says GO. Open beside it:
+    - Provisioning writes no `scheduled_jobs` row, so a new tenant has no
+      alert sweep until the seed script is run on it by hand. It belongs in
+      the provisioning seed; not done because a row written before
+      activation is overdue by then (next item), and the provisioning twin's
+      expectations change with it.
+    - `rescheduleRecurring` (`routes/process_jobs.js`) counts from the time a
+      job was due: a recurring job of a tenant that was not active for days
+      is run once per job pass until it has caught up — for a suspended
+      tenant, every recurring job it has.
+    - A new tenant has none of the firm's other scheduled jobs either (the
+      CTA expiry sweep, trigger-execution retention, the OAuth credential
+      refresh, the calendar and stage-age emitters, the task and event
+      digests, the firm-block generator, the AI-connection sweep, the
+      follow-up, bounce and tracking-domain checks, the comms sweeps, the
+      document sync). The firm's rows were made by hand or by dated
+      migrations; no list of "the jobs a tenant starts with" exists.
+    - Readiness counts a plain SMTP sender only; a tenant whose alert sender
+      is a Google or Pabbly sender reads NO-GO.
+    - `routes/alert-test.js` serves a legacy mock feed under a name that
+      reads as an alert test.
   - **R3 — operator notices** (`lib/operatorNotice.js`, `routes/api.alertIt.js`).
   - **R4 — the Scheduler tick.** Which host's tick fans out, the fan-out key
     and where it may be granted (`lib/tickFanOut.js`, `lib/apiKeys.js`

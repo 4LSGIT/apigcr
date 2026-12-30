@@ -1419,6 +1419,8 @@ scripts/supportReplyColumns.js
 scripts/sweep_validate_live.js
 scripts/taskEmailModeMigrate.js
 scripts/tasksMcpGrantColumn.js
+scripts/tenantAlertReadiness.js
+scripts/tenantAlertSweepSeed.js
 scripts/tenantStarterSeed.js
 scripts/tenantTemplateFidelityFix.js
 scripts/tenants.js
@@ -2989,6 +2991,8 @@ tests/tasksUi.boot.test.js
 tests/templateAdmin.listSource.test.js
 tests/templateRenderService.test.js
 tests/tenant.test.js
+tests/tenantAlertMail.mysql.test.js
+tests/tenantAlertScripts.test.js
 tests/tenantAmbient.listeners.test.js
 tests/tenantBlankDefaults.appt.test.js
 tests/tenantBlankDefaults.test.js

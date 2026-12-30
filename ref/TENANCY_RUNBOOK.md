@@ -573,6 +573,77 @@ is who does it now.
   `activate <slug> --apply` turns it back. The wired tenant cannot be suspended.
 - **Automates it:** a billing arc calling `suspend()`.
 
+## Alert mail on the platform tenant
+
+What a tenant other than the wired one needs before `lib/alerting.js` can
+mail an alert from its own database, and how the platform tenant is given
+it. Nothing here moves the operator's alerts: that is R2
+(`ref/plans.md`, "Platform tenant: the duties"); this is the ground under it.
+
+**What must exist, in the tenant's own schema.** The environment answers for
+the wired tenant only (`lib/firmConfig.js` `valueFor`), so every line is a row.
+
+| # | What | Where it lives | Who writes it | When it is missing |
+|---|---|---|---|---|
+| 1 | The sweep's job | one `scheduled_jobs` row, `recurring`, internal function `run_error_sweep`, `*/15 * * * *` | `scripts/tenantAlertSweepSeed.js`. Provisioning writes no scheduled job | Failures are never scanned, no digest is built, `alert_last_sweep_at` is never written — and with no heartbeat at all the shell shows no stale banner either |
+| 2 | Recipients | setting `alert_recipients` | `provision --alert-email`, or the operator | The alert is recorded, nobody is mailed, the digest counts as failed and the heartbeat stops |
+| 3 | The sender's address | setting `alert_from_email`, else `email_automations` | the operator | The send throws; same as 2 |
+| 4 | The sender | one `email_credentials` row under that address: provider `smtp`, host, port, user, display name, password stored encrypted, not a marketing sender | the operator, on the tenant's own page. The password is entered there and nowhere else | "No credentials found for sender"; same as 2 |
+| 5 | The time zone | setting `firm_timezone` | provisioning (`--timezone`) | The digest is HELD (`digest_held_reason` `FIRM_TZ_UNSET`) and the platform is told |
+| 6 | Closed days | setting `firm_closed_days` | provisioning (the starter rows, `[]`) | The digest is sent as on an open day |
+| 7 | The app's address | setting `app_url` | provisioning (`--app-host`) | The mail's links and buttons point nowhere |
+| 8 | An enabled superuser | `users` row | `operator-login` (P11) | The mail goes out without its Acknowledge / Resolve buttons |
+| 9 | A text for a critical alert (optional) | setting `alert_critical_sms_to` and a phone line | the operator | A critical alert whose email fails has no second channel but the last-resort one |
+
+Process-wide, not a row: env `CREDENTIALS_ENCRYPTION_KEY` (the password of 4
+is stored and read with it).
+
+**The steps.** The tenant is active and its operator can sign in (P11).
+
+1. Sign in on the platform tenant's app host as `operator`.
+2. Admin → Channels → Senders → **+ New sender**. Provider SMTP; the
+   display name, the mailbox's address, the SMTP host, port and user as the
+   mailbox's provider gives them, and the mailbox's password, typed by the
+   person who holds it. Save (the page asks for the superuser password
+   again).
+3. On that sender, **Test**, to an address the operator reads. A 200 is the
+   relay accepting the handoff; the proof is the mail arriving.
+4. YisraCase Config → Firm → Notifications & routing: **Alert from email** =
+   the sender's address, **Alert recipients** = who reads the alerts (comma
+   separated). Both save although provisioning wrote them as fixed rows.
+   The time zone is not on this page; it is what `provision --timezone` wrote.
+5. A person with root, from a checkout of the landed commit:
+   ```
+   node scripts/tenants.js migrate scripts/tenantAlertSweepSeed.js --only platform           # CHECK
+   node scripts/tenants.js migrate scripts/tenantAlertSweepSeed.js --only platform --apply
+   ```
+   One INSERT, nothing else: no setting, no recipient, no sender, no
+   password. A tenant that has a sweep of its own is answered "nothing to
+   do" and left exactly as it is, also when its row differs (each difference
+   is said); a recurring row that names the sweep in a shape the script does
+   not understand is a NO-GO. Without `--only` it walks every tenant, the
+   wired one first — read its CHECK line before any `--apply`: for a tenant
+   that has its sweep it says "nothing to do", never "1 row to write".
+6. Wait for one run (15 minutes at most), then, read-only:
+   ```
+   node scripts/tenantAlertReadiness.js --database <the tenant's schema>
+   ```
+   It answers eight questions from the tenant's rows — the tables, the sweep
+   is scheduled, the sweep is healthy (heartbeat within 45 minutes), the
+   recipients, the sender is named, the sender can send, a send was accepted
+   (the Test of step 3, or a digest), the time zone — and ends on one line:
+   `GO — tenant N (slug) can deliver alert mail` or a NO-GO naming what
+   fails. It prints no secret and no whole address (`a***@domain`), has no
+   `--apply`, and is run by itself, not through `migrate`.
+
+**Limits.** Readiness cannot know that mail arrived: a relay's "accepted" is a
+handoff. It counts only a plain SMTP sender, since the alert path must not
+depend on Connections. Seed the job once the tenant is active: the job pass
+reschedules a recurring job from the time it was due, so a row that waited
+days for its tenant is run once a minute until it has caught up (harmless for
+the sweep, and true of every recurring job of a tenant that was suspended).
+`routes/alert-test.js` is not a test of any of this (a legacy mock feed).
+
 ## A migration on every tenant
 
 **The standing rule: every migration applied to the wired tenant is run through
