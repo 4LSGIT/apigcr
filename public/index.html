@@ -8145,6 +8145,24 @@
     // (routes/auth.login.js signs `username`). Logout removes the jwt AND
     // blanks this, so a logged-out browser prefills nothing — as intended.
     AUTH_STATE.username = (getJwtPayload(AUTH_STATE.jwt) || {}).username || null;
+    // WHO holds this page: set once the page has had a live session in this
+    // page load -- here, when the token found at boot has not run out, and on
+    // every sign-in (login() below). While it is set, the sign-in box signs
+    // that same person back in and nobody else; anyone else signs out, which
+    // reloads the page (loginBlocking() and login() below). A page that
+    // started with no token, or with one that had run out, has no holder yet.
+    // It is never cleared: only a reload ends it.
+    let PAGE_HOLDER = null;
+    function setPageHolder(token) {
+      let p = null;
+      try { p = getJwtPayload(token); } catch (_) { p = null; }
+      PAGE_HOLDER = {
+        sub: p && p.sub != null ? String(p.sub) : null,
+        username: p && typeof p.username === "string" ? p.username : "",
+        viewAs: !!(p && p.view_as === true)
+      };
+    }
+    if (AUTH_STATE.jwt && !isJwtExpired(AUTH_STATE.jwt)) setPageHolder(AUTH_STATE.jwt);
 
 
     function getJwtPayload(token) {
@@ -8540,16 +8558,29 @@ YC.on('setting:*', '*', (fields, msg) => {
 
 
  async function loginBlocking() {
-  await Swal.fire({
+  // A page with a holder (PAGE_HOLDER) signs that person back in: the name is
+  // fixed and one more button signs out, which reloads the page. Not during
+  // View-as: the person signing back in there is not the user being viewed.
+  const locked = !!(PAGE_HOLDER && PAGE_HOLDER.viewAs !== true && PAGE_HOLDER.username);
+  // Fixed, the name shown is the one this page last signed in with (a person can
+  // rename themselves in Settings), else the token's. Who it IS is decided by
+  // login() from the user id, never from this text.
+  const loginName = locked ? (AUTH_STATE.username || PAGE_HOLDER.username) : (AUTH_STATE.username || "");
+  const result = await Swal.fire({
     title: "Welcome to YisraCase",
+    // The name is data: it is put into the field and the button as text in
+    // willOpen, never written into this markup.
     html: `<div class="yc-stack">
         <img src="assets/icon-192.png"><br>
         <label class="input-label">Username</label>
-        <input id="username" value="${AUTH_STATE.username || ""}">
+        <input id="username"${locked ? " readonly" : ""}>${locked ? `
+        <p class="yc-hint" id="loginLockedHint">Your session ended. Enter your password to carry on where you were.</p>` : ""}
         <br><br>
         <label class="input-label">Password</label>
         <input type="password" id="password"></div>
       `,
+          showCancelButton: locked,
+          cancelButtonText: "Sign out",
           confirmButtonText:
             "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Login&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;",
           showLoaderOnConfirm: true,
@@ -8563,6 +8594,18 @@ YC.on('setting:*', '*', (fields, msg) => {
           // Enter in either field logs in (the deny button is Forgot Password,
           // so Enter must never land on it). No <form> here: implicit
           // submission would not apply anyway.
+          willOpen: (popup) => {
+            const nameEl = popup.querySelector('#username');
+            if (nameEl) nameEl.value = loginName;
+            if (locked) {
+              const out = Swal.getCancelButton();
+              if (out) {
+                out.textContent = `Not ${loginName}? Sign out`;
+                out.style.overflowWrap = "anywhere";   // a long name wraps inside the button
+                out.style.maxWidth = "100%";
+              }
+            }
+          },
           didOpen: () => {
             ['username', 'password'].forEach((id) => {
               const el = document.getElementById(id);
@@ -8621,6 +8664,13 @@ YC.on('setting:*', '*', (fields, msg) => {
       }
     }
   });
+  // "Not <name>? Sign out": the page goes away, so whatever waited for this
+  // sign-in is left waiting and never carries on.
+  if (locked && result && result.dismiss === Swal.DismissReason.cancel) {
+    try { logout(); } catch (_) { }
+    ycLeaveHeldPage();
+    return new Promise(() => { });
+  }
 }
 
 async function login(username, password) {
@@ -8666,9 +8716,30 @@ async function login(username, password) {
           if (!was || !now || was.view_as === true || String(was.sub) !== String(now.sub)) window.ycCodeBox.forget();
         }
       } catch (_) { try { window.ycCodeBox.forget(); } catch (__) { } }
+      // The page has a holder (PAGE_HOLDER): only that person carries on
+      // here. Anyone else is signed in by a reload: the token is stored for
+      // the next page load and never used on this one, and the caller is left
+      // waiting on a page that is going away. A token that cannot be read, a
+      // View-as session, or any throw counts as someone else.
+      if (PAGE_HOLDER) {
+        let same = false;
+        try {
+          const was = getJwtPayload(AUTH_STATE.jwt), now = getJwtPayload(data.token);
+          same = !!was && !!now && was.view_as !== true && PAGE_HOLDER.viewAs !== true
+            && now.sub != null && String(now.sub) === PAGE_HOLDER.sub;
+        } catch (_) { same = false; }
+        if (!same) {
+          try { localStorage.setItem("jwt", data.token); } catch (_) { }
+          try { clearViewAsStorage(); } catch (_) { }
+          try { sessionStorage.removeItem("su_elev"); } catch (_) { }
+          ycLeaveHeldPage();
+          return new Promise(() => { });
+        }
+      }
       // Cache username for next login's prefill; password is never stored.
       AUTH_STATE.username = username;
       AUTH_STATE.jwt = data.token;
+      setPageHolder(data.token);
       // An explicit login always leaves diagnostic mode.
       clearViewAsStorage();
       localStorage.setItem("jwt", data.token);
@@ -9442,6 +9513,8 @@ async function initAuth() {
       _wsSyncQueued = true;
       queueMicrotask(function () {
         _wsSyncQueued = false;
+        // ycLeaveHeldPage() below sets this: the address is no longer the workspace's to write.
+        if (syncWorkspaceUrl.leaving === true) return;
         try {
           history.replaceState(null, "", currentOpenFilesUrl());
         } catch (_) {}
@@ -9454,6 +9527,32 @@ async function initAuth() {
           if (typeof refresh === "function") refresh();
         } catch (_) {}
       });
+    }
+
+    // A held page handed to someone else (loginBlocking's "Not <name>? Sign
+    // out" and login()'s check; NOT the header's Log Out): the next page load
+    // must not rebuild the last person's workspace. The address bar is a live
+    // copy of it and the file names sit in sessionStorage, so the names are
+    // dropped and the page is replaced by this same path with nothing in the
+    // query but a filed-code or draft link (?snippet= / ?draft=, digits: those
+    // are for whoever signs in, and the server answers only their owner).
+    // Root-relative, so the same origin by construction. From here on
+    // syncWorkspaceUrl() writes nothing.
+    function ycLeaveHeldPage() {
+      syncWorkspaceUrl.leaving = true;
+      try { sessionStorage.removeItem(YC_LABEL_KEY); } catch (_) { }
+      let to = "/";
+      try {
+        const from = new URL(location.href);
+        const u = new URL(from.origin + from.pathname);
+        ["snippet", "draft"].forEach((k) => from.searchParams.getAll(k).forEach((v) => {
+          if (/^\d+$/.test(v)) u.searchParams.append(k, v);
+        }));
+        // No fragment: an address that differs from the current one by its fragment alone, or not at all with
+        // one, is a move within the page — the browser would not load it afresh.
+        to = u.pathname + u.search;
+      } catch (_) { to = "/"; }
+      location.replace(to);
     }
 
     function enableWorkspaceUrlSync() {

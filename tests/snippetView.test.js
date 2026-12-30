@@ -215,7 +215,7 @@ describe('the shell (public/index.html): where the view is loaded, opened and fo
   });
   test('a sign-in as someone else closes a view that is open (the session ran out, another person typed their name); the same person keeps it; a link nobody opened is left for whoever signs in', () => {
     const login = INDEX.slice(INDEX.indexOf('async function login(username, password) {'), INDEX.indexOf('// ── Sending while the firm is closed'));
-    const a = login.indexOf('// A filed snippet on screen belongs to whoever opened it'), b = login.indexOf("// Cache username for next login's prefill");
+    const a = login.indexOf('// A filed snippet on screen belongs to whoever opened it'), b = login.indexOf('// The page has a holder (PAGE_HOLDER): only that person carries on');
     expect(a).toBeGreaterThan(-1);
     expect(b).toBeGreaterThan(a);
     expect(login.indexOf('AUTH_STATE.jwt = data.token;')).toBeGreaterThan(b);      // decided BEFORE the old token is replaced
@@ -237,12 +237,25 @@ describe('the shell (public/index.html): where the view is loaded, opened and fo
     block({}, { jwt: 'old' }, () => null, { token: 'new' });                            // the module not loaded: nothing thrown
   });
   test('signing in happens on this page, without a navigation: the login is a dialog that posts /login and stores only the token', () => {
+    // Neither navigates itself. Each leaves the page in ONE place, through ycLeaveHeldPage(), and only where the page
+    // already has a holder: a sign-in as someone else, and "Not <name>? Sign out". That keeps ?snippet= and ?draft=
+    // (tests/reloginLock.test.js).
+    const NAV = /location\.(assign|replace|reload|href)|history\./;
     const login = INDEX.slice(INDEX.indexOf('async function login(username, password) {'), INDEX.indexOf('// ── Sending while the firm is closed'));
     expect(login).toContain('await fetch("/login", {');
-    expect(login).not.toMatch(/location\.(assign|replace|reload|href)/);
+    expect(login).not.toMatch(NAV);
+    const la = login.indexOf('      if (PAGE_HOLDER) {'), lb = login.indexOf("      // Cache username for next login's prefill");
+    expect(la).toBeGreaterThan(-1);
+    expect(lb).toBeGreaterThan(la);
+    expect(login.match(/ycLeaveHeldPage\(\)/g).length).toBe(1);
+    expect(login.slice(la, lb)).toContain('ycLeaveHeldPage();');
     const blocking = INDEX.slice(INDEX.indexOf('async function loginBlocking() {'), INDEX.indexOf('async function login(username, password) {'));
     expect(blocking).toContain('await Swal.fire({');
-    expect(blocking).not.toMatch(/location\.(assign|replace|reload|href)/);
+    expect(blocking).not.toMatch(NAV);
+    const ba = blocking.indexOf('  if (locked && result && result.dismiss === Swal.DismissReason.cancel) {');
+    expect(ba).toBeGreaterThan(-1);
+    expect(blocking.match(/ycLeaveHeldPage\(\)/g).length).toBe(1);
+    expect(blocking.slice(ba)).toContain('ycLeaveHeldPage();');
   });
   test('nothing else in public/ can open it: no launcher item, no pane, no other script names the module', () => {
     const hits = [];

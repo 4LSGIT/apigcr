@@ -107,9 +107,9 @@ function fixtureFor(urlPath) {
 
 /** Unsigned JWT-shaped token with a far-future exp. The shell only decodes
  *  the payload (exp, username) — it never verifies a signature. */
-function fakeJwt() {
+function fakeJwt(claims = {}) {
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ userId: 1, username: 'layout-test', exp: 4102444800 })}.x`;
+  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ userId: 1, username: 'layout-test', exp: 4102444800, ...claims })}.x`;
 }
 
 /** The real routes/manuals.js with its one dependency outside express/fs —

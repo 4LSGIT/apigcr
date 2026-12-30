@@ -1724,6 +1724,34 @@ async function walk(page, W, record) {
       }
       await page.evaluate(() => window.ycDraftView && ycDraftView.close()); await sleep(200);
     }
+
+    // The sign-in box on a page somebody holds (public/index.html loginBlocking): the name fixed, the hint under it
+    // and the third button, "Not <name>? Sign out", with a 40-character unbroken username. The holder is whoever's
+    // token the page booted with, so this is a page load of its own with that token in place of the walk's; the
+    // box is then opened the way an ended session opens it. The step fails when the box is not the fixed one.
+    {
+      const longName = 'averylongusernameofexactlyfortyletters12';
+      const { identifier } = await page.evaluateOnNewDocument((jwt) => { try { localStorage.setItem('jwt', jwt); } catch (_) { } }, fakeJwt({ sub: 1, username: longName }));
+      try {
+        await page.goto(new URL('/', page.url()).href, { waitUntil: 'networkidle2' });
+        await page.waitForFunction(() => window.firmData && document.getElementById('appSidebar').style.display === 'flex', { timeout: 15000 });
+        await page.evaluate(() => { loginBlocking(); });
+        const drawn = await page.waitForFunction(() => !!document.querySelector('.swal2-popup #password'), { timeout: 10000 }).then(() => true, () => false);
+        await sleep(400);
+        const lm = await measure(page, null);
+        const asMeant = drawn && await page.evaluate((longName) => {
+          const shown = (n) => !!n && n.getBoundingClientRect().height > 0;
+          const name = document.getElementById('username'), out = Swal.getCancelButton();
+          return name.readOnly === true && name.value === longName && shown(document.getElementById('loginLockedHint'))
+            && shown(out) && out.textContent === `Not ${longName}? Sign out` && shown(Swal.getDenyButton()) && shown(Swal.getConfirmButton());
+        }, longName);
+        lm.boxes = asMeant ? [await page.evaluate(measureBox, '.swal2-popup .swal2-actions'), await page.evaluate(measureBox, '.swal2-popup .swal2-cancel')]
+          : [{ sel: drawn ? '.swal2-popup (the sign-in box is not the fixed one)' : '.swal2-popup (the sign-in box was not drawn)', missing: true }];
+        await record('dialog:relogin-locked', lm, await shot('dialog_relogin_locked'));
+      } finally {
+        await page.removeScriptToEvaluateOnNewDocument(identifier);
+      }
+    }
   }
 }
 

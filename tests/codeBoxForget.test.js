@@ -474,7 +474,7 @@ describe('the shell (public/index.html): when the Code window is forgotten', () 
   const tok = (payload) => 'h.' + Buffer.from(JSON.stringify(payload)).toString('base64url') + '.s';
 
   const loginBlock = () => {
-    const a = LOGIN.indexOf('// And for the Code window, open or closed'), b = LOGIN.indexOf("// Cache username for next login's prefill");
+    const a = LOGIN.indexOf('// And for the Code window, open or closed'), b = LOGIN.indexOf('// The page has a holder (PAGE_HOLDER): only that person carries on');
     expect(a).toBeGreaterThan(-1);
     expect(b).toBeGreaterThan(a);
     return new Function('window', 'AUTH_STATE', 'getJwtPayload', 'data', LOGIN.slice(a, b));

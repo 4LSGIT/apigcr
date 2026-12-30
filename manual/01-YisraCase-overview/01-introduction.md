@@ -133,6 +133,16 @@ another website, a list that opens a small menu of several, or a page of tiles
 like More Features, listed under **Mine** in All and the search. See
 [Your own launcher](15-your-launcher.md).
 
+### When your session ends
+
+After a while YisraCase asks for your password again. On a page you were
+already working in, your name is filled in and cannot be changed: type your
+password and carry on where you were, with your open tabs as you left them.
+If you are someone else, press **Not *name*? Sign out**. That signs the last
+person out and loads the page afresh without their open files, so you sign in
+on a clean page. If the browser asks whether to leave the page, choose
+**Leave**.
+
 ### On a phone
 
 YisraCase works at phone width; a few things look different:
