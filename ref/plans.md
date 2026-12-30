@@ -5033,6 +5033,33 @@ appointment came from"). The rest:
   mediation case resolves back to Intake and sits unstaged); optionally a `Mediation` key in
   `storage_folders` (the default path gives `Potential - Mediation`).
 
+## From the storage-seam arc — the uploads and archive buckets are named by a setting (2026-12-30) — a gate before any customer superuser
+
+- **A tenant names its own uploads bucket and its own comms archive bucket, and nothing
+  checks the name.** `gcs_bucket` (read in `services/storageService.js`,
+  `routes/api.assets.js`, `routes/api.videos.js`) and `comms_archive_bucket`
+  (`services/commsArchiveService.js` `bucketName()`) are read with the ambient tenant's
+  `cfg()`. Both are console-edited settings, so a tenant's superuser writes the row in
+  their own database, and one service account serves every tenant. A tenant that names
+  another tenant's bucket could write and delete in that tenant's uploads bucket, and
+  ask for signed links to its archive objects: archive names are built from ids and the
+  year and month, so rows with matching ids in the tenant's own tables would produce
+  them. Found by TEN_MAN in a tenancy sweep and confirmed against the code; the attack
+  itself was not run. Nothing is exposed today: Fred holds the only superuser on every
+  tenant. **It is closed before a customer superuser exists.**
+- **The fix is the document bucket's pattern, not a platform-only setting**, because the
+  value does differ by tenant: the name lives on the platform registry, one holder per
+  bucket, a name two rows hold given to neither, the implicit tenant's from env, and it
+  is read through a `tenantDb.docBucketFor`-style call before the first await. The
+  registry columns, `lib/tenant.js` `record()` and the `yc_master` migration are
+  TEN_MAN's; the four readers, the settings registry rows (the two keys leave it or
+  become read-only reflections of the registry) and the tests are this arc's. Until
+  then neither key is safe to leave writable on a tenant whose superuser is not Fred.
+- **Check when it is built:** whether the demo tenant holds either row today
+  (`app_settings` is denied to every key: SU console). A sweep by the storage client's
+  `.bucket(` on 2026-12-30 found no reader of a bucket name beyond these four files and
+  the document provider, which already reads the registry; run it again then.
+
 ## From the storage-seam arc — D5c-2d client uploads by key (2026-12-29) — deferred
 
 - **A client's object nobody reported stays in the bucket with no row.** The file is
