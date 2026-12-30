@@ -122,12 +122,46 @@ describe('lib/tenantDb.tenantFor', () => {
     });
   });
 
-  test('uploadsBucketFor and archiveBucketFor (the registry\'s names, tenancy TB1) have NO caller yet: the uploads and comms-archive readers still read their settings', () => {
-    // The slice that moves a reader (services/storageService.js, routes/api.assets.js, routes/api.videos.js,
-    // services/commsArchiveService.js) lists it here — one line per reader, before the first await of the call.
+  test('uploadsBucketFor and archiveBucketFor (the registry\'s names) are asked by the readers of an uploads or comms-archive bucket — these lines, and nothing else (tenancy TB2)', () => {
+    // Whose BUCKET — the handle's tenant, else the ambient one, asked strictly inside the getter. A reader with a db
+    // hands it over (the request's, or its caller's); the archive service holds none and asks for the ambient tenant.
     expect(callers(/(?:uploads|archive)BucketFor\(/)).toEqual({
       'lib/tenantDb.js': ['function uploadsBucketFor(handle, what) {', 'function archiveBucketFor(handle, what) {'],
+      'routes/api.assets.js': ["if (require('../lib/tenantDb').uploadsBucketFor(req.db, 'api.assets.upload')) return false;"],
+      'routes/api.videos.js': ["const bucketName = require('../lib/tenantDb').uploadsBucketFor(req.db, 'api.videos.uploadAsset');"],
+      'services/commsArchiveService.js': ["const name = require('../lib/tenantDb').archiveBucketFor(null, 'commsArchive.bucket');"],
+      'services/storageService.js': ["const bucketName = require('../lib/tenantDb').uploadsBucketFor(db, 'storageService.bucket');"],
     });
+    // every use of the Cloud Storage client's bucket() in the app: the name is always one a registry getter gave
+    expect(callers(/\.bucket\(/)).toEqual({
+      'routes/api.videos.js': ['const bucket  = storage.bucket(bucketName);'],
+      'services/commsArchiveService.js': [
+        '_storage().bucket(bucket).iam.testPermissions([...REQUIRED_PERMISSIONS]),',
+        '_storage().bucket(bucket).getFiles({ prefix, autoPaginate: false, maxResults: 10 }),',
+        'const file = _storage().bucket(bucket).file(objectName);',
+        'const file = _storage().bucket(bucket).file(objectName);',
+        'const src = _storage().bucket(bucket).file(objectName).createReadStream({ start: 0, end: want - 1, validation: false });',
+        'const src = _storage().bucket(bucket).file(objectName).createReadStream({ validation: false });',
+        'const [yes] = await _bounded(_storage().bucket(bucket).file(objectName).exists(),',
+        'await _bounded(_storage().bucket(bucket).file(objectName).delete({ ignoreNotFound: true }),',
+        'const [url] = await _storage().bucket(bucket).file(objectName).getSignedUrl({',
+      ],
+      'services/gcsDocumentProvider.js': ['const _bucket = (db) => _storage().bucket(bucketName(db));'],
+      'services/storageService.js': ['await storage.bucket(bucketName).file(gcsName).save(buffer, {', 'const bucket  = storage.bucket(bucketName);', 'await storage.bucket(bucketName).file(objectName).delete();'],
+    });
+    // the two routes ask in the route's own synchronous frame, before a byte of the body is read
+    const assets = codeOf('routes/api.assets.js');
+    const dispatch = assets.slice(assets.indexOf('function dispatchUpload('), assets.indexOf('function handleMultipart('));
+    expect(dispatch.match(/if \(noBucket\(req, res\)\) return;/g)).toHaveLength(2);
+    expect(dispatch.indexOf('if (noBucket(req, res)) return;')).toBeLessThan(dispatch.indexOf('handleMultipart(req'));
+    expect(dispatch.lastIndexOf('if (noBucket(req, res)) return;')).toBeLessThan(dispatch.indexOf('handleBase64(req'));
+    expect(dispatch.lastIndexOf('if (noBucket(req, res)) return;')).toBeGreaterThan(dispatch.indexOf('handleMultipart(req'));
+    expect(assets.match(/\bdb:\s+req\.db,/g)).toHaveLength(2);        // putStream and putBuffer are each handed the request's db
+    const videos = codeOf('routes/api.videos.js');
+    const upload = videos.slice(videos.indexOf("router.post('/api/videos/upload-asset'"));
+    expect(upload.indexOf('uploadsBucketFor(')).toBeGreaterThan(-1);
+    expect(upload.indexOf('uploadsBucketFor(')).toBeLessThan(upload.indexOf('Busboy('));
+    expect(upload.indexOf('uploadsBucketFor(')).toBeLessThan(upload.indexOf('req.pipe('));
     // all three answer through ONE strict read of the record
     expect(callers(/\bbucketFor\(/)).toEqual({
       'lib/tenantDb.js': ['function bucketFor(handle, what, field) {', "return bucketFor(handle, what, 'docBucket');", "return bucketFor(handle, what, 'uploadsBucket');", "return bucketFor(handle, what, 'archiveBucket');"],

@@ -246,7 +246,10 @@ router.delete('/api/videos/:id', jwtOrApiKey, async (req, res) => {
 
 router.post('/api/videos/upload-asset', jwtOrApiKey, (req, res) => {
   const userId     = req.auth?.userId;
-  const bucketName = require('../lib/firmConfig').cfg('gcs_bucket');
+  // The tenant's uploads bucket by its name on the platform registry
+  // (lib/tenantDb.js uploadsBucketFor) — never a setting. Asked here, before
+  // anything is read; every listener below uses this captured name.
+  const bucketName = require('../lib/tenantDb').uploadsBucketFor(req.db, 'api.videos.uploadAsset');
   const kind       = req.query.kind || 'unknown';
 
   if (!bucketName) {

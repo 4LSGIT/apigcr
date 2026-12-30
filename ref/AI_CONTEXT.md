@@ -5353,13 +5353,38 @@ land (`git show 48e3cff:ref/AI_CONTEXT.md`, §33).
 ## ═══════════════════════════════════════════════════════════════
 
 **What.** A private, long-retention copy of every call recording, voicemail
-and MMS file the phone providers hold (RingCentral, Quo), in the GCS bucket
-`comms_archive_bucket` (`services/commsArchiveService.js`: put / stat / V4
+and MMS file the phone providers hold (RingCentral, Quo), in the firm's
+private comms-archive bucket (`services/commsArchiveService.js`: put / stat / V4
 signed URL, 5 min for viewers), plus the derived text: AssemblyAI transcripts
 and Claude summaries. Contract and every state machine: `ref/COMMS_ARCHIVE_DESIGN.md`
 (§5 schema, §6 pipeline, §7 access, §8 restrict / purge / redo, §10 alarms).
 Operators: manual 08/09 (transcription, summaries, redo) and 08/10 (where it
 shows, grants, restrict / purge, switch, alerts, health, the Quo re-arm).
+
+**Whose bucket (tenancy TB2, 2026-12-30).** The archive bucket and the uploads
+bucket (`services/storageService.js`, `routes/api.assets.js`,
+`routes/api.videos.js` — world-readable objects, never archive content) are
+named by the PLATFORM REGISTRY, never by a setting: `lib/tenantDb.js`
+`archiveBucketFor(db, what)` / `uploadsBucketFor(db, what)` give the record's
+name (a registry tenant's `yc_master.tenants.archive_bucket` /
+`uploads_bucket`; the environment-wired tenant's env `COMMS_ARCHIVE_BUCKET` /
+`GCS_BUCKET`) or null. One service account serves every tenant and a tenant's
+superuser writes its own `app_settings`, so a name read from a setting let a
+tenant point at another tenant's bucket; `gcs_bucket` and
+`comms_archive_bucket` are retired keys now (`lib/settingsRegistry.js`; not in
+`lib/firmConfig.js`, so `cfg()` of one throws) and a stored row does nothing.
+Invariants: a reader asks the getter BEFORE its first await and keeps the name
+for the whole call (a stream listener never asks again); it hands over the
+`db` it holds (the upload readers: the request's) or asks for the ambient
+tenant (the archive service holds no db) — strictly either way, so no tenant
+is `NO_TENANT` and never the only tenant or the environment's bucket; null is
+the site's old unset refusal (uploads: 500 `GCS_BUCKET not configured`;
+archive: `ARCHIVE_CONFIG`, ourSide, the sweep ends its tick). A new reader of
+either bucket joins the caller inventory in `tests/tenantCaches.sweep.test.js`
+and the per-tenant tests (`tests/uploadsBucket.registry.test.js`,
+`tests/commsArchiveBucket.registry.test.js`); a suite that reaches a real
+reader names the bucket on the record and runs inside the tenant
+(`tests/helpers/tenantBuckets.js`).
 Infra: `ref/INFRA_GCP.md` (bucket, IAM, signing).
 
 **Tables** (each table's COMMENT in `ref/database.sql` is the column truth):
@@ -6238,9 +6263,11 @@ COMMENTs are the schema's documentation).
   an env name it cannot keep — `lib/tenant.js` says it once on
   `console.error` at load, and the alert is the registry loader's.
   `tenantDb.uploadsBucketFor(db, what)`
-  and `archiveBucketFor(db, what)` have `docBucketFor`'s contract and NO
-  caller yet: the four readers still read the settings `gcs_bucket` and
-  `comms_archive_bucket` (`ref/plans.md`).
+  and `archiveBucketFor(db, what)` have `docBucketFor`'s contract. Their
+  callers are the four readers (`storageService`, `api.assets`,
+  `api.videos`, `commsArchiveService`), listed in
+  `tests/tenantCaches.sweep.test.js`; the settings `gcs_bucket` and
+  `comms_archive_bucket` are retired and read by nothing.
 - **Live.** `active` and `suspended` rows are live (`all()`, `byId()`);
   `active()` drops the suspended — the tick fan-out uses it, so a suspended
   firm's jobs do not run. `provisioning`, a row that is gone, or a row set
@@ -7555,7 +7582,7 @@ keeps it"). Hence the second entry is unconditional. A body reader mounted in
 (`routes/api.videos.js`, `routes/api.assets.js` today) re-enters with
 `tenant.run(req.tenant, …)` in its callback before anything there reads the
 ambient — `api.assets` does, on busboy's `file` and `close` (they reach
-`cfg('gcs_bucket')` and the database); `api.videos`' callbacks read neither.
+`tenantDb.uploadsBucketFor` and the database); `api.videos`' callbacks read neither.
 `storageService.putStream` builds its result URL from the bucket it captured
 at the call, never from config inside the write stream's `finish` listener: a
 stream listener runs in the emitter's context, not the request's. A

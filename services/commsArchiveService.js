@@ -4,7 +4,7 @@
  * Comms archive — the PRIVATE bucket's primitive layer.
  * ref/COMMS_ARCHIVE_DESIGN.md §4 (storage), §6.1 step 3 (store), §7 (bytes).
  *
- * NOT services/storageService.js. That module's bucket (gcs_bucket) is
+ * NOT services/storageService.js. That module's bucket (the uploads bucket) is
  * WORLD-READABLE and its objects carry public URLs; archive content (call
  * recordings, MMS, mail) is privileged and is served only through V4 signed
  * URLs issued after a grant check. This file borrows storageService's shape
@@ -12,6 +12,18 @@
  *
  * Pure I/O: no DB, no req/res. The sweeper (services/commsArchiveSweep.js)
  * owns rows and states; this file owns bytes.
+ *
+ * ── WHOSE BUCKET ───────────────────────────────────────────────────────────
+ * The comms-archive bucket of the AMBIENT tenant, by its NAME on the platform
+ * registry (lib/tenantDb.js archiveBucketFor: a registry tenant's row; for
+ * the environment-wired tenant env COMMS_ARCHIVE_BUCKET) — never a setting.
+ * One service account serves every tenant, so a name a tenant could write
+ * would hand it signed links to another tenant's recordings: a
+ * `comms_archive_bucket` row in app_settings is not read. This file holds no
+ * db handle, so the tenant is the ambient one, asked strictly (NO_TENANT
+ * outside every tenant — never the only tenant) and before the first await of
+ * every function here. A tenant with no name there is refused (ARCHIVE_CONFIG,
+ * ourSide), which ends the sweep's tick as an unset bucket always has.
  *
  * ── ERRORS: WHOSE SIDE FAILED ──────────────────────────────────────────────
  * Every failure here is OURS (config, permissions, GCS itself, a GCS call
@@ -190,12 +202,11 @@ function _bounded(promise, ms, what, onTimeout) {
 // Names
 // ─────────────────────────────────────────────────────────────
 
-/** The configured archive bucket. Unset → ourSide throw (fail-closed). */
+/** The ambient tenant's archive bucket, from the platform registry (see WHOSE BUCKET). None → ourSide throw (fail-closed). */
 function bucketName() {
-  // comms_archive_bucket setting → COMMS_ARCHIVE_BUCKET env.
-  const name = require('../lib/firmConfig').cfg('comms_archive_bucket');
+  const name = require('../lib/tenantDb').archiveBucketFor(null, 'commsArchive.bucket');   // deferred require (convention)
   if (!name || !String(name).trim()) {
-    const e = new Error('comms_archive_bucket not configured (COMMS_ARCHIVE_BUCKET)');
+    const e = new Error('comms archive bucket not configured (the platform registry names none for this firm)');
     e.ourSide = true;
     e.code = 'ARCHIVE_CONFIG';
     throw e;

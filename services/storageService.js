@@ -11,18 +11,25 @@
  * world-readable; public URLs are of the form:
  *   https://storage.googleapis.com/<bucket>/<objectName>
  *
- * Environment:
- *   GCS_BUCKET — bucket name (e.g. "uploads.4lsg.com"). Read on every call so a
- *                late-loading env doesn't bake a stale/undefined bucket at require
- *                time (mirrors routes/upload.js + routes/api.videos.js, which both
- *                `new Storage()` per request).
+ * The bucket:
+ *   The uploads bucket of the tenant the call works for, by its NAME on the
+ *   platform registry (lib/tenantDb.js uploadsBucketFor: a registry tenant's
+ *   row; for the environment-wired tenant env GCS_BUCKET) — never a setting.
+ *   One service account serves every tenant, so a name a tenant could write
+ *   would let it write and delete in another tenant's bucket: a `gcs_bucket`
+ *   row in app_settings is not read. Asked at each call, before the call's
+ *   first await, with the caller's `db` when it has one (the handle's tenant
+ *   and the ambient one must agree: TENANT_MISMATCH) and of the ambient tenant
+ *   alone when it has none (NO_TENANT outside every tenant — never the only
+ *   tenant, never the environment's name for another tenant). A tenant with no
+ *   name there is refused ("GCS_BUCKET not configured").
  *
  * Exports:
  *   randomName(originalName)                         -> string
- *   publicUrl(objectName)                            -> string
- *   putBuffer(buffer, opts)                          -> Promise<result>
- *   putStream(readable, opts)                        -> Promise<result>
- *   deleteObject(objectName)                         -> Promise<boolean>
+ *   publicUrl(objectName, db?)                       -> string
+ *   putBuffer(buffer, opts)                          -> Promise<result>     (opts.db)
+ *   putStream(readable, opts)                        -> Promise<result>     (opts.db)
+ *   deleteObject(objectName, db?)                    -> Promise<boolean>
  *
  * `result` shape (matches routes/upload.js + api.videos.js upload contract):
  *   { url, filename, size, mime, uploadedAt }
@@ -39,12 +46,14 @@ const CACHE_CONTROL = 'public, max-age=31536000';
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Resolve the configured bucket name, throwing a consistent error if absent.
+ * The uploads bucket of the tenant code holding `db` works for (see "The
+ * bucket" in the header), throwing a consistent error if it has none.
+ * Synchronous: call it before the first await of the function that needs it.
+ * @param {object} [db] the caller's database handle, when it has one
  * @returns {string}
  */
-function requireBucketName() {
-  // gcs_bucket setting → GCS_BUCKET env.
-  const bucketName = require('../lib/firmConfig').cfg('gcs_bucket');
+function requireBucketName(db) {
+  const bucketName = require('../lib/tenantDb').uploadsBucketFor(db, 'storageService.bucket');   // deferred require (convention)
   if (!bucketName) throw new Error('GCS_BUCKET not configured');
   return bucketName;
 }
@@ -84,10 +93,11 @@ function randomName(originalName) {
 /**
  * Public, world-readable URL for an object in the configured bucket.
  * @param {string} objectName
+ * @param {object} [db]
  * @returns {string}
  */
-function publicUrl(objectName) {
-  const bucketName = requireBucketName();
+function publicUrl(objectName, db) {
+  const bucketName = requireBucketName(db);
   return `https://storage.googleapis.com/${bucketName}/${objectName}`;
 }
 
@@ -105,7 +115,7 @@ function publicUrl(objectName) {
  */
 async function putBuffer(buffer, opts = {}) {
   const { originalName, mime, maxBytes, uploadedBy } = opts;
-  const bucketName = requireBucketName();
+  const bucketName = requireBucketName(opts.db);
 
   if (Number.isFinite(maxBytes) && buffer.length > maxBytes) {
     const err = new Error(`File exceeds ${maxBytes} byte limit`);
@@ -124,7 +134,9 @@ async function putBuffer(buffer, opts = {}) {
   });
 
   return {
-    url:        publicUrl(gcsName),
+    // The bucket this upload was WRITTEN to (captured above, before the
+    // await) — not publicUrl(), which would ask for the tenant again.
+    url:        `https://storage.googleapis.com/${bucketName}/${gcsName}`,
     filename:   gcsName,
     size:       buffer.length,
     mime:       mime || null,
@@ -158,7 +170,7 @@ function putStream(readable, opts = {}) {
   return new Promise((resolve, reject) => {
     let bucketName;
     try {
-      bucketName = requireBucketName();
+      bucketName = requireBucketName(opts.db);
     } catch (err) {
       return reject(err);
     }
@@ -229,7 +241,7 @@ function putStream(readable, opts = {}) {
       if (limitExceeded) return;
       settleResolve({
         // Built from the bucket this upload was WRITTEN to (captured above) —
-        // not publicUrl(), which reads config again: a stream listener runs
+        // not publicUrl(), which asks for the tenant again: a stream listener runs
         // in whatever context the stream emits from, where the tenant ambient
         // may be gone or another request's (lib/tenant.js, "the other hazard").
         url:        `https://storage.googleapis.com/${bucketName}/${gcsName}`,
@@ -247,11 +259,12 @@ function putStream(readable, opts = {}) {
 /**
  * Delete an object from the configured bucket.
  * @param {string} objectName
+ * @param {object} [db]
  * @returns {Promise<boolean>} true if deleted, false if it was already gone (404).
  * @throws on any non-404 error.
  */
-async function deleteObject(objectName) {
-  const bucketName = requireBucketName();
+async function deleteObject(objectName, db) {
+  const bucketName = requireBucketName(db);
   const storage    = new Storage();
   try {
     await storage.bucket(bucketName).file(objectName).delete();

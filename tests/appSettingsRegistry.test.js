@@ -737,7 +737,9 @@ describe('POST /api/app-settings', () => {
     const cases = [['firm_attorney_name', 'YisraCase Config → Firm'], ['firm_name', 'YisraCase Config → Firm'],
       ['portal_live', 'Portal Manager → Settings'], ['fe-lead_sources', 'YisraCase Config (Lists / Types & Subtypes)'],
       ['cloud_tasks_enabled', 'YisraCase Config → System'], ['comms_archive_enabled', 'YisraCase Config → System'],
-      ['cta_default_timeout_once', 'CTA Links'], ['quo_api_key', 'the SU db console'], ['gcs_bucket', 'YisraCase Config → System']];
+      ['cta_default_timeout_once', 'CTA Links'], ['quo_api_key', 'the SU db console'], ['operator_access', 'YisraCase Config → System'],
+      // retired (the buckets are the platform registry's): no row can be made through the API
+      ['gcs_bucket', 'the SU db console'], ['comms_archive_bucket', 'the SU db console']];
     for (const [key, home] of cases) {
       const db = world({ rows: ROWS() });
       const r = await POST(db, { key, value: 'x' });

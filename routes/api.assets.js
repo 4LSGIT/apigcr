@@ -134,13 +134,24 @@ async function registerAsset(req, uploadResult, originalName, merged, policy) {
 //            until busboy runs; from body for the JSON path).
 // `policy` = { defaultCollection, resolveRegister(merged), buildResponse(result,id) }
 
+// No uploads bucket for this tenant on the platform registry (lib/tenantDb.js
+// uploadsBucketFor — never a setting) → the refusal, before a byte is read.
+// Asked here, in the route's own synchronous frame.
+function noBucket(req, res) {
+  if (require('../lib/tenantDb').uploadsBucketFor(req.db, 'api.assets.upload')) return false;
+  res.status(500).json({ error: 'GCS_BUCKET not configured' });
+  return true;
+}
+
 function dispatchUpload(req, res, policy, cfg) {
   const ctype = String(req.headers['content-type'] || '').toLowerCase();
 
   if (ctype.startsWith('multipart/form-data')) {
+    if (noBucket(req, res)) return;
     return handleMultipart(req, res, policy, cfg);
   }
   if (req.body && typeof req.body.image === 'string' && req.body.image.length) {
+    if (noBucket(req, res)) return;
     return handleBase64(req, res, policy, cfg);
   }
   return res.status(400).json({
@@ -157,10 +168,6 @@ function dispatchUpload(req, res, policy, cfg) {
 // removes any dependence on multipart part ordering. Single-respond guard mirrors
 // routes/api.videos.js.
 function handleMultipart(req, res, policy, cfg) {
-  if (!require('../lib/firmConfig').cfg('gcs_bucket')) {
-    return res.status(500).json({ error: 'GCS_BUCKET not configured' });
-  }
-
   let bb;
   try {
     bb = Busboy({
@@ -213,9 +220,9 @@ function handleMultipart(req, res, policy, cfg) {
   // busboy's callbacks run from the request stream's events — in the
   // connection's async context, where the tenant ambient server.js entered is
   // GONE when the body arrives after the route attached (measured:
-  // tests/tenantAmbient.listeners.test.js). Two of them go on to read config
-  // and write the database (putStream → cfg('gcs_bucket'); maybeFinalize →
-  // assetService.create), so each re-enters the tenant kept on the request,
+  // tests/tenantAmbient.listeners.test.js). Two of them go on to ask for the
+  // tenant and write the database (putStream → uploadsBucketFor; maybeFinalize
+  // → assetService.create), so each re-enters the tenant kept on the request,
   // which survives everything. A router mounted without server.js's resolve
   // has none: nothing to enter, the callback runs as it is.
   const inTenant = (fn) => (...args) => (req.tenant ? tenant.run(req.tenant, fn, ...args) : fn(...args));
@@ -246,6 +253,7 @@ function handleMultipart(req, res, policy, cfg) {
       mime:         mimeType,
       maxBytes:     cfg.maxBytes,
       uploadedBy:   req.auth.userId,
+      db:           req.db,
     }).then(result => {
       uploadResult = result;
       uploadDone   = true;
@@ -281,10 +289,6 @@ function handleMultipart(req, res, policy, cfg) {
 
 // ── Base64 JSON path (buffer → storageService.putBuffer) ──
 async function handleBase64(req, res, policy, cfg) {
-  if (!require('../lib/firmConfig').cfg('gcs_bucket')) {
-    return res.status(500).json({ error: 'GCS_BUCKET not configured' });
-  }
-
   const b            = req.body || {};
   const buffer       = Buffer.from(b.image, 'base64');
   const originalName  = b.filename || 'upload.png';
@@ -301,6 +305,7 @@ async function handleBase64(req, res, policy, cfg) {
       mime,
       maxBytes:   cfg.maxBytes,
       uploadedBy: req.auth.userId,
+      db:         req.db,
     });
   } catch (err) {
     if (err && err.code === 'LIMIT') {

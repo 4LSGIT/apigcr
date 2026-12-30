@@ -55,6 +55,10 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const daysAgo = (n) => new Date(Date.now() - n * 86400_000);
 
 maybe('comms archive S1b on real MySQL', () => {
+  // The archive's bucket is the platform registry's name for the AMBIENT tenant, asked strictly
+  // (services/commsArchiveService.js WHOSE BUCKET): every test body runs inside the tenant, as a tick does.
+  const { setBucket, testsIn, requestIn } = require('./helpers/tenantBuckets');
+  const test = testsIn();
   const PW_HASH = require('bcrypt').hashSync('s1b-test-password', 4);  // S4: purge re-checks the caller's password
   const mysql   = require('mysql2/promise');
   const express = require('express');
@@ -147,6 +151,7 @@ maybe('comms archive S1b on real MySQL', () => {
     }
     const app = express();
     app.use(express.json());
+    app.use(requestIn());
     app.use((req, _res, next) => { req.db = pool; next(); });
     app.use(router);
     await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
@@ -181,7 +186,7 @@ maybe('comms archive S1b on real MySQL', () => {
     await q("UPDATE app_settings SET `value` = '1' WHERE `key` = 'comms_archive_admins'");
     gcs = fakeStorage();
     archive._test.setStorage(gcs.storage);
-    process.env.COMMS_ARCHIVE_BUCKET = 'lsg-yc-comms-archive-test';
+    setBucket('archiveBucket', 'lsg-yc-comms-archive-test');
     rcF = makeRc();
     quoF = makeQuo();
   });

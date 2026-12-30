@@ -64,6 +64,10 @@ const GOOD = {
 };
 
 maybe('comms archive S3 summaries on real MySQL', () => {
+  // The archive's bucket is the platform registry's name for the AMBIENT tenant, asked strictly
+  // (services/commsArchiveService.js WHOSE BUCKET): every test body runs inside the tenant, as a tick does.
+  const { setBucket, testsIn } = require('./helpers/tenantBuckets');
+  const test = testsIn();
   const mysql   = require('mysql2/promise');
   const { fakeStorage } = require('./helpers/fakeGcs');
   const schema  = require('./helpers/commsArchiveSchema');
@@ -171,7 +175,7 @@ maybe('comms archive S3 summaries on real MySQL', () => {
       (9, 'gone', 'Gone', 'Gone', 'Person', 'GP', 'disabled', 'staff', 0),
       (10, 'mixed', 'Mixed', 'Mixed', 'Bot', 'MB', 'authorized', 'staff,automation', 0),
       (11, 'norole', 'NoRole', 'No', 'Role', 'NR', 'authorized', '', 0)`);
-    process.env.COMMS_ARCHIVE_BUCKET = 'lsg-yc-comms-archive-test';
+    setBucket('archiveBucket', 'lsg-yc-comms-archive-test');
     gcs = fakeStorage();
     archive._test.setStorage(gcs.storage);
     api = makeApi();

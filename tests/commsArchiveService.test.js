@@ -18,14 +18,17 @@ jest.mock('../lib/credentialInjection', () => ({
 }));
 const { buildHeadersForCredential } = require('../lib/credentialInjection');
 
-const archive = require('../services/commsArchiveService');
+// The bucket is the platform registry's name for the AMBIENT tenant (strict): every call here is made
+// inside the tenant, and the name is put on its record — tests/commsArchiveBucket.registry.test.js pins that rule.
+const { setBucket, moduleIn } = require('./helpers/tenantBuckets');
+const archive = moduleIn(require('../services/commsArchiveService'));
 const rc = require('../services/adapters/phone/ringcentral');
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 let gcs;
 beforeEach(() => {
-  process.env.COMMS_ARCHIVE_BUCKET = 'lsg-yc-comms-archive-test';
+  setBucket('archiveBucket', 'lsg-yc-comms-archive-test');
   gcs = fakeStorage();
   archive._test.setStorage(gcs.storage);
 });
@@ -53,13 +56,13 @@ describe('names and types', () => {
   });
 
   test('bucket unset → our-side ARCHIVE_CONFIG throw (fail-closed), never the public bucket', () => {
-    delete process.env.COMMS_ARCHIVE_BUCKET;
-    process.env.GCS_BUCKET = 'uploads.public.example';
+    setBucket('archiveBucket', null);
+    setBucket('uploadsBucket', 'uploads.public.example');
     let e;
     try { archive.bucketName(); } catch (x) { e = x; }
     expect(e && e.ourSide).toBe(true);
     expect(e.code).toBe('ARCHIVE_CONFIG');
-    delete process.env.GCS_BUCKET;
+    setBucket('uploadsBucket', null);
   });
 });
 

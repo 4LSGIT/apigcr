@@ -199,8 +199,8 @@ export command). Non-secret values inline.
   `FIRM_EMAIL=office@4lsg.com`, `FIRM_URL=https://legalsolutions.group`,
   `FIRM_LOG=<hosted logo png URL>`
 - **GCP wiring:** `GCS_BUCKET=uploads.4lsg.com`, `CLOUD_TASKS_LOCATION=us-east1`,
-  `CLOUD_TASKS_QUEUE=yc-jobs`, `COMMS_ARCHIVE_BUCKET=lsg-yc-comms-archive` (firmConfig
-  `comms_archive_bucket`)
+  `CLOUD_TASKS_QUEUE=yc-jobs`, `COMMS_ARCHIVE_BUCKET=lsg-yc-comms-archive` (both bucket
+  names are read as the wired tenant's registry record, below — not as settings)
 - **Maintenance (all UNSET in prod; set only on a maintenance revision — §9):**
   `MAINTENANCE_MODE=1` turns the gate on (`lib/maintenance.js`); optional
   `MAINTENANCE_MESSAGE` (text on the 503 page/JSON), `MAINTENANCE_RETRY_AFTER`
@@ -276,9 +276,11 @@ export command). Non-secret values inline.
   `archiveBucket`; `tenantDb.uploadsBucketFor()` / `archiveBucketFor()`), judged the same
   way — a value that is no bucket name, or one name typed for two of the three, is that
   bucket missing from the record, one log line and one `tenant_registry_bad_bucket` alert.
-  Nothing reads the record's two names yet: uploads and the archive still read the setting
-  (`gcs_bucket`, `comms_archive_bucket`), then the env. Before the readers move, the three
-  env names must be three different buckets, as they are.
+  The record's two names are the ONLY source uploads and the comms archive read (the
+  settings `gcs_bucket` and `comms_archive_bucket` are retired and a stored row does
+  nothing), so an env name that is unset or cannot be kept stops the firm's uploads or its
+  archive: the three env names stay set, and stay three different buckets. Moving the firm
+  to another bucket is a change of the env name and a deploy.
 - **Alerting:** `ALERT_LAST_RESORT_URL` (secret — the URL is the credential) — the
   last-resort webhook `lib/alertLastResort.js` posts a fixed, content-free JSON to when a
   CRITICAL alert's email and SMS both failed (the database down is the main case). A

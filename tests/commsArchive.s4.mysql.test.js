@@ -62,6 +62,10 @@ const L1 = '2485592400', L4 = '2486213656', L6 = '2484179800';
 const U = { SS: 1, ATT: 2, GRANTED: 3, NOBODY: 4, SU: 6, NOHASH: 8 };
 
 maybe('comms archive S4 on real MySQL', () => {
+  // The archive's bucket is the platform registry's name for the AMBIENT tenant, asked strictly
+  // (services/commsArchiveService.js WHOSE BUCKET): every test body runs inside the tenant, as a tick does.
+  const { setBucket, testsIn, requestIn } = require('./helpers/tenantBuckets');
+  const test = testsIn();
   const mysql   = require('mysql2/promise');
   const express = require('express');
   const jwt     = require('jsonwebtoken');
@@ -146,6 +150,7 @@ maybe('comms archive S4 on real MySQL', () => {
     HASH = await bcrypt.hash(PW, 4);
     const app = express();
     app.use(express.json());
+    app.use(requestIn());
     app.use((req, _res, next) => { req.db = pool; next(); });
     app.use(archiveRouter);
     app.use(phoneRouter);
@@ -195,7 +200,7 @@ maybe('comms archive S4 on real MySQL', () => {
     await q("UPDATE app_settings SET `value` = '1' WHERE `key` = 'comms_archive_admins'");
     gcs = fakeStorage();
     archive._test.setStorage(gcs.storage);
-    process.env.COMMS_ARCHIVE_BUCKET = 'lsg-yc-comms-archive-test';
+    setBucket('archiveBucket', 'lsg-yc-comms-archive-test');
 
     S = {};
     S.call1 = await ev({ at: T0 });                                                             // RC call, line 1

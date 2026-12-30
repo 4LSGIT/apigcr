@@ -7,15 +7,17 @@
 //
 // Why: a stream listener runs in whatever async context the stream emits
 // from. For an upload that is the GCS client's, not the request's: the tenant
-// ambient there may be gone (with two tenants a config read then throws
+// ambient there may be gone (a read of the tenant's bucket then throws
 // NO_TENANT inside an emit — an uncaught exception, not a failed upload) or
 // be ANOTHER request's (the URL would name that tenant's bucket for an object
 // that is not in it).
 //
 // @google-cloud/storage is mocked: the write stream is a real Writable this
 // suite holds, and 'finish' is emitted BY THE TEST from the context it
-// chooses. Settings come from fake handles through the real lib/firmConfig.
-// No pool, no network. Every wait is bounded (2 s).
+// chooses. Each tenant's bucket is its registry record's (lib/tenantDb.js
+// uploadsBucketFor, tenancy TB2 — tests/uploadsBucket.registry.test.js pins
+// whose bucket); the settings each hold the OTHER tenant's name and are not
+// read. No pool, no network. Every wait is bounded (2 s).
 'use strict';
 
 const { Writable, PassThrough } = require('stream');
@@ -45,8 +47,9 @@ const tenant = require('../lib/tenant');
 const firmConfig = require('../lib/firmConfig');
 const storageService = require('../services/storageService');
 
+const { setBucket } = require('./helpers/tenantBuckets');
 const ONE = tenant.implicit();
-const TWO = tenant._test({ add: { id: 2, slug: 'tenant-two' } });
+const TWO = tenant._test({ add: { id: 2, slug: 'tenant-two', record: { uploadsBucket: 'bucket-two' } } });
 const settings = (bucket) => ({ query: async () => [[{ key: 'gcs_bucket', value: bucket }]] });
 
 function bounded(promise, ms = 2000) {
@@ -56,13 +59,14 @@ function bounded(promise, ms = 2000) {
 }
 
 beforeAll(async () => {
-  delete process.env.GCS_BUCKET;
-  firmConfig._test({ db: settings('bucket-one'), resetCache: true });
-  firmConfig._test({ tenant: TWO, db: settings('bucket-two') });
+  setBucket('uploadsBucket', 'bucket-one', ONE);
+  firmConfig._test({ db: settings('bucket-two'), resetCache: true });       // a leftover row, naming the other tenant's bucket
+  firmConfig._test({ tenant: TWO, db: settings('bucket-one') });
   await firmConfig.prime(ONE);
   await firmConfig.prime(TWO);
 });
 afterAll(() => {
+  setBucket('uploadsBucket', null, ONE);
   firmConfig._test({ db: null, resetCache: true });
   firmConfig._test({ tenant: TWO, db: null });
 });
@@ -111,10 +115,11 @@ describe.each([
   });
 });
 
-test('the source: no listener in putStream reads config — publicUrl / requireBucketName / cfg appear in it once, before the stream exists', () => {
+test('the source: no listener in putStream asks for the bucket — requireBucketName appears in it once, before the stream exists, and publicUrl / cfg never', () => {
   const src = require('fs').readFileSync(require.resolve('../services/storageService'), 'utf8');
   const body = src.slice(src.indexOf('function putStream('), src.indexOf('\nasync function deleteObject'));
-  expect(body.match(/requireBucketName\(\)/g)).toHaveLength(1);
-  expect(body.indexOf('requireBucketName()')).toBeLessThan(body.indexOf('createWriteStream'));
-  expect(body.replace(/^\s*\/\/.*$/gm, '')).not.toMatch(/publicUrl\(|cfg\(/);
+  expect(body.match(/requireBucketName\(/g)).toHaveLength(1);
+  expect(body.indexOf('requireBucketName(opts.db)')).toBeGreaterThan(-1);
+  expect(body.indexOf('requireBucketName(opts.db)')).toBeLessThan(body.indexOf('createWriteStream'));
+  expect(body.replace(/^\s*\/\/.*$/gm, '')).not.toMatch(/publicUrl\(|cfg\(|BucketFor\(/);
 });

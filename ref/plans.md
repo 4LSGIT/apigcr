@@ -5367,49 +5367,48 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
   `filePlacementService` / `esignFilingService`, and `dropbox_path` in the free
   look's answer, name Dropbox on every provider (D5b's rename).
 
-## From the storage-seam arc — the uploads and archive buckets are named by a setting (2026-12-30) — a gate before any customer superuser
+## From the storage-seam arc — the uploads and archive buckets are named by a setting (2026-12-30) — closed in code; what remains is data
 
-- **A tenant names its own uploads bucket and its own comms archive bucket, and nothing
-  checks the name.** `gcs_bucket` (read in `services/storageService.js`,
-  `routes/api.assets.js`, `routes/api.videos.js`) and `comms_archive_bucket`
-  (`services/commsArchiveService.js` `bucketName()`) are read with the ambient tenant's
-  `cfg()`. Both are console-edited settings, so a tenant's superuser writes the row in
-  their own database, and one service account serves every tenant. A tenant that names
-  another tenant's bucket could write and delete in that tenant's uploads bucket, and
-  ask for signed links to its archive objects: archive names are built from ids and the
-  year and month, so rows with matching ids in the tenant's own tables would produce
-  them. Found by TEN_MAN in a tenancy sweep and confirmed against the code; the attack
-  itself was not run. Nothing is exposed today: Fred holds the only superuser on every
-  tenant. **It is closed before a customer superuser exists.**
-- **The fix is the document bucket's pattern, not a platform-only setting**, because the
-  value does differ by tenant: the name lives on the platform registry, one holder per
-  bucket, a name two rows hold given to neither, the implicit tenant's from env, and it
-  is read through a `tenantDb.docBucketFor`-style call before the first await. The
-  registry columns, `lib/tenant.js` `record()` and the `yc_master` migration are
-  TEN_MAN's; the four readers, the settings registry rows (the two keys leave it or
-  become read-only reflections of the registry) and the tests are this arc's. Until
-  then neither key is safe to leave writable on a tenant whose superuser is not Fred.
-- **Check when it is built:** whether the demo tenant holds either row today
-  (`app_settings` is denied to every key: SU console). A sweep by the storage client's
-  `.bucket(` on 2026-12-30 found no reader of a bucket name beyond these four files and
-  the document provider, which already reads the registry; run it again then.
-- **The registry half exists** (tenancy TB1): `yc_master.tenants.uploads_bucket` and
-  `archive_bucket` (`scripts/ycMasterStorageBuckets.js`, applied on production only when
-  its record in `ref/migrations/` says so), `record().uploadsBucket` / `.archiveBucket`,
-  `tenantDb.uploadsBucketFor(db, what)` / `archiveBucketFor(db, what)` (the name or
-  null, strict tenant, `docBucketFor`'s contract), and `scripts/tenants.js
-  set-uploads-bucket` / `set-archive-bucket`. No reader was changed. One name has one
-  holder and one kind across all three bucket columns and the wired tenant's three env
-  names; a name that breaks that is on NO record. **Precondition of the reader slice,
-  for the wired tenant:** today a non-empty `gcs_bucket` / `comms_archive_bucket` row
-  wins over env; after the move the record's name is env `GCS_BUCKET` /
-  `COMMS_ARCHIVE_BUCKET` and the row is not read. So before that slice deploys, the
-  firm's `gcs_bucket` row must equal the service's `GCS_BUCKET`, and it must hold no
-  `comms_archive_bucket` row that differs from `COMMS_ARCHIVE_BUCKET` — checked on
-  2026-12-30: the `gcs_bucket` row equals env and there is no `comms_archive_bucket`
-  row; check again then, since a superuser can edit both. Every other tenant needs its
-  names written with the set verbs BEFORE the readers move, or it has no bucket (null
-  is a refusal for the reader to make, never a fall-back to a setting).
+- **Closed: no reader takes a bucket name from a setting** (tenancy TB2). A tenant's
+  superuser writes the tenant's own `app_settings`, and one service account serves
+  every tenant, so a tenant that named another tenant's bucket in `gcs_bucket` or
+  `comms_archive_bucket` could write and delete in that tenant's uploads bucket and
+  ask for signed links to its recordings. Every reader now asks the platform registry
+  (`lib/tenantDb.js` `uploadsBucketFor(db, what)` / `archiveBucketFor(db, what)`: the
+  record's name, strict tenant, before the first await): `services/storageService.js`
+  (`requireBucketName(db)` under `publicUrl`, `putBuffer`, `putStream`,
+  `deleteObject`), `routes/api.assets.js` (`noBucket`, both body kinds),
+  `routes/api.videos.js` (`upload-asset`) with the request's `db`, and
+  `services/commsArchiveService.js` `bucketName()` for the ambient tenant (that file
+  holds no db). The caller inventory, and every `.bucket(` of the storage client, is
+  pinned in `tests/tenantCaches.sweep.test.js`; whose bucket, with each tenant's own
+  setting naming another tenant's, in `tests/uploadsBucket.registry.test.js` and
+  `tests/commsArchiveBucket.registry.test.js`.
+- **The two settings are retired, not deleted.** `lib/firmConfig.js` no longer knows
+  either key (`cfg()` of one throws: a forgotten reader fails instead of reading a
+  tenant's row), and `lib/settingsRegistry.js` keeps both as kind `retired`: never
+  served, never written through the settings API, not shown in Config → System, and
+  not turned into an editable automation variable, which is what a stored row of an
+  unregistered key becomes. A stored row has no effect.
+- **Remains — stored rows.** The firm's `gcs_bucket` row (and any
+  `comms_archive_bucket` row on any tenant) is dead data. Deleting it is a
+  one-statement SU-console change per tenant, Fred's to run; nothing waits on it.
+- **Remains — a tenant other than the wired one has no uploads or archive bucket
+  until an operator names one**: `node scripts/tenants.js set-uploads-bucket <slug>
+  --uploads-bucket <name> --apply` and `set-archive-bucket` (`ref/TENANCY_RUNBOOK.md`).
+  Until then its uploads answer 500 "GCS_BUCKET not configured" and its archive
+  sweeps stop at the bucket check (`ARCHIVE_CONFIG`), which is the refusal an unset
+  setting always gave — never a fall-back to the environment's bucket. The demo
+  tenant is in that state unless its names were set.
+- **Remains — the wired tenant's names are the service's env, and only that.**
+  `GCS_BUCKET` and `COMMS_ARCHIVE_BUCKET` must stay set on the service, be bucket
+  names, and differ from each other and from `DOC_BUCKET`; one that fails is that
+  bucket missing from the record (one `tenant_registry_bad_bucket` alert) and the
+  firm's uploads or archive stop. A change of bucket is now a deploy, not a setting.
+- **Left as it is:** code that runs outside every tenant gets `NO_TENANT` from these
+  readers even in a process with one tenant (the old `cfg()` answered for the only
+  tenant). Requests and ticks always run inside one; a new caller from a script or a
+  boot step enters the tenant first (`tenant.run`).
 
 ## From the storage-seam arc — D5c-2d client uploads by key (2026-12-29) — deferred
 

@@ -49,6 +49,10 @@ const headOf = (f) => fs.readFileSync(path.join(FX, `${f}.head`));
 const daysAgo = (n) => new Date(Date.now() - n * 86400_000);
 
 maybe('comms archive S2 transcription on real MySQL', () => {
+  // The archive's bucket is the platform registry's name for the AMBIENT tenant, asked strictly
+  // (services/commsArchiveService.js WHOSE BUCKET): every test body runs inside the tenant, as a tick does.
+  const { setBucket, testsIn } = require('./helpers/tenantBuckets');
+  const test = testsIn();
   const mysql   = require('mysql2/promise');
   const { fakeStorage } = require('./helpers/fakeGcs');
   const schema  = require('./helpers/commsArchiveSchema');
@@ -199,7 +203,7 @@ maybe('comms archive S2 transcription on real MySQL', () => {
       ['comms_stt_keyterms', '[]'], ['comms_stt_language_detection', '1'], ['comms_stt_max_speakers', '2'],
       ['comms_summarize_mode', 'off'], ['comms_summary_model', 'claude-sonnet-5-5']]) await set(k, v);
     await pool.query(`UPDATE credentials SET allowed_urls = '["https://api.assemblyai.com/*"]' WHERE id = 14`);
-    process.env.COMMS_ARCHIVE_BUCKET = 'lsg-yc-comms-archive-test';
+    setBucket('archiveBucket', 'lsg-yc-comms-archive-test');
     gcs = fakeStorage();
     gcs.objects.set(sweep.PROBE_OBJECT, { buf: Buffer.from(sweep.PROBE_TEXT), contentType: 'text/plain', generation: '1' });
     archive._test.setStorage(gcs.storage);

@@ -47,6 +47,10 @@ const TABLES = ['phone_lines', 'phone_event_log', 'log', 'system_alerts', 'alert
 const daysAgo = (n) => new Date(Date.now() - n * 86400_000);
 
 maybe('comms archive sweeps dispatch through the phone adapter registry (real MySQL)', () => {
+  // The archive's bucket is the platform registry's name for the AMBIENT tenant, asked strictly
+  // (services/commsArchiveService.js WHOSE BUCKET): every test body runs inside the tenant, as a tick does.
+  const { setBucket, testsIn } = require('./helpers/tenantBuckets');
+  const test = testsIn();
   const mysql   = require('mysql2/promise');
   const { fakeStorage } = require('./helpers/fakeGcs');
   const schema  = require('./helpers/commsArchiveSchema');
@@ -181,7 +185,7 @@ maybe('comms archive sweeps dispatch through the phone adapter registry (real My
       (1, '2485592400', 'ringcentral', 1, NULL, 9), (6, '2484179800', 'quo', 1, 'PNb', 10)`);
     await q("UPDATE app_settings SET `value` = '1' WHERE `key` = 'comms_archive_enabled'");
     archive._test.setStorage(fakeStorage().storage);
-    process.env.COMMS_ARCHIVE_BUCKET = 'lsg-yc-comms-archive-test';
+    setBucket('archiveBucket', 'lsg-yc-comms-archive-test');
     rcF = makeRc();
     quoF = makeQuo();
     registry = { ringcentral: rcF, quo: quoF };

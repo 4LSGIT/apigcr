@@ -505,12 +505,13 @@ is who does it now.
   one of them without the other, neither verb writes — a NO-GO naming
   that script. A set that fails records its code on the ledger and no
   bucket name.
-  **Nothing reads these two names yet**: uploads and the comms archive
-  still read the tenant's settings `gcs_bucket` and `comms_archive_bucket`
-  (`ref/plans.md`, "the uploads and archive buckets are named by a
-  setting"). `tenantDb.uploadsBucketFor` / `archiveBucketFor` are there for
-  the slice that moves the readers, and that slice has a precondition for
-  the wired tenant, written there.
+  **These two names are the only ones read**: uploads
+  (`storageService`, `api.assets`, `api.videos`) ask
+  `tenantDb.uploadsBucketFor` and the comms archive
+  (`commsArchiveService`) asks `archiveBucketFor`, each before its first
+  await. The settings `gcs_bucket` and `comms_archive_bucket` are retired:
+  a stored row has no effect. A tenant with no name set has no uploads
+  and no archive (`ref/plans.md`, "the uploads and archive buckets").
 - **Automates it:** the provisioner job.
 
 ### P9 — the host

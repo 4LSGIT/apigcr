@@ -2005,6 +2005,7 @@ tests/commsArchive.s4.mysql.test.js
 tests/commsArchive.s4.pane.test.js
 tests/commsArchive.s6.mysql.test.js
 tests/commsArchive.sweep.mysql.test.js
+tests/commsArchiveBucket.registry.test.js
 tests/commsArchiveCommon.rowOps.mysql.test.js
 tests/commsArchiveRedo.test.js
 tests/commsArchiveSearch.test.js
@@ -2451,6 +2452,7 @@ tests/helpers/settingsApiFake.js
 tests/helpers/sharedValuesEngine.js
 tests/helpers/shellHtml.js
 tests/helpers/storageReplayWorld.js
+tests/helpers/tenantBuckets.js
 tests/helpers/toolShell.js
 tests/helpers/twinUrl.js
 tests/helpers/u6aEventsDb.js
@@ -3124,6 +3126,7 @@ tests/unsubActions.routes.test.js
 tests/unsubService.deadlockRetry.test.js
 tests/unsubService.mysql.test.js
 tests/updateContactFnDelegation.test.js
+tests/uploadsBucket.registry.test.js
 tests/userKind.inventory.test.js
 tests/userKind.mysql.test.js
 tests/userKindPickers.test.js

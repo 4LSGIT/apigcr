@@ -29,7 +29,7 @@
  *     still has none, and the parts' callbacks depend on what was buffered.
  *
  * THE FIX (routes/api.assets.js): its busboy callbacks reach
- * storageService.putStream (cfg('gcs_bucket')) and assetService.create — they
+ * storageService.putStream (tenantDb.uploadsBucketFor) and assetService.create — they
  * re-enter with tenant.run(req.tenant, …). Proven on the REAL router, with
  * the storage and asset services and the auth middleware mocked: what
  * putStream and create see as the ambient is the request's tenant, under both
@@ -50,8 +50,9 @@ jest.mock('../services/storageService', () => ({
   putStream: (stream, opts) => new Promise((resolve, reject) => {
     const t = require('../lib/tenant');
     const rec = { atCall: t.current(), cfgError: null };
-    // what the real putStream does first: read the bucket through the ambient
-    try { rec.bucket = require('../lib/firmConfig').cfg('gcs_bucket'); } catch (err) { rec.cfgError = err.code || err.message; }
+    // what the real putStream does first: ask the registry for the bucket of the tenant it works for (strict)
+    rec.db = opts.db;
+    try { rec.bucket = require('../lib/tenantDb').uploadsBucketFor(opts.db, 'the test'); } catch (err) { rec.cfgError = err.code || err.message; }
     mockSeen.putStream.push(rec);
     let size = 0;
     stream.on('data', (c) => { size += c.length; });
@@ -73,6 +74,7 @@ const express = require('express');
 const Busboy = require('busboy');
 const tenant = require('../lib/tenant');
 const firmConfig = require('../lib/firmConfig');
+const { setBucket } = require('./helpers/tenantBuckets');
 
 const T = tenant.implicit();
 const B = tenant._test({ add: { id: 2, slug: 'second' } });   // two tenants: a bare cfg() with no ambient THROWS
@@ -92,10 +94,11 @@ const MP_BODY = `--${BOUNDARY}\r\nContent-Disposition: form-data; name="title"\r
 const who = () => { const t = tenant.current(); return t === null ? 'none' : t === T ? 'tenant 1' : `tenant ${t.id}`; };
 
 beforeAll((done) => {
-  process.env.GCS_BUCKET = 'a-test-bucket';
   firmConfig._test({ resetCache: true });
-  // T4b: the env fallback is the implicit tenant's only — tenant two has its own row
-  firmConfig._test({ tenant: B, db: { query: async () => [[{ key: 'gcs_bucket', value: 'a-test-bucket' }]] } });
+  // each tenant's uploads bucket is its registry record's, never a setting
+  setBucket('uploadsBucket', 'a-test-bucket-one', T);
+  setBucket('uploadsBucket', 'a-test-bucket-two', B);
+  firmConfig._test({ tenant: B, db: { query: async () => [[]] } });
   const primed = firmConfig.prime(B).catch(() => {});
   const app = express();
   // server.js: resolve + enter, the parsers, enter again
@@ -151,7 +154,7 @@ beforeAll((done) => {
 });
 
 afterAll((done) => {
-  delete process.env.GCS_BUCKET;
+  setBucket('uploadsBucket', null, T);
   firmConfig._test({ resetCache: true });
   firmConfig._test({ tenant: B, db: null });
   firmConfig._test({ tenant: B, resetCache: true });
@@ -245,14 +248,15 @@ describe('busboy piped by the route itself', () => {
 
 describe('routes/api.assets.js POST /api/assets (the real router): its busboy callbacks re-enter the request\'s tenant', () => {
   describe.each(DELIVERIES)('delivery: %s', (_d, split) => {
-    test.each([['one', T], ['two', B]])('as tenant %s: putStream reads its config, and the library row is created, in that tenant', async (as, want) => {
+    test.each([['one', T], ['two', B]])('as tenant %s: putStream is handed the request\'s db and gets its tenant\'s bucket, and the library row is created, in that tenant', async (as, want) => {
       const out = await rawPost('/api/assets?register=1', { ctype: MP_TYPE, body: MP_BODY, split, as });
       expect(out.status).toBe(200);
       expect(mockSeen.putStream).toHaveLength(1);
       expect(mockSeen.putStream[0].atCall).toBe(want);
       // two tenants are registered: without an ambient this read throws NO_TENANT
       expect(mockSeen.putStream[0].cfgError).toBeNull();
-      expect(mockSeen.putStream[0].bucket).toBe('a-test-bucket');
+      expect(mockSeen.putStream[0].bucket).toBe(`a-test-bucket-${as}`);
+      expect(mockSeen.putStream[0].db).toBe(REQ_DB);
       expect(mockSeen.create).toHaveLength(1);
       expect(mockSeen.create[0].current).toBe(want);
       expect(mockSeen.create[0].db).toBe(REQ_DB);

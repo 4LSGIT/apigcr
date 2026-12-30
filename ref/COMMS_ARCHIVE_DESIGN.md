@@ -69,7 +69,7 @@ Non-goals: live / in-call transcription; auto-created tasks or deadlines; replac
 | RC rate limits | Recording metadata + content: **Heavy** (10/min). Message content: Medium (40/min). Live call ingest also spends Heavy (call-log) |
 | Credentials | 9 RingCentral (oauth2; `platform.` + `media.ringcentral.com`); 10 Quo (api_key; `api.openphone.com` + `share.quo.com`); 12 Claude (api_key) |
 | DB | Cloud SQL MySQL 8.4.11; `innodb_ft_min_token_size` 3 |
-| Existing GCS | `services/storageService.js` → `gcs_bucket` is **world-readable** (public URLs). Never used for archive content |
+| Existing GCS | `services/storageService.js` → the uploads bucket is **world-readable** (public URLs). Never used for archive content |
 
 ## 3. Architecture
 
@@ -120,7 +120,7 @@ Boundaries:
 
 `<part>` is the provider's recording / attachment id. Tenancy: a `<tenant>/` prefix or a bucket per tenant is AUDIT_TENANCY open decision 15; names above leave room for either.
 
-**Config** (`lib/firmConfig` registry key, like `gcs_bucket`): `comms_archive_bucket`. **Kill switches and knobs** (`app_settings`, read uncached via `settingsService.getSetting`, fail-closed): `comms_archive_enabled` (exact string `'1'` enables); transcription's and summaries' switches are MODES, `comms_transcribe_mode` and `comms_summarize_mode` = `off` | `sample` | `on` (anything else = off, alerted — §6.3, §6.4); numeric knobs `comms_min_transcribe_s` (15), `comms_min_summary_s` (30), `comms_stt_max_min_per_call` (300), `comms_ai_monthly_cap_cents` (§6.5); S2's vendor knobs `comms_stt_credential_id` (the AssemblyAI credential — data, not a constant), `comms_stt_quo_stereo` (`diarize` | `multichannel`), `comms_stt_keyterms` (JSON array; empty = off), `comms_stt_language_detection` (`'1'`). Seeded by `scripts/commsTranscribeS2Migrate.js`. S2c's `comms_stt_max_speakers` (`2`; `0` = no cap; missing or not 0–10 = a configuration problem, transcription stopped — §6.3), seeded by `ref/migrations/2026-10-15_comms_s2c_max_speakers.sql`. S3's: `comms_summary_model` (`claude-sonnet-5-5` | `claude-haiku-5-5`), `comms_summary_effort` (`low` | `medium` | `high`), `comms_min_summary_s` — seeded by `ref/migrations/2026-10-15_comms_s3_summaries.sql`; S3b's `comms_summary_firm_context` (free text ≤ 2,000 characters — longer = a configuration problem; §6.4), seeded by `ref/migrations/2026-10-15_comms_s3b_firm_context.sql`.
+**Config**: the bucket's name is the platform registry's (`lib/tenantDb.js` `archiveBucketFor`: a registry tenant's `archive_bucket`, the environment-wired tenant's env `COMMS_ARCHIVE_BUCKET`), never a setting — a tenant must not be able to name a bucket. **Kill switches and knobs** (`app_settings`, read uncached via `settingsService.getSetting`, fail-closed): `comms_archive_enabled` (exact string `'1'` enables); transcription's and summaries' switches are MODES, `comms_transcribe_mode` and `comms_summarize_mode` = `off` | `sample` | `on` (anything else = off, alerted — §6.3, §6.4); numeric knobs `comms_min_transcribe_s` (15), `comms_min_summary_s` (30), `comms_stt_max_min_per_call` (300), `comms_ai_monthly_cap_cents` (§6.5); S2's vendor knobs `comms_stt_credential_id` (the AssemblyAI credential — data, not a constant), `comms_stt_quo_stereo` (`diarize` | `multichannel`), `comms_stt_keyterms` (JSON array; empty = off), `comms_stt_language_detection` (`'1'`). Seeded by `scripts/commsTranscribeS2Migrate.js`. S2c's `comms_stt_max_speakers` (`2`; `0` = no cap; missing or not 0–10 = a configuration problem, transcription stopped — §6.3), seeded by `ref/migrations/2026-10-15_comms_s2c_max_speakers.sql`. S3's: `comms_summary_model` (`claude-sonnet-5-5` | `claude-haiku-5-5`), `comms_summary_effort` (`low` | `medium` | `high`), `comms_min_summary_s` — seeded by `ref/migrations/2026-10-15_comms_s3_summaries.sql`; S3b's `comms_summary_firm_context` (free text ≤ 2,000 characters — longer = a configuration problem; §6.4), seeded by `ref/migrations/2026-10-15_comms_s3b_firm_context.sql`.
 
 ## 5. Schema (S1, S2 and S3 built)
 
@@ -411,7 +411,7 @@ Mailbox S6 (email raw + attachments) consumes this archive after ~2026-10-25 und
 ## 13. YC3 / tenancy
 
 - Tables are tenant-local — compatible with DB-per-tenant as-is.
-- Bucket: per-tenant bucket vs `<tenant>/` prefix is AUDIT_TENANCY open decision 15; object names (§4) leave room for either, and `comms_archive_bucket` is a firm-config key, not a constant.
+- Bucket: per-tenant bucket vs `<tenant>/` prefix is AUDIT_TENANCY open decision 15; object names (§4) leave room for either, and the bucket's name is each tenant's own on the platform registry, not a constant.
 - The sweepers are cron-fired jobs like the mailbox ingest pass: they must eventually carry explicit tenant identity (`ref/MAILBOX_SYSTEM_DESIGN.md` §6).
 - Phone numbers and line ids are data, never constants in code (implied by AUDIT_TENANCY §B2's blast-radius table; stated as a rule only here).
 

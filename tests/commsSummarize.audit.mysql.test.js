@@ -50,6 +50,10 @@ describe('summaryMediaIds (pure)', () => {
 });
 
 maybe('S3 view_summary audit on real MySQL', () => {
+  // The archive's bucket is the platform registry's name for the AMBIENT tenant, asked strictly
+  // (services/commsArchiveService.js WHOSE BUCKET): every test body runs inside the tenant, as a tick does.
+  const { setBucket, testsIn, requestIn } = require('./helpers/tenantBuckets');
+  const test = testsIn();
   const mysql   = require('mysql2/promise');
   const express = require('express');
   const jwt     = require('jsonwebtoken');
@@ -111,6 +115,7 @@ maybe('S3 view_summary audit on real MySQL', () => {
     } finally { conn.release(); }
     const app = express();
     app.use(express.json());
+    app.use(requestIn());
     app.use((req, _res, next) => { req.db = pool; next(); });
     app.use(phoneRouter);
     await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
@@ -132,7 +137,7 @@ maybe('S3 view_summary audit on real MySQL', () => {
       (3, 'grant', 'Granted', 'G', 'R', 'GR', 'authorized', 'staff', 0), (6, 'su', 'Fred', 'F', 'S', 'FS', 'authorized', 'it,admin,su', 0)`);
     await q("INSERT INTO channel_grants (id, user, channel_type, channel_id, can_read, can_send, can_manage, granted_by) VALUES (1, 3, 'phone_line', 1, 1, 0, 0, 6)");
     archive._test.setStorage(fakeStorage().storage);
-    process.env.COMMS_ARCHIVE_BUCKET = 'lsg-yc-comms-archive-test';
+    setBucket('archiveBucket', 'lsg-yc-comms-archive-test');
     S = {};
     S.c1 = await call(T0); S.r1 = await rec(S.c1, { summary: 'Client asked about the 341 meeting.' });
     S.c2 = await call(T0 + 600_000); S.r2 = await rec(S.c2);                                   // transcript, no summary

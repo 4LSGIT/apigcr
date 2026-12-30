@@ -10,11 +10,14 @@
 'use strict';
 
 const { fakeStorage } = require('./helpers/fakeGcs');
-const archive = require('../services/commsArchiveService');
+// The bucket is the platform registry's name for the AMBIENT tenant (strict): every call here is made
+// inside the tenant, and the name is put on its record — tests/commsArchiveBucket.registry.test.js pins that rule.
+const { setBucket, moduleIn } = require('./helpers/tenantBuckets');
+const archive = moduleIn(require('../services/commsArchiveService'));
 
 let gcs;
 beforeEach(() => {
-  process.env.COMMS_ARCHIVE_BUCKET = 'lsg-yc-comms-archive-test';
+  setBucket('archiveBucket', 'lsg-yc-comms-archive-test');
   gcs = fakeStorage();
   archive._test.setStorage(gcs.storage);
 });
