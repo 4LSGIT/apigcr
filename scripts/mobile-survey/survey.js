@@ -1638,6 +1638,113 @@ async function walk(page, W, record) {
     await record('dialog:code-box:confirms', cfm, await shot('dialog_code_box_confirms'));
     await page.evaluate(() => window.ycCodeBox && ycCodeBox.close()); await sleep(200);
 
+    // "From your AI" (public/js/ycAiInbox.js): the one-time notice in the corner, the list with every kind of row
+    // (fixtures/api/ai-inbox.json — a long title and a long app name with an unbroken address, a title with no
+    // spaces, a snippet whose connection is no longer active, a text draft, a row flagged before that stays open
+    // to its owner, and "there are more"), a row after a flag whose alert was not stored (the mock answers snippet
+    // 9001 that way: the sentence and "Flag again" stay on the row), the flag dialog, and the empty list. The mock
+    // answers "nothing new" unless told otherwise (server.js AI_INBOX), so the notice is on screen for these
+    // steps alone; it is put back at the end. The list, the flag dialog and the notice are also shot in dark. Each
+    // step fails when what it is there to measure was not drawn.
+    {
+      const aiMock = (o) => page.evaluate((o) => fetch('/__mock/ai-inbox', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o),
+      }).then((r) => r.json()), o);
+      const dark = (on) => page.evaluate((on) => document.documentElement.setAttribute('data-theme', on ? 'dark' : 'light'), on);
+      const wasDark = await page.evaluate(() => document.documentElement.getAttribute('data-theme') === 'dark');
+      try {
+        await page.evaluate(() => openMainTab('tabHome')); await sleep(300);
+        await aiMock({ list: 'items', notice: true });
+        const started = await page.evaluate(() => !!window.ycAiInbox && ycAiInbox.start() === true);
+        const toastUp = started && await page.waitForFunction(() => {
+          const c = document.getElementById('ycAiToast');
+          return !!c && c.getBoundingClientRect().height > 0 && /^Your AI filed more than 2 items for you$/.test(c.querySelector('.yai-toast-text').textContent);
+        }, { timeout: 10000 }).then(() => true, () => false);
+        await sleep(300);
+        const tm = await measure(page, null);
+        tm.boxes = toastUp ? [await page.evaluate(measureBox, '#ycAiToast')]
+          : [{ sel: started ? '#ycAiToast (the notice was not drawn)' : 'ycAiInbox.start() (the notice did not start: no live session for it)', missing: true }];
+        await record('dialog:ai-inbox:toast', tm, await shot('dialog_ai_inbox_toast'));
+        if (toastUp) { await dark(true); await sleep(200); await record('dialog:ai-inbox:toast:dark', await measure(page, null), await shot('dialog_ai_inbox_toast_dark')); await dark(false); await sleep(200); }
+
+        // the list, opened from the notice's own Open button (else through the launcher), then a flag of 9001
+        const listUp = await page.evaluate(() => {
+          const b = document.querySelector('#ycAiToast .yai-toast-open');
+          if (b) b.click(); else if (window.ycLauncher) ycLauncher.exec('aiInbox');
+          return !!(window.ycAiInbox && ycAiInbox.isOpen());
+        }) && await page.waitForFunction(() => document.querySelectorAll('#ycAiInbox .yai-item').length === 5 && !document.getElementById('ycAiToast'), { timeout: 10000 }).then(() => true, () => false);
+        const flagged = listUp && await page.evaluate(() => {
+          const row = document.querySelector('#ycAiInbox .yai-item[data-kind="snippet"][data-id="9001"]');
+          row.querySelector('.yai-flagbtn').click();
+          document.querySelector('#ycAiInbox .yai-reason input[value="not_asked"]').click();
+          document.querySelector('#ycAiInbox .yai-flag-go').click();
+          return true;
+        }) && await page.waitForFunction(() => {
+          const row = document.querySelector('#ycAiInbox .yai-item[data-kind="snippet"][data-id="9001"]');
+          const again = row.querySelector('.yai-flagbtn');
+          return /^Flagged, but IT could not be told just now\./.test(row.querySelector('.yai-rowmsg').textContent) && !!again && again.textContent === 'Flag again';
+        }, { timeout: 10000 }).then(() => true, () => false);
+        await sleep(300);
+        const lm = await measure(page, null);
+        const asMeant = flagged && await page.evaluate(() => {
+          const row = (k, id) => document.querySelector(`#ycAiInbox .yai-item[data-kind="${k}"][data-id="${id}"]`);
+          const shown = (n) => !!n && n.getBoundingClientRect().height > 0;
+          return shown(row('snippet', 9003).querySelector('.yai-note')) && /no longer active/.test(row('snippet', 9003).querySelector('.yai-note').textContent)
+            && /still open to its owner/.test(row('snippet', 9002).querySelector('.yai-note').textContent) && !row('snippet', 9002).querySelector('.yai-flagbtn')
+            && shown(row('draft', 9101).querySelector('.yai-new')) && shown(document.querySelector('#ycAiInbox .yai-more'));
+        });
+        lm.boxes = asMeant ? [await page.evaluate(measureBox, '#ycAiInbox .yai-box'), await page.evaluate(measureBox, '#ycAiInbox .yai-body')]
+          : [{ sel: !listUp ? '#ycAiInbox (the list was not drawn with its five rows)' : !flagged ? '#ycAiInbox (the flag of snippet 9001 did not end as "IT could not be told")' : '#ycAiInbox (a row is not as the fixture says)', missing: true }];
+        await record('dialog:ai-inbox:list', lm, await shot('dialog_ai_inbox_list'));
+        if (asMeant) {
+          // the last rows and the foot, scrolled into view
+          await page.evaluate(() => { const b = document.querySelector('#ycAiInbox .yai-body'); b.scrollTop = b.scrollHeight; }); await sleep(200);
+          await record('dialog:ai-inbox:list:end', await measure(page, null), await shot('dialog_ai_inbox_list_end'));
+          await dark(true); await sleep(200);
+          const ldm = await measure(page, null);
+          ldm.boxes = [await page.evaluate(measureBox, '#ycAiInbox .yai-box'), await page.evaluate(measureBox, '#ycAiInbox .yai-body')];
+          await record('dialog:ai-inbox:list:dark', ldm, await shot('dialog_ai_inbox_list_dark'));
+          await dark(false); await sleep(200);
+        }
+
+        // the flag dialog, on the draft with the long subject
+        const flagUp = listUp && await page.evaluate(() => {
+          const b = document.querySelector('#ycAiInbox .yai-item[data-kind="draft"][data-id="9101"] .yai-flagbtn');
+          if (!b) return false;
+          b.click();
+          const box = document.querySelector('#ycAiInbox .yai-flag');
+          return !box.hidden && document.querySelectorAll('#ycAiInbox .yai-reason').length === 3;
+        });
+        await sleep(300);
+        const fm = await measure(page, null);
+        fm.boxes = flagUp ? [await page.evaluate(measureBox, '#ycAiInbox .yai-flag-box')] : [{ sel: '#ycAiInbox .yai-flag (the flag dialog did not open)', missing: true }];
+        await record('dialog:ai-inbox:flag', fm, await shot('dialog_ai_inbox_flag'));
+        if (flagUp) {
+          await dark(true); await sleep(200);
+          const fdm = await measure(page, null);
+          fdm.boxes = [await page.evaluate(measureBox, '#ycAiInbox .yai-flag-box')];
+          await record('dialog:ai-inbox:flag:dark', fdm, await shot('dialog_ai_inbox_flag_dark'));
+          await dark(false); await sleep(200);
+          await page.evaluate(() => document.querySelector('#ycAiInbox .yai-flag-cancel').click());
+        }
+
+        // the empty list
+        await aiMock({ list: 'empty', notice: false });
+        const emptyUp = listUp && await page.evaluate(() => { document.querySelector('#ycAiInbox .yai-refresh').click(); return true; })
+          && await page.waitForFunction(() => document.querySelector('#ycAiInbox .yai-msg').textContent === 'Nothing from your AI apps is waiting for you.'
+            && !document.querySelector('#ycAiInbox .yai-item'), { timeout: 10000 }).then(() => true, () => false);
+        await sleep(200);
+        const em = await measure(page, null);
+        em.boxes = emptyUp ? [await page.evaluate(measureBox, '#ycAiInbox .yai-box')] : [{ sel: '#ycAiInbox (the empty list was not drawn)', missing: true }];
+        await record('dialog:ai-inbox:empty', em, await shot('dialog_ai_inbox_empty'));
+      } finally {
+        await aiMock({ list: 'items', notice: false });
+        await dark(wasDark);
+        await page.evaluate(() => { if (window.ycAiInbox) ycAiInbox.close(); const c = document.querySelector('#ycAiToast .yai-toast-x'); if (c) c.click(); });
+        await sleep(200);
+      }
+    }
+
     // The view of ONE filed snippet (public/js/ycSnippetView.js), for code a
     // connection that acts as an AI user filed (AI user B2): its first line
     // names the AI user and who approved the connection, to the approver

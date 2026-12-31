@@ -1,9 +1,9 @@
 // routes/api.aiInbox.js
 //
-// "From your AI", slice A — the routes a person's own shell will use to see
-// what their connected AI apps filed for them and is still waiting
-// (ref/MCP_OAUTH_DESIGN.md §16; the rows are services/aiInbox.js). No page
-// calls them yet: the list page and the one-time notice are slice B.
+// "From your AI" — the routes a person's own shell uses to see what their
+// connected AI apps filed for them and is still waiting
+// (ref/MCP_OAUTH_DESIGN.md §16; the rows are services/aiInbox.js). The list
+// and the one-time notice that call them are public/js/ycAiInbox.js.
 //
 //   GET  /api/ai-inbox            the waiting items, newest first (at most 100)
 //   GET  /api/ai-inbox/new        the waiting items this person was never told about (at most 20)

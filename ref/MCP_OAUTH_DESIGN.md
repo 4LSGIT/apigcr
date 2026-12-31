@@ -4817,9 +4817,8 @@ filed snippet's view (§13.3) and keeps its rules; what differs is said here.
 
 ### 15.3 Not built
 
-- **A page that lists** a person's drafts, and any notice (a toast, a badge)
-  that one is waiting: in the app a draft is reached by its link only. The
-  routes such a page will read are built (§16.1); nothing calls them yet.
+- **A badge or a count** of waiting drafts. The list of a person's waiting
+  drafts and the one-time notice are "From your AI" (§16.2).
 - **A status tool**: a connection cannot ask what became of a draft, or list
   or withdraw one.
 - **Cleanup**: no job discards or removes an old draft.
@@ -4853,13 +4852,13 @@ after a failed send the status line is inside the visible column).
 One place for what a person's connected AI apps filed for them and is still
 waiting: filed snippets (§13) and message drafts (§15). The person opens,
 discards and flags an item there, and is told once per item that something
-new arrived. Slice A, the server half, is built (§16.1). The page and the
-notice are not (§16.2).
+new arrived. Slice A is the table and the routes (§16.1); slice B is the
+list and the notice in the shell (§16.2). What is not built is §16.3.
 
 ### 16.1 Slice A — the table and the routes (built)
 
-No page calls these routes yet, and this slice changes nothing a person
-sees. The migration is a script that the commit does not run:
+The shell's list and notice (§16.2) are the only callers of these routes.
+The migration is a script that the commit does not run:
 `scripts/mcpItemNoticesMigrate.js` (CHECK by default, `--apply`, re-runnable,
 `lock_wait_timeout` 5, one GO / NO-GO line; the statement is kept in
 `ref/migrations/2026-12-30_mcp_item_notices.sql`). The code is safe to deploy
@@ -4998,7 +4997,7 @@ recorded as seen), `noticed` writes nothing and answers 0, and a flag is a
 **What it costs.** `new` and the list are about six small statements (two
 settings, two for the scope, one per kind), plus up to a few statements per
 candidate snippet (`openFor`, and the connection's state for `runnable`).
-Slice B's poll of `new` must therefore be slow: minutes, not seconds.
+The shell's poll of `new` is therefore slow: ten minutes (§16.2).
 
 **Tests.** `tests/mcpItemNotices.migrate.test.js` (the script on a scripted
 connection), `tests/aiInbox.routes.test.js` (the four routes on a scripted
@@ -5025,11 +5024,135 @@ send; the notice table dropped). Apart from that one flow `lib/alerting`'s `aler
 recorder that stores its row as the helper does; how an alert is mailed is
 not tested here.
 
-### 16.2 Not built
+### 16.2 Slice B — the list and the notice (built)
 
-- **The page** that lists these items, and **the one-time notice** in the
-  shell that something new arrived (slice B). Until then nothing calls the
-  routes and a person reaches an item by its link only.
+One shell module, `public/js/ycAiInbox.js`, loaded by `public/index.html`
+after the two views. It draws in the shell document, as the snippet view and
+the draft view do, and not in a pane: an item is opened by a link of the
+shell's own address, the notice is shell chrome, and a list of at most 100
+short rows needs no tab of the workspace. No server route changed.
+
+**The way in.** A launcher item, `aiInbox` ("From your AI", icon `inbox`,
+`public/js/featureRegistry.js`): in no default layout, open to all staff (the
+routes answer a person's own plain sign-in, and a person an owner named has
+items too), run by the launcher's closed dispatch as the page call
+`openAiInbox()` with no argument. It is in All, the palette and the shortcut
+picker like `code`, and a person can place it. There is no count badge: an
+unplaced item has no element to carry one.
+
+**The list** reads `GET /api/ai-inbox` when it opens and on **Refresh**. A
+row shows the kind (Code, Email draft, Text message draft), the title, the
+name the app gave itself after the page's own label "The name the app gave
+itself (not verified):", when it was filed, and for a snippet one sentence
+for the review word `ok`, `caution` or `danger` (any other word shows
+nothing). **New** marks an item with `noticed: false`. `runnable: false`
+shows "Its connection is no longer active."; `flagged: true` shows "You
+flagged this item. It is still open to its owner." and no Flag button. Every
+string of the answer is written with `textContent`, through
+`public/js/ycHiddenText.js` so hidden and direction-changing characters are
+shown. An item whose `kind` is not one of the two words, or whose `id` is not
+a whole number above zero given as a number, is left out: no address is
+built from anything else. `more: true` adds a line that there are more. The
+empty list is one sentence. A 404 ("This list is your own, on your own
+sign-in…"), a 429, a 503 and any other failure are each one sentence of the
+page's own; the server's message is not shown. Under View-as nothing is
+asked and the 404 sentence is shown.
+
+**Open** is a plain link, `/?snippet=<id>` or `/?draft=<id>`, with
+`target="_blank"` and `rel="noopener"`: the item's own view, by the one way
+in that view has (§13.3, §15.2). The id is read from the address when a
+page loads, and no function of either view takes one, so opening an item is
+a page load; a new tab keeps the first tab's work. The module calls neither
+view and never the Code window.
+
+**Dismiss** is offered where `may_discard` is true. It asks first
+(SweetAlert, else the browser's own question), naming the item by its title
+as text ("(no title)" when it has none), and then calls the item's own
+route, `POST /api/code-box/snippets/:id/withdraw` or
+`POST /api/mcp-drafts/:id/discard`. The row then says it was dismissed, and
+for a draft whose answer carries `send_starts` above zero that it may or may
+not have gone out. A 404, a 409 `draft_sent`, a 429 and any other failure
+are each one sentence on the row.
+
+**Flag** opens a small dialog over the list, with the list dimmed behind
+it: the item's title, three reasons
+(`not_asked` "I did not ask for this", `wrong` "It is wrong or misleading",
+`other` "Other"), and one sentence that flagging tells IT and removes the
+item, or, where `may_discard` is false, that it stays open to its owner.
+Nothing is sent until a reason is chosen and Flag is pressed; then
+`POST /api/ai-inbox/flag`. The row says what the answer said: "Flagged. IT
+was told." for `alerted: true`; for `alerted: false` "Flagged, but IT could
+not be told just now. Press Flag again to try once more.", and the row keeps
+a **Flag again** button that sends the same flag with the same reason and no
+dialog; `dismissed: true` adds that it was removed, `dismissed: false` "It
+is still open to its owner." (Open stays), and an answer with no `dismissed`
+adds nothing and takes Open away. `repeated: true` is the same success. A
+draft's `send_starts` above zero adds that a send was started before the
+flag. A 503, a 429 `flag_limit`, another 429, a 404 and any other failure
+are each one sentence; a 404 on a retry says the server has nothing left to
+retry. While a flag or a dismiss is on its way **Refresh** is disabled, so
+the row its answer belongs to is not redrawn under it.
+
+**Told once, not told never.** `window.ycAiInbox.start()` is called by
+`loadUserContext` after the two views had their turn: once per page load,
+when the boot has a live session (after the sign-in box when it had none).
+A sign-in by the same person on a held page calls nothing: the interval is
+still there and its ticks ask again because the session is live again. It
+asks `GET /api/ai-inbox/new` once, then every ten minutes
+by one interval whose tick asks only while `document.visibilityState` is
+`visible`; a tab that becomes visible asks at once when ten minutes have
+passed since the last ask. Items never announced in this page's life become
+ONE notice, "Your AI filed N item(s) for you" ("more than N" with `more`),
+with **Open** (the list) and an x. It carries no title and no app name. It
+sits in the version guard's corner stack (`VersionGuard.stackHost()`,
+`public/js/versionGuard.js`), with the "Update available" notice and never
+over it. Showing the notice tells the server nothing.
+`POST /api/ai-inbox/noticed` is sent when the person presses the notice's
+Open or its x, with exactly the items that notice named, and by the list for
+the rows it draws with `noticed: false`, once they are in the page, 50 a
+call; no item is sent twice from one page. So a notice nobody acted on is
+offered again after a reload, and an item first seen in the list is not
+announced afterwards. Within one page's life an item is never announced
+twice: a later item joins the notice still on screen. A notice that is not
+in the page, or has something hidden around it, counts nothing; an answer
+that arrives while the tab is hidden shows nothing and keeps nothing, and
+the next tick asks again. A poll that fails says nothing. While the list is
+open a poll announces nothing.
+
+**One person.** `window.ycSessionWho()` (`public/index.html`) answers the
+live token's `sub` as text and whether it is a View-as token, or null with
+no live token; never the token. `start()` does nothing under View-as or with
+no live session, and no tick asks while the token has run out (`apiSend`
+would open the sign-in box). Every answer, of the poll, the list, a dismiss
+and a flag, is used only if the session is still the `sub` it was asked
+under and `stop()` was not called since; otherwise it is dropped and the
+list closes. The same check runs BEFORE anything is sent: a press on Flag,
+Flag again, Dismiss or Refresh under a session that is no longer the one
+the list was opened under closes the list and sends nothing, and so does the
+answer to the Dismiss question; a press on the notice then tells the server
+nothing. `logout()` and `ycLeaveHeldPage()` call `stop()`: the interval
+is cleared, and the notice, the list and the record of what was announced
+go. A `start()` under another `sub` does the same first.
+
+**Tests.** `tests/aiInbox.view.test.js` (JSDOM; the module driven through
+its rendered controls with real events: every row state, text-only
+rendering, each answer of the list, a dismiss and a flag, the retry, the
+notice told once, the poll's interval and its stop conditions, a poll, a
+list, a flag and a dismiss parked across a change of person; the lifted
+`ycSessionWho`, `logout` and `ycLeaveHeldPage`; `VersionGuard.stackHost`),
+and the launcher inventories (`tests/featureRegistry.test.js`,
+`tests/launcherS2.test.js`, `tests/launcherS6b.test.js`,
+`tests/launcherS6c.test.js`, `tests/firmTab.test.js`). The mobile survey
+draws the notice, the list, a row whose alert was not stored, the flag
+dialog and the empty list (`dialog:ai-inbox:*`,
+`scripts/mobile-survey/README.md`).
+
+### 16.3 Not built
+
+- **A count badge** on the launcher item, and a notice that reaches a person
+  who has no tab open.
+- **Opening an item without a page load.** Neither view takes an id from a
+  caller (§13.3 rule 1, §15.2), so Open is a link in a new tab.
 - **Cleanup**: no job removes a notice row, and an item that is discarded or
   sent keeps its row.
 - **A named person cannot discard** a snippet they flag; only its owner or

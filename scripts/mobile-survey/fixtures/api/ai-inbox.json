@@ -1,0 +1,41 @@
+{
+  "status": "success",
+  "more": true,
+  "items": [
+    {
+      "kind": "snippet", "id": 9001,
+      "title": "Close the Example matter once the discharge order is entered and the trustee's final report is filed",
+      "app": "Example Assistant for Intake and Scheduling (a made-up app name, long on purpose) https://assistant.example.test/a/very/long/unbroken/address/that/must/wrap/inside/the/box/at/every/width",
+      "filed_at": "{{TODAY}}T15:12:00.000Z", "channel": null, "review_status": "caution", "runnable": true,
+      "noticed": false, "flagged": false, "may_discard": true
+    },
+    {
+      "kind": "draft", "id": 9101,
+      "title": "Your hearing on Monday, January 4, at 9:00 AM: what to bring, where to go and whom to call if you cannot come",
+      "app": "Example AI Assistant for Law Offices (desktop app) https://ai.example.test/a-long-unbroken-address-in-the-name-the-app-gave-itself",
+      "filed_at": "{{TODAY}}T14:40:00.000Z", "channel": "email", "review_status": null, "runnable": null,
+      "noticed": false, "flagged": false, "may_discard": true
+    },
+    {
+      "kind": "snippet", "id": 9003,
+      "title": "AnUnbrokenTitleWithNoSpacesAtAllThatHasToWrapInsideItsRowAtEveryWidthFromThreeHundredTwentyUp",
+      "app": null,
+      "filed_at": "{{TODAY-1}}T09:05:00.000Z", "channel": null, "review_status": "danger", "runnable": false,
+      "noticed": true, "flagged": false, "may_discard": true
+    },
+    {
+      "kind": "draft", "id": 9103,
+      "title": "Text message",
+      "app": "Example Desk AI",
+      "filed_at": "{{TODAY-1}}T08:00:00.000Z", "channel": "sms", "review_status": null, "runnable": null,
+      "noticed": true, "flagged": false, "may_discard": true
+    },
+    {
+      "kind": "snippet", "id": 9002,
+      "title": "Move the Example file to the next stage",
+      "app": "Example Assistant for Intake and Scheduling (a made-up app name, long on purpose)",
+      "filed_at": "{{TODAY-2}}T11:30:00.000Z", "channel": null, "review_status": "ok", "runnable": true,
+      "noticed": true, "flagged": true, "may_discard": false
+    }
+  ]
+}

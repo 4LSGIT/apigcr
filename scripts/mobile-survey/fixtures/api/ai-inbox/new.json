@@ -1,0 +1,9 @@
+{
+  "status": "success",
+  "count": 2,
+  "more": true,
+  "items": [
+    { "kind": "snippet", "id": 9001, "title": "Close the Example matter once the discharge order is entered and the trustee's final report is filed", "app": "Example Assistant for Intake and Scheduling (a made-up app name, long on purpose)" },
+    { "kind": "draft", "id": 9101, "title": "Your hearing on Monday, January 4, at 9:00 AM", "app": "Example AI Assistant for Law Offices (desktop app)" }
+  ]
+}

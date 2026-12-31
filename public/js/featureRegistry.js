@@ -484,6 +484,17 @@ window.FEATURE_REGISTRY = {
     label: 'Code', title: 'Run code', icon: 'terminal',
     onclick: 'openCodeBox()',
   },
+  // From your AI: the list of what a person's connected AI apps filed for
+  // them and is still waiting — code and message drafts — with Open, Dismiss
+  // and Flag (public/js/ycAiInbox.js; ref/MCP_OAUTH_DESIGN.md §16). Open to
+  // all staff: its routes answer a person's own plain sign-in and nobody
+  // else, and a person an owner named has items here too. In no default
+  // layout: Ctrl-K → "from your ai", the notice's Open button, or a user's
+  // own shortcut or placement.
+  aiInbox: {
+    label: 'From your AI', title: 'What your AI apps filed for you', icon: 'inbox',
+    onclick: 'openAiInbox()',
+  },
   // Casey the YisraCat (ui-custom S6b item; placed in More's icon row by
   // S6c). toggleMascot() is the old tile's handler: the first press summons,
   // a press while Casey is out opens the trick panel — the panel's ONLY

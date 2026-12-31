@@ -100,6 +100,11 @@ const EXEMPT = {
     'copy of that call\'s params), not scripted DB rows: the stub is a model ' +
     'that matches on SQL text, answers from an in-memory world and throws on ' +
     'any statement it does not know, so an added query cannot shift fixture data.',
+  'aiInbox.view.test.js':
+    'answers.shift() hands out the mock API\'s answers to one route in the order ' +
+    'the page asks (a first flag, then the same flag again; a first poll, then ' +
+    'the next): a browser-side fetch stub, no database and no scripted rows. ' +
+    'Each test asserts how many requests were sent, so an extra one fails there.',
   'unsubService.deadlockRetry.test.js':
     'db.__fail.shift() is a FAILURE-INJECTION queue for the mocked ' +
     'withTransaction — the error each attempt throws, not DB rows: an empty ' +

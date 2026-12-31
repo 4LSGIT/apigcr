@@ -42,6 +42,13 @@
 //                                    echo (see the route block below).
 //   POST /__mock/persona          -> { persona: 'su' | 'staff' } — who the mock
 //                                    answers as (see PERSONA below).
+//   POST /__mock/ai-inbox         -> { list: 'items' | 'empty', notice: bool } —
+//                                    what the "From your AI" routes answer
+//                                    (see AI_INBOX below).
+//   GET /api/ai-inbox[/new], POST /api/ai-inbox/flag
+//                                 -> the list fixture or an empty list; nothing
+//                                    new unless the notice is switched on; a flag
+//                                    answered as the route answers it (below).
 //   GET /api/ui-config            -> fixtures/api/ui-config.json (can_edit_firm)
 //                                    with firm / user taken from firm-data.json's
 //                                    `ui`: one source for the layers, as in
@@ -96,6 +103,14 @@ function resolveDates(text) {
 // survey flips it around the steps that need it and reloads the pane.
 let PERSONA = 'su';
 
+// What the "From your AI" routes answer (public/js/ycAiInbox.js): the list is
+// fixtures/api/ai-inbox.json or empty; GET /api/ai-inbox/new answers nothing
+// new unless `notice` is on (then fixtures/api/ai-inbox/new.json) — the shell
+// asks it at every boot, and a notice in the corner of every other surface
+// of the walk would be measured with it. Switched by POST /__mock/ai-inbox;
+// the survey switches it back after its own steps.
+const AI_INBOX = { list: 'items', notice: false };
+
 function fixtureFor(urlPath) {
   // '/api/cases/TESTCASE1' -> fixtures/api/cases/TESTCASE1.json
   const rel = urlPath.replace(/^\/(api|admin)\//, '').replace(/^\//, '');   // root routes (/checklists) map like /api ones
@@ -106,10 +121,11 @@ function fixtureFor(urlPath) {
 }
 
 /** Unsigned JWT-shaped token with a far-future exp. The shell only decodes
- *  the payload (exp, username) — it never verifies a signature. */
+ *  the payload (exp, username, and sub — who holds the page, and who "From
+ *  your AI" asks for) — it never verifies a signature. */
 function fakeJwt(claims = {}) {
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ userId: 1, username: 'layout-test', exp: 4102444800, ...claims })}.x`;
+  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: 1, userId: 1, username: 'layout-test', exp: 4102444800, ...claims })}.x`;
 }
 
 /** The real routes/manuals.js with its one dependency outside express/fs —
@@ -149,6 +165,30 @@ function createApp({ log = null } = {}) {
     if (p !== 'su' && p !== 'staff') return res.status(400).json({ error: 'persona: su | staff' });
     PERSONA = p;
     res.json({ persona: PERSONA });
+  });
+
+  app.post('/__mock/ai-inbox', express.json(), (req, res) => {
+    const b = req.body || {};
+    if ((b.list !== 'items' && b.list !== 'empty') || typeof b.notice !== 'boolean') return res.status(400).json({ error: 'list: items | empty, notice: true | false' });
+    AI_INBOX.list = b.list;
+    AI_INBOX.notice = b.notice;
+    res.json({ ...AI_INBOX });
+  });
+  // "From your AI" (routes/api.aiInbox.js): the shapes are the route's own. A flag of snippet 9001 is answered
+  // "flagged, and the alert is not stored" (alerted false), so the row keeps its Flag button; any other flag is
+  // answered alerted, and dismissed by the list fixture's own may_discard.
+  app.get('/api/ai-inbox', (req, res) => {
+    res.json(AI_INBOX.list === 'empty' ? { status: 'success', items: [], more: false } : fixtureFor('/api/ai-inbox'));
+  });
+  app.get('/api/ai-inbox/new', (req, res) => {
+    res.json(AI_INBOX.notice ? fixtureFor('/api/ai-inbox/new') : { status: 'success', count: 0, items: [], more: false });
+  });
+  app.post('/api/ai-inbox/flag', express.json(), (req, res) => {
+    const b = req.body || {};
+    const it = fixtureFor('/api/ai-inbox').items.find((x) => x.kind === b.kind && x.id === b.id);
+    if (!it || !['not_asked', 'wrong', 'other'].includes(b.reason)) return res.status(404).json({ status: 'error', message: 'Not found' });
+    res.json({ status: 'success', kind: it.kind, id: it.id, flagged: true, dismissed: it.may_discard === true, alerted: it.id !== 9001,
+      ...(it.kind === 'draft' ? { send_starts: 0, send_started_at: null } : {}) });
   });
 
   app.use(manualsRouter());

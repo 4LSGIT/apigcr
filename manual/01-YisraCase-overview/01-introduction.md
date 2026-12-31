@@ -118,10 +118,12 @@ A feature your firm has switched off for you is not in the sidebar, on Home,
 in the More menu, under All, or in the search.
 
 All and the search also list **More actions**: **My Tasks** and **Log out**,
-which do what the buttons at the top of the screen do, and **Code**, for
+which do what the buttons at the top of the screen do, **Code**, for
 running a line of JavaScript someone at the firm gave you (see
-[Code](15-your-launcher.md#code-running-javascript)). You can put them on
-your Home or sidebar as shortcuts (see below).
+[Code](15-your-launcher.md#code-running-javascript)), and **From your AI**,
+the list of what your connected AI apps filed for you (see
+[From your AI](15-your-launcher.md#from-your-ai-what-your-ai-apps-filed-for-you)).
+You can put them on your Home or sidebar as shortcuts (see below).
 
 **Customize my launcher**, under the search box on All, arranges your own Home
 tiles and sidebar: move items, hide the ones you don't use, and add shortcuts to

@@ -1771,6 +1771,7 @@
         },
         logout: function () { return pageCall('confirmLogout', []); },
         code: function () { return pageCall('openCodeBox', []); },
+        aiInbox: function () { return pageCall('openAiInbox', []); },
       };
       function pageCall(name, args) {
         var f = window[name];
@@ -3671,6 +3672,13 @@
        loadUserContext() opens it after sign-in (window.ycDraftView.openPending
        — no arguments, no other way in), after the snippet view: one at a time. -->
   <script src="/js/ycDraftView.js"></script>
+  <!-- "From your AI": the list of the filed snippets and drafts waiting for
+       the signed-in person, and the one-time notice that something new
+       arrived (window.openAiInbox; the launcher's `aiInbox` item).
+       loadUserContext() starts the notice after sign-in
+       (window.ycAiInbox.start); logout() and leaving a held page stop it. It
+       opens an item by the item's own link and takes no id from anyone. -->
+  <script src="/js/ycAiInbox.js"></script>
 
   <div id="tabBills" class="tab-main">
     <h1><i class="fa-solid fa-file-invoice-dollar"></i> Billing <i class="fa-solid fa-file-invoice-dollar"></i></h1>
@@ -8214,6 +8222,19 @@
       };
     }
     if (AUTH_STATE.jwt && !isJwtExpired(AUTH_STATE.jwt)) setPageHolder(AUTH_STATE.jwt);
+    // WHO the session is right now, for a shell module that must not carry
+    // one person's answer over to the next (public/js/ycAiInbox.js): the live
+    // token's `sub` as text and whether it is a View-as token, or null when
+    // there is no token or it has run out. Never the token, never a role.
+    window.ycSessionWho = function ycSessionWho() {
+      try {
+        const t = window.AUTH_STATE && window.AUTH_STATE.jwt;
+        if (!t || isJwtExpired(t)) return null;
+        const p = getJwtPayload(t);
+        if (!p || p.sub == null || String(p.sub) === "") return null;
+        return { sub: String(p.sub), viewAs: p.view_as === true };
+      } catch (_) { return null; }
+    };
 
 
     function getJwtPayload(token) {
@@ -9144,6 +9165,11 @@ async function initAuth() {
         // opened, this one does not (one at a time) and its id is dropped.
         try { if (window.ycDraftView) window.ycDraftView.openPending(); }
         catch (err) { console.error("[draft] open failed:", err); }
+        // "From your AI" (public/js/ycAiInbox.js): ask once what this
+        // person's AI apps filed that they were never told about, then on a
+        // slow poll. It asks nothing under View-as or with no live session.
+        try { if (window.ycAiInbox) window.ycAiInbox.start(); }
+        catch (err) { console.error("[ai-inbox] start failed:", err); }
       })();
       if (params.tasks) {
         // Preload the tasks iframe (old behaviour preloaded the table data).
@@ -9244,6 +9270,11 @@ async function initAuth() {
       // (public/js/ycCodeBox.js): they go with the person too.
       try {
         if (window.ycCodeBox) window.ycCodeBox.forget();
+      } catch (_) { }
+      // "From your AI" (public/js/ycAiInbox.js): the poll ends, and the
+      // notice, the list and what was announced go with the person.
+      try {
+        if (window.ycAiInbox) window.ycAiInbox.stop();
       } catch (_) { }
 
       if (window.AUTH_STATE) {
@@ -9591,6 +9622,8 @@ async function initAuth() {
     // syncWorkspaceUrl() writes nothing.
     function ycLeaveHeldPage() {
       syncWorkspaceUrl.leaving = true;
+      // The page is going to someone else: "From your AI" asks and shows nothing more.
+      try { if (window.ycAiInbox) window.ycAiInbox.stop(); } catch (_) { }
       try { sessionStorage.removeItem(YC_LABEL_KEY); } catch (_) { }
       let to = "/";
       try {

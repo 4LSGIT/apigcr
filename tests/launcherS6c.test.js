@@ -237,7 +237,7 @@ describe('2. icon rows: the surfaces and their markup', () => {
 
   test('the effective registry: casey is placed (group More Features, after its grid); all is placed (group Settings, the sidebar wins); the extras are myTasks, logout and code', () => {
     const eff = VL.computeEffective({ ...SU, ui: hub() });
-    expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'moreBillingTemp', 'myTasks', 'logout', 'code']);   // S12: the Casey Admin tile until the live Admin page places it (a data step)
+    expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'moreBillingTemp', 'myTasks', 'logout', 'code', 'aiInbox']);   // S12: the Casey Admin tile until the live Admin page places it (a data step)
     expect(ids(eff.filter((e) => e.group === 'More Features'))).toEqual([...hubTiles('firm:more'), 'casey']);
     expect(eff.find((e) => e.id === 'all').group).toBe('Settings');
     expect(eff.groups).toEqual(['Home', 'Records', 'Actions', 'Settings', 'More actions', 'More Features', 'Admin']);   // no Firm: both page items sit in Settings (L3)
@@ -247,7 +247,7 @@ describe('2. icon rows: the surfaces and their markup', () => {
     const e2 = VL.computeEffective({ ...SU, ui: hub({ layout: { pages: { 'firm:admin': { ...pages['firm:admin'], icons: [{ item: 'myTasks' }] } } } }) }, REG, lay);
     expect(e2.find((e) => e.id === 'myTasks').group).toBe('Admin');
     expect(e2.find((e) => e.id === 'logout').group).toBe('Home');
-    expect(ids(e2.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'moreBillingTemp', 'code']);   // S12: the unplaced tile
+    expect(ids(e2.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'moreBillingTemp', 'code', 'aiInbox']);   // S12: the unplaced tile
   });
 });
 

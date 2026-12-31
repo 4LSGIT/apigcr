@@ -633,6 +633,13 @@
     return el;
   }
 
+  // The stack, for another shell notice that belongs in the same corner
+  // (public/js/ycAiInbox.js): its card stacks with the pill, never over it,
+  // and moves with it when the pill is walked to another corner.
+  VG.stackHost = function () {
+    return stack();
+  };
+
   function cardStyle(accent) {
     return [
       "pointer-events:auto",

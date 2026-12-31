@@ -5737,10 +5737,6 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
 
 `ref/MCP_OAUTH_DESIGN.md` §15.3 is the list; the reasons and the shapes:
 
-- **A list of a person's drafts, and a notice that one is waiting.** In the
-  app a draft is reached by its link only. The routes are built ("From your
-  AI" slice A, `ref/MCP_OAUTH_DESIGN.md` §16.1); the page and the notice are
-  slice B, under "From your AI" below.
 - **The mark of a started send is never released, and the tick is the
   person's word.** `mcp_drafts.send_starts` counts every started send and
   is never lowered; each page knows only the count of its own latest start.
@@ -5782,46 +5778,55 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
 - **The contact shown for a recipient is the active holder only.** An ended
   address or number reads "not a contact in YisraCase".
 
-## From your AI — slice B and what slice A left (2026-12-30) — deferred
+## From your AI — what slices A and B left (2026-12-30) — deferred
 
 `ref/MCP_OAUTH_DESIGN.md` §16. Slice A built the table `mcp_item_notices`
-and the four `/api/ai-inbox` routes; nothing calls them yet.
+and the four `/api/ai-inbox` routes; slice B the list and the one-time
+notice in the shell (`public/js/ycAiInbox.js`, §16.2).
 
-- **Slice B: the list page and the one-time notice.** A page that reads
-  `GET /api/ai-inbox`, opens an item by its own link (`/?snippet=` /
-  `/?draft=`), discards it by the item's own route where `may_discard` is
-  true, and flags it; and a notice in the shell, fed by
-  `GET /api/ai-inbox/new` and answered with `POST /api/ai-inbox/noticed`, so
-  a person is told once per item. Titles and app names are the filing AI's
-  own words: the page writes them as text. A snippet with `runnable: false`
-  (its connection is no longer live) is listed and not announced; the page
-  has to show that state. A flag answers `alerted` (the alert's row is stored); when
-  it is false the page says the report was recorded and IT was not reached,
-  and the same flag pressed again raises the alert (`repeated`). A double
-  press can also be answered `repeated`, with `alerted: true`: the page
-  treats `repeated` as success, not as an error. The notice needs a poll
-  or a place in the sign-in boot; `new` costs about six statements a call
-  plus up to a few per candidate snippet, so a poll is minutes apart, not
-  seconds.
-  Whether the header's Log Out should reload the page is a separate question
-  and is not part of this.
-- **Run `scripts/mcpItemNoticesMigrate.js --apply` on every tenant** before
-  slice B ships. Until then the routes answer with nothing remembered and a
-  flag is a 503.
+- **`scripts/mcpOauthP1a1Migrate.js` does not read an index's prefix
+  length.** Its shape check (grep `SELECT INDEX_NAME`) compares index names,
+  columns and uniqueness and never `SUB_PART`, so an index someone rebuilt
+  by hand on a column prefix would read "as expected". The script's own
+  indexes have no prefix and are applied and verified on every tenant; it
+  matters only on a re-run against a hand-altered table. The read to copy is
+  in `scripts/taskOriginColumns.js`.
+- **Open is a page load in a new tab.** Neither view takes an id from a
+  caller (`public/js/ycSnippetView.js` and `public/js/ycDraftView.js`, rule
+  1 of each: one way in, the page's own address), so the list links to
+  `/?snippet=` / `/?draft=`. Opening an item inside the same page would be a
+  change to that rule in both views: a ruling, not a list feature.
+- **Whether the header's Log Out should reload the page** is a separate
+  question. Today it does not, and the list's poll is stopped by `logout()`.
 - **A person the owner named can flag a snippet and cannot discard it**, so
-  a flagged item stays in their list. Slice B has to show that state; letting
-  a named person hide an item for themselves alone would be a column on
-  `mcp_item_notices`, not a withdraw.
+  a flagged item stays in their list, marked as flagged and with no Flag
+  button. Letting a named person hide an item for themselves alone would be
+  a column on `mcp_item_notices`, not a withdraw.
+- **A flag whose alert was not stored can be retried only on the row it was
+  made on.** The list answer carries `flagged`, not whether the alert is
+  recorded, so after Refresh or a reload a flagged row has no Flag button,
+  and an item the flag discarded is not in the list at all. Showing "IT was
+  not told" later needs `alerted` in the list answer (a route change), or
+  the sweep in the last bullet below.
+- **Every open tab polls for itself.** Two tabs of one person each show the
+  notice for the same item until the person acts on one of them (Open, the
+  x, or the list), because showing a notice records nothing.
+- **An answer that arrives while the tab is hidden delays the next ask.**
+  The notice's check keeps the time it asked, so a person who comes back a
+  minute later sees no notice until the ten-minute tick. Clearing that time
+  in the hidden-tab branch of `check()` would ask again on return.
+- **No count badge** on the launcher item: an unplaced item has no element
+  to carry one.
 - **A replaced version of a snippet that was not withdrawn still lists.**
-  Whether the list should show only the newest version of a chain is a
-  ruling for slice B.
+  Whether the list should show only the newest version of a chain needs a
+  ruling; the list shows what the route answers.
 - **`count` in `new` stops at 20** and the two limits (120 calls a minute,
   20 flags an hour, per person) are in memory, per instance.
 - **No cleanup** of notice rows for items long discarded or sent.
 - **A draft that was already sent has no flag path.** Only a waiting item
   can be flagged, so a person who finds that a draft they sent was wrong or
   not asked for cannot report it here. Whether a sent draft should be
-  flaggable (no discard, alert only) is a ruling for slice B.
+  flaggable (no discard, alert only) needs a ruling.
 - **A flag alert that was not stored is raised again only when the person
   flags again.** No job sweeps `mcp_item_notices` for a flagged row with
   `alerted_at` NULL (§16.1). A sweep that raises the alert of each such row

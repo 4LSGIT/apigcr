@@ -54,7 +54,7 @@ const ICON_SRC = fs.readFileSync(path.join(ROOT, 'public/js/ycIcon.js'), 'utf8')
 const EDITOR_SRC = fs.readFileSync(path.join(ROOT, 'public/js/ycLayoutEditor.js'), 'utf8');
 const RENDERER_SRC = RAW.match(/<script id="ycLauncher">([\s\S]*?)<\/script>/)[1];
 const { launcher: VL, registry: REG, layouts: LAY } = loadLauncher(RAW);
-const EXTRAS = ['myTasks', 'logout', 'code'];   // casey: placed on More Features' icon row (a firm page since C4)
+const EXTRAS = ['myTasks', 'logout', 'code', 'aiInbox'];   // casey: placed on More Features' icon row (a firm page since C4)
 const MORE_ACTIONS = ['adminCasey', 'mcpConnect', 'mcpConnections', 'moreBillingTemp', ...EXTRAS];   // mcpConnect: the MCP OAuth consent pane (su), unplaced like adminCasey. S12: Casey Admin (gated system.settings) is an extra too until the firm's Admin page places it — listed for it / su only, so a staff user's More actions is still EXTRAS
 
 function slice(from, to) {
@@ -319,7 +319,7 @@ describe('4. the sticky Home entry (CSS hooks)', () => {
 describe('5. the S6b items: myTasks, logout, casey', () => {
   test('in the registry with the spec\'s labels and icons; their onclick is the fixed chrome\'s, verbatim', () => {
     expect([...EXTRAS, 'casey'].map((id) => [id, REG[id].label, REG[id].icon])).toEqual([
-      ['myTasks', 'My Tasks', 'list'], ['logout', 'Log out', 'right-from-bracket'], ['code', 'Code', 'terminal'], ['casey', 'Casey', 'paw']]);
+      ['myTasks', 'My Tasks', 'list'], ['logout', 'Log out', 'right-from-bracket'], ['code', 'Code', 'terminal'], ['aiInbox', 'From your AI', 'inbox'], ['casey', 'Casey', 'paw']]);
     expect(REG.myTasks.onclick).toBe(HDR_TASKS.match(/onclick="([^"]*)"/)[1]);
     expect(REG.logout.onclick).toBe(HDR_LOGOUT.match(/onclick="([^"]*)"/)[1]);
     expect(REG.casey.onclick).toBe('toggleMascot()');   // what the closed dispatch calls (no element since C4)
@@ -333,7 +333,7 @@ describe('5. the S6b items: myTasks, logout, casey', () => {
     const nonAdmin = VL.computeEffective({ isAdmin: false, roles: ['staff'], ui: HUBS.ui });
     expect(ids(nonAdmin.filter((e) => e.group === 'More actions'))).toEqual(['moreBillingTemp', ...EXTRAS]);   // not admin-gated; moreBillingTemp: the temporary who-owes page, ungated and unplaced
     // a firm with no pages: every hub item is unplaced, so it joins them (registry order)
-    expect(ids(VL.computeEffective(ACCESS).filter((e) => e.group === 'More actions')).slice(-4)).toEqual([...EXTRAS, 'casey']);
+    expect(ids(VL.computeEffective(ACCESS).filter((e) => e.group === 'More actions')).slice(-5)).toEqual([...EXTRAS, 'casey']);
     const e = eff.find((x) => x.id === 'logout');
     expect(J(e)).toEqual({ id: 'logout', group: 'More actions', label: 'Log out', labels: ['Log out'], icon: 'right-from-bracket' });
     // ordered: More actions entries sit between Settings' and More's
@@ -388,8 +388,9 @@ describe('5. the S6b items: myTasks, logout, casey', () => {
       expect(t.L.exec('logout')).toBe(true);
       expect(t.L.exec('casey')).toBe(true);
       expect(t.L.exec('code')).toBe(true);
+      expect(t.L.exec('aiInbox')).toBe(true);
       expect(t.calls).toEqual([
-        ['openTasksTab', { assigned_to: 7, status: 'Incomplete', defer: 'active' }], ['confirmLogout'], ['toggleMascot'], ['openCodeBox']]);
+        ['openTasksTab', { assigned_to: 7, status: 'Incomplete', defer: 'active' }], ['confirmLogout'], ['toggleMascot'], ['openCodeBox'], ['openAiInbox']]);
       expect(t.errors).toEqual([]);
     });
 
@@ -450,6 +451,7 @@ describe('5. the S6b items: myTasks, logout, casey', () => {
       expect(src).toMatch(/pageCall\('openTasksTab'/);
       expect(src).toMatch(/pageCall\('confirmLogout'/);
       expect(src).toMatch(/pageCall\('openCodeBox'/);
+      expect(src).toMatch(/aiInbox: function \(\) \{ return pageCall\('openAiInbox', \[\]\); \}/);   // no argument: the list names no item
       expect(src).toMatch(/casey: function \(\) \{ return pageCall\('toggleMascot', \[\]\); \}/);   // C1: used only once casey has no element
       // a registry item with an onclick of its own but no element is not run from it
       t.w.eval('FEATURE_REGISTRY.qaOrphan = { label: "QA", icon: "bug", onclick: "__calls.push([\\"orphan\\"])" };');

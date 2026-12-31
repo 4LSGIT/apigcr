@@ -68,7 +68,7 @@ type. A heading is plain text, 1 to 40 characters.
   one and it goes to the end of the list; move it with the arrows. Anything
   can go on Home or the sidebar: a More Features or Admin panel, a firm item,
   a sidebar feature on Home, or one of the **More actions** (My Tasks, Log
-  out, [Code](#code-running-javascript)), which have no tile or sidebar item of their own until you add
+  out, [Code](#code-running-javascript), [From your AI](#from-your-ai-what-your-ai-apps-filed-for-you)), which have no tile or sidebar item of their own until you add
   one. A shortcut does exactly what the feature does anywhere else. A More
   panel pinned to Home, for example, opens More Features with that panel
   showing.
@@ -975,9 +975,74 @@ you and file it as a draft. It gives you a link. Filing sends nothing.
 - **Esc** closes a draft you have not changed. After a change it tells you
   to press **Close**, so that one key does not drop what you typed.
 
-There is no list of drafts: keep the link the AI app gives you. Up to 20
+The drafts waiting for you are listed in **From your AI** (next section), so
+a lost link is not a lost draft. Up to 20
 drafts an hour can be filed through one connection, and 50 can wait unsent;
 past that the AI app is told to ask you to send or discard some.
+
+### From your AI: what your AI apps filed for you
+
+**From your AI** is one list of everything your connected AI apps filed for
+you that is still waiting: code (the two sections above on filed code) and
+message drafts (the section above). It holds something only while the firm
+has switched filed code or message drafts on; otherwise it says that nothing
+is waiting.
+
+- **Opening it.** It is not on any page by default. Press **Ctrl+K** (**⌘K**
+  on a Mac) and type *from your ai*, or add it to your Home or sidebar, or
+  give it a [keyboard shortcut](#keyboard-shortcuts). The notice described
+  below also opens it.
+- **What a row shows.** Whether it is code, an email draft or a text message
+  draft; its title; the name the AI app gave itself; when it was filed; and,
+  for code that Casey has read, what Casey made of it in a few words. The
+  title and the app's name are the AI app's own words. Nobody has checked
+  them, and the list says so beside the name. A row never shows the code or
+  the text of a message. **New** marks an item you had not been shown before.
+- **"Its connection is no longer active."** The AI connection that filed
+  this code was ended or has run out. You can still open and read it; it can
+  no longer be run.
+- **Open** shows the item in its own window, in a new browser tab: the same
+  page its link opens. Nothing runs and nothing is sent by opening it. Your
+  work in the first tab stays as it was.
+- **Dismiss** discards the item, after asking you: code can no longer be
+  run, a draft can no longer be sent from its link. This is the same Discard
+  the item's own page has, and it cannot be undone. Discarding a draft does
+  not take back a message that already went out. Dismiss is missing on code
+  that was filed for someone else and opens for you because that person
+  named you: only they can discard it.
+- **Flag** is for an item you did not ask for, or that is wrong. It asks why
+  (**I did not ask for this**, **It is wrong or misleading**, **Other**),
+  then tells IT and removes the item from your list where you are allowed to
+  remove it. IT is told which item, which connection and your reason, never
+  the code or the text. After you flag, the row says what happened:
+  - **"Flagged. IT was told."** Nothing more to do.
+  - **"Flagged, but IT could not be told just now."** Your flag is recorded
+    but the alert did not get through. The row keeps a **Flag again** button:
+    press it to try once more. If it still does not go through, tell IT
+    yourself.
+  - **"It is still open to its owner."** You flagged code that someone else
+    owns. IT was told, and the code stays where it is; it also stays in your
+    list, marked as flagged.
+  - **"A send was started from this draft before you flagged it."** The
+    message may or may not have gone out. Look in the mailbox or the
+    conversation.
+- **If it says no.** "Flagging is not set up on this server yet": nothing
+  was flagged or removed, so tell IT yourself. "You have flagged too many
+  items in the last hour" (the limit is 20): try later. "This item is no
+  longer waiting for you": it was sent, discarded or flagged already; press
+  **Refresh**. "This list is your own, on your own sign-in": you are in
+  View-as, where the list is not shown.
+- **The notice.** When an AI app files something new for you, a small notice
+  appears in the corner where the "Update available" notice sits: **Your AI
+  filed 2 items for you**, with **Open** (the list) and an **x** to dismiss
+  it. You are told once per item: after you press **Open** or the **x**, or
+  see the item in the list, it is not announced again. A notice you left
+  alone comes back the next time the page loads. YisraCase looks when you sign in and about
+  every ten minutes while the tab is in front, so a notice can come a few
+  minutes after the AI app says it filed something. Code whose connection is
+  no longer active is listed and not announced.
+- **Refresh** reads the list again. Use it after you acted on an item in its
+  own tab. The list shows the newest 100 items and says when there are more.
 
 ## What your firm controls
 

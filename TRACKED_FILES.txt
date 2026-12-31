@@ -508,6 +508,7 @@ public/js/yc-forms.js
 public/js/yc-frame-fit.js
 public/js/yc-sync.js
 public/js/yc-upload.js
+public/js/ycAiInbox.js
 public/js/ycAll.js
 public/js/ycCodeBox.js
 public/js/ycDraftView.js
@@ -1280,6 +1281,8 @@ scripts/mobile-survey/fixtures/api/admin/platform/tenants/a-firm-with-a-very-lon
 scripts/mobile-survey/fixtures/api/admin/scratch.json
 scripts/mobile-survey/fixtures/api/admin/scratch/fred/demo_state.json
 scripts/mobile-survey/fixtures/api/admin/users.json
+scripts/mobile-survey/fixtures/api/ai-inbox.json
+scripts/mobile-survey/fixtures/api/ai-inbox/new.json
 scripts/mobile-survey/fixtures/api/api-keys.json
 scripts/mobile-survey/fixtures/api/app-settings.json
 scripts/mobile-survey/fixtures/api/app-settings/firm_name/history.json
@@ -1746,6 +1749,7 @@ tests/adminUsersRoles.test.js
 tests/adminapikeys.k2.test.js
 tests/aiInbox.mysql.test.js
 tests/aiInbox.routes.test.js
+tests/aiInbox.view.test.js
 tests/aiMatchTypes.registry.test.js
 tests/aiService.attachments.test.js
 tests/aiService.promptCache.test.js
