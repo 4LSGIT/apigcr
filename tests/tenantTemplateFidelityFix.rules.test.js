@@ -131,6 +131,7 @@ function standIn(over = {}) {
 }
 const go = async (db, opts = {}) => { const lines = []; const r = await fix.run(db, { say: (l) => lines.push(String(l)), dumpText: DUMP, ...opts }); return { ...r, lines, text: lines.join('\n') }; };
 const WANT = (cols) => cols.filter((c) => c.literal !== null);
+const FIRST = WANT(fix.templateColumns(DUMP))[0];      // the first statement after the view's: whichever commented id column sorts first
 const LEFT0 = '0 column(s) with another comment left as found, 0 not in this schema';
 
 describe('run() over a stand-in connection', () => {
@@ -141,7 +142,7 @@ describe('run() over a stand-in connection', () => {
     expect(r).toMatchObject({ ok: true, changed: 0, line: `GO — CHECK passed, nothing written (${LEFT0}). Next: node scripts/tenantTemplateFidelityFix.js --apply` });
     expect(r.lines[r.lines.length - 1]).toBe(r.line);
     expect(db.writes()).toEqual([]);
-    expect(r.text).toContain(`Plan (${n} statements):\n${fix.ALTER_VIEW_SQL};\nALTER TABLE \`email_designs\` MODIFY COLUMN \`id\` int NOT NULL AUTO_INCREMENT COMMENT 'the design id; campaigns.design_id points here', ALGORITHM=INSTANT;`);
+    expect(r.text).toContain(`Plan (${n} statements):\n${fix.ALTER_VIEW_SQL};\nALTER TABLE \`${FIRST.table}\` MODIFY COLUMN \`id\` int NOT NULL AUTO_INCREMENT COMMENT ${FIRST.literal}, ALGORITHM=INSTANT;`);
     expect(r.text).toContain(`AUTO_INCREMENT columns of the template: ${db.cols.length} — comment as the template says: ${db.cols.length - n + 1}, empty where it says one: ${n - 1}, another comment: 0, not in this schema: 0`);
   });
 
@@ -212,12 +213,13 @@ describe('run() over a stand-in connection', () => {
     const more = standIn({ sec: 'INVOKER', extraAfterAlter: 'on update x' });
     const a = await go(more, { apply: true });
     expect(a).toMatchObject({ ok: false, changed: 1 });
-    expect(a.line).toMatch(/^NO-GO — email_designs\.id comment: more than the comment changed \(before \{.*"extra":"auto_increment".*\}, after \{.*"extra":"on update x".*\}\)\. Paste this output to Claude\.$/);
+    expect(a.line).toContain(`NO-GO — ${FIRST.table}.id comment: `);
+    expect(a.line).toMatch(/^NO-GO — \w+\.id comment: more than the comment changed \(before \{.*"extra":"auto_increment".*\}, after \{.*"extra":"on update x".*\}\)\. Paste this output to Claude\.$/);
     expect(more.writes()).toHaveLength(1);                         // it stopped there
 
     const kept = standIn({ sec: 'INVOKER', keepComment: true });
     const b = await go(kept, { apply: true });
-    expect(b).toMatchObject({ ok: false, changed: 1, line: 'NO-GO — email_designs.id comment: the comment reads "" after the change. Paste this output to Claude.' });
+    expect(b).toMatchObject({ ok: false, changed: 1, line: `NO-GO — ${FIRST.table}.id comment: the comment reads "" after the change. Paste this output to Claude.` });
     expect(kept.writes()).toHaveLength(1);
 
     const definer = standIn({ keepSecurity: true });
@@ -232,10 +234,10 @@ describe('run() over a stand-in connection', () => {
   });
 
   test('a statement the server refuses: NO-GO that says what stays done; a template that cannot be read: NO-GO before anything is read of the schema', async () => {
-    const db = standIn({ failOn: /^ALTER TABLE `email_designs`/ });
+    const db = standIn({ failOn: new RegExp(`^ALTER TABLE \`${FIRST.table}\``) });
     const r = await go(db, { apply: true });
     expect(r).toMatchObject({ ok: false, changed: 1 });
-    expect(r.line).toBe('NO-GO — email_designs.id comment failed: ER_LOCK_WAIT_TIMEOUT Lock wait timeout exceeded. A failed statement changes nothing; what a line above marks ✓ stays done. Re-run node scripts/tenantTemplateFidelityFix.js (CHECK), then --apply.');
+    expect(r.line).toBe(`NO-GO — ${FIRST.table}.id comment failed: ER_LOCK_WAIT_TIMEOUT Lock wait timeout exceeded. A failed statement changes nothing; what a line above marks ✓ stays done. Re-run node scripts/tenantTemplateFidelityFix.js (CHECK), then --apply.`);
     expect(r.lines.filter((l) => /^ {2}✓/.test(l))).toEqual(['  ✓ ai_spend → SQL SECURITY INVOKER']);
     const bad = standIn();
     const no = await go(bad, { apply: true, dumpText: 'SELECT 1;' });
