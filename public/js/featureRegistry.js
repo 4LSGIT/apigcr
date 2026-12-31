@@ -447,6 +447,14 @@ window.FEATURE_REGISTRY = {
     gate: 'platform',
   },
 
+  // TEMPORARY (ref/plans.md, billing arc): who owes across cases, for the
+  // bookkeeper while billing is still done in Clio. Open to all staff, like the
+  // case page's Billing tab; the firm narrows it by role in the Firm tab. In no
+  // default layout. When the real billing pages replace it, the id is retired.
+  moreBillingTemp: {
+    label: 'Who owes (temporary)', icon: 'hand-holding-dollar', target: 'billingTempDiv', group: 'more',
+  },
+
   // ── In no default layout: "More actions" (ui-custom S6b) ─────────────────
   // Launcher items for things the shell already does from fixed chrome, and
   // the Code dialog, which has no chrome of its own. They

@@ -24,6 +24,7 @@
   <script src="/js/csvSafe.js"></script>
   <script src="/scripts.js"></script>
   <script src="/js/ycSubTab.js"></script>
+  <script src="/js/case-billing.js"></script>
     <link rel="stylesheet" href="/theme.css">
     <script src="/themeSync.js"></script>
   <link rel="stylesheet" type="text/css" href="style.css" />
@@ -186,6 +187,9 @@
              id follows the ?Button URL-restore convention (?tab=auto). -->
         <button data-ws-tab="auto" class="tab" id="autoButton" onclick="openTab(this, 'tabAuto'); if (!E('autoFrame').src) E('autoFrame').src = `automation/automationsWidget.html?case_id=${caseID}`; else E('autoFrame').contentWindow?.reloadAutomations?.();">
           <i class="fa-solid fa-robot"></i> Automations
+        </button>
+        <button data-ws-tab="billing" class="tab" id="billingButton" onclick="openTab(this, 'tabBilling'); blEnter();">
+          <i class="fa-solid fa-file-invoice-dollar"></i> Billing
         </button>
         <button data-ws-tab="log" class="tab" onclick="openTab(this, 'tabLog')">
           <i class="fa-solid fa-receipt"></i> Case Log
@@ -951,6 +955,46 @@
       .ct-row-tomb .ct-title, .ct-row-tomb .ct-sub { color:var(--text-muted); }
       .ct-row-tomb .ct-title { text-decoration:line-through; }
     </style>
+
+    <!-- Billing (billing arc B1c): read-only, drawn by /js/case-billing.js from
+         GET /api/cases/:id/billing. The tables are DIRECT children of the pane:
+         the phone scroll rule is .tab-content > table.logTable, which makes the
+         <tbody> a table of its own — so the heading row lives IN the tbody, as on
+         every other table of this page (a <thead> would lose its columns there).
+         The script keeps each body's first row and replaces the rest. -->
+    <style>
+      #tabBilling .bl-note { color:var(--text-muted); font-size:0.85em; margin:0 0 10px; }
+      #tabBilling .bl-total-row { display:flex; flex-wrap:wrap; gap:6px 24px; margin:6px 0 12px; }
+      #tabBilling .bl-total-label { color:var(--text-muted); font-size:0.8em; text-transform:uppercase; letter-spacing:0.05em; }
+      #tabBilling .bl-total strong { font-size:1.3em; }
+      #tabBilling .bl-muted { color:var(--text-muted); }
+      #tabBilling h2 { font-size:1em; margin:16px 0 4px; }
+      #tabBilling table.logTable { font-size:0.9em; }
+      #tabBilling td.bl-num, #tabBilling th.bl-num { text-align:right; white-space:nowrap; }
+      #tabBilling tr.bl-void td { color:var(--text-muted); }
+      #tabBilling td.bl-none { color:var(--text-muted); font-style:italic; }
+      #tabBilling .bl-flag { font-size:0.8em; font-style:italic; }
+    </style>
+    <div id="tabBilling" class="tab-content">
+      <h1>Billing</h1>
+      <div id="blNote" class="bl-note" hidden></div>
+      <div id="blMsg"></div>
+      <div id="blBody" hidden>
+        <div id="blTotals"></div>
+      </div>
+      <h2>Invoices</h2>
+      <table class="logTable">
+        <tbody id="blInvoiceRows"><tr><th>Invoice</th><th>Issued</th><th>Due</th><th>State</th><th>Billed to</th><th class="bl-num">Charged</th><th class="bl-num">Paid or credited</th><th class="bl-num">Balance</th></tr></tbody>
+      </table>
+      <h2>Payments</h2>
+      <table class="logTable">
+        <tbody id="blPaymentRows"><tr><th>Date</th><th>Kind</th><th>State</th><th>Applied to</th><th>Note</th><th class="bl-num">Amount</th></tr></tbody>
+      </table>
+      <h2>Charges</h2>
+      <table class="logTable">
+        <tbody id="blChargeRows"><tr><th>Date</th><th>Invoice</th><th>Kind</th><th>Description</th><th class="bl-num">Qty</th><th class="bl-num">Amount</th></tr></tbody>
+      </table>
+    </div>
 
     <div id="tabTimeline" class="tab-content">
       <h1>Timeline</h1>

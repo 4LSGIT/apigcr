@@ -19,6 +19,7 @@
  *                                                  Contacts, Appts, Events,
  *                                                  Calendar list; tasks.html)
  *   public/dbConsole.html  CSV button             (SU database console)
+ *   public/js/billing-temp.js btCsvText           (the temporary Who owes page)
  * and the one tabular clipboard copy — dbConsole's Copy (TSV, built to paste
  * straight into a spreadsheet, where a pasted "=…" cell becomes a formula
  * too) — through tsvCell(): the same neutraliser, then unquoted with tabs and

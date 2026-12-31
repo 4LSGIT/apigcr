@@ -169,6 +169,11 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
   staff persona, `…:readonly:brands-editor`) and the Booking Manager's view editor (`panel:bookingDiv:editor`, open on
   the branded view with its picker in view). An editor that does not open, a Save shown read-only, or a picker that
   does not hold the view's brand is a failure.
+- `GET /api/cases/TESTCASE1/billing` and `GET /api/billing/receivables` (billing B1c): `fixtures/api/cases/TESTCASE1/billing.json`
+  — the case page's Billing tab with an issued and a void invoice, a long charge description and a voided payment — and
+  `fixtures/api/billing/receivables.json` — the temporary "Who owes" page (`panel:billingTempDiv`, placed on More Features
+  in `firm-data.json`): a nine-figure amount, a long hyphenated name, an unbroken one, a long status, a Clio id that is not
+  one, a row with nothing owed (hidden until the box is unticked).
 - `GET /api/appts/7000` (leads L3c): `fixtures/api/appts/7000.json` — the appointment the `show-appt` dialog
   step opens, with intake answers and an attribution of the longest values the columns hold
   (64-character utm values, a 253-character host and referring host), so the form's read-only **Came from** line is

@@ -5652,8 +5652,10 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
   account. If the firm needs operating and trust told apart for old payments,
   that comes from Clio's bank-transaction export by hand, as a re-pointing of
   `billing_payments.fund_id` — which has no writer function today.
-- **BEFORE B1c SHOWS A BALANCE: a bill voided in Clio after import keeps its
-  ledger entries.** The invoice becomes `void`, its charges still count in
+- **A bill voided in Clio after import keeps its ledger entries.** The
+  Billing tab's reader leaves entries on a void invoice out of what is owed
+  (`services/billing/reader.js`), so the tab is right; `owedOnCase` and any
+  reader built on it are not. The invoice becomes `void`, its charges still count in
   `owedOnCase`, and a bill voided and issued again under a new id therefore
   counts twice (measured in review: 80.00 owed read as 160.00); a paid bill
   voided and issued again holds its charges and its payment twice at a net of
@@ -5661,6 +5663,45 @@ Each is a gate before `gcs` is registered (D5c-3) unless it says otherwise.
   charge (B3's `charge.voided`, pulled forward), called by the import for
   every charge of a bill that turned void; decide there what happens to money
   still applied to it, and to a bill Clio un-voids.
+- **The first import ran at about two to three bills a minute** (280 bills, some two hours) from a dev machine:
+  every row is its own round trip through the Auth Proxy (60–70 ms each), one
+  transaction per bill. A later run reads as many rows to find it has nothing
+  to write. Before the import becomes a scheduled job: skip a bill whose
+  stored rows already match in one query, or run it inside Cloud Run.
+- **REMOVE the temporary "Who owes" page** when B3's pages cover it:
+  `public/billingTemp.html`, `public/js/billing-temp.js`, the
+  `#billingTempDiv` panel, registry item `moreBillingTemp` (list the id under
+  "Retired:" in `featureRegistry.js`; drop the tile from the firm's More page),
+  `GET /api/billing/receivables`, `reader.receivables`, their tests and the
+  survey fixture. It was built for the bookkeeper's question "where can we
+  collect" (Fred, 2026-12-31). It names 4LSG's Clio custom fields in page
+  code, so another tenant sees the item with empty Clio columns; it is open
+  to all staff, to an API key with no scopes or a matching route scope, and
+  to Casey's and MCP's `api_get` (hiding the launcher item by role does not
+  close the route). Delete its prose with it: the paragraph in
+  `manual/01-YisraCase-overview/07-bills.md`, the section in
+  `ref/BILLING_DESIGN.md`, the sentence in `ref/AI_CONTEXT.md` §43, the line
+  in `scripts/mobile-survey/README.md` and in `public/js/csvSafe.js`'s header.
+  Known limits while it lives: money sitting on a void bill is only in the
+  CSV's "Not counted" column, and a bill paid in full and then voided shows
+  nothing at all (if Clio issues it again without the payment the client
+  reads as unpaid); "Unpaid bills" and "Oldest due" are per invoice, so a
+  payment that names no invoice leaves its invoice unpaid and a draft
+  invoice counts (the import does neither); held money is not on the page,
+  so once deposits are recorded a client with money held reads as one to
+  chase.
+- **The Billing tab is a first cut.** Read-only; the manual has one
+  paragraph (`manual/01-YisraCase-overview/07-bills.md`); it lists a Clio
+  payment once per allocation. Its time is the newest copied row's, not the
+  last run's: the import should record each run (when, what it wrote, what it
+  listed) and the tab should show that. Held money is shown per case though
+  it is kept per payer (wrong across cases; nothing writes held money yet —
+  settle before B3 takes a deposit). Amounts use the browser's decimals per
+  currency, which differ from ISO 4217 for HUF, IQD, LBP: a table of minor
+  units belongs with the first non-USD tenant. The reader's queries are not
+  one snapshot: a load during an import can mix before and after; the route is open to Casey's and MCP's
+  `api_get` like other case reads (Fred to say if billing should be closed
+  to them: `NEVER_AUTO_GET` in `lib/caseySensitivity.js`).
 - **A Clio payment is one row per allocation** (`payment:<payment>:<allocation>`,
   `attributes.clio_payment_id`). A count of payments from mirrored rows counts
   allocations; a screen that lists payments groups by that attribute if staff

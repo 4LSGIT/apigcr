@@ -1,0 +1,147 @@
+{
+  "status": "success",
+  "billing": {
+    "case_id": "TESTCASE1",
+    "totals": [
+      {
+        "currency": "USD",
+        "owed_minor": 123450,
+        "held_minor": 50000,
+        "not_counted_minor": 30000
+      }
+    ],
+    "invoices": [
+      {
+        "invoice_id": 1,
+        "number": "1001",
+        "other_number": null,
+        "state": "issued",
+        "issued_date": "2026-01-05",
+        "due_date": "2026-02-04",
+        "currency": "USD",
+        "source": "clio_mirror",
+        "payer": {
+          "contact_id": 1,
+          "name": "Testy Example-Longsurname"
+        },
+        "charged_minor": 233800,
+        "paid_minor": 110350,
+        "balance_minor": 123450,
+        "counted": true,
+        "entries": 4
+      },
+      {
+        "invoice_id": 2,
+        "number": null,
+        "other_number": "1000",
+        "state": "void",
+        "issued_date": "2025-12-01",
+        "due_date": null,
+        "currency": "USD",
+        "source": "clio_mirror",
+        "payer": {
+          "contact_id": 1,
+          "name": "Testy Example-Longsurname"
+        },
+        "charged_minor": 30000,
+        "paid_minor": 0,
+        "balance_minor": 30000,
+        "counted": false,
+        "entries": 1
+      }
+    ],
+    "charges": [
+      {
+        "charge_id": 1,
+        "invoice_id": 1,
+        "invoice_number": "1001",
+        "kind": "fee",
+        "description": "Chapter 7 attorney fee, flat, as agreed in the engagement letter signed at the strategy session",
+        "quantity": 1,
+        "amount_minor": 200000,
+        "currency": "USD",
+        "charge_date": "2026-01-05",
+        "posted": true,
+        "counted": true,
+        "source": "clio_mirror",
+        "reversed": false
+      },
+      {
+        "charge_id": 2,
+        "invoice_id": 1,
+        "invoice_number": "1001",
+        "kind": "expense",
+        "description": "Court filing fee",
+        "quantity": 1,
+        "amount_minor": 33800,
+        "currency": "USD",
+        "charge_date": "2026-01-05",
+        "posted": true,
+        "counted": true,
+        "source": "clio_mirror",
+        "reversed": false
+      },
+      {
+        "charge_id": 3,
+        "invoice_id": 2,
+        "invoice_number": "1000",
+        "kind": "fee",
+        "description": "Billed in error",
+        "quantity": 1.5,
+        "amount_minor": 30000,
+        "currency": "USD",
+        "charge_date": "2025-12-01",
+        "posted": true,
+        "counted": false,
+        "source": "clio_mirror",
+        "reversed": false
+      }
+    ],
+    "payments": [
+      {
+        "payment_id": 1,
+        "kind": "payment",
+        "state": "succeeded",
+        "amount_minor": 110350,
+        "currency": "USD",
+        "received_date": "2026-01-20",
+        "received_at": null,
+        "method": null,
+        "failure_category": null,
+        "note": "Payment plan installment 1 of 6, card on file",
+        "fund": "Clio (bank account not recorded)",
+        "source": "clio_mirror",
+        "applied_to": [
+          "1001"
+        ],
+        "applied_minor": 110350,
+        "held_minor": 0,
+        "counted": true
+      },
+      {
+        "payment_id": 2,
+        "kind": "payment",
+        "state": "voided",
+        "amount_minor": 50000,
+        "currency": "USD",
+        "received_date": "2026-01-22",
+        "received_at": null,
+        "method": null,
+        "failure_category": null,
+        "note": null,
+        "fund": "Clio (bank account not recorded)",
+        "source": "clio_mirror",
+        "applied_to": [
+          "1001"
+        ],
+        "applied_minor": 0,
+        "held_minor": 0,
+        "counted": true
+      }
+    ],
+    "imported": {
+      "source": "clio_mirror",
+      "newest_row_at": "2026-12-30T23:58:00Z"
+    }
+  }
+}

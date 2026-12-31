@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-30T21:10:22.658Z_  
-_946 routes total — DELETE: 73, GET: 393, PATCH: 61, POST: 372, PUT: 45, _ALL: 2_
+_Generated 2026-12-31T00:20:59.118Z_  
+_948 routes total — DELETE: 73, GET: 395, PATCH: 61, POST: 372, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -109,6 +109,7 @@ _946 routes total — DELETE: 73, GET: 393, PATCH: 61, POST: 372, PUT: 45, _ALL:
 | POST | `/api/availability-blocks` | `jwtOrApiKey` | — |
 | DELETE | `/api/availability-blocks/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/availability-blocks/:id` | `jwtOrApiKey` | — |
+| GET | `/api/billing/receivables` | `jwtOrApiKey` | — |
 | POST | `/api/book/:slug` | — | — |
 | GET | `/api/book/:slug/calendar.ics` | — | — |
 | GET | `/api/book/:slug/config` | — | — |
@@ -160,6 +161,7 @@ _946 routes total — DELETE: 73, GET: 393, PATCH: 61, POST: 372, PUT: 45, _ALL:
 | GET | `/api/cases` | `jwtOrApiKey` | — |
 | GET | `/api/cases/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/cases/:id` | `jwtOrApiKey` | — |
+| GET | `/api/cases/:id/billing` | `jwtOrApiKey` | — |
 | GET | `/api/cases/:id/communications` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/cases/:id/contacts` | `jwtOrApiKey` | — |
 | POST | `/api/cases/:id/contacts` | `jwtOrApiKey` | — |
@@ -1211,4 +1213,4 @@ _946 routes total — DELETE: 73, GET: 393, PATCH: 61, POST: 372, PUT: 45, _ALL:
 
 ---
 
-_946 routes total — DELETE: 73, GET: 393, PATCH: 61, POST: 372, PUT: 45, _ALL: 2_
+_948 routes total — DELETE: 73, GET: 395, PATCH: 61, POST: 372, PUT: 45, _ALL: 2_

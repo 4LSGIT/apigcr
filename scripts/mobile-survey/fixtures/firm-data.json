@@ -191,7 +191,7 @@
        { "break": true },
        { "item": "moreAvailability" }, { "item": "moreBooking" }, { "item": "moreCourtPreview" }, { "item": "firm:clio-code" },
        { "break": true },
-       { "item": "moreCampaigns" }, { "item": "moreRedirects" }, { "item": "moreLandingPages" }, { "item": "moreReports" }, { "item": "moreAssistant" },
+       { "item": "moreCampaigns" }, { "item": "moreRedirects" }, { "item": "moreLandingPages" }, { "item": "moreReports" }, { "item": "moreAssistant" }, { "item": "moreBillingTemp" },
        { "break": true },
        { "item": "firm:unbroken" }, { "item": "firm:intake-checklist" }, { "item": "firm:payroll" }, { "item": "firm:payroll-portal" },
        { "break": true },

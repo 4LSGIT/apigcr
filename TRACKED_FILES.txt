@@ -399,6 +399,7 @@ public/automation/triggers.html
 public/automation/workflows.html
 public/automationManager.html
 public/availabilitymanager.html
+public/billingTemp.html
 public/book.html
 public/bookingviewsmanager.html
 public/calendar.html
@@ -465,7 +466,9 @@ public/forms/submissionsWidget.html
 public/index.html
 public/issueReports.html
 public/js/assetpicker.js
+public/js/billing-temp.js
 public/js/campaignDesigner.js
+public/js/case-billing.js
 public/js/channelAccess.js
 public/js/csvSafe.js
 public/js/diag.js
@@ -952,6 +955,7 @@ routes/api.appSettings.js
 routes/api.appts.js
 routes/api.assets.js
 routes/api.availability.js
+routes/api.billing.js
 routes/api.bookingViews.js
 routes/api.brands.js
 routes/api.calendarFeed.js
@@ -1278,6 +1282,7 @@ scripts/mobile-survey/fixtures/api/app-settings/firm_name/history.json
 scripts/mobile-survey/fixtures/api/appts.json
 scripts/mobile-survey/fixtures/api/appts/7000.json
 scripts/mobile-survey/fixtures/api/auth/recovery-email.json
+scripts/mobile-survey/fixtures/api/billing/receivables.json
 scripts/mobile-survey/fixtures/api/booking-views.json
 scripts/mobile-survey/fixtures/api/booking-views/providers.json
 scripts/mobile-survey/fixtures/api/booking-views/stats.json
@@ -1287,6 +1292,7 @@ scripts/mobile-survey/fixtures/api/calendar-range.json
 scripts/mobile-survey/fixtures/api/campaigns/compose-options.json
 scripts/mobile-survey/fixtures/api/cases.json
 scripts/mobile-survey/fixtures/api/cases/TESTCASE1.json
+scripts/mobile-survey/fixtures/api/cases/TESTCASE1/billing.json
 scripts/mobile-survey/fixtures/api/cases/TESTCASE1/communications.json
 scripts/mobile-survey/fixtures/api/cases/TESTCASE1/pipeline.json
 scripts/mobile-survey/fixtures/api/casey/notes.json
@@ -1497,6 +1503,7 @@ services/assetService.js
 services/availabilityService.js
 services/billing/clioMirror.js
 services/billing/ledger.js
+services/billing/reader.js
 services/bookingConsentService.js
 services/bookingFieldService.js
 services/bookingStatsService.js
@@ -1829,6 +1836,8 @@ tests/availabilityFirmTab.test.js
 tests/billingB1aSchema.mysql.test.js
 tests/billingClioImport.mysql.test.js
 tests/billingLedger.mysql.test.js
+tests/billingReader.mysql.test.js
+tests/billingTemp.page.test.js
 tests/bookShell.test.js
 tests/bookingAddressNote.test.js
 tests/bookingBrandPicker.test.js
@@ -1928,6 +1937,7 @@ tests/caseMergeShapes.test.js
 tests/casePanelCss.test.js
 tests/caseTypeMultiFilter.test.js
 tests/caseUi.addClientExisting.test.js
+tests/caseUi.billing.test.js
 tests/caseUi.detTab.test.js
 tests/caseUi.stepsPanel.test.js
 tests/caseUi.sync.test.js

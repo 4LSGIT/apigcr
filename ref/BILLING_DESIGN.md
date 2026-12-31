@@ -5,8 +5,9 @@ any firm's money do not belong here (the repository is public).
 
 **Built so far:** B1a, the schema below, applied on every tenant; B1b part 1,
 the writer (`services/billing/ledger.js`) and the merge refusal; B1b part 2,
-the `clio_mirror` import, run by hand from two scripts. No route, page or job
-calls the writer yet.
+the `clio_mirror` import, run by hand from two scripts; B1c first cut, a
+read-only Billing tab on the case page (below). No route, page or job calls
+the writer yet.
 
 ## What this is
 
@@ -342,12 +343,14 @@ is one bill inside one `ledger.transaction`):
   allocated in Clio is named. None of these makes the run a NO-GO; a bill
   that was refused and is not stored does.
 - **A bill voided in Clio after it was imported becomes `void` here and keeps
-  its ledger entries**: its charges still count in what the case owes, so a
-  bill voided and issued again counts twice until a function that voids a
-  charge exists (`ref/plans.md`); money applied to it stays applied too. Every
+  its ledger entries**: its charges still count in `ledger.owedOnCase`, so a
+  bill voided and issued again counts twice there until a function that voids
+  a charge exists (`ref/plans.md`); money applied to it stays applied too. Every
   run lists each void invoice of the import that has ledger entries, with
-  what they add up to — whether or not the bill is still in the export. No
-  screen shows a balance from mirrored rows before that is built.
+  what they add up to — whether or not the bill is still in the export. The
+  Billing tab leaves those entries out of what it shows as owed (below); any
+  other reader of a balance from mirrored rows must do the same until that
+  function is built.
 - Repeatable: a second run writes only what Clio gained (a payment, a void, a
   number, a due date). For a bill that is imported, the invoice's state,
   number, dates and `attributes` (`clio_state`, `clio_number`) follow Clio on
@@ -419,13 +422,87 @@ tax (one more charge kind), other currencies (the code is on every row), UTBMS
 codes and LEDES export (item attributes), one invoice split between payers
 (entries already name the payer).
 
+## The Billing tab (read-only)
+
+`GET /api/cases/:id/billing` (`routes/api.billing.js`, any staff sign-in or API
+key, as every sibling case read; an unknown case is 404) answers
+`services/billing/reader.js` `caseBilling`: totals per currency, invoices with
+their own sums, charges, payments, and `imported` (when the case holds rows
+copied from another system: the source and when the import last wrote).
+`public/js/case-billing.js` draws it in `#tabBilling` of `public/case.html`;
+nothing on the tab writes.
+
+- **One read of the entries.** The reader takes every ledger entry of the
+  case once and makes each figure from those rows, so the totals, the invoice
+  sums and the payment rows cannot disagree.
+- **The invoice an entry counts on** is its charge's invoice as it is NOW (a
+  charge can be put on an invoice or moved after posting, and an application
+  may name a charge alone), else the invoice the entry names. A reversal
+  counts where the entry it reverses counts.
+- **Owed leaves out void invoices.** `totals[].owed_minor` is the sum of the
+  case's `receivable` entries EXCEPT those counting on a void invoice; that
+  sum is `not_counted_minor`, and the invoice carries `counted: false`. So the
+  tab's figure can be lower than `ledger.owedOnCase`, which counts every
+  entry. The reason is the import: a bill voided in Clio after it was imported
+  keeps its entries. Money applied to a void invoice is left out with it; a
+  payment whose applications on the case are all on void invoices carries
+  `counted: false`.
+- **Per invoice:** `charged_minor` is what its charges posted less the
+  postings taken back, `balance_minor` the sum of its entries, `paid_minor`
+  the difference (payments, credits and write-offs, less their reversals).
+  An invoice with no case of its own is listed on the case whose entries
+  count on it.
+- **Charges** carry `posted`, `reversed` (its posting was reversed) and
+  `counted`.
+- **Payments** are those of the case and those with an entry on the case
+  (a payment may hold no case, or another's). `applied_minor` and
+  `held_minor` are its part on THIS case. Its day is the earliest effective
+  date of its entries here; a payment row holds a moment only when the writer
+  was given one (`received_at`), so a payment with nothing on the case has
+  no day.
+- **Held is the held entries naming the case.** The writer keeps held money
+  per payer and fund and treats the case as a note, so money deposited on one
+  case and used on another reads as held on the first and negative on the
+  second. No import writes held money today.
+- **`imported.newest_row_at`** is the newest ledger row copied from Clio in
+  the whole tenant, not the time of the last run: a run that finds nothing
+  new, or changes only an invoice's state, number or dates, writes no ledger
+  row. The tab says so.
+- Amounts are drawn with the browser's number of decimals for the currency
+  (`Intl`), which is not ISO 4217's for a few currencies (HUF, IQD, LBP).
+  Only USD is written today.
+- The route is readable through Casey's `api_get` and the MCP `api_get`, as
+  the other case reads are.
+
+## The temporary "Who owes" page
+
+TEMPORARY, built 2026-12-31 for the firm's bookkeeper while billing is still
+done in Clio; the real billing pages (B3) replace it. Do not grow it.
+
+`GET /api/billing/receivables?case_field=&contact_field=` (`jwtOrApiKey`) →
+`reader.receivables`: one row per case, payer and currency with charged, paid
+or credited, owed, what is on void invoices, the last payment day, the number
+of unpaid invoices and the oldest due date among them; totals per currency
+(owed and overpaid are not netted); `imported` as on the tab. It reads the
+entries by the same rules as the tab (`reading()` in the reader), so a case's
+rows add up to the tab's figure. Held money is not on it. The two parameters
+name a custom field of cases and of contacts whose value is shown beside each
+row; the reader takes the `custom` object whole and picks the key in JS.
+
+`public/billingTemp.html` + `public/js/billing-temp.js` (panel
+`#billingTempDiv`, registry item `moreBillingTemp`, "Who owes (temporary)",
+open to all staff, in no default layout) draws it: a filter for rows that owe,
+a find box, CSV of the rows shown, a link to each case's Billing tab. It is
+the one firm-specific piece: it names the custom fields `cf_clio_matter` and
+`cf_clio_id` and links their values to Clio.
+
 ## Slices
 
 | Slice | What ships |
 |---|---|
 | B1a | This schema |
 | B1b | The one writer module and the merge refusal for a case with billing; the `clio_mirror` import, which lists any invoice where the derived figure and the source system's disagree (both built) |
-| B1c | A Billing tab on the case page: balance, charges, payments, failures |
+| B1c | A Billing tab on the case page: balance, charges, payments, failures (first cut built, read-only; to come: voiding a posted charge, the manual chapter) |
 | B2 | Events from mirrored data; reader functions and template placeholders |
 | B3 | Catalog and funds pages; add, waive and write off a charge; manual payments; statements and receipts |
 | B4 | The first processor driver; hosted method capture; a pay page |

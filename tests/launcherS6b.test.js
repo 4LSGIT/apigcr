@@ -55,7 +55,7 @@ const EDITOR_SRC = fs.readFileSync(path.join(ROOT, 'public/js/ycLayoutEditor.js'
 const RENDERER_SRC = RAW.match(/<script id="ycLauncher">([\s\S]*?)<\/script>/)[1];
 const { launcher: VL, registry: REG, layouts: LAY } = loadLauncher(RAW);
 const EXTRAS = ['myTasks', 'logout', 'code'];   // casey: placed on More Features' icon row (a firm page since C4)
-const MORE_ACTIONS = ['adminCasey', 'mcpConnect', 'mcpConnections', ...EXTRAS];   // mcpConnect: the MCP OAuth consent pane (su), unplaced like adminCasey. S12: Casey Admin (gated system.settings) is an extra too until the firm's Admin page places it — listed for it / su only, so a staff user's More actions is still EXTRAS
+const MORE_ACTIONS = ['adminCasey', 'mcpConnect', 'mcpConnections', 'moreBillingTemp', ...EXTRAS];   // mcpConnect: the MCP OAuth consent pane (su), unplaced like adminCasey. S12: Casey Admin (gated system.settings) is an extra too until the firm's Admin page places it — listed for it / su only, so a staff user's More actions is still EXTRAS
 
 function slice(from, to) {
   const a = RAW.indexOf(from);
@@ -331,7 +331,7 @@ describe('5. the S6b items: myTasks, logout, casey', () => {
     expect(eff.groups).toEqual(['Home', 'Records', 'Actions', 'Settings', 'More actions', 'More Features', 'Admin']);   // no Firm: both page items sit in Settings (L3)
     expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(MORE_ACTIONS);
     const nonAdmin = VL.computeEffective({ isAdmin: false, roles: ['staff'], ui: HUBS.ui });
-    expect(ids(nonAdmin.filter((e) => e.group === 'More actions'))).toEqual(EXTRAS);   // not admin-gated
+    expect(ids(nonAdmin.filter((e) => e.group === 'More actions'))).toEqual(['moreBillingTemp', ...EXTRAS]);   // not admin-gated; moreBillingTemp: the temporary who-owes page, ungated and unplaced
     // a firm with no pages: every hub item is unplaced, so it joins them (registry order)
     expect(ids(VL.computeEffective(ACCESS).filter((e) => e.group === 'More actions')).slice(-4)).toEqual([...EXTRAS, 'casey']);
     const e = eff.find((x) => x.id === 'logout');

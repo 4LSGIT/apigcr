@@ -1,0 +1,109 @@
+{
+  "status": "success",
+  "rows": [
+    {
+      "case_id": "TESTCASE1",
+      "payer_contact_id": 1,
+      "currency": "USD",
+      "charged_minor": 987654321,
+      "paid_minor": 12345,
+      "owed_minor": 987641976,
+      "not_counted_minor": 30000,
+      "last_payment_date": "{{TODAY-40}}",
+      "open_invoices": 3,
+      "oldest_due_date": "{{TODAY-30}}",
+      "case": {
+        "case_number": "26-41234-lsg",
+        "case_type": "Bankruptcy",
+        "case_stage": "Open",
+        "case_status": "Active",
+        "other_id": "1700000001"
+      },
+      "payer": {
+        "name": "Testy Example-Longsurname Hyphenated-Evenlongersurname",
+        "other_id": "2300000001"
+      }
+    },
+    {
+      "case_id": "AB12CD34",
+      "payer_contact_id": 2,
+      "currency": "USD",
+      "charged_minor": 233800,
+      "paid_minor": 110350,
+      "owed_minor": 123450,
+      "not_counted_minor": 0,
+      "last_payment_date": "{{TODAY-5}}",
+      "open_invoices": 1,
+      "oldest_due_date": "{{TODAY+20}}",
+      "case": {
+        "case_number": null,
+        "case_type": "Bankruptcy",
+        "case_stage": "Filed",
+        "case_status": "Waiting on documents from the client and the trustee",
+        "other_id": "not-a-clio-id"
+      },
+      "payer": {
+        "name": "Supercalifragilisticexpialidociouslyunbrokenname",
+        "other_id": null
+      }
+    },
+    {
+      "case_id": "ZZ99YY88",
+      "payer_contact_id": 3,
+      "currency": "USD",
+      "charged_minor": 50000,
+      "paid_minor": 0,
+      "owed_minor": 50000,
+      "not_counted_minor": 0,
+      "last_payment_date": null,
+      "open_invoices": 1,
+      "oldest_due_date": null,
+      "case": {
+        "case_number": "25-50001",
+        "case_type": "Bankruptcy",
+        "case_stage": "Concluded",
+        "case_status": "Closed",
+        "other_id": null
+      },
+      "payer": {
+        "name": "Pat Short",
+        "other_id": "2300000003"
+      }
+    },
+    {
+      "case_id": "QQ11WW22",
+      "payer_contact_id": 4,
+      "currency": "USD",
+      "charged_minor": 50000,
+      "paid_minor": 60000,
+      "owed_minor": -10000,
+      "not_counted_minor": 0,
+      "last_payment_date": "{{TODAY-200}}",
+      "open_invoices": 0,
+      "oldest_due_date": null,
+      "case": {
+        "case_number": "25-50002",
+        "case_type": "Bankruptcy",
+        "case_stage": "Open",
+        "case_status": "Active",
+        "other_id": "1700000001"
+      },
+      "payer": {
+        "name": "Paid Up",
+        "other_id": "2300000001"
+      }
+    }
+  ],
+  "totals": [
+    {
+      "currency": "USD",
+      "owed_minor": 987815426,
+      "owing_rows": 3,
+      "credit_minor": 10000
+    }
+  ],
+  "imported": {
+    "source": "clio_mirror",
+    "newest_row_at": "2026-12-30T23:58:00Z"
+  }
+}

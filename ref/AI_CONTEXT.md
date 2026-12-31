@@ -8298,7 +8298,19 @@ Design contract: `ref/BRANDS_DESIGN.md`; operator view and set-up checklist: man
 
 A tenant charging its own clients. Design, seams and slice list: `ref/BILLING_DESIGN.md`
 (living). Built: the schema (six `billing_*` tables, seven triggers — column facts in
-their COMMENTs), the writer, and the hand-run Clio import. No route, page or job yet.
+their COMMENTs), the writer, the hand-run Clio import, and a read-only Billing tab on
+the case page (`GET /api/cases/:id/billing` → `services/billing/reader.js`, drawn by
+`public/js/case-billing.js`), and a TEMPORARY cross-case list, "Who owes"
+(`GET /api/billing/receivables` → `reader.receivables`, `public/billingTemp.html`,
+registry item `moreBillingTemp`) — firm-specific (Clio ids from two custom fields), to be
+removed when the real billing pages exist. No route, page or job WRITES billing yet.
+
+- **The tab's "owed" is not `owedOnCase`.** The reader leaves out entries that count on
+  a void invoice (a bill voided in Clio after import keeps its entries) and returns them
+  as `not_counted_minor`. An entry counts on its charge's CURRENT invoice, else the one
+  it names; a reversal follows the entry it reverses. A new reader of a balance over
+  mirrored rows applies the same rules or says why not (`ref/BILLING_DESIGN.md`, "The
+  Billing tab").
 
 - **One writer.** `services/billing/ledger.js` is the only code that writes the
   invoice, charge, payment and ledger tables. A new billing write is a function there,
