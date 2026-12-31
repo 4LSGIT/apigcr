@@ -173,6 +173,7 @@ const mailboxColor = require('../../public/js/mailboxColor');
 
 const { httpError } = mbx;
 const { SHARED_READER } = require('../../lib/mailReadState');
+const commTags = require('../commTagService');
 
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 100;
@@ -208,6 +209,7 @@ const FILTER_KEYS = Object.freeze({
   not_filed: 'bool',           // email attachments S3: has files, none filed yet (FILED below)
   all_folders: 'bool',
   sent_only: 'bool',           // S3: the Sent scope (SENT SCOPE above)
+  tag_id: 'id',                // T2: the conversation carries this tag (services/commTagService.js)
   from_domain: 'domain',
   q: 'text',
 });
@@ -974,6 +976,7 @@ function readFilters(src, { strict } = { strict: false }) {
   for (const k of BOOL_FILTERS) {
     if (has(src, k)) f[k] = strict ? toBool(src[k], k) : toFlag(src[k], k);
   }
+  if (has(src, 'tag_id')) f.tag_id = src.tag_id === '' || src.tag_id === null ? null : commTags.tagId(src.tag_id);
   if (has(src, 'from_domain')) f.from_domain = cleanDomain(src.from_domain);
   if (has(src, 'q')) f.q = cleanQ(src.q);
   return f;
@@ -1264,6 +1267,7 @@ function scopeWhere(filters, cursor, entry = null) {
   if (filters.client_only) { where.push(CLIENT_WHERE); params.push([...CLIENT_RELATIONS], firmAddressPattern()); }
   if (filters.has_files) where.push(FILES_WHERE);
   if (filters.not_filed) where.push(`${FILES_WHERE} AND ${NOT_FILED_WHERE}`);
+  if (filters.tag_id) { where.push(commTags.MAIL_TAG_WHERE); params.push(filters.tag_id, filters.tag_id); }
   if (filters.from_domain) {
     // from_addr is the display form: "Name <a@b>" or bare "a@b".
     const e = escapeLike(filters.from_domain);
@@ -1326,7 +1330,7 @@ function ftQueryOf(q) {
 /**
  * The mixed-inbox list.
  * query: { view?, mailbox_ids?, unread_only?, has_case?, no_case?, client_only?,
- *          has_files?, all_folders?, from_domain?, q?, cursor?, limit? }
+ *          has_files?, all_folders?, tag_id?, from_domain?, q?, cursor?, limit? }
  * A `view` (the caller's own) supplies mailbox_ids + filters; explicit params
  * override its filters. Scope = readable ∩ (view or param mailbox_ids).
  * @returns {{messages, next_cursor, scope_ids, view_id}}

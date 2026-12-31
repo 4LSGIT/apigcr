@@ -104,6 +104,7 @@ const STATE = {
   'routes/admin.apiTester.js': { schemaReady: 'T' },
   'routes/admin.dbConsole.js': { schemaReady: 'T' },
   'routes/api.alertIt.js': { hits: 'T' },
+  'routes/api.commTags.js': { createLimited: 'T' },
   'routes/api.commsArchive.js': { purgeLimited: 'T', mintLimited: 'T', searchLimited: 'T', resummarizeLimited: 'T', redoLimited: 'T', failedPw: 'T' },
   'routes/api.mail.js': { sendLimited: 'T' },
   'routes/api.mailProvider.js': { readLimited: 'T', addLimited: 'T', createLimited: 'T' },

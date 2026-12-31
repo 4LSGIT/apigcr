@@ -212,6 +212,29 @@
   .chip.case { background: var(--accent-soft); color: var(--accent-on-soft); border-color: var(--accent); cursor: pointer; }
   .chip.box { border-color: var(--mbc, var(--border)); }
 
+  /* ── Tags on a conversation (T2) ── one class per key of lib/commTagPalette.js
+     sets --tg, a middle tone that reads on a light and on a dark surface; the
+     name keeps the theme's own text colour, so its contrast never depends on
+     the tag's. No tg- class (a key this page does not know) = the gray. */
+  .tg-gray { --tg: #7d8590; } .tg-red { --tg: #d9443f; } .tg-orange { --tg: #dd7a1f; }
+  .tg-yellow { --tg: #c09a12; } .tg-green { --tg: #3f9a55; } .tg-teal { --tg: #1f9a9a; }
+  .tg-blue { --tg: #3f82d9; } .tg-purple { --tg: #9565cf; } .tg-pink { --tg: #d9568f; }
+  .chip.tag { display: inline-block; max-width: 150px; color: var(--text); border-color: var(--tg, #7d8590); background: color-mix(in srgb, var(--tg, #7d8590) 18%, var(--surface)); }
+  .chip.tag-n { flex: 0 0 auto; }
+  .thread-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 10px; border-bottom: 1px solid var(--border); min-width: 0; }
+  .thread-tags[hidden], .tag-new[hidden] { display: none; }
+  .thread-tags .chip.tag { max-width: 100%; }
+  .tag-list { list-style: none; margin: 8px 0; padding: 0; max-height: 40vh; overflow-y: auto; }
+  .tag-list li { border-bottom: 1px solid var(--border); }
+  .tag-list .tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; min-height: 32px; padding: 4px; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  .tag-list .tag-row:hover { background: var(--hover); }
+  .tag-list .chip.tag { max-width: calc(100% - 28px); font-size: 12px; }
+  .tag-list .tag-by { font-size: 11px; color: var(--text-muted); min-width: 0; overflow-wrap: anywhere; }
+  .tag-new { border: 1px solid var(--border-strong); border-radius: 6px; padding: 10px; margin-top: 10px; }
+  .tag-colours { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 4px 0 10px; }
+  .tag-hist { margin-top: 12px; font-size: 11.5px; color: var(--text-muted); overflow-wrap: anywhere; max-height: 22vh; overflow-y: auto; }
+  #f-tag-n { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+
   /* ── Mailbox colours ─────────────────────────────────────────
      Each box's STORED colour (mailboxes.color — picked or randomly assigned
      when the box was added, Admin → Channels), the same for everyone.
@@ -814,6 +837,7 @@
         <button class="fchip" type="button" id="f-client" aria-pressed="false" title="Mail to or from a client — someone Primary or Secondary on a case: the sender, or one of the first five recipients. The firm's own addresses never count."><i class="fa-solid fa-user" aria-hidden="true"></i> Client mail</button>
         <button class="fchip" type="button" id="f-files" aria-pressed="false" title="Has attachments (images drawn inside the message do not count)"><i class="fa-solid fa-paperclip" aria-hidden="true"></i> Has files</button>
         <button class="fchip" type="button" id="f-notfiled" aria-pressed="false" title="Has attachments and none of them filed yet — not by docs@ and not with File attachments"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Not filed</button>
+        <button class="fchip" type="button" id="f-tag" aria-pressed="false" title="Only conversations with one tag — click to pick it; click again to clear"><i class="fa-solid fa-tag" aria-hidden="true"></i> <span id="f-tag-n">Tag…</span></button>
       </div>
       <div class="status-line"><span id="status"></span><span id="sync-line" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0"></span><button class="btn small" type="button" id="readall-btn" hidden title="Mark every message in this list read, for everyone who can open these mailboxes">Mark all read</button></div>
       <div class="sel-bar" id="sel-bar" role="toolbar" aria-label="Selected emails" hidden>
@@ -834,6 +858,7 @@
         <h2 id="thread-subject"></h2>
         <button class="btn icon close-thread" type="button" id="close-thread" title="Close this message" aria-label="Close this message"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
+      <div class="thread-tags" id="thread-tags" role="group" aria-label="Tags on this conversation" hidden></div>
       <div class="related" id="thread-related" aria-label="Contacts and cases in this conversation" hidden></div>
       <div class="thread-body" id="thread-body">
         <div class="empty" id="thread-empty">Select a message to read it.</div>
@@ -999,6 +1024,29 @@
       <button class="btn" type="button" id="task-cancel">Cancel</button>
       <button class="btn primary" type="button" id="task-save">Create task</button>
     </div>
+  </div>
+</div>
+
+<!-- ── Tags (T2): the tags of the open conversation, or the tag the list is filtered by ── -->
+<div class="modal-backdrop" id="tags-backdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="tags-title">
+    <h3 id="tags-title">Tags on this conversation</h3>
+    <div class="modal-err" id="tags-msg" role="alert"></div>
+    <span class="yc-hint" id="tags-hint"></span>
+    <input type="search" id="tags-q" placeholder="Find a tag" aria-label="Find a tag" maxlength="60" autocomplete="off" hidden>
+    <ul class="tag-list" id="tags-list"></ul>
+    <button class="btn small" type="button" id="tag-new-btn" aria-expanded="false" aria-controls="tag-new" title="Add a tag to the firm's shared list"><i class="fa-solid fa-plus" aria-hidden="true"></i> New tag…</button>
+    <div class="tag-new" id="tag-new" hidden>
+      <span class="yc-hint">A new tag joins the firm's shared list: everyone sees it and can use it, and it cannot be renamed or deleted yet.</span>
+      <label class="yc-flabel" for="tag-name" style="margin-top:10px">Name</label>
+      <input type="text" id="tag-name" maxlength="30" autocomplete="off" aria-describedby="tag-name-hint">
+      <span class="yc-hint" id="tag-name-hint">Plain text, up to 30 characters: no emoji.</span>
+      <span class="yc-flabel" id="tag-colour-l" style="margin-top:10px">Colour</span>
+      <div class="tag-colours" id="tag-colours" role="radiogroup" aria-labelledby="tag-colour-l"></div>
+      <button class="btn small primary" type="button" id="tag-create">Create the tag and add it here</button>
+    </div>
+    <div class="tag-hist" id="tags-hist" hidden></div>
+    <div class="modal-actions"><button class="btn" type="button" id="tags-close">Close</button></div>
   </div>
 </div>
 
@@ -1187,6 +1235,12 @@ const state = {
   selectedId: null,
   thread: null,         // { key, subject, messages, anchorId, truncated, newIds: Set — unread as it opened }
   threadSeq: 0,
+  // T2 — tags: the shared list and the palette's keys (GET /api/comm-tags, read when first needed, never at boot)
+  tagList: null, tagColours: [],
+  tagFilter: null,      // the tag the list is narrowed to: { id, name } (name null until the list is read)
+  tags: null,           // the open Tags dialog: { mode:'thread'|'filter', id, key, on: Map(tag id → tag), history, busy: Map(tag id → asked for), saving: Promise }
+  tagsSelf: [],         // this pane's own tag writes in flight: { key, id, marks } (busTagsMarked)
+  tagsSaid: [],         // every answer about a conversation's tags since the page opened: { key, id, tags } (tagsSince)
   render: new Map(),    // message id → { allowRemote, mode, cidMap, tall }
   linking: null,        // message being case-linked
   bulkSelf: false,      // A13X: this pane's own bulk mark-read is in flight (its bus marker is skipped)
@@ -1638,6 +1692,7 @@ function applyView(v) {
   setPressed('f-client', !!f.client_only);
   setPressed('f-files', !!f.has_files);
   setPressed('f-notfiled', !!f.not_filed);
+  setTagFilter(f.tag_id ? { id: Number(f.tag_id), name: tagName(f.tag_id) } : null);
   setCaseSeg(f.has_case ? 'on' : (f.no_case ? 'off' : 'any'));
   setScope(f.sent_only ? 'sent' : (f.all_folders ? 'all' : 'inbox'));
   renderViewSelect();
@@ -1654,6 +1709,7 @@ function currentFilters() {
   if (pressed('f-client')) f.client_only = true;
   if (pressed('f-files')) f.has_files = true;
   if (pressed('f-notfiled')) f.not_filed = true;
+  if (state.tagFilter) f.tag_id = state.tagFilter.id;
   if (pressed('f-case-on')) f.has_case = true;
   else if (pressed('f-case-off')) f.no_case = true;
   if (pressed('f-folders')) f.all_folders = true;
@@ -1664,7 +1720,7 @@ function currentFilters() {
 /** "Filters (n)" (D.5, ≤768px): n = what narrows beyond the scope segment. */
 function renderFbarBtn() {
   const f = currentFilters();
-  const n = ['unread_only', 'client_only', 'has_files', 'not_filed', 'has_case', 'no_case'].filter((k) => f[k]).length;
+  const n = ['unread_only', 'client_only', 'has_files', 'not_filed', 'has_case', 'no_case', 'tag_id'].filter((k) => f[k]).length;
   E('fbar-n').textContent = n ? `Filters (${n})` : 'Filters';
 }
 
@@ -1689,6 +1745,7 @@ function listParams(cursor) {
   p.has_case = f.has_case ? 1 : 0;
   p.no_case = f.no_case ? 1 : 0;
   p.all_folders = f.all_folders ? 1 : 0;
+  if (f.tag_id) p.tag_id = f.tag_id;
   if (f.sent_only) p.sent_only = 1; // S3's Sent scope (only when on — Inbox / All stay as they were)
   p.q = f.q || '';
   p.from_domain = f.from_domain || '';
@@ -1703,9 +1760,11 @@ async function loadList({ append = false, silent = false } = {}) {
   if (!append && !silent) E('status').textContent = 'Loading…';
   showError(E('list-error'), '');
   try {
+    const asked = state.tagsSaid.length;
     const data = await api('/api/mail/messages', 'GET', listParams(append ? state.nextCursor : null));
     if (seq !== state.seq) return;
     const rows = Array.isArray(data && data.messages) ? data.messages : [];
+    for (const r of rows) r.tags = tagsSince(asked, r, r.tags);
     // S2P (§B): copies split across a page boundary FOLD into the row already
     // shown — never a second row. The server merges within a page; a later
     // page's copy of a shown email lands here.
@@ -1761,6 +1820,7 @@ function msgRow(m) {
   if (m.case) chips.append(caseChip(m.case));
   else if (m.log_status && m.log_status.state === 'logged') chips.append(h('span', { className: 'chip', title: 'On the firm log' }, icon('fa-box-archive'), 'Logged'));
   if (m.attachment_count) chips.append(h('span', { className: 'chip', title: `${m.attachment_count} attachment(s)` }, icon('fa-paperclip'), String(m.attachment_count)));
+  chips.append(...rowTagChips(m.tags));
   // Select mode (email attachments S3): a click ticks the row instead of opening it.
   const picking = !!state.sel;
   const ticked = picking && state.sel.has(m.id);
@@ -1856,6 +1916,215 @@ function phoneTaskMade(party, task) {
   if (!row) return;
   row.task_counts = plusOpen(row.task_counts);
   remarkRow([...E('ph-list').querySelectorAll('.msg[data-party]')].find((x) => x.dataset.party === party), row.task_counts);
+}
+
+// ── Tags on a conversation (T2) ─────────────────────────────
+/*
+ * A tag belongs to the CONVERSATION and to everyone who can read it; the list
+ * of tags is the firm's (services/commTagService.js). The row carries
+ * { id, name, colour }, the open conversation who put each on and when. A tag
+ * is ticked from the shared list, saved at once; a NEW one is a step of its
+ * own (New tag…), so a typo in the search box never makes one.
+ */
+const TAGS_SHOWN = 2;    // chips on a list row before "+N"
+const TAGS_SEARCH = 8;   // more tags than this and the dialog has a search box
+const tagClass = (colour) => (/^[a-z]{1,16}$/.test(String(colour)) ? `tg-${colour}` : 'tg-gray');
+const tagName = (id) => { const t = (state.tagList || []).find((x) => x.id === Number(id)); return t ? t.name : null; };
+const tagBy = (p) => (p && (p.name || (p.id ? `User #${p.id}` : ''))) || 'somebody';
+const tagChip = (t, title) => h('span', { className: `chip tag ${tagClass(t.colour)}`, title: title || t.name, dataset: { tag: String(t.id) } }, t.name);
+function rowTagChips(tags) {
+  const list = tags || [];
+  const more = list.slice(TAGS_SHOWN);
+  return [...list.slice(0, TAGS_SHOWN).map((t) => tagChip(t)),
+    ...(more.length ? [h('span', { className: 'chip tag-n', title: more.map((t) => t.name).join(', ') }, `+${more.length}`)] : [])];
+}
+/** The open conversation's strip: every tag, and the way to change them. */
+function renderThreadTags() {
+  const box = E('thread-tags');
+  const t = state.thread;
+  box.hidden = !t;
+  box.replaceChildren(...(t ? [
+    ...(t.tags || []).map((x) => tagChip(x, `${x.name} — added by ${tagBy(x.by)}${x.at ? ` on ${fullDate(x.at)}` : ''}`)),
+    h('button', { className: 'linkish', type: 'button', id: 'tags-btn', title: 'Put tags on this conversation or take them off — everyone who can read it sees them', onclick: openTags }, icon('fa-tag'), ' Tags…'),
+  ] : []));
+}
+/** Is this row of that conversation? A message with no thread key is its own. Letter case is the server's to judge; a re-read settles it. */
+function ofConversation(m, key, id) {
+  if (key) return !!m.thread_key && String(m.thread_key).toLowerCase() === String(key).toLowerCase();
+  return m.id === id || (m.copies || []).some((c) => c.id === id);
+}
+/** A conversation's tags as the server has just answered them, into every row and the open conversation. */
+function applyTags(key, id, tags) {
+  state.tagsSaid.push({ key, id, tags });
+  const t = state.thread;
+  if (t && ofConversation({ thread_key: t.key, id: t.anchorId, copies: t.messages.flatMap((x) => x.copies || [x]) }, key, id)) { t.tags = tags; renderThreadTags(); }
+  for (const m of state.messages) {
+    if (!ofConversation(m, key, id)) continue;
+    m.tags = tags;
+    const li = E('msg-list').querySelector(`.msg[data-id="${m.id}"]`);
+    if (!li) continue;
+    let chips = li.querySelector('.chips');
+    if (!chips) { chips = h('span', { className: 'chips' }); li.append(chips); }
+    for (const c of chips.querySelectorAll('.tag, .tag-n')) c.remove();
+    chips.append(...rowTagChips(tags));
+    if (!chips.childNodes.length) chips.remove();
+  }
+  // a list narrowed to a tag may have gained or lost this conversation
+  if (state.tagFilter) { clearTimeout(busListTimer); busListTimer = setTimeout(() => loadList({ silent: true }), 250); }
+}
+/** A read that was already on its way when a conversation's tags were answered carries the old ones: the newest answer since `asked` wins. */
+function tagsSince(asked, m, tags) {
+  const said = state.tagsSaid.slice(asked).filter((s) => ofConversation(m, s.key, s.id)).pop();
+  return said ? said.tags : tags;
+}
+async function loadTagList() {
+  const out = await api('/api/comm-tags', 'GET');
+  state.tagList = Array.isArray(out && out.tags) ? out.tags : [];
+  state.tagColours = Array.isArray(out && out.colours) ? out.colours : [];
+  if (state.tagFilter) setTagFilter({ ...state.tagFilter, name: tagName(state.tagFilter.id) });
+}
+function setTagFilter(t) {
+  state.tagFilter = t;
+  setPressed('f-tag', !!t);
+  E('f-tag-n').textContent = t ? (t.name || 'One tag') : 'Tag…';
+  if (t && !t.name && !state.tagList) loadTagList().catch(() => {});   // a saved view names the tag by id
+}
+function toggleTagFilter() {
+  if (!state.tagFilter) { openTagDialog({ mode: 'filter' }); return; }
+  setTagFilter(null);
+  renderFbarBtn();
+  loadList();
+}
+function pickTagFilter(t) {
+  closeTags();
+  setTagFilter({ id: t.id, name: t.name });
+  renderFbarBtn();
+  loadList();
+}
+function openTags() {
+  const t = state.thread;
+  if (t) openTagDialog({ mode: 'thread', id: t.anchorId, key: t.key || null });
+}
+async function openTagDialog(d) {
+  const mine = state.tags = { ...d, on: new Map(), history: [], busy: new Map(), saving: Promise.resolve() };
+  const filter = d.mode === 'filter';
+  E('tags-title').textContent = filter ? 'Show one tag' : 'Tags on this conversation';
+  E('tags-hint').textContent = filter ? 'The list then shows only conversations with that tag.'
+    : 'Tick a tag to put it on this conversation; untick to take it off, whoever put it on. Everyone who can read the conversation sees its tags.';
+  tagsError('');
+  E('tags-q').value = '';
+  E('tags-q').hidden = true;
+  showNewTag(false);
+  E('tag-new-btn').hidden = true;
+  E('tags-hist').hidden = true;
+  E('tags-list').replaceChildren(h('li', { className: 'muted' }, 'Loading…'));
+  E('tags-backdrop').classList.add('open');
+  try {
+    const [, now] = await Promise.all([loadTagList(), filter ? null : api(`/api/mail/messages/${d.id}/tags`, 'GET')]);
+    if (state.tags !== mine) return;
+    if (now) { tagsAnswered(mine, now); applyTags(mine.key, mine.id, now.tags); }
+    E('tag-new-btn').hidden = filter;
+    E('tags-q').hidden = state.tagList.length <= TAGS_SEARCH;
+    renderTagList();
+  } catch (err) {
+    if (state.tags !== mine) return;
+    E('tags-list').replaceChildren();
+    tagsError(`Couldn't load the tags: ${err.message}`);
+  }
+}
+function closeTags() { state.tags = null; E('tags-backdrop').classList.remove('open'); }
+function tagsError(msg) { E('tags-msg').textContent = msg || ''; E('tags-msg').classList.toggle('show', !!msg); }
+/** What the conversation carries now, and its last changes, into the open dialog. */
+function tagsAnswered(d, out) {
+  d.on = new Map((out.tags || []).map((t) => [t.id, t]));
+  d.history = out.history || [];
+}
+function renderTagList() {
+  const d = state.tags;
+  if (!d) return;
+  const q = E('tags-q').value.trim().toLowerCase();
+  const list = (state.tagList || []).filter((t) => !q || t.name.toLowerCase().includes(q));
+  // a repaint keeps the keyboard where it was
+  const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('#tags-list [data-row]');
+  const keep = focused ? focused.dataset.row : null;
+  E('tags-list').replaceChildren(...(list.length ? list.map((t) => {
+    if (d.mode === 'filter') return h('li', null, h('button', { className: 'tag-row', type: 'button', dataset: { row: String(t.id) }, onclick: () => pickTagFilter(t) }, tagChip(t)));
+    const on = d.on.get(t.id);
+    return h('li', null, h('label', { className: 'tag-row' },
+      h('input', { type: 'checkbox', dataset: { row: String(t.id) }, checked: d.busy.has(t.id) ? d.busy.get(t.id) : !!on, onchange: (e) => tickTag(t, e.target.checked) }),
+      tagChip(t),
+      on ? h('span', { className: 'tag-by' }, `${tagBy(on.by)}, ${listDate(on.at)}`) : null));
+  }) : [h('li', { className: 'muted' }, q ? 'No tag has that in its name.' : 'There are no tags yet.')]));
+  if (keep) { const again = E('tags-list').querySelector(`[data-row="${keep}"]`); if (again) again.focus(); }
+  const hist = E('tags-hist');
+  hist.hidden = !d.history.length;
+  hist.replaceChildren(...(d.history.length ? [h('div', { className: 'yc-flabel' }, 'Last changes'),
+    ...d.history.map((e) => h('div', { className: 'tag-ev' }, `${tagBy(e.by)} ${e.action === 'set' ? 'added' : 'removed'} “${e.tag || 'a tag'}” · ${fullDate(e.at)}`))] : []));
+}
+/** Put one tag on or take it off, saved at once. → true when it was saved. One at a time: each answer holds every tag of the conversation, so the last is whole. */
+function tickTag(t, on) {
+  const d = state.tags;
+  if (!d) return Promise.resolve(false);
+  if (d.busy.has(t.id)) { renderTagList(); return Promise.resolve(false); }   // still saving: the box shows what was asked
+  tagsError('');
+  d.busy.set(t.id, on);
+  d.saving = d.saving.then(() => saveTick(d, t, on));
+  return d.saving;
+}
+async function saveTick(d, t, on) {
+  const self = { key: d.key, id: d.id, marks: 0 };
+  state.tagsSelf.push(self);
+  let saved = false; let own = 0;
+  try {
+    const url = `/api/mail/messages/${d.id}/tags`;
+    const out = on ? await api(url, 'POST', { tag_id: t.id }) : await api(`${url}/${t.id}`, 'DELETE');
+    saved = true;
+    own = out.changed ? 1 : 0;
+    tagsAnswered(d, out);
+    applyTags(d.key, d.id, out.tags || []);
+  } catch (err) {
+    const msg = `Couldn't ${on ? 'add' : 'remove'} “${t.name}”: ${err.message}`;
+    if (state.tags === d) tagsError(msg); else toast(msg);
+  } finally {
+    state.tagsSelf.splice(state.tagsSelf.indexOf(self), 1);
+    if (self.marks > own) busTagsChanged(d.id, d.key);   // somebody else changed this conversation meanwhile
+    d.busy.delete(t.id);
+    if (state.tags === d) renderTagList();   // a tick that failed goes back to what is true
+  }
+  return saved;
+}
+function showNewTag(on) {
+  E('tag-new').hidden = !on;
+  E('tag-new-btn').setAttribute('aria-expanded', on ? 'true' : 'false');
+  if (!on) return;
+  E('tag-name').value = '';
+  E('tag-colours').replaceChildren(...state.tagColours.map((c, i) => h('label', { className: 'check' },
+    h('input', { type: 'radio', name: 'tag-colour', value: c, checked: i === 0 }),
+    h('span', { className: `chip tag ${tagClass(c)}` }, c))));
+  E('tag-name').focus();
+}
+async function createTag() {
+  const d = state.tags;
+  const picked = E('tag-colours').querySelector('input:checked');
+  if (!d || E('tag-create').disabled) return;
+  tagsError('');
+  E('tag-create').disabled = true;
+  try {
+    const { tag } = await api('/api/comm-tags', 'POST', { name: E('tag-name').value, colour: picked ? picked.value : '' });
+    state.tagList = [...(state.tagList || []), tag].sort((a, b) => a.name.localeCompare(b.name));
+    if (state.tags !== d) {            // the window was closed meanwhile: the button said "and add it here", so it is, and that is said
+      d.saving = d.saving.then(() => saveTick(d, tag, true));
+      if (await d.saving) toast(`“${tag.name}” is on the shared list and on that conversation`, 4000);
+      return;
+    }
+    showNewTag(false);
+    E('tags-q').value = '';
+    renderTagList();
+    if (!await tickTag(tag, true) && state.tags === d) tagsError(`“${tag.name}” is on the shared list now, but it could not be put on this conversation. Tick it to try again.`);
+  } catch (err) {
+    const msg = `Couldn't create the tag: ${err.message}`;
+    if (state.tags === d) tagsError(msg); else toast(msg, 6000);
+  } finally { E('tag-create').disabled = false; }
 }
 
 function renderList() {
@@ -1971,6 +2240,7 @@ async function openMessage(m) {
   E('thread-head').hidden = false;
   E('thread-subject').textContent = m.subject || '(no subject)';
   E('thread-body').replaceChildren(h('div', { className: 'empty' }, 'Loading…'));
+  E('thread-tags').hidden = true;   // the last conversation's, until this one has answered
   state.related = [];
   state.unmatched = [];
   state.addsOpen = false;
@@ -1980,11 +2250,12 @@ async function openMessage(m) {
     const url = m.thread_key
       ? `/api/mail/threads/${encodeURIComponent(m.thread_key)}`
       : `/api/mail/messages/${m.id}`;
+    const asked = state.tagsSaid.length;
     const data = await api(url, 'GET');
     if (seq !== state.threadSeq) return;
     const msgs = Array.isArray(data && data.messages) ? data.messages : [];
     state.thread = {
-      key: m.thread_key, subject: data.subject, messages: msgs, anchorId: m.id, truncated: !!data.truncated,
+      key: m.thread_key, subject: data.subject, messages: msgs, anchorId: m.id, truncated: !!data.truncated, tags: tagsSince(asked, m, data.tags || []),
       newIds: new Set(msgs.filter((x) => x.unread).map((x) => x.id)),
     };
     renderThread();
@@ -2029,6 +2300,7 @@ function clearThread() {
   state.unmatched = [];
   for (const li of E('msg-list').querySelectorAll('.msg.selected')) li.classList.remove('selected');
   renderRelated();
+  renderThreadTags();
   E('thread-head').hidden = true;
   E('thread-subject').textContent = '';
   E('thread-body').replaceChildren(h('div', { className: 'empty', id: 'thread-empty' }, 'Select a message to read it.'));
@@ -2282,6 +2554,7 @@ function renderThread() {
   const t = state.thread;
   if (!t) return;
   E('thread-subject').textContent = t.subject || '(no subject)';
+  renderThreadTags();
   const body = E('thread-body');
   const nodes = [];
   if (t.messages.length > 1 || t.truncated) {
@@ -3436,6 +3709,8 @@ function openViews() {
   E('vw-default').checked = false;
   renderViewList();
   E('views-backdrop').classList.add('open');
+  // a view that names a tag names it by id
+  if (!state.tagList && state.views.some((v) => v.filters && v.filters.tag_id)) loadTagList().then(renderViewList).catch(() => {});
 }
 function closeViews() { E('views-backdrop').classList.remove('open'); }
 function viewsError(msg) {
@@ -3451,6 +3726,7 @@ function viewSummary(v) {
   if (f.client_only) bits.push('client mail');
   if (f.has_files) bits.push('with files');
   if (f.not_filed) bits.push('files not filed');
+  if (f.tag_id) bits.push(tagName(f.tag_id) ? `tagged “${tagName(f.tag_id)}”` : 'with one tag');
   if (f.has_case) bits.push('on a case');
   if (f.no_case) bits.push('not on a case');
   if (f.all_folders) bits.push('all folders');
@@ -4459,6 +4735,7 @@ async function init() {
   const debounced = () => { clearTimeout(qTimer); qTimer = setTimeout(() => { renderFbarBtn(); loadList(); }, 350); };
   E('f-q').addEventListener('input', debounced);
   for (const id of ['f-unread', 'f-client', 'f-files', 'f-notfiled']) E(id).addEventListener('click', () => { setPressed(id, !pressed(id)); renderFbarBtn(); loadList(); });
+  E('f-tag').addEventListener('click', toggleTagFilter);
   // The case filter is a three-way switch (D.5): Any / On a case / Not on a case
   E('f-case-any').addEventListener('click', () => { if (caseSegNow() !== 'any') { setCaseSeg('any'); renderFbarBtn(); loadList(); } });
   E('f-case-on').addEventListener('click', () => { if (caseSegNow() !== 'on') { setCaseSeg('on'); renderFbarBtn(); loadList(); } });
@@ -4520,6 +4797,12 @@ async function init() {
   E('task-title').addEventListener('input', taskCounts);
   E('task-desc').addEventListener('input', taskCounts);
   E('task-backdrop').addEventListener('click', (e) => { if (e.target === E('task-backdrop')) closeTaskModal(); });
+  // Tags (T2)
+  E('tags-close').addEventListener('click', closeTags);
+  E('tags-backdrop').addEventListener('click', (e) => { if (e.target === E('tags-backdrop')) closeTags(); });
+  E('tags-q').addEventListener('input', renderTagList);
+  E('tag-new-btn').addEventListener('click', () => showNewTag(E('tag-new').hidden));
+  E('tag-create').addEventListener('click', createTag);
   // The ⋯ menus: a click anywhere else, or Escape, closes the open one.
   document.addEventListener('click', (e) => { if (openMenu && !e.target.closest('.mmenu-wrap')) closeMenu(); });
   E('viewer-close').addEventListener('click', closeViewer);
@@ -4546,6 +4829,7 @@ async function init() {
     else if (E('ca-tx-backdrop').classList.contains('open')) closeTranscript();
     else if (E('ph-new-backdrop').classList.contains('open')) closeNewText();
     else if (E('task-backdrop').classList.contains('open')) closeTaskModal();
+    else if (E('tags-backdrop').classList.contains('open')) closeTags();
     else if (E('viewer-backdrop').classList.contains('open')) closeViewer();
     else if (E('doc-backdrop').classList.contains('open')) closeDocPicker();
     else if (E('sched-backdrop').classList.contains('open')) closeScheduled();
@@ -4620,7 +4904,7 @@ window.ycBecameVisible = () => {
   if (E('case-backdrop').classList.contains('open') || E('views-backdrop').classList.contains('open') || E('viewer-backdrop').classList.contains('open')
       || E('compose-backdrop').classList.contains('open') || E('ph-new-backdrop').classList.contains('open') || E('task-backdrop').classList.contains('open')
       || E('ca-act-backdrop').classList.contains('open') || E('ca-view-backdrop').classList.contains('open') || E('ca-tx-backdrop').classList.contains('open')
-      || E('ca-rs-backdrop').classList.contains('open') || E('fd-backdrop').classList.contains('open')) return;
+      || E('ca-rs-backdrop').classList.contains('open') || E('fd-backdrop').classList.contains('open') || E('tags-backdrop').classList.contains('open')) return;
   if (phoneShown()) { phoneRefresh(); return; }
   loadSummary().catch(() => {});
   loadList({ silent: true });
@@ -6437,7 +6721,9 @@ document.addEventListener('comms-tab', (e) => {
 // said; they repaint on the next open). This pane's own bulk write sets
 // state.bulkSelf around the call so its own marker is skipped (local
 // dispatch reaches the writer too). §3.6: nothing here emits; a GET never
-// announces.
+// announces. A tag put on or taken off a conversation (T2) is a marker,
+// {tags_changed: 1, thread_key}: when the list or the open pane shows that
+// conversation its tags are read once and painted in place (applyTags);
 function busListRow(id) {
   return state.messages.find((m) => m.id === id || (m.copies || []).some((c) => c.id === id)) || null;
 }
@@ -6450,6 +6736,27 @@ function busUnreadAfter(x, id, unread) {
   return x.copies && x.copies.length ? x.copies.some((c) => c.unread) : unread;
 }
 let busListTimer = null;
+// Its own marker is not read back: while a save is on its way a marker of THAT
+// conversation is only counted, and saveTick reads again when there was one
+// more than its own.
+function busTagsMarked(id, key) {
+  const self = state.tagsSelf.find((s) => ofConversation({ thread_key: key, id }, s.key, s.id));
+  if (self) self.marks++; else busTagsChanged(id, key);
+}
+const busTagReads = new Map(); // conversation → the newest read asked for (an older answer is dropped)
+async function busTagsChanged(id, key) {
+  const t = state.thread;
+  const shown = state.messages.some((m) => ofConversation(m, key, id)) || busThreadMessages(id).length > 0
+    || !!(t && key && t.key && String(t.key).toLowerCase() === String(key).toLowerCase());
+  if (!shown && !state.tagFilter) return;
+  const conv = convoOf(key, id);
+  const seq = (busTagReads.get(conv) || 0) + 1;
+  busTagReads.set(conv, seq);
+  try {
+    const out = await api(`/api/mail/messages/${id}/tags`, 'GET');
+    if (busTagReads.get(conv) === seq) applyTags(key, id, out.tags || []);
+  } catch (_) { /* the next read of the list shows it */ }
+}
 if (window.YC) {
   window.YC.on('mail:*', '*', (fields, msg) => {
     const id = Number(String(msg.addr).slice('mail:'.length));
@@ -6461,6 +6768,7 @@ if (window.YC) {
       for (const x of busThreadMessages(id)) { x.unread = busUnreadAfter(x, id, fields.unread); x.read_by = null; paintCardState(x); }
       refreshCountsSoon();
     }
+    if (has('tags_changed')) busTagsMarked(id, fields.thread_key || null);
     if (has('case_id') && (fields.case_id == null || fields.case_id === '')) {
       const onCase = (x) => !!(x && x.log_status && x.log_status.state === 'case');
       for (const x of busThreadMessages(id)) {

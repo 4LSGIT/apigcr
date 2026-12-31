@@ -178,4 +178,4 @@ function countOnConversations(db, lineNumbers, conversations) {
   });
 }
 
-module.exports = { ORIGIN_TYPES, resolveOrigin, attachToMessages, countOnMessages, attachToConversation, countOnConversations };
+module.exports = { ORIGIN_TYPES, rowId, resolveOrigin, attachToMessages, countOnMessages, attachToConversation, countOnConversations };

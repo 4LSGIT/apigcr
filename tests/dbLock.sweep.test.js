@@ -225,6 +225,7 @@ describe('3. who uses lib/dbLock, and no bare name anywhere', () => {
       'routes/booking.js',
       'routes/manage.js',
       'services/billing/clioMirror.js',
+      'services/commTagService.js',
       'services/courtDocFilingService.js',
       'services/fieldDefReconciler.js',
       'services/mailbox/mailboxIngestService.js',
@@ -260,6 +261,7 @@ describe('3. who uses lib/dbLock, and no bare name anywhere', () => {
       ['routes/booking.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
       ['routes/manage.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
       ['services/billing/clioMirror.js', 'guard, LOCK_BASE, 0'],
+      ['services/commTagService.js', "conn, 'comm_tags_create', CREATE_WAIT_S"],
       ['services/courtDocFilingService.js', "conn, LOCK_BASE, 0, { alias: 'got' }"],
       ['services/mailboxLoginService.js', 'conn, name, 0'],   // locked(): its names are pinned below
       ['services/oauthService.js', "lockConn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],

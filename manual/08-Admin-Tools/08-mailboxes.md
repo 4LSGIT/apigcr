@@ -805,7 +805,8 @@ Comms](#phone-lines--comms), below).
   Sent label, or a polled Sent folder; **All folders** is everything; a
   message a mailbox sent shows who it went to, "To: …"),
   **Any** / **On a case** / **Not on a case** (one at a time),
-  **Unread**, **Client mail**, **Has files**, **Not filed**. On a phone the filters sit
+  **Unread**, **Client mail**, **Has files**, **Not filed**, **Tag…** (one tag:
+  **Tags**, below). On a phone the filters sit
   behind a **Filters** button (it shows how many are on); search and the
   menus stay put.
 - **On a wide screen** your saved views and the mailboxes sit in a column
@@ -994,6 +995,35 @@ Comms](#phone-lines--comms), below).
   all are finished. When the email already has an open task, the window says
   **Already has: …** and still lets you make another. A colleague's change to
   a task shows the next time you open the email.
+- **Tags** are short coloured labels on a **conversation** ("Urgent",
+  "Waiting on client"): a tag put on one message is on all of them, and a
+  later reply has it too. They are **shared**: everyone who can read the
+  conversation sees its tags and who put each one on, and any of them can add
+  one or take one off, whoever added it. Two mailboxes that hold the same
+  conversation show the same tags.
+  - **Tags…**, above the open conversation, opens the firm's list of tags.
+    Tick one to put it on, untick it to take it off; each tick is saved at
+    once. Below the list, **Last changes** says who added and removed what.
+  - **New tag…**, in the same window, adds a tag to the firm's list: a name
+    (up to 30 characters) and one of nine colours. It is for everyone to use,
+    so look for an existing one first; two tags cannot differ only in capital
+    letters or accents. A name is plain text: letters of any alphabet,
+    digits, punctuation and signs such as # & $ % § are fine; emoji and
+    picture symbols (also ©, ® and ™) are refused.
+    The list holds 300 tags. A tag cannot be renamed, recoloured or deleted
+    yet. Typing in **Find a tag** never makes one.
+  - In the list, a row shows its first two tags and **+N** for the rest
+    (point at it to read their names).
+  - **Tag…**, among the filters, narrows the list to one tag, together with
+    any other filter; click it again to clear it. A saved view keeps it.
+  - A tag another person changes shows when your list next refreshes or you
+    open the conversation again.
+  - A tag describes a conversation; it is **not approval of any message in
+    it**. Mail from outside can join a conversation by its headers, and it is
+    then shown under the same tags.
+  - Tags are YisraCase's own: they are not Gmail's labels, and nothing is
+    written to the mail provider. Texts and calls have no tags, and the
+    **Communications** tab of a case or a contact does not show them.
 - **In this conversation** (under the subject) starts as one line — the
   first person and their case, with **+N ▸** to open the full strip: every
   contact in the conversation — sender first — with the cases

@@ -1264,11 +1264,28 @@
                                                      marker — the hub re-reads
                                                      its list and counts.
                                                      SILENT when marked is 0.
+         POST /api/mail/messages/:id/tags,
+         DELETE /api/mail/messages/:id/tags/:tagId    { id, thread_key, changed }
+                                                     — a tag on the message's
+                                                     CONVERSATION (T2): one
+                                                     `mail:<id>` {tags_changed:
+                                                     1, thread_key}. A marker,
+                                                     not the tags (fields are
+                                                     scalars): the hub re-reads
+                                                     them for the rows it shows
+                                                     of that conversation.
+                                                     SILENT when nothing
+                                                     changed. POST /api/comm-tags
+                                                     (the list) is not matched:
+                                                     the hub reads the list each
+                                                     time it is opened.
        Readers: public/comms.html (the hub's list and open conversation) and
        public/entityCommunications.html (a case's or contact's Comms tab).
        Fails closed without the id / case. Not matched: the views, image
        senders, send. */
     [/^\/api\/mail\/messages\/(\d+)\/read$/,      'mail', mailReadGetter, ['POST', 'DELETE']],
+    [/^\/api\/mail\/messages\/(\d+)\/tags$/,      'mail', mailTagsGetter, ['POST']],
+    [/^\/api\/mail\/messages\/(\d+)\/tags\/\d+$/, 'mail', mailTagsGetter, ['DELETE']],
     [/^\/api\/mail\/messages\/(\d+)\/case-link$/, 'mail', mailCaseLinkGetter, ['POST']],
     [/^\/api\/mail\/messages\/(\d+)\/case-link$/, 'mail', mailCaseUnlinkGetter, ['DELETE']],
     [/^\/api\/mail\/read$/,                        'mail', mailBulkReadGetter, ['POST']],
@@ -1359,6 +1376,19 @@
     if (!r || typeof r !== 'object' || !id) return null;
     if (typeof r.unread !== 'boolean' || String(r.id) !== String(id)) return null;
     return [{ addr: 'mail:' + id, fields: { unread: r.unread } }];
+  }
+
+  /**
+   * A tag put on or taken off a mail conversation (T2): that its tags changed,
+   * and which conversation. Silent when nothing changed.
+   *
+   * @param   {object} r   `{status, id, thread_key, changed}`
+   * @param   {string} id  the URL capture (the message)
+   * @returns {Array|null}
+   */
+  function mailTagsGetter(r, id) {
+    if (!r || typeof r !== 'object' || !id || String(r.id) !== String(id) || r.changed !== true) return null;
+    return [{ addr: 'mail:' + id, fields: { tags_changed: 1, thread_key: r.thread_key == null ? null : String(r.thread_key) } }];
   }
 
   /**

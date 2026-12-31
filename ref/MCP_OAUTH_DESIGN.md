@@ -2175,15 +2175,15 @@ account mail is (`ref/plans.md`).
   that holds `write` changes things inside YisraCase directly, on the AI
   app's own approval, as the person it acts for). One tool, `api_write`
   (`services/mcp/grantTools.js`), behind two switches that both start off.
-  - **What it opens.** `WRITE_ALLOW` in `lib/mcpGrantRule.js`: 43 routes,
+  - **What it opens.** `WRITE_ALLOW` in `lib/mcpGrantRule.js`: 44 routes,
     each written out as one `METHOD /path` line. The list starts from the
     lines of `ORDINARY` (`lib/codeRunOrdinary.js` — what a sealed code run
     sends without a confirmation) that are a POST, PUT or PATCH and that
     every other refusal of the rule lets through: so no superuser route, no
     route rated tier 2 or 3, no upload, none of the connector's own routes.
-    Of `ORDINARY`'s 109 lines that leaves 77: 20 deletes, 10 superuser
+    Of `ORDINARY`'s 112 lines that leaves 79: 21 deletes, 10 superuser
     routes (2 of them deletes) and 4 the tier table rates T2 are out.
-    **Of those 77, 34 are left out by ruling** (Fred, 2026-12-28), because a
+    **Of those 79, 35 are left out by ruling** (Fred, 2026-12-28), because a
     connection changes records and nothing more:
     - *a POST that only reads or previews* (9) — running or previewing a
       report, resolving placeholders, the archive search, the consent,
@@ -2199,10 +2199,12 @@ account mail is (`ref/plans.md`).
       `automations.manage` or `system.settings` (calendar types, role
       types, entitlements), and the staff override of a pipeline
       requirement, which sets aside a rule the firm made;
-    - *five more*: the document PATCH, which can mark a document deleted,
+    - *six more*: the document PATCH, which can mark a document deleted,
       and the task delete (deletes by another method); the do-not-transcribe
       entry, which records a requester the request names; the video
-      analytics reset, which cannot be undone; and "always show pictures
+      analytics reset, which cannot be undone; a new tag on the firm's shared list,
+      which nothing takes off again (added with the tags, on the same
+      reasoning, not a ruling of its own); and "always show pictures
       from this sender", a standing choice that acts outside the app (that
       sender's mail loads its pictures from then on) and is undone only by
       a DELETE.
@@ -2210,8 +2212,8 @@ account mail is (`ref/plans.md`).
     is tasks, log notes, contact addresses, relations and roles, a case's
     docket, a document's links, forms, the lead channel, an appointment's
     attended mark, an event's done mark, a contact's booking link, the
-    person's own mail and text marks, saved mail views, follow-ups, votes
-    and review marks. **The DELETE method is refused by its own line of the
+    person's own mail and text marks, putting a tag on a mail
+    conversation, saved mail views, follow-ups, votes and review marks. **The DELETE method is refused by its own line of the
     rule**, before the list is read; that line is about the method only, and
     what keeps a delete made by another method out is the list (the document
     PATCH and the task delete are off it) and the task rule below. The rule does not read `ORDINARY`: a line

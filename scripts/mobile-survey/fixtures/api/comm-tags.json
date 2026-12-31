@@ -1,0 +1,66 @@
+{
+  "status": "success",
+  "tags": [
+    {
+      "id": 4,
+      "name": "Billing",
+      "colour": "blue"
+    },
+    {
+      "id": 5,
+      "name": "Chapter 13 plan review",
+      "colour": "purple"
+    },
+    {
+      "id": 6,
+      "name": "Court",
+      "colour": "yellow"
+    },
+    {
+      "id": 7,
+      "name": "Done",
+      "colour": "green"
+    },
+    {
+      "id": 8,
+      "name": "Follow up",
+      "colour": "pink"
+    },
+    {
+      "id": 9,
+      "name": "Insurance",
+      "colour": "gray"
+    },
+    {
+      "id": 3,
+      "name": "Internationalreorganization-xx",
+      "colour": "teal"
+    },
+    {
+      "id": 10,
+      "name": "Trustee request",
+      "colour": "teal"
+    },
+    {
+      "id": 1,
+      "name": "Urgent",
+      "colour": "red"
+    },
+    {
+      "id": 2,
+      "name": "Waiting on client",
+      "colour": "orange"
+    }
+  ],
+  "colours": [
+    "gray",
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "teal",
+    "blue",
+    "purple",
+    "pink"
+  ]
+}

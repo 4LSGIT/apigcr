@@ -4876,7 +4876,32 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   5. E3a, built: shared read state for mail (same document, §4.3), with the "Read by" line.
      E3b, built: the same for the Phone tab (same document, §4.4 "Read state").
      T1, built: a message and a phone conversation show the tasks made from them (same document,
-     "Task from email"). Next: personal tags (T2), shared tags (T3).
+     "Task from email").
+     T2, built: shared tags on an email conversation (same document, §4.4 "Tags"). There are no
+     personal tags (Fred, 2026-12-30). Next: T3, the same tags on a phone conversation: kind
+     `phone`, key `line_number|other_party`, in the tables T2 made; no migration.
+     Left out of T2:
+     (a) Rename, recolour, retire or merge a tag, and who may. Until then a tag made by mistake
+     stays on the list, and an AI connection may not add one (`lib/mcpGrantRule.js`).
+     (b) Tags in reports, Casey's `sql.read` and `lib/reportSchema/manifest.js` (the three
+     `comm_tag*` tables): adding them needs the per-tenant regrant, as for T1's columns below.
+     (c) An automation event "when a conversation is tagged X".
+     (d) Reading or writing Gmail's labels: YisraCase's tags stay its own.
+     (e) Tags on the case and contact Communications tabs: `services/entityCommsService.js` builds
+     that feed itself and does not go through `mailReadService`, so it needs its own lookup.
+     Known limits of T2, left as they are:
+     (f) A list narrowed to a rare tag walks the mailbox's index to its end (22 ms over 10,000
+     messages on the scratch server). A walk that starts from the tag's links is the fix when it matters.
+     (g) A tag name is plain text: no emoji, no pictograph (©, ® and ™ are among them), nothing above U+FFFF (rare
+     Han characters too), because general_ci holds any two characters up there equal and the column gets no
+     collation of its own (`ref/SCHEMA_CONVENTIONS.md`). The comment on `comm_tags.name` describes that
+     collation; the service never stores such a name. Among the characters allowed, all compared on 8.4, what is
+     one name beyond case and accents: ß and a single s ("Straße" and "Strase"; "Strasse" is another).
+     (h) Names that look alike in another alphabet (a Cyrillic letter in "Urgent") are two tags.
+     (i) A message with no `thread_key` is tagged by its id: re-ingested under a new id, it loses its tags.
+     (j) Comms, every filter, older than T2: `loadList`'s catch (`public/comms.html`) shows the error but leaves
+     the previous rows under the newly pressed filter, against the list-tab rule in CLAUDE.md (every outcome
+     reassigns the cache and re-renders).
      Left out of T1: `task_origin_type` / `task_origin_id` are not in `lib/reportSchema/manifest.js`
      (reports and Casey's `sql.read`): adding them needs the per-tenant regrant
      (`scripts/reportGrantUserProvision.js`), so it goes with the next slice that runs one.
@@ -4891,7 +4916,7 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      (c) The list marker can count a new task twice until the next refresh, when a refresh lands
      between the commit and the response.
      (d) Follow-ups' "Make task" sets no origin: its task is not shown on the message.
-     Idea, not planned: a mark made by one person, on mail or phone, reaches another person's open Comms page
+     Idea, not planned: a mark or a tag put by one person, on mail or phone, reaches another person's open Comms page
      only at its next refresh or when they open the conversation. The sync bus joins the
      tabs of one browser, so showing it live needs the server to say it — a light "what
      changed" number the page asks for, or a push.

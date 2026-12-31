@@ -1553,6 +1553,12 @@ async function walk(page, W, record) {
       // initials, two digits in day and hour), its folded card opened.
       ['comms-read-by', "openMessage(state.messages[0]).then(() => { const c = document.querySelector('.mcard[data-id=\"298\"]'); if (c) { c.querySelector('.mhead').click(); c.scrollIntoView(); } })"],
       ['comms-file-attachments', 'openMessage(state.messages[0]).then(() => openFileDialog([301, 300]))'],
+      // T2: the Tags window of an open conversation (fixtures/api/comm-tags.json — ten tags, so its search box shows,
+      // a 30-character unbroken name; …/messages/301/tags.json — four on it and the last changes), its New tag…
+      // step, and the list narrowed to the longest name (the filter button says it).
+      ['comms-tags', 'openMessage(state.messages[0]).then(() => openTags())'],
+      ['comms-tag-new', "openMessage(state.messages[0]).then(() => openTagDialog({ mode: 'thread', id: 301, key: 't1@example-firm.test' })).then(() => { E('tag-new-btn').click(); E('tag-create').scrollIntoView(); })"],
+      ['comms-tag-filter', "loadTagList().then(() => pickTagFilter(state.tagList.find((t) => t.name.length === 30)))"],
       ['comms-select', 'setSelectMode(true); for (const m of state.messages) state.sel.add(m.id); renderList()'],
     ];
     for (const [key, js] of PANE_DIALOGS) {
@@ -1561,7 +1567,7 @@ async function walk(page, W, record) {
       if (!fr) { await record(`dialog:${key}`, await measure(page, null), await shot('dialog_' + key)); continue; }
       await fr.evaluate((js) => { try { return (0, eval)(js); } catch (e) { console.error(e); } }, js); await sleep(1500);
       await record(`dialog:${key}`, await measure(page, fr), await shot('dialog_' + key));
-      await fr.evaluate(() => { if (state.composer) closeComposer(state.composer, { keepDraft: false }); if (state.fa) closeFileDialog(); if (state.sel) setSelectMode(false); closeThread(); });
+      await fr.evaluate(() => { if (state.composer) closeComposer(state.composer, { keepDraft: false }); if (state.fa) closeFileDialog(); if (state.sel) setSelectMode(false); closeTags(); if (state.tagFilter) toggleTagFilter(); closeThread(); });
     }
 
     // Follow-ups F4 (public/followups.html): the plain tab pass measures the rows

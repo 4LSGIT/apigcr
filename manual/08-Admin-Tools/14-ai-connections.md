@@ -62,7 +62,8 @@ With **Change records** on, the AI app can make ordinary changes on a fixed list
 - a contact's addresses, relations and roles; a case's docket; marking an appointment attended or a calendar event done;
 - linking a document to a case or a contact, and filling in a form;
 - your own lists and marks — saved mail views, follow-ups, votes;
-- marking mail read, and texts and calls read — one conversation, a whole phone line, or every line you can read. This is for everyone who can open that mailbox or read that line, not only you (it cannot mark either unread).
+- marking mail read, and texts and calls read — one conversation, a whole phone line, or every line you can read. This is for everyone who can open that mailbox or read that line, not only you (it cannot mark either unread);
+- putting a tag from the firm's list on a mail conversation, which everyone who can read it sees (it cannot take one off or add a new tag to the list).
 
 Tasks it makes are from you, and it can give a task only to active staff. It can complete or reopen a task and hand one to someone else, but not delete one or change who it is from, and it cannot change a task that is from or for someone who is no longer active staff.
 

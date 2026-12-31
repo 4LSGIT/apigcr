@@ -3103,6 +3103,24 @@ describe('_sniff — mail matchers (A13)', () => {
     expect(seen).toEqual([]);
   });
 
+  test('a tag put on or taken off a conversation (T2): one marker on the message with the conversation\'s key; silent when nothing changed', () => {
+    const w = mkWindow();
+    const seen = spy(w);
+    w.YC._sniff('POST', '/api/mail/messages/11/tags', { status: 'success', id: 11, thread_key: 'root@x.test', changed: true, tags: [{ id: 3 }], history: [] });
+    w.YC._sniff('DELETE', '/api/mail/messages/11/tags/3', { status: 'success', id: 11, thread_key: null, changed: true, tags: [], history: [] });
+    expect(seen).toEqual([
+      { addr: 'mail:11', fields: { tags_changed: 1, thread_key: 'root@x.test' }, origin: 'auto:POST /api/mail/messages/11/tags' },
+      { addr: 'mail:11', fields: { tags_changed: 1, thread_key: null }, origin: 'auto:DELETE /api/mail/messages/11/tags/3' },
+    ]);
+    seen.length = 0;
+    w.YC._sniff('POST', '/api/mail/messages/11/tags', { status: 'success', id: 11, thread_key: 'root@x.test', changed: false });
+    w.YC._sniff('POST', '/api/mail/messages/11/tags', { status: 'success', id: 12, thread_key: 'root@x.test', changed: true });
+    w.YC._sniff('POST', '/api/mail/messages/11/tags', { status: 'error', message: 'There is no such tag' });
+    w.YC._sniff('GET', '/api/mail/messages/11/tags', { status: 'success', id: 11, changed: true, tags: [], history: [] });
+    w.YC._sniff('POST', '/api/comm-tags', { status: 'success', tag: { id: 3 }, id: 3, changed: true });
+    expect(seen).toEqual([]);
+  });
+
   test('only the mail writes: GET, other verbs, views and send are silent', () => {
     const w = mkWindow();
     const seen = spy(w);

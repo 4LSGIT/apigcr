@@ -10,12 +10,12 @@
  * whose name ends in _test — the suite deletes rows in the tables it uses):
  *
  *   mysql -uroot -e "CREATE DATABASE yc_s2_test CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
- *   mysql -uroot yc_s2_test < ref/database.sql      # the dump carries the S2 / S2-L / S3R migrations
+ *   (its tables are built here, from ref/database.sql: any loaded copy of them is dropped)
  *   mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -uroot mysql      # CONVERT_TZ(…'EST5EDT')
  *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3379/yc_s2_test npx jest --runInBand tests/mailboxS2.mysql.test.js
  *
  * The protocol for every gated mailbox / phone suite: ONE FRESH database per
- * suite run, loaded as above, and --runInBand. The suites delete rows and some
+ * suite run (the others loaded with ref/database.sql) and --runInBand. The suites delete rows and some
  * apply one-shot migrations, so two suites sharing a database, or a re-run on
  * an already-seeded one, interfere (2026-10-13, identical on a pristine base:
  * environmental, not a code bug).
@@ -48,6 +48,11 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'mailbox-s2-mysql-secret';
 process.env.EMAIL_DOMAINS = 'firm.test';
 
 const { checkTwinUrl } = require('./helpers/twinUrl');
+const { schemaFor } = require('./helpers/commsArchiveSchema');
+
+// Every table these routes touch; built fresh, so an empty *_test database is enough.
+const TABLES = ['users', 'mailboxes', 'channel_grants', 'mail_messages', 'mail_read_state', 'inbox_views', 'log', 'jwt_api_audit_log', 'email_ingest_executions',
+  'email_ingest_sources', 'mail_image_senders', 'mail_attachment_filings', 'mail_sends', 'email_log', 'cases', 'case_relate', 'contacts', 'contact_emails', 'app_settings', 'tasks', 'admin_audit_log', 'email_credentials'];
 
 // The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
 // (an explicit port that is not 3306, no socket path, a *_test database);
@@ -83,6 +88,14 @@ maybe('mailbox S2 on real MySQL', () => {
   beforeAll(async () => {
     pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
+    const { creates, alters } = schemaFor(TABLES);
+    expect(creates.length).toBe(TABLES.length);
+    const conn = await pool.getConnection();
+    try {
+      await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+      for (const t of TABLES) await conn.query(`DROP TABLE IF EXISTS \`${t}\``);
+      for (const s of [...creates, ...alters]) await conn.query(s);
+    } finally { conn.destroy(); }
     const app = express();
     app.use(express.json());
     app.use((req, res, next) => { req.db = pool; next(); });

@@ -377,7 +377,7 @@ describe('snapshots — a change here is a deliberate review', () => {
       gateByScope: ['api.uiConfig.js'], perKeyGate: ['api.appSettings.js'],
       limitDraft: ['api.reports.js'], limitPreview: ['api.reports.js'], requireUser: ['api.reports.js'],
       requireAdmin: ['api.featureRequests.js', 'api.issueReports.js'],
-      requireJwt: ['api.entityComms.js', 'api.forms.js', 'api.mail.js', 'api.mailboxes.js', 'api.phoneComms.js', 'api.sending.js'],
+      requireJwt: ['api.commTags.js', 'api.entityComms.js', 'api.forms.js', 'api.mail.js', 'api.mailboxes.js', 'api.phoneComms.js', 'api.sending.js'],
       requireViewAsSession: ['api.impersonation.js'],
       textParser: [], // body-parser's own closure name (express.text() passed inline in api.esign.js)
       tplUploadSingle: ['api.esign.templates.js'],

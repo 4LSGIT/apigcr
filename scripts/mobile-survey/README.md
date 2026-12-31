@@ -256,7 +256,10 @@ hub (`mail/mailboxes`, `mail/messages`, `mail/views`, plus one conversation at
 filed (its card, scrolled to the attachments, is `dialog:comms-thread-files`) and four
 tasks made from it, overlong and unbroken titles among them (their lines are on
 `dialog:comms-thread-files`, "Already has" in `tab:tabComms:email-task`, the list markers on every list;
-the message that was read, with its "Read by" line, is `dialog:comms-read-by`)
+the message that was read, with its "Read by" line, is `dialog:comms-read-by`;
+four tags on it, one a 30-character unbroken name, with the firm's list of ten in
+`comm-tags`: the Tags window is `dialog:comms-tags`, its New tag… step
+`dialog:comms-tag-new`, the list narrowed to one tag `dialog:comms-tag-filter`)
 — and `mail/attachments/preview` behind the File attachments dialog,
 surveyed as `dialog:comms-file-attachments` with the list's select mode as
 `dialog:comms-select`; the composers are `dialog:comms-compose` /

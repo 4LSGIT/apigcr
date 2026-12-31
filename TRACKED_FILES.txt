@@ -68,6 +68,7 @@ lib/codeRunOrdinary.js
 lib/codeRunRules.js
 lib/codeRunSettings.js
 lib/codeStepGate.js
+lib/commTagPalette.js
 lib/complianceFooter.js
 lib/contactMirror.js
 lib/courtCitation.js
@@ -917,6 +918,7 @@ ref/migrations/2026-12-30_mcp_item_notices.sql
 ref/migrations/2026-12-30_phone_shared_read_comments.sql
 ref/migrations/2026-12-30_task_origin.sql
 ref/migrations/2026-12-30_yc_master_storage_buckets.sql
+ref/migrations/2026-12-31_comm_tags.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -968,6 +970,7 @@ routes/api.casey.js
 routes/api.checklists.js
 routes/api.closedDays.js
 routes/api.codeBox.js
+routes/api.commTags.js
 routes/api.commsArchive.js
 routes/api.commsEval.js
 routes/api.consent.js
@@ -1161,6 +1164,7 @@ scripts/clioBackfill.js
 scripts/closedDaysEditorMigrate.js
 scripts/codeRunConfirmS2cMigrate.js
 scripts/commConsentEnumComments.js
+scripts/commTagsCreate.js
 scripts/commUnsubTokensCampaignIdComment.js
 scripts/commsArchive/eval/review-tool.html
 scripts/commsArchive/s0_harness/README.md
@@ -1306,6 +1310,7 @@ scripts/mobile-survey/fixtures/api/code-box/snippet-openers.json
 scripts/mobile-survey/fixtures/api/code-box/snippets/9001.json
 scripts/mobile-survey/fixtures/api/code-box/snippets/9002.json
 scripts/mobile-survey/fixtures/api/code-box/snippets/9003.json
+scripts/mobile-survey/fixtures/api/comm-tags.json
 scripts/mobile-survey/fixtures/api/comms-archive/admin.json
 scripts/mobile-survey/fixtures/api/comms-archive/health.json
 scripts/mobile-survey/fixtures/api/comms-archive/media/7001/transcript.json
@@ -1351,6 +1356,7 @@ scripts/mobile-survey/fixtures/api/mail/mailboxes.json
 scripts/mobile-survey/fixtures/api/mail/messages.json
 scripts/mobile-survey/fixtures/api/mail/messages/301/related.json
 scripts/mobile-survey/fixtures/api/mail/messages/301/reply.json
+scripts/mobile-survey/fixtures/api/mail/messages/301/tags.json
 scripts/mobile-survey/fixtures/api/mail/threads/t1%40example-firm.test.json
 scripts/mobile-survey/fixtures/api/mail/views.json
 scripts/mobile-survey/fixtures/api/mail/views/counts.json
@@ -1541,6 +1547,7 @@ services/clientUploadCompletionService.js
 services/clientUploadKeyService.js
 services/closedDaysService.js
 services/closedHours.js
+services/commTagService.js
 services/commsArchiveAdmin.js
 services/commsArchiveCommon.js
 services/commsArchiveMediaSweep.js
@@ -2026,6 +2033,9 @@ tests/codeRunGate.test.js
 tests/codeRunRules.test.js
 tests/codeRunSettings.test.js
 tests/commConsentEnumComments.test.js
+tests/commTags.mysql.test.js
+tests/commTags.pane.test.js
+tests/commTags.test.js
 tests/commUnsubTokensCampaignIdComment.test.js
 tests/commsAdminTools.pane.test.js
 tests/commsArchive.lockNames.mysql.test.js

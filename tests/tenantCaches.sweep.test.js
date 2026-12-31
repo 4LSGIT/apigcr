@@ -183,6 +183,7 @@ describe('lib/rateLimiter.tenantKey', () => {
       ],
       'routes/api.alertIt.js': ['const rl = rateLimitCheck(tenantKey(req, rootKeyId));'],
       'routes/api.casey.js': ['if (turnLimited(tenantKey(req, `u${req.auth.userId}`))) {'],
+      'routes/api.commTags.js': ['if (createLimited(tenantKey(req, `u${req.auth.userId}`))) {'],
       'routes/api.commsArchive.js': [
         'const slot = pwReserve(tenantKey(req, uid));',
         'if (purgeLimited(tenantKey(req, `u${req.auth.userId}`))) {',

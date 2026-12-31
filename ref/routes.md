@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-31T00:20:59.118Z_  
-_948 routes total — DELETE: 73, GET: 395, PATCH: 61, POST: 372, PUT: 45, _ALL: 2_
+_Generated 2026-12-31T02:09:37.762Z_  
+_953 routes total — DELETE: 74, GET: 397, PATCH: 61, POST: 374, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -215,6 +215,8 @@ _948 routes total — DELETE: 73, GET: 395, PATCH: 61, POST: 372, PUT: 45, _ALL:
 | GET | `/api/code-box/snippets/:id` | `staffAuth` | — |
 | POST | `/api/code-box/snippets/:id/review` | `staffAuth` | — |
 | POST | `/api/code-box/snippets/:id/withdraw` | `staffAuth` | — |
+| GET | `/api/comm-tags` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/comm-tags` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/comms-archive/admin` | `jwtOrApiKey` | — |
 | GET | `/api/comms-archive/health` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/api/comms-archive/media/:id/purge` | `jwtOrApiKey` | — |
@@ -550,6 +552,9 @@ _948 routes total — DELETE: 73, GET: 395, PATCH: 61, POST: 372, PUT: 45, _ALL:
 | POST | `/api/mail/messages/:id/read` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mail/messages/:id/related` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mail/messages/:id/reply` | `jwtOrApiKey`, `requireJwt` | `getReplyDefaults` |
+| GET | `/api/mail/messages/:id/tags` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/mail/messages/:id/tags` | `jwtOrApiKey`, `requireJwt` | — |
+| DELETE | `/api/mail/messages/:id/tags/:tagId` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mail/read` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mail/send` | `jwtOrApiKey`, `requireJwt`, `confirmClosed` | `sendMail` |
 | POST | `/api/mail/send/schedule` | `jwtOrApiKey`, `requireJwt` | `scheduleMail` |
@@ -1213,4 +1218,4 @@ _948 routes total — DELETE: 73, GET: 395, PATCH: 61, POST: 372, PUT: 45, _ALL:
 
 ---
 
-_948 routes total — DELETE: 73, GET: 395, PATCH: 61, POST: 372, PUT: 45, _ALL: 2_
+_953 routes total — DELETE: 74, GET: 397, PATCH: 61, POST: 374, PUT: 45, _ALL: 2_

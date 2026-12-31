@@ -7,15 +7,24 @@
  *   GET    /api/mail/mailboxes                readable mailboxes + Inbox unread/total (view switcher)
  *   GET    /api/mail/messages                 the mixed-inbox list — keyset-paginated, NO bodies
  *            ?view=&mailbox_ids=1,2&unread_only=1&has_case=1|no_case=1&client_only=1
- *             &has_files=1&all_folders=1&from_domain=example.com&q=…
+ *             &has_files=1&all_folders=1&tag_id=3&from_domain=example.com&q=…
  *             &cursor=<next_cursor>&limit=≤100
  *            Every message carries in_inbox / sent / place (where it sits — S2-L;
  *            "Inbox" = mail_messages.in_inbox, mailReadService INBOX / SENT) and
- *            task_counts {open, done} | null: the tasks made from the email
+ *            task_counts {open, done} | null: the tasks made from the email, and
+ *            tags [{id, name, colour}]: its conversation's
  *   GET    /api/mail/messages/:id             one message with bodies (threadless mail)
  *   GET    /api/mail/threads/:threadKey       the thread, merged across readable mailboxes (bodies);
  *                                             both carry, per message, `tasks` made from it
- *                                             (services/taskOriginService.js)
+ *                                             (services/taskOriginService.js); and `tags`, the
+ *                                             conversation's, each with who put it on and when
+ *   GET    /api/mail/messages/:id/tags        the tags of the message's conversation + its last
+ *                                             20 changes → {tags, history}
+ *   POST   /api/mail/messages/:id/tags        {tag_id} — put a tag on that conversation
+ *   DELETE /api/mail/messages/:id/tags/:tagId take it off, whoever put it on. Both idempotent →
+ *                                             {id, thread_key, changed, tags, history}
+ *            Anyone who can READ the message (services/commTagService.js); 404 alike for no
+ *            such message and one that is not theirs. The list of tags: /api/comm-tags
  *   POST   /api/mail/messages/:id/read        mark read   (idempotent)
  *   DELETE /api/mail/messages/:id/read        mark unread (idempotent)
  *   POST   /api/mail/read                     bulk mark read: {ids:[…≤500]} |
@@ -152,6 +161,7 @@ const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_message
 const sched = require('../services/mailbox/mailboxScheduledSendService');
 const optout = require('../services/optoutService');
 const taskOrigin = require('../services/taskOriginService');
+const commTags = require('../services/commTagService');
 const mbx = require('../services/mailboxService');
 const { closedRefusal } = require('../services/sendGate');
 const { idempotentRequest, sendIdempotencyError, releaseOnRefusalOnly } = require('../lib/requestIdempotency');
@@ -197,6 +207,7 @@ router.get('/api/mail/messages', ...guard, async (req, res) => {
   try {
     const out = await svc.listMessages(req.db, req.auth.userId, req.query || {});
     await taskOrigin.countOnMessages(req.db, out.messages);
+    await commTags.onList(req.db, out.messages);
     res.json({ status: 'success', ...out });
   } catch (err) { sendError(res, 'GET /api/mail/messages', err); }
 });
@@ -206,6 +217,7 @@ router.get('/api/mail/messages/:id', ...guard, async (req, res) => {
   try {
     const out = await svc.getMessage(req.db, req.auth.userId, req.params.id);
     await taskOrigin.attachToMessages(req.db, out.messages);
+    await commTags.onThread(req.db, out);
     res.json({ status: 'success', ...out });
   } catch (err) { sendError(res, 'GET /api/mail/messages/:id', err); }
 });
@@ -215,6 +227,7 @@ router.get('/api/mail/threads/:threadKey', ...guard, async (req, res) => {
   try {
     const out = await svc.getThread(req.db, req.auth.userId, req.params.threadKey);
     await taskOrigin.attachToMessages(req.db, out.messages);
+    await commTags.onThread(req.db, out);
     res.json({ status: 'success', ...out });
   } catch (err) { sendError(res, 'GET /api/mail/threads/:threadKey', err); }
 });
@@ -232,6 +245,40 @@ router.delete('/api/mail/messages/:id/read', ...guard, async (req, res) => {
     const out = await svc.setRead(req.db, req.auth.userId, req.params.id, false);
     res.json({ status: 'success', ...out });
   } catch (err) { sendError(res, 'DELETE /api/mail/messages/:id/read', err); }
+});
+
+// ─── /api/mail/messages/:id/tags ───  the tags of the message's CONVERSATION
+/** The conversation of a message this person can read; 404 otherwise. Every tag route goes through here. */
+async function readableConversation(req) {
+  const seen = await svc.loadVisible(req.db, req.auth.userId, req.params.id);
+  return { id: seen.id, conv: await commTags.conversationOfMail(req.db, seen.id) };
+}
+/** After a change: what the conversation carries now. The sync bus reads id, thread_key and changed. */
+async function tagsAnswer(req, { id, conv }, { changed }) {
+  return { status: 'success', id, thread_key: conv.kind === 'email' ? conv.key : null, changed, ...(await commTags.ofConversation(req.db, conv)) };
+}
+
+router.get('/api/mail/messages/:id/tags', ...guard, async (req, res) => {
+  try {
+    const { conv } = await readableConversation(req);
+    res.json({ status: 'success', ...(await commTags.ofConversation(req.db, conv)) });
+  } catch (err) { sendError(res, 'GET /api/mail/messages/:id/tags', err); }
+});
+
+router.post('/api/mail/messages/:id/tags', ...guard, async (req, res) => {
+  try {
+    const at = await readableConversation(req);
+    const done = await commTags.setTag(req.db, at.conv, (req.body || {}).tag_id, req.auth.userId);
+    res.json(await tagsAnswer(req, at, done));
+  } catch (err) { sendError(res, 'POST /api/mail/messages/:id/tags', err); }
+});
+
+router.delete('/api/mail/messages/:id/tags/:tagId', ...guard, async (req, res) => {
+  try {
+    const at = await readableConversation(req);
+    const done = await commTags.removeTag(req.db, at.conv, req.params.tagId, req.auth.userId);
+    res.json(await tagsAnswer(req, at, done));
+  } catch (err) { sendError(res, 'DELETE /api/mail/messages/:id/tags/:tagId', err); }
 });
 
 // ─── POST /api/mail/read ───  bulk

@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-30T23:04:16.126Z
+-- Generated: 2026-12-31T02:09:44.400Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:1684ce6bd05f19c66396c6b42dcde584
+-- Fingerprint: sha256:d14a8f3115c2201944c954534833b215
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -1414,6 +1414,53 @@ CREATE TABLE `comm_consent_state` (
   `last_event_id` bigint unsigned NOT NULL COMMENT 'comm_consent_events.id that set this row; an event wins only if (occurred_at, id) is newer',
   `updated_at` datetime(3) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Current consent per (channel, destination, scope) — THE truth sends read (D2 a). contact_phones.sms_optout / contact_emails.email_optout cache the sms all / email marketing rows for one release. Written ONLY by optoutService.recordConsent';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `comm_tag_events`
+--
+
+DROP TABLE IF EXISTS `comm_tag_events`;
+CREATE TABLE `comm_tag_events` (
+  `id` bigint unsigned NOT NULL COMMENT 'Surrogate key; the order of events',
+  `kind` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'As comm_tag_links.kind',
+  `conv_key` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'As comm_tag_links.conv_key',
+  `tag_id` int NOT NULL COMMENT 'comm_tags.id',
+  `action` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'set | removed. App-validated',
+  `user` tinyint NOT NULL COMMENT 'users.user of the person who did it',
+  `at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When (UTC)'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Who put a tag on a conversation or took it off, and when: append-only, one row per real change, written in the same transaction as comm_tag_links. A repeat that changed nothing writes none';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `comm_tag_links`
+--
+
+DROP TABLE IF EXISTS `comm_tag_links`;
+CREATE TABLE `comm_tag_links` (
+  `kind` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'What sort of conversation conv_key names: email | message | phone (services/commTagService.js). App-validated',
+  `conv_key` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'The conversation. email: mail_messages.thread_key, as stored (same collation, so two keys that are one conversation to the mail list are one here). message: mail_messages.id in digits, for a message with no thread_key — it is its own conversation; a kind of its own because a sender chooses the text of a thread_key. phone (not written yet): phone_event_log.line_number, a vertical bar, other_party. No FK: the messages may be pruned',
+  `tag_id` int NOT NULL COMMENT 'comm_tags.id',
+  `set_by` tinyint NOT NULL COMMENT 'users.user of the person who put it on. Setting a tag that is already there changes nothing here',
+  `set_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When it was put on (UTC)'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The tags a conversation carries now: one row per conversation and tag, shared by everyone who can read the conversation. Taking a tag off deletes the row; comm_tag_events keeps who and when';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `comm_tags`
+--
+
+DROP TABLE IF EXISTS `comm_tags`;
+CREATE TABLE `comm_tags` (
+  `id` int NOT NULL COMMENT 'Surrogate key',
+  `name` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'As typed, trimmed, 1–30 characters, at least one of them visible and none hidden (app-validated). Unique without regard to letter case or accents; general_ci also holds any two emoji equal, so a fire and a rocket before the same word are one name',
+  `colour` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'A key of the fixed palette in lib/commTagPalette.js, never CSS. The page paints a key it does not know as gray',
+  `created_by` tinyint NOT NULL COMMENT 'users.user of the person who added it to the list',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When it was added (UTC)'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The firm''s one shared list of conversation tags (Comms). Everyone sees every tag; any signed-in person may add one. Never deleted or renamed by the app today. Separate from Gmail labels (mail_messages.gmail_labels)';
 
 -- --------------------------------------------------------
 
@@ -5757,6 +5804,26 @@ ALTER TABLE `comm_consent_state`
   ADD PRIMARY KEY (`channel`,`destination`,`scope`);
 
 --
+-- Indexes for table `comm_tag_events`
+--
+ALTER TABLE `comm_tag_events`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `idx_comm_tag_events_conv` (`kind`,`conv_key`,`id`);
+
+--
+-- Indexes for table `comm_tag_links`
+--
+ALTER TABLE `comm_tag_links`
+  ADD PRIMARY KEY (`kind`,`conv_key`,`tag_id`);
+
+--
+-- Indexes for table `comm_tags`
+--
+ALTER TABLE `comm_tags`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uq_comm_tags_name` (`name`);
+
+--
 -- Indexes for table `comm_topics`
 --
 ALTER TABLE `comm_topics`
@@ -7314,6 +7381,18 @@ ALTER TABLE `code_run_confirms`
 --
 ALTER TABLE `comm_consent_events`
   MODIFY `id` bigint unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `comm_tag_events`
+--
+ALTER TABLE `comm_tag_events`
+  MODIFY `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT 'Surrogate key; the order of events';
+
+--
+-- AUTO_INCREMENT for table `comm_tags`
+--
+ALTER TABLE `comm_tags`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT COMMENT 'Surrogate key';
 
 --
 -- AUTO_INCREMENT for table `comms_eval_reviews`
