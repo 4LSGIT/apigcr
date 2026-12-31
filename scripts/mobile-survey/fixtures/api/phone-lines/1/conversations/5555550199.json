@@ -14,6 +14,64 @@
   { "id": 906, "title": "Follow up: Bartholomew Maximilian Featherstonehaugh-Worthington III (texts and calls)", "to": { "id": 5, "name": "Alexandria Montgomery-Featherstonehaugh" }, "status": "Pending", "open": true, "due": "2026-10-13" },
   { "id": 905, "title": "Upload the paystubs", "to": { "id": 1, "name": "Alex Admin" }, "status": "Completed", "open": false, "due": null }
  ],
+ "tags": [
+  {
+   "id": 3,
+   "name": "Internationalreorganization-xx",
+   "colour": "teal",
+   "by": {
+    "id": 6,
+    "name": "A Colleague With A Very Long Display Name",
+    "initials": "AC"
+   },
+   "at": "2026-10-08T15:00:00.000Z",
+   "line_ids": [
+    1
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Waiting on client",
+   "colour": "orange",
+   "by": {
+    "id": 1,
+    "name": "Sam Sample",
+    "initials": "SS"
+   },
+   "at": "2026-10-08T15:01:00.000Z",
+   "line_ids": [
+    1
+   ]
+  },
+  {
+   "id": 1,
+   "name": "Urgent",
+   "colour": "red",
+   "by": {
+    "id": 6,
+    "name": "A Colleague With A Very Long Display Name",
+    "initials": "AC"
+   },
+   "at": "2026-10-08T15:02:00.000Z",
+   "line_ids": [
+    1
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Chapter 13 plan review",
+   "colour": "purple",
+   "by": {
+    "id": 1,
+    "name": "Sam Sample",
+    "initials": "SS"
+   },
+   "at": "2026-10-08T15:03:00.000Z",
+   "line_ids": [
+    1
+   ]
+  }
+ ],
  "contact": {
   "contact_id": 9001,
   "name": "Bartholomew Maximilian Featherstonehaugh-Worthington III"

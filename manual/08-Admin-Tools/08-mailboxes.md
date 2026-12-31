@@ -1022,7 +1022,8 @@ Comms](#phone-lines--comms), below).
     it**. Mail from outside can join a conversation by its headers, and it is
     then shown under the same tags.
   - Tags are YisraCase's own: they are not Gmail's labels, and nothing is
-    written to the mail provider. Texts and calls have no tags, and the
+    written to the mail provider. A conversation of texts and calls takes
+    the same tags ([Phone lines — Comms](#phone-lines--comms), below); the
     **Communications** tab of a case or a contact does not show them.
 - **In this conversation** (under the subject) starts as one line — the
   first person and their case, with **+N ▸** to open the full strip: every
@@ -1373,7 +1374,25 @@ lines alike (design: `ref/MAILBOX_SYSTEM_DESIGN.md` §4.4, slice S-PH).
   same icon in the list, as on the Email tab. A conversation is one of our
   numbers with one outside number: under **All numbers** you see the tasks
   made on every number you can read.
-  **×** at the top right of an open conversation closes it (not while a
+- **Tags** on texts and calls are the Email tab's: the same firm list, the
+  same **Tags…** window above the open conversation, **New tag…** in it, and
+  **Tag…** in the bar to narrow the list to one tag (in **Texts** and **All**;
+  the call log has no conversations to narrow, so the button waits there).
+  They are shared by everyone who can read the line. A tag belongs to one of
+  our numbers with one outside number, whatever case a text is linked to: the
+  same person's texts on another line have their own tags.
+  Under **All numbers** a row and an open conversation show the tags of every
+  line of yours the number used (rest on one to see which line), and the list
+  narrowed to a tag shows a number when any of those lines has it. In **Texts**
+  the rows and the filter count only the lines that have a text with the
+  number; the conversation you open covers every line. A number
+  that used several lines is changed on one line at a time: open that line.
+  Tags are on the conversation, so a voicemail or a single call has none of
+  its own. A call recorded with no other number at all is in no conversation
+  and cannot be tagged; some calls with a hidden number are recorded with the
+  firm's own line as the other number, and those share one conversation, on
+  that line, which can be.
+- **×** at the top right of an open conversation closes it (not while a
   text is still sending); on a phone, **←** goes back to the list.
 - **Texts** is the same list for texts only: a number that only ever called
   is not in it, and each row shows its latest text. It filters the list, not

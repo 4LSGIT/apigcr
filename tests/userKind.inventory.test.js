@@ -76,7 +76,7 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'ai', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 76, byId: 48, staff: 17, person: 28, ai: 4, flags: 9, never: 13 };
+const CLASS_COUNTS = { who: 77, byId: 48, staff: 17, person: 28, ai: 4, flags: 9, never: 13 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
 const SQL_COUNT = 32;
 const JS_COUNT = 26;
@@ -253,7 +253,7 @@ const INVENTORY = {
   'services/closedDaysService.js': [
     ['byId'],
   ],
-  'services/commTagService.js': [['who'], ['who'], ['who']],   // who put a tag on a conversation or took it off
+  'services/commTagService.js': [['who'], ['who'], ['who'], ['who']],   // who put a tag on a conversation or took it off
   'services/commsArchiveAdmin.js': [
     ['person', "isAi("],
   ],

@@ -1,0 +1,91 @@
+{
+ "status": "success",
+ "tags": [
+  {
+   "id": 3,
+   "name": "Internationalreorganization-xx",
+   "colour": "teal",
+   "by": {
+    "id": 6,
+    "name": "A Colleague With A Very Long Display Name",
+    "initials": "AC"
+   },
+   "at": "2026-10-08T15:00:00.000Z"
+  },
+  {
+   "id": 2,
+   "name": "Waiting on client",
+   "colour": "orange",
+   "by": {
+    "id": 1,
+    "name": "Sam Sample",
+    "initials": "SS"
+   },
+   "at": "2026-10-08T15:01:00.000Z"
+  },
+  {
+   "id": 1,
+   "name": "Urgent",
+   "colour": "red",
+   "by": {
+    "id": 6,
+    "name": "A Colleague With A Very Long Display Name",
+    "initials": "AC"
+   },
+   "at": "2026-10-08T15:02:00.000Z"
+  },
+  {
+   "id": 5,
+   "name": "Chapter 13 plan review",
+   "colour": "purple",
+   "by": {
+    "id": 1,
+    "name": "Sam Sample",
+    "initials": "SS"
+   },
+   "at": "2026-10-08T15:03:00.000Z"
+  }
+ ],
+ "history": [
+  {
+   "action": "set",
+   "tag": "Internationalreorganization-xx",
+   "by": {
+    "id": 6,
+    "name": "A Colleague With A Very Long Display Name",
+    "initials": "AC"
+   },
+   "at": "2026-10-08T15:05:00.000Z"
+  },
+  {
+   "action": "removed",
+   "tag": "Billing",
+   "by": {
+    "id": 1,
+    "name": "Sam Sample",
+    "initials": "SS"
+   },
+   "at": "2026-10-08T15:04:00.000Z"
+  },
+  {
+   "action": "set",
+   "tag": "Waiting on client",
+   "by": {
+    "id": 6,
+    "name": "A Colleague With A Very Long Display Name",
+    "initials": "AC"
+   },
+   "at": "2026-10-08T15:03:00.000Z"
+  },
+  {
+   "action": "removed",
+   "tag": "Internationalreorganization-xx",
+   "by": {
+    "id": 1,
+    "name": "Sam Sample",
+    "initials": "SS"
+   },
+   "at": "2026-10-08T15:02:00.000Z"
+  }
+ ]
+}

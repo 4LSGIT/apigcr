@@ -127,7 +127,7 @@ describe('the rule, over every real route', () => {
       const r = rows.find((row) => at(row) === k);
       expect([k, !!r && grantMayCall(ALL, 'GET', concrete(r), cat).ok]).toEqual([k, false]);
     }
-    expect(rule.WRITE_ALLOW).toHaveLength(44);
+    expect(rule.WRITE_ALLOW).toHaveLength(45);
     expect(Object.isFrozen(rule.WRITE_ALLOW)).toBe(true);
   });
 

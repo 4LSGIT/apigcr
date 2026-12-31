@@ -442,17 +442,22 @@ async function walk(page, W, record) {
         // snippet word, a voicemail, More), as the mailbox arc's search bar would fire it
         ['phone-search-transcripts', "E('noTxDialog').close(); E('phone').dispatchEvent(new CustomEvent('ph-search', { detail: { q: 'the bankruptcy', lineId: ph.lineId } }))"],
         ['phone-thread', "E('phone').dispatchEvent(new CustomEvent('ph-search', { detail: { q: '', lineId: ph.lineId } })); openConversation(ph.rows[0].other_party, ph.rows[0].contact)"],
+        // T3: the conversation's tags (one a 30-character unbroken name), the Tags window over it, its New tag… step
+        ['phone-tags', 'openPhoneTags()'],
+        ['phone-tag-new', "E('tag-new-btn').click(); E('tag-create').scrollIntoView()"],
         // Comms archive (S4), fixtures/api/comms-archive/*: the thread above carries a summary + Listen /
         // Transcript, a voicemail, MMS thumbnails / chips / a tombstone, and admin ⋯ buttons (archive_admin);
         // then the transcript viewer, the archive file viewer and the Purge dialog (password row)
-        ['phone-archive-transcript', "openTranscript(ph.thread.messages.find((m) => m.id === 23).archive, 'Call recording')"],
+        ['phone-archive-transcript', "closeTags(); openTranscript(ph.thread.messages.find((m) => m.id === 23).archive, 'Call recording')"],
         ['phone-archive-view', "closeTranscript(); openCaView(ph.thread.messages.find((m) => m.id === 42).attachments[1])"],
         ['phone-archive-purge', "closeCaView(); openCaAct(ph.thread.messages.find((m) => m.id === 42).attachments[0], 'Attachment'); E('ca-act-purge').click()"],
         // S3c: the re-summarise dialog (the voicemail's summary, pending, sits under its row in the thread shots)
         ['phone-archive-resummarize', "closeCaAct(); openCaRs(ph.thread.messages.find((m) => m.id === 41).voicemail, 'Voicemail')"],
         // a number no contact holds: number-only title + Add to contact; an attachment-only text
         ['phone-thread-unknown', "closeCaRs(); closeCaAct(); openConversation('5555550198', null)"],
-        ['phone-sms', "closePhoneThread(); setPhoneView('sms')"],
+        // T3: the list narrowed to the tag with the long name
+        ['phone-tag-filter', "closePhoneThread(); loadTagList().then(() => phPickTagFilter(state.tagList.find((t) => t.name.length === 30)))"],
+        ['phone-sms', "phToggleTagFilter(); setPhoneView('sms')"],
         ['phone-calls', "setPhoneView('calls')"],
         ['phone-new', "setPhoneView('all'); openNewText()"],
         // All numbers: tagged rows, a merged thread ("via <line>", From picker), merged calls, New text's From picker
@@ -1557,7 +1562,7 @@ async function walk(page, W, record) {
       // a 30-character unbroken name; …/messages/301/tags.json — four on it and the last changes), its New tag…
       // step, and the list narrowed to the longest name (the filter button says it).
       ['comms-tags', 'openMessage(state.messages[0]).then(() => openTags())'],
-      ['comms-tag-new', "openMessage(state.messages[0]).then(() => openTagDialog({ mode: 'thread', id: 301, key: 't1@example-firm.test' })).then(() => { E('tag-new-btn').click(); E('tag-create').scrollIntoView(); })"],
+      ['comms-tag-new', "openMessage(state.messages[0]).then(() => openTagDialog({ mode: 'thread', conv: mailConv(301, 't1@example-firm.test') })).then(() => { E('tag-new-btn').click(); E('tag-create').scrollIntoView(); })"],
       ['comms-tag-filter', "loadTagList().then(() => pickTagFilter(state.tagList.find((t) => t.name.length === 30)))"],
       ['comms-select', 'setSelectMode(true); for (const m of state.messages) state.sel.add(m.id); renderList()'],
     ];

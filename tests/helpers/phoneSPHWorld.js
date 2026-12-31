@@ -33,11 +33,14 @@
  *     `x LIKE NULL` / `x IN (NULL)` / `id = NULL` match nothing; the list reads' search
  *     predicate is evaluated, the matcher statements' DISTINCT / ORDER BY /
  *     LIMIT too. cases + case_relate rows come from W.kase().
+ *   - tags: ?tag_id='s JOIN and HAVING are evaluated on the groups; a JOIN without
+ *     its HAVING narrows nothing, as on the engine.
  */
 
 'use strict';
 
 const { answerOptout } = require('./optoutFake');
+const { answerTags, rowsOf } = require('./commTagFake');
 const { EG, effectiveGrants, effectiveFor, answerGrantRead } = require('./effectiveGrants');
 
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
@@ -137,6 +140,11 @@ const USERS = [
 
 const TASKS_OF_PHONE = "SELECT e.other_party, t.task_id, t.task_title, t.task_status, DATE_FORMAT(t.task_due, '%Y-%m-%d') AS due, t.task_to, u.user_name FROM tasks t JOIN phone_event_log e ON e.id = t.task_origin_id LEFT JOIN users u ON u.user = t.task_to WHERE t.task_origin_type = 'phone' AND t.task_status <> 'Deleted' AND e.line_number IN (?) AND e.other_party IN (?)";
 
+// services/commTagService.js, verbatim (normalized): the lists' "tag = X" and the tags of a page or a thread.
+const TAG_JOIN = " LEFT JOIN comm_tag_links tl ON tl.kind = 'phone' AND tl.conv_key = CONCAT(line_number, '|', other_party) AND tl.tag_id = ?";
+const TAG_COUNT = 'COUNT(tl.tag_id) > 0';
+const TAGS_OF_PHONE = "SELECT tl.conv_key, t.id AS tag_id, t.name, t.colour, tl.set_by, tl.set_at, u.user_name, u.user_initials FROM comm_tag_links tl JOIN comm_tags t ON t.id = tl.tag_id LEFT JOIN users u ON u.user = tl.set_by WHERE tl.kind = 'phone' AND tl.conv_key IN (?) ORDER BY t.name, t.id, tl.set_at, tl.conv_key";
+
 function makeWorld() {
   const T = {
     users: clone(USERS),
@@ -144,6 +152,7 @@ function makeWorld() {
     channel_grants: [],
     phone_event_log: [],
     tasks: [],
+    comm_tags: [], comm_tag_links: [], comm_tag_events: [],
     contacts: [],
     contact_phones: [],
     cases: [],
@@ -262,6 +271,27 @@ function makeWorld() {
     // ── services/optoutService (the send routes' opt-out gate) ──
     const oo = answerOptout(sql, p, { phones: T.contact_phones, contacts: T.contacts });
     if (oo) return oo;
+
+    // ── tags: strip the conversation lists' JOIN and HAVING, keep them as a test of each group ──
+    let tagIn = null;      // the tag asked for; a group counts when ANY of its events is on a conversation that has it
+    if (sql.includes(TAG_JOIN)) {
+      const tagId = p[0];
+      const having = sql.includes(` HAVING ${TAG_COUNT}`) || sql.includes(` AND ${TAG_COUNT}`);
+      if (having) tagIn = tagId;
+      sql = sql.replace(TAG_JOIN, '').replace(` HAVING ${TAG_COUNT}`, '').replace(` AND ${TAG_COUNT}`, '');
+      p = p.slice(1);
+    }
+    const hasTag = (e) => T.comm_tag_links.some(l => l.kind === 'phone' && l.conv_key === `${lineOf(e)}|${e.other_party}` && l.tag_id === tagIn);
+    const tagsAnswer = answerTags(sql, p, W);
+    if (tagsAnswer) return tagsAnswer;
+    if (sql === TAGS_OF_PHONE) {
+      const order = (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.tag_id - b.tag_id || a.set_at - b.set_at || a.conv_key.localeCompare(b.conv_key);
+      return [T.comm_tag_links.filter(l => l.kind === 'phone' && p[0].includes(l.conv_key)).map(l => ({ conv_key: l.conv_key, ...rowsOf(T, [l])[0] })).sort(order)];
+    }
+    if (sql === 'SELECT line_number, other_party FROM phone_event_log WHERE line_number = ? AND other_party = ? AND suppressed = 0 LIMIT 1') {
+      const e = T.phone_event_log.find(x => lineOf(x) === String(p[0]) && x.other_party === String(p[1]) && Number(x.suppressed) === 0);
+      return [e ? [{ line_number: lineOf(e), other_party: e.other_party }] : []];
+    }
 
     // ── search (slice PS): strip the list reads' predicate, keep it as a filter ──
     let rowOk = () => true;
@@ -510,9 +540,10 @@ function makeWorld() {
         const g = groups.get(e.other_party) || { other_party: e.other_party, last_id: 0, n: 0 };
         g.last_id = Math.max(g.last_id, e.id);
         g.n += 1;
+        g.tagged = g.tagged || (tagIn !== null && hasTag(e));
         groups.set(e.other_party, g);
       }
-      let rows = [...groups.values()];
+      let rows = [...groups.values()].filter(g => tagIn === null || g.tagged).map(({ tagged, ...g }) => g);
       if (having) rows = rows.filter(g => g.last_id < Number(p[1]));
       rows.sort((a, b) => b.last_id - a.last_id);
       return [rows.slice(0, Number(p[having ? 2 : 1]))];
@@ -563,9 +594,10 @@ function makeWorld() {
         g.last_id = Math.max(g.last_id, e.id);
         g.n += 1;
         g.nums.add(String(ln));
+        g.tagged = g.tagged || (tagIn !== null && hasTag(e));
         groups.set(e.other_party, g);
       }
-      let rows = [...groups.values()].map(({ nums, ...g }) => ({ ...g, line_numbers: [...nums].sort().join(',') }));
+      let rows = [...groups.values()].filter(g => tagIn === null || g.tagged).map(({ nums, tagged, ...g }) => ({ ...g, line_numbers: [...nums].sort().join(',') }));
       if (having) rows = rows.filter(g => g.last_id < Number(p[1]));
       rows.sort((a, b) => b.last_id - a.last_id);
       return [rows.slice(0, Number(p[having ? 2 : 1]))];
@@ -660,13 +692,14 @@ function makeWorld() {
     throw new Error(`phoneSPHWorld: unscripted statement: ${sql}`);
   }
 
-  // one connection at a time is all these suites need: a rolled-back transaction puts every phone_read_state row back
+  // one connection at a time is all these suites need: a rolled-back transaction puts every read mark, tag and tag change back
+  const UNDONE = ['phone_read_state', 'comm_tags', 'comm_tag_links', 'comm_tag_events'];
   let snapshot = null;
   const conn = {
     query,
-    async beginTransaction() { snapshot = T.phone_read_state.map(r => ({ ...r })); },
+    async beginTransaction() { snapshot = clone(Object.fromEntries(UNDONE.map(k => [k, T[k]]))); },
     async commit() { snapshot = null; },
-    async rollback() { if (snapshot) { T.phone_read_state = snapshot; snapshot = null; } },
+    async rollback() { if (snapshot) { Object.assign(T, snapshot); snapshot = null; } },
     release() {},
     destroy() {},
   };

@@ -126,9 +126,9 @@ describe('WRITE_ALLOW is ORDINARY, minus deletes, minus what the rule refuses, m
     for (const line of ORDINARY) expect([line, rowOf(line).length]).toEqual([line, 1]);   // every line names one live route
   });
 
-  test('the literal list equals the derivation less the ruled-out lines, line for line, in ORDINARY\'s order — 44 routes', () => {
+  test('the literal list equals the derivation less the ruled-out lines, line for line, in ORDINARY\'s order — 45 routes', () => {
     const admitted = ORDINARY.filter(passes);
-    expect(admitted).toHaveLength(79);
+    expect(admitted).toHaveLength(80);
     // every ruled-out line is one the derivation admits (a line that stops being derived leaves this table), has a reason, and is off the list
     expect(Object.keys(RULED_OUT)).toHaveLength(35);
     for (const [line, why] of Object.entries(RULED_OUT)) expect([line, admitted.includes(line), typeof WHY[why], WRITE_ALLOW.includes(line)]).toEqual([line, true, 'string', false]);
@@ -136,7 +136,7 @@ describe('WRITE_ALLOW is ORDINARY, minus deletes, minus what the rule refuses, m
     expect(WRITE_ALLOW.filter((l) => !derived.includes(l))).toEqual([]);   // on the list, not derived: must come off
     expect(derived.filter((l) => !WRITE_ALLOW.includes(l))).toEqual([]);   // derived, not on the list: someone must add its line
     expect([...WRITE_ALLOW]).toEqual(derived);
-    expect(WRITE_ALLOW).toHaveLength(44);
+    expect(WRITE_ALLOW).toHaveLength(45);
     expect(Object.isFrozen(WRITE_ALLOW)).toBe(true);
     expect(new Set(WRITE_ALLOW).size).toBe(WRITE_ALLOW.length);
   });
@@ -182,7 +182,7 @@ describe('WRITE_ALLOW is ORDINARY, minus deletes, minus what the rule refuses, m
     expect(src).not.toMatch(/require\(['"]\.\/codeRunOrdinary['"]\)/);   // the rule never reads ORDINARY: a new line there opens nothing here
   });
 
-  test('what ORDINARY holds that the list leaves out, and why: 21 deletes, 10 superuser routes (2 are both), 4 rated tier 2, 35 ruled out', () => {
+  test('what ORDINARY holds that the list leaves out, and why: 22 deletes, 10 superuser routes (2 are both), 4 rated tier 2, 35 ruled out', () => {
     const all = ORDINARY.filter((l) => !WRITE_ALLOW.includes(l));
     const out = all.filter((l) => !Object.prototype.hasOwnProperty.call(RULED_OUT, l));
     expect(all.length - out.length).toBe(35);
@@ -192,9 +192,9 @@ describe('WRITE_ALLOW is ORDINARY, minus deletes, minus what the rule refuses, m
     };
     const by = {};
     for (const l of out) (by[why(l)] = by[why(l)] || []).push(l);
-    expect(Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v.length]))).toEqual({ su: 8, 'delete+su': 2, delete: 19, tier2: 4 });
+    expect(Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v.length]))).toEqual({ su: 8, 'delete+su': 2, delete: 20, tier2: 4 });
     expect(by.tier2).toEqual(['POST /api/campaigns/preview', 'POST /api/esign/resolve-prefills', 'POST /api/esign/templates/:id/prefills', 'POST /api/esign/templates/:id/preview']);
-    expect(all).toHaveLength(ORDINARY.length - 44);
+    expect(all).toHaveLength(ORDINARY.length - 45);
   });
 });
 

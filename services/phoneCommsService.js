@@ -83,6 +83,12 @@
  * check the /internal SMS/MMS routes run for staff-JWT callers, kept here so
  * both send seats share one rule.
  *
+ * TAGS (services/commTagService.js, kind 'phone'): on (line, outside number),
+ * the read state's conversation. Whoever can read the line may put one on or
+ * take one off, on a conversation the line HAS (loadConversation); ?tag_id=
+ * narrows both conversation lists (never the call log). All numbers shows the
+ * tags of every pair it merges and never writes one: a write names its line.
+ *
  * PAGINATION (the mailbox list idiom, mailReadService): keyset, limit+1,
  * next_cursor from the last row shown. Messages and calls: "<epoch ms>.<id>"
  * on (processed_at, id) — processed_at is NOT NULL, so no NULL tail.
@@ -108,6 +114,7 @@ const { utcToLocal } = require('./timezoneService');
 const { escapeLike } = require('../lib/escapeLike');
 const { SHARED_READER } = require('../lib/mailReadState');   // the shared rows' `user`, phone and mail alike
 const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
+const commTags = require('./commTagService');
 
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 100;
@@ -636,6 +643,14 @@ function convoKind(query) {
   throw httpError(400, "kind must be 'sms', or absent for texts and calls");
 }
 
+/** ?tag_id= on the conversation lists: absent = every conversation; else one tag's id (a 400 when it is not one). */
+const convoTag = (query) => (query.tag_id === undefined || query.tag_id === null || query.tag_id === '' ? null : commTags.tagId(query.tag_id));
+/** The groups of a conversation list that go on the page: before the cursor, and with the tag asked for. */
+function convoHaving(before, tag) {
+  const having = [...(before != null ? ['MAX(id) < ?'] : []), ...(tag ? [commTags.PHONE_TAG_HAVING] : [])];
+  return having.length ? `HAVING ${having.join(' AND ')}` : '';
+}
+
 function keysetOf(query, params) {
   const cursor = parseCursor(query.cursor);
   if (!cursor) return '';
@@ -889,18 +904,19 @@ async function listConversations(db, line, query = {}, { withUnread = false } = 
   const limit = pageLimit(query.limit);
   const before = convoCursor(query);
   const kind = convoKind(query);
+  const tag = convoTag(query);
   const s = await searchOf(db, searchText(query), [line.phone_number], { list: 'conversations', kind, all: false, lineIdOf: () => Number(line.id) });
   if (s && s.none) return { conversations: [], next_cursor: null, ...searchMeta(s) };
-  const params = [line.phone_number];
+  const params = [...(tag ? [tag] : []), line.phone_number];
   const search = searchClause(s, params);
   if (before != null) params.push(before);
   params.push(limit + 1);
   const [groups] = await db.query(
     `SELECT other_party, MAX(id) AS last_id, COUNT(*) AS n
-       FROM phone_event_log FORCE INDEX (idx_phone_event_line)
+       FROM phone_event_log FORCE INDEX (idx_phone_event_line)${tag ? commTags.PHONE_TAG_JOIN : ''}
       WHERE line_number = ? AND suppressed = 0 AND other_party IS NOT NULL${search}${kind}
       GROUP BY other_party
-     ${before != null ? 'HAVING MAX(id) < ?' : ''}
+     ${convoHaving(before, tag)}
       ORDER BY last_id DESC
       LIMIT ?`,
     params
@@ -1045,6 +1061,21 @@ async function loadVisibleEvent(db, userId, eventId) {
   return { id, line_number: String(row.line_number), other_party: String(row.other_party) };
 }
 
+/**
+ * A line's conversation with a number, as stored: { line_number, other_party }.
+ * 404 when the line has no text or call with it: a tag is only ever put on a
+ * conversation that is there. The caller has shown the person may read the line.
+ */
+async function loadConversation(db, line, party) {
+  if (typeof party !== 'string' || !PARTY_RE.test(party)) throw httpError(400, 'conversation must be a phone number (digits)');
+  const [[row]] = await db.query(
+    'SELECT line_number, other_party FROM phone_event_log WHERE line_number = ? AND other_party = ? AND suppressed = 0 LIMIT 1',
+    [line.phone_number, party]
+  );
+  if (!row) throw httpError(404, 'Conversation not found');
+  return { line_number: String(row.line_number), other_party: String(row.other_party) };
+}
+
 const lineIdsOf = (csv, idOf) => [...new Set(String(csv || '').split(',').map(n => idOf.get(n)).filter(Boolean))].sort((a, b) => a - b);
 
 /**
@@ -1057,22 +1088,23 @@ async function listAllConversations(db, userId, query = {}) {
   const limit = pageLimit(query.limit);
   const before = convoCursor(query);
   const kind = convoKind(query);
+  const tag = convoTag(query);
   const q = searchText(query);
   const { numbers, idOf } = await readableScope(db, userId);
   const s = await searchOf(db, q, numbers, { list: 'conversations', kind, all: true, lineIdOf: n => idOf.get(n) || null });
   if (!numbers.length || (s && s.none)) return { conversations: [], next_cursor: null, ...searchMeta(s) };
-  const params = [numbers];
+  const params = [...(tag ? [tag] : []), numbers];
   const search = searchClause(s, params);
   if (before != null) params.push(before);
   params.push(limit + 1);
   const [groups] = await db.query(
     `SELECT other_party, MAX(id) AS last_id, COUNT(*) AS n,
             GROUP_CONCAT(DISTINCT line_number ORDER BY line_number SEPARATOR ',') AS line_numbers
-       FROM phone_event_log e
+       FROM phone_event_log e${tag ? commTags.PHONE_TAG_JOIN : ''}
       WHERE line_number IN (?) AND suppressed = 0 AND other_party IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM phone_lines pl WHERE pl.phone_number = e.other_party)${search}${kind}
       GROUP BY other_party
-     ${before != null ? 'HAVING MAX(id) < ?' : ''}
+     ${convoHaving(before, tag)}
       ORDER BY last_id DESC
       LIMIT ?`,
     params
@@ -1239,6 +1271,7 @@ async function sendSms(db, line, body = {}, { sentBy } = {}) {
 module.exports = {
   loadLine,
   resolveRead,
+  loadConversation, // T3: the conversation a tag is put on
   loadVisibleEvent, // T1: the event a task was made from
   staffSendGate,
   listConversations,

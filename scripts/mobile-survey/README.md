@@ -272,10 +272,12 @@ surveyed as `dialog:comms-file-attachments` with the list's select mode as
 `dialog:comms-reply-all`), the comms Phone tab
 (`phone-lines/readable`, `phone-lines/1/conversations`, `phone-lines/1/calls`,
 one conversation at `phone-lines/1/conversations/5555550199` — overlong names,
-an unbroken URL, a short code, a "Read by" line in its header, two tasks made from it — and one with a number no contact holds at
+an unbroken URL, a short code, a "Read by" line in its header, two tasks made from it, four tags on it, one a
+30-character unbroken name (its Tags window `tab:tabComms:phone-tags`, that window's New tag… step
+`tab:tabComms:phone-tag-new`, the list narrowed to one tag `tab:tabComms:phone-tag-filter`) — and one with a number no contact holds at
 `…/conversations/5555550198` (Add to contact, an attachment-only text, a
 call), and All numbers at `phone-lines/all/{conversations,calls}` +
-`…/all/conversations/5555550199` (line tags, "via" bubbles, the From pickers)
+`…/all/conversations/5555550199` (line tags, tags set on two lines, "via" bubbles, the From pickers)
 — surveyed as `tab:tabComms:phone-*`, with the tabs row's admin-tools slot
 showing (`comms-archive/admin` says archive admin) and its Do-not-transcribe
 dialog opened from Comms (`tab:tabComms:phone-no-transcribe`); the 5555550199 thread also carries the

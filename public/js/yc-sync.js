@@ -85,6 +85,8 @@
  *   'relations:contact:1001'  ← a contact's relation set (both ends of a
  *                               contact_relations row) — a refetch marker
  *   'roles:contact:1001'      ← a contact's role rows — a refetch marker
+ *   'phone:6:3135550001'      ← T3: one phone line's conversation with one number
+ *                               (the only event is a tag marker)
  *
  * Subscribe to a specific entity, or to `'case:*'` for every case (the Cases
  * tab's "something, somewhere, changed" subscription). The wildcard is a
@@ -1279,6 +1281,17 @@
                                                      (the list) is not matched:
                                                      the hub reads the list each
                                                      time it is opened.
+         POST /api/phone-lines/:id/conversations/:party/tags,
+         DELETE /api/phone-lines/:id/conversations/:party/tags/:tagId
+                                                     { line_id, other_party,
+                                                     changed } — a tag on one
+                                                     line's conversation with
+                                                     one number (T3): one
+                                                     `phone:<line>:<number>`
+                                                     {tags_changed: 1, line_id,
+                                                     other_party}, a marker as
+                                                     above. The phone's read
+                                                     marks are not matched.
        Readers: public/comms.html (the hub's list and open conversation) and
        public/entityCommunications.html (a case's or contact's Comms tab).
        Fails closed without the id / case. Not matched: the views, image
@@ -1286,6 +1299,8 @@
     [/^\/api\/mail\/messages\/(\d+)\/read$/,      'mail', mailReadGetter, ['POST', 'DELETE']],
     [/^\/api\/mail\/messages\/(\d+)\/tags$/,      'mail', mailTagsGetter, ['POST']],
     [/^\/api\/mail\/messages\/(\d+)\/tags\/\d+$/, 'mail', mailTagsGetter, ['DELETE']],
+    [/^\/api\/phone-lines\/(\d+)\/conversations\/\d+\/tags$/,      'phone', phoneTagsGetter, ['POST']],
+    [/^\/api\/phone-lines\/(\d+)\/conversations\/\d+\/tags\/\d+$/, 'phone', phoneTagsGetter, ['DELETE']],
     [/^\/api\/mail\/messages\/(\d+)\/case-link$/, 'mail', mailCaseLinkGetter, ['POST']],
     [/^\/api\/mail\/messages\/(\d+)\/case-link$/, 'mail', mailCaseUnlinkGetter, ['DELETE']],
     [/^\/api\/mail\/read$/,                        'mail', mailBulkReadGetter, ['POST']],
@@ -1389,6 +1404,19 @@
   function mailTagsGetter(r, id) {
     if (!r || typeof r !== 'object' || !id || String(r.id) !== String(id) || r.changed !== true) return null;
     return [{ addr: 'mail:' + id, fields: { tags_changed: 1, thread_key: r.thread_key == null ? null : String(r.thread_key) } }];
+  }
+
+  /**
+   * A tag put on or taken off one line's conversation with one number (T3): that
+   * its tags changed, and which conversation. Silent when nothing changed.
+   *
+   * @param   {object} r     `{status, line_id, other_party, changed}`
+   * @param   {string} line  the URL capture (the phone line)
+   * @returns {Array|null}
+   */
+  function phoneTagsGetter(r, line) {
+    if (!r || typeof r !== 'object' || !line || String(r.line_id) !== String(line) || !r.other_party || r.changed !== true) return null;
+    return [{ addr: 'phone:' + line + ':' + r.other_party, fields: { tags_changed: 1, line_id: r.line_id, other_party: String(r.other_party) } }];
   }
 
   /**

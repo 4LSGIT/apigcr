@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-31T02:09:37.762Z_  
-_953 routes total — DELETE: 74, GET: 397, PATCH: 61, POST: 374, PUT: 45, _ALL: 2_
+_Generated 2026-12-31T10:11:04.853Z_  
+_956 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 375, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -632,6 +632,9 @@ _953 routes total — DELETE: 74, GET: 397, PATCH: 61, POST: 374, PUT: 45, _ALL:
 | GET | `/api/phone-lines/:id/conversations/:party` | `jwtOrApiKey`, `requireJwt` | — |
 | DELETE | `/api/phone-lines/:id/conversations/:party/read` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/phone-lines/:id/conversations/:party/read` | `jwtOrApiKey`, `requireJwt` | — |
+| GET | `/api/phone-lines/:id/conversations/:party/tags` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/phone-lines/:id/conversations/:party/tags` | `jwtOrApiKey`, `requireJwt` | — |
+| DELETE | `/api/phone-lines/:id/conversations/:party/tags/:tagId` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/phone-lines/:id/grants` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/phone-lines/:id/grants` | `jwtOrApiKey`, `requireJwt` | — |
 | DELETE | `/api/phone-lines/:id/grants/:grantId` | `jwtOrApiKey`, `requireJwt` | — |
@@ -1218,4 +1221,4 @@ _953 routes total — DELETE: 74, GET: 397, PATCH: 61, POST: 374, PUT: 45, _ALL:
 
 ---
 
-_953 routes total — DELETE: 74, GET: 397, PATCH: 61, POST: 374, PUT: 45, _ALL: 2_
+_956 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 375, PUT: 45, _ALL: 2_

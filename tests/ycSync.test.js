@@ -3029,7 +3029,7 @@ describe('_sniff — contact relation / role matchers', () => {
 describe('_sniff — mail matchers (A13)', () => {
   function spy(w) {
     const seen = [];
-    ['mail:*', 'comms:*', 'case:*', 'contact:*'].forEach((a) => w.YC.on(a, '*', (f, m) => seen.push({ addr: m.addr, fields: f, origin: m.origin })));
+    ['mail:*', 'phone:*', 'comms:*', 'case:*', 'contact:*'].forEach((a) => w.YC.on(a, '*', (f, m) => seen.push({ addr: m.addr, fields: f, origin: m.origin })));
     return seen;
   }
 
@@ -3118,6 +3118,29 @@ describe('_sniff — mail matchers (A13)', () => {
     w.YC._sniff('POST', '/api/mail/messages/11/tags', { status: 'error', message: 'There is no such tag' });
     w.YC._sniff('GET', '/api/mail/messages/11/tags', { status: 'success', id: 11, changed: true, tags: [], history: [] });
     w.YC._sniff('POST', '/api/comm-tags', { status: 'success', tag: { id: 3 }, id: 3, changed: true });
+    expect(seen).toEqual([]);
+  });
+
+  test('a tag on a phone conversation (T3): one marker on the line and the number; silent when nothing changed, on All numbers and on a read mark', () => {
+    const w = mkWindow();
+    const seen = spy(w);
+    const url = '/api/phone-lines/6/conversations/3135550001';
+    w.YC._sniff('POST', `${url}/tags`, { status: 'success', line_id: 6, other_party: '3135550001', changed: true, tags: [{ id: 3 }], history: [] });
+    w.YC._sniff('DELETE', `${url}/tags/3`, { status: 'success', line_id: 6, other_party: '3135550001', changed: true, tags: [], history: [] });
+    const fields = { tags_changed: 1, line_id: 6, other_party: '3135550001' };
+    expect(seen).toEqual([
+      { addr: 'phone:6:3135550001', fields, origin: `auto:POST ${url}/tags` },
+      { addr: 'phone:6:3135550001', fields, origin: `auto:DELETE ${url}/tags/3` },
+    ]);
+    seen.length = 0;
+    const ok = { status: 'success', line_id: 6, other_party: '3135550001', changed: true };
+    w.YC._sniff('POST', `${url}/tags`, { ...ok, changed: false });
+    w.YC._sniff('POST', `${url}/tags`, { ...ok, line_id: 7 });
+    w.YC._sniff('POST', `${url}/tags`, { ...ok, other_party: undefined });
+    w.YC._sniff('POST', `${url}/tags`, { status: 'error', message: 'There is no such tag' });
+    w.YC._sniff('GET', `${url}/tags`, ok);
+    w.YC._sniff('POST', '/api/phone-lines/all/conversations/3135550001/tags', ok);
+    w.YC._sniff('POST', `${url}/read`, ok);
     expect(seen).toEqual([]);
   });
 

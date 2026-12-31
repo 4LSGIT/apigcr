@@ -571,20 +571,24 @@ body. Governing migrations in `ref/migrations/`.*
   counts. A new way to make a task from a message passes the origin through
   `resolveOrigin`. Not in the report manifest. Design §4.4 "Task from email";
   manual 08.
-- **Tags on a mail conversation (migadu-native T2, 12-31):**
+- **Tags on a mail or phone conversation (migadu-native T2 + T3, 12-31):**
   `services/commTagService.js`, `routes/api.commTags.js` (the firm's one
   list: GET / POST `/api/comm-tags`), GET / POST / DELETE
-  `/api/mail/messages/:id/tags[/:tagId]`, tables `comm_tags`,
+  `/api/mail/messages/:id/tags[/:tagId]` and
+  `/api/phone-lines/:id/conversations/:party/tags[/:tagId]`, tables `comm_tags`,
   `comm_tag_links`, `comm_tag_events` (migration `2026-12-31_comm_tags.sql`).
   Public to whoever can read the conversation, never per person; not Gmail
   labels. The key: kind `email` + `thread_key`; a message with none is kind
-  `message` + its id; kind `phone` + `line|other_party` is reserved, with no
-  writer. A new kind needs no table. The gate is `loadVisible` on one message
-  of the conversation (one 404), before any tag SQL. Every write takes the
+  `message` + its id; kind `phone` + `line_number|other_party` (`phoneKey`).
+  A new kind needs no table. The gate, before any tag SQL, is `loadVisible` on
+  one message of the conversation (one 404); on the phone `resolveRead` on the
+  line, then an unsuppressed event of the pair. All numbers shows the union
+  over the caller's readable lines (`line_ids` on each tag) and has no tag
+  route: a write names its line. Every write takes the
   tag's row `FOR UPDATE` first, and writes an event only when the link
   changed; a create runs under the named lock `comm_tags_create` (the 300 cap).
   The list and the reader attach `tags` best effort; `tag_id` is a
-  list filter (`FILTER_KEYS`), inside the caller's scope. An AI connection
+  list filter on both (`FILTER_KEYS`; `convoTag` in `phoneCommsService`), inside the caller's scope. An AI connection
   with the write level may put a tag on, not take one off or add to the list.
   The colours are `lib/commTagPalette.js` keys, a class each in `comms.html`.
   Not in the report manifest. Design §4.4 "Tags"; manual 08.

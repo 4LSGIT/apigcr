@@ -1381,6 +1381,7 @@ scripts/mobile-survey/fixtures/api/phone-lines/1/calls.json
 scripts/mobile-survey/fixtures/api/phone-lines/1/conversations.json
 scripts/mobile-survey/fixtures/api/phone-lines/1/conversations/5555550198.json
 scripts/mobile-survey/fixtures/api/phone-lines/1/conversations/5555550199.json
+scripts/mobile-survey/fixtures/api/phone-lines/1/conversations/5555550199/tags.json
 scripts/mobile-survey/fixtures/api/phone-lines/1/grants.json
 scripts/mobile-survey/fixtures/api/phone-lines/admin.json
 scripts/mobile-survey/fixtures/api/phone-lines/all/calls.json
@@ -2040,6 +2041,9 @@ tests/commConsentEnumComments.test.js
 tests/commTags.mysql.test.js
 tests/commTags.pane.test.js
 tests/commTags.test.js
+tests/commTagsPhone.mysql.test.js
+tests/commTagsPhone.pane.test.js
+tests/commTagsPhone.test.js
 tests/commUnsubTokensCampaignIdComment.test.js
 tests/commsAdminTools.pane.test.js
 tests/commsArchive.lockNames.mysql.test.js
@@ -2450,6 +2454,7 @@ tests/helpers/campaignDesignerSmoke.js
 tests/helpers/caseyMemoryCards.js
 tests/helpers/caseyNotesDb.js
 tests/helpers/closedDayRules.js
+tests/helpers/commTagFake.js
 tests/helpers/commsArchiveSchema.js
 tests/helpers/consentSchema.js
 tests/helpers/contactConsentWorld.js

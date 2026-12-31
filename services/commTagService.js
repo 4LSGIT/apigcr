@@ -1,7 +1,7 @@
 // services/commTagService.js
 //
 /**
- * Tags on a conversation (migadu-native T2). Fred, 2026-12-30: a tag is public
+ * Tags on a conversation (migadu-native T2, mail; T3, phone). Fred, 2026-12-30: a tag is public
  * to everyone who can read the conversation, it sits on the CONVERSATION and
  * not on one message, there is one shared list for the firm and anyone may add
  * to it, on purpose. Not Gmail labels: gmail_labels is neither read nor
@@ -16,17 +16,22 @@
  *              column has the same collation, so the engine decides which keys
  *              are one conversation; JS never compares two keys.
  *   'message'  mail_messages.id in digits: a message with no thread_key.
- *   'phone'    T3: '<line_number>|<other_party>'. Nothing here writes it yet.
+ *   'phone'    '<line_number>|<other_party>' of phone_event_log: one firm line and
+ *              one outside number, as each line's own list shows them. Both are
+ *              digits (phoneKey refuses anything else), so the bar is never part
+ *              of either. The same number on two lines is two conversations;
+ *              "All numbers" merges them and shows the tags of each.
  *
  * WHO MAY: the CALLER judges. This file takes a conversation its caller has
- * already shown the person may read (mail: mailReadService.loadVisible), and
- * messages its caller has already scoped. Whoever can read it may put a tag on
+ * already shown the person may read (mail: mailReadService.loadVisible; phone:
+ * phoneCommsService.resolveRead + loadConversation), and messages or lines its
+ * caller has already scoped. Whoever can read it may put a tag on
  * and take anyone's off.
  *
  * WRITES say what happened: one transaction, serialized on the tag's own row,
  * and an event only for a real change. READS on a list or an open thread are
  * best effort, like the task lines (taskOriginService): a failed lookup leaves
- * the tags off, never the mail.
+ * the tags off, never the mail or the texts.
  */
 'use strict';
 
@@ -130,6 +135,14 @@ async function conversationOfMail(db, messageId) {
   return text(m.thread_key) === null ? { kind: 'message', key: String(m.id) } : { kind: 'email', key: String(m.thread_key) };
 }
 
+/** One phone conversation's key. The ONE place JS builds it; PHONE_TAG_JOIN is the same rule in SQL. */
+function phoneKey(lineNumber, party) {
+  if (!/^\d+$/.test(String(lineNumber)) || !/^\d+$/.test(String(party))) throw new Error('a phone conversation is two numbers in digits');
+  return `${lineNumber}|${party}`;
+}
+/** The conversation of a stored event, { line_number, other_party }. The caller has already shown the person may read the line. */
+const conversationOfPhone = (event) => ({ kind: 'phone', key: phoneKey(event.line_number, event.other_party) });
+
 /**
  * Put a tag on, or take it off → { changed }. The tag's own row is locked first: it
  * proves the tag exists, and two people changing one tag at once go one after
@@ -209,6 +222,42 @@ async function tagsOfMail(db, ids) {
 const MAIL_TAG_WHERE = `(0 < (SELECT COUNT(*) FROM comm_tag_links tl WHERE tl.kind = 'email' AND tl.conv_key = m.thread_key AND tl.tag_id = ?)
      OR (${NO_KEY} AND 0 < (SELECT COUNT(*) FROM comm_tag_links tl WHERE tl.kind = 'message' AND tl.conv_key = ${ID_KEY} AND tl.tag_id = ?)))`;
 
+/** The tags on these phone conversations, by name, then the first put on first. One statement, however many conversations. */
+async function tagsOfPhone(db, keys) {
+  if (!keys.length) return [];
+  const [rows] = await db.query(
+    `SELECT tl.conv_key, t.id AS tag_id, t.name, t.colour, tl.set_by, tl.set_at, u.user_name, u.user_initials
+       FROM comm_tag_links tl
+       JOIN comm_tags t ON t.id = tl.tag_id
+       LEFT JOIN users u ON u.user = tl.set_by
+      WHERE tl.kind = 'phone' AND tl.conv_key IN (?)
+      ORDER BY t.name, t.id, tl.set_at, tl.conv_key`,
+    [keys]
+  );
+  return rows.map((r) => ({ key: String(r.conv_key), tag: shape(r) }));
+}
+/**
+ * One number's tags over `lines` ([{ id, number }], lines the caller's reader may
+ * read AND the number has used), each tag once: who put it on first and when,
+ * and `line_ids`, the lines it is on.
+ */
+function overLines(found, party, lines) {
+  const lineOf = new Map(lines.map((l) => [phoneKey(l.number, party), l.id]));
+  const out = new Map();
+  for (const { key, tag } of found) {
+    if (!lineOf.has(key)) continue;
+    if (!out.has(tag.id)) out.set(tag.id, { ...tag, line_ids: [] });
+    out.get(tag.id).line_ids.push(lineOf.get(key));
+  }
+  return [...out.values()];
+}
+
+// The phone lists' "tag = X": the conversation of each event the list reads, then the groups
+// that hold one with the tag. In All numbers a number shows when ANY pair the list counts has
+// it, and its other lines still count. One bound value, before the WHERE's.
+const PHONE_TAG_JOIN = " LEFT JOIN comm_tag_links tl ON tl.kind = 'phone' AND tl.conv_key = CONCAT(line_number, '|', other_party) AND tl.tag_id = ?";
+const PHONE_TAG_HAVING = 'COUNT(tl.tag_id) > 0';
+
 async function bestEffort(what, fn) {
   try { await fn(); } catch (err) {
     console.warn(`[commTags] ${what} unavailable:`, err && err.code ? err.code : '', err && err.message);
@@ -230,7 +279,26 @@ function onThread(db, out) {
   });
 }
 
+/**
+ * The phone lists' conversations: each gets `tags` ([{ id, name, colour, line_ids }]).
+ * `linesOf(row)` = the lines the row merges, [{ id, number }]: one in a line's
+ * own list, those the reader may read and the number used in All numbers.
+ */
+function onPhoneList(db, conversations, linesOf) {
+  return bestEffort('the tags of the phone list', async () => {
+    const at = conversations.map((c) => ({ c, lines: linesOf(c) }));
+    const found = await tagsOfPhone(db, at.flatMap(({ c, lines }) => lines.map((l) => phoneKey(l.number, c.other_party))));
+    for (const { c, lines } of at) c.tags = overLines(found, c.other_party, lines).map(({ id, name, colour, line_ids }) => ({ id, name, colour, line_ids }));
+  });
+}
+/** An open phone conversation (`out.other_party`) over `lines`: gets `tags`, each with who, when and on which lines. */
+function onPhoneThread(db, out, lines) {
+  return bestEffort('the tags of a phone conversation', async () => {
+    out.tags = overLines(await tagsOfPhone(db, lines.map((l) => phoneKey(l.number, out.other_party))), out.other_party, lines);
+  });
+}
+
 module.exports = {
-  NAME_MAX, TAGS_MAX, HISTORY_MAX, PALETTE, MAIL_TAG_WHERE,
-  tagId, listTags, createTag, conversationOfMail, setTag, removeTag, ofConversation, onList, onThread,
+  NAME_MAX, TAGS_MAX, HISTORY_MAX, PALETTE, MAIL_TAG_WHERE, PHONE_TAG_JOIN, PHONE_TAG_HAVING,
+  tagId, listTags, createTag, conversationOfMail, conversationOfPhone, setTag, removeTag, ofConversation, onList, onThread, onPhoneList, onPhoneThread,
 };

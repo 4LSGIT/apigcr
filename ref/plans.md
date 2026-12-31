@@ -4878,9 +4878,9 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      T1, built: a message and a phone conversation show the tasks made from them (same document,
      "Task from email").
      T2, built: shared tags on an email conversation (same document, §4.4 "Tags"). There are no
-     personal tags (Fred, 2026-12-30). Next: T3, the same tags on a phone conversation: kind
-     `phone`, key `line_number|other_party`, in the tables T2 made; no migration.
-     Left out of T2:
+     personal tags (Fred, 2026-12-30).
+     T3, built: the same tags on a phone conversation (same section, "Phone (T3)").
+     Left out of T2 and T3:
      (a) Rename, recolour, retire or merge a tag, and who may. Until then a tag made by mistake
      stays on the list, and an AI connection may not add one (`lib/mcpGrantRule.js`).
      (b) Tags in reports, Casey's `sql.read` and `lib/reportSchema/manifest.js` (the three
@@ -4889,6 +4889,20 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      (d) Reading or writing Gmail's labels: YisraCase's tags stay its own.
      (e) Tags on the case and contact Communications tabs: `services/entityCommsService.js` builds
      that feed itself and does not go through `mailReadService`, so it needs its own lookup.
+     Left out of T3:
+     (k) Tags in the call log (the Calls views, a flat list of calls: opening one shows its conversation's tags)
+     and on a voicemail, which is a recording on a call and no conversation. An event stored with no `other_party`
+     is in no conversation, so nothing can tag it; a call with a hidden number may be stored with one, see (o).
+     (l) Changing tags from an All-numbers conversation that used several lines: a write names one line, so the
+     window would need a line picker.
+     (m) The comment on `comm_tag_links.conv_key` (live schema, `scripts/commTagsCreate.js`,
+     `ref/migrations/2026-12-31_comm_tags.sql`) still says "phone (not written yet)": a comment-only migration,
+     to go with the next one on that table.
+     (n) A phone list narrowed to a tag still groups every event of the line first, as the list does without one
+     (72 ms against 34 ms for a line of 20,000 events; All numbers 182 against 64 ms for 40,000, scratch server).
+     (o) Older than T3: with no `link_id`, `services/phoneIngestService.js` takes `p.to` as the other party, which
+     on an incoming call is the firm's own line. Such calls make a conversation of the line with itself
+     (469 events on 2026-12-31): one read mark and one set of tags for unrelated callers. It is left out of All numbers.
      Known limits of T2, left as they are:
      (f) A list narrowed to a rare tag walks the mailbox's index to its end (22 ms over 10,000
      messages on the scratch server). A walk that starts from the tag's links is the fix when it matters.
@@ -4899,9 +4913,11 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      one name beyond case and accents: ß and a single s ("Straße" and "Strase"; "Strasse" is another).
      (h) Names that look alike in another alphabet (a Cyrillic letter in "Urgent") are two tags.
      (i) A message with no `thread_key` is tagged by its id: re-ingested under a new id, it loses its tags.
-     (j) Comms, every filter, older than T2: `loadList`'s catch (`public/comms.html`) shows the error but leaves
-     the previous rows under the newly pressed filter, against the list-tab rule in CLAUDE.md (every outcome
-     reassigns the cache and re-renders).
+     (j) The Email list, every filter, older than T2: `loadList`'s catch (`public/comms.html`) shows the error but
+     leaves the previous rows under the newly pressed filter, against the list-tab rule in CLAUDE.md (every outcome
+     reassigns the cache and re-renders). The Phone list clears them (`phoneLoad`, `ph.shows`).
+     (p) Email and Phone lists, older than T2: a **Load more** that fails leaves its button disabled until the list is
+     refreshed.
      Left out of T1: `task_origin_type` / `task_origin_id` are not in `lib/reportSchema/manifest.js`
      (reports and Casey's `sql.read`): adding them needs the per-tenant regrant
      (`scripts/reportGrantUserProvision.js`), so it goes with the next slice that runs one.

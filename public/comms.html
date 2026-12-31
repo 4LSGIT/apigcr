@@ -233,7 +233,7 @@
   .tag-new { border: 1px solid var(--border-strong); border-radius: 6px; padding: 10px; margin-top: 10px; }
   .tag-colours { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 4px 0 10px; }
   .tag-hist { margin-top: 12px; font-size: 11.5px; color: var(--text-muted); overflow-wrap: anywhere; max-height: 22vh; overflow-y: auto; }
-  #f-tag-n { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  #f-tag-n, #ph-f-tag-n { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 
   /* ── Mailbox colours ─────────────────────────────────────────
      Each box's STORED colour (mailboxes.color — picked or randomly assigned
@@ -886,6 +886,7 @@
         <button class="btn primary" type="button" id="ph-new" title="Text a number from this line" hidden><i class="fa-solid fa-pen" aria-hidden="true"></i> New text</button>
         <span class="brk" aria-hidden="true"></span>
         <input type="search" id="ph-q" placeholder="Number, name, case number or #ref" aria-label="Search texts and calls by phone number, contact name, case number or #reference number" maxlength="100" autocomplete="off">
+        <button class="fchip" type="button" id="ph-f-tag" aria-pressed="false" title="Only conversations with one tag — click to pick it; click again to clear"><i class="fa-solid fa-tag" aria-hidden="true"></i> <span id="ph-f-tag-n">Tag…</span></button>
       </div>
       <div class="status-line"><span id="ph-status"></span><button class="btn small" type="button" id="ph-readall" hidden title="Mark every conversation on this list's lines read, for everyone who can read them">Mark all read</button></div>
       <div id="ph-error"></div>
@@ -908,6 +909,7 @@
         <button class="btn small" type="button" id="ph-addc" hidden title="Attach this number to a contact, or create a new contact with it"><i class="fa-solid fa-user-plus" aria-hidden="true"></i> Add to contact</button>
         <button class="btn icon close-thread" type="button" id="ph-close" title="Close this conversation" aria-label="Close this conversation"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
+      <div class="thread-tags" id="ph-tags" role="group" aria-label="Tags on this conversation" hidden></div>
       <div class="tasks-slot" id="ph-tasks" hidden></div>
       <div class="thread-body" id="ph-body">
         <div class="empty">Select a conversation to read it.</div>
@@ -1027,7 +1029,7 @@
   </div>
 </div>
 
-<!-- ── Tags (T2): the tags of the open conversation, or the tag the list is filtered by ── -->
+<!-- ── Tags (T2, T3): the tags of the open mail or phone conversation, or the tag a list is filtered by ── -->
 <div class="modal-backdrop" id="tags-backdrop">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="tags-title">
     <h3 id="tags-title">Tags on this conversation</h3>
@@ -1238,7 +1240,7 @@ const state = {
   // T2 — tags: the shared list and the palette's keys (GET /api/comm-tags, read when first needed, never at boot)
   tagList: null, tagColours: [],
   tagFilter: null,      // the tag the list is narrowed to: { id, name } (name null until the list is read)
-  tags: null,           // the open Tags dialog: { mode:'thread'|'filter', id, key, on: Map(tag id → tag), history, busy: Map(tag id → asked for), saving: Promise }
+  tags: null,           // the open Tags dialog: { mode:'thread'|'filter', conv | pick, on: Map(tag id → tag), history, busy: Map(tag id → asked for), saving: Promise }
   tagsSelf: [],         // this pane's own tag writes in flight: { key, id, marks } (busTagsMarked)
   tagsSaid: [],         // every answer about a conversation's tags since the page opened: { key, id, tags } (tagsSince)
   render: new Map(),    // message id → { allowRemote, mode, cidMap, tall }
@@ -1918,13 +1920,15 @@ function phoneTaskMade(party, task) {
   remarkRow([...E('ph-list').querySelectorAll('.msg[data-party]')].find((x) => x.dataset.party === party), row.task_counts);
 }
 
-// ── Tags on a conversation (T2) ─────────────────────────────
+// ── Tags on a conversation (T2; the Phone tab's: T3) ────────
 /*
  * A tag belongs to the CONVERSATION and to everyone who can read it; the list
  * of tags is the firm's (services/commTagService.js). The row carries
  * { id, name, colour }, the open conversation who put each on and when. A tag
  * is ticked from the shared list, saved at once; a NEW one is a step of its
- * own (New tag…), so a typo in the search box never makes one.
+ * own (New tag…), so a typo in the search box never makes one. The window, the
+ * chips and the list are shared by mail and phone: the window works on a `conv`
+ * (mailConv, phoneConv) and never asks which it is.
  */
 const TAGS_SHOWN = 2;    // chips on a list row before "+N"
 const TAGS_SEARCH = 8;   // more tags than this and the dialog has a search box
@@ -1982,15 +1986,20 @@ async function loadTagList() {
   state.tagList = Array.isArray(out && out.tags) ? out.tags : [];
   state.tagColours = Array.isArray(out && out.colours) ? out.colours : [];
   if (state.tagFilter) setTagFilter({ ...state.tagFilter, name: tagName(state.tagFilter.id) });
+  if (ph.tagFilter) phSetTagFilter({ ...ph.tagFilter, name: tagName(ph.tagFilter.id) });
+}
+/** A list's Tag… button: what it says and whether it is on. */
+function paintTagFilter(btn, t) {
+  setPressed(btn, !!t);
+  E(`${btn}-n`).textContent = t ? (t.name || 'One tag') : 'Tag…';
 }
 function setTagFilter(t) {
   state.tagFilter = t;
-  setPressed('f-tag', !!t);
-  E('f-tag-n').textContent = t ? (t.name || 'One tag') : 'Tag…';
+  paintTagFilter('f-tag', t);
   if (t && !t.name && !state.tagList) loadTagList().catch(() => {});   // a saved view names the tag by id
 }
 function toggleTagFilter() {
-  if (!state.tagFilter) { openTagDialog({ mode: 'filter' }); return; }
+  if (!state.tagFilter) { openTagDialog({ mode: 'filter', pick: pickTagFilter }); return; }
   setTagFilter(null);
   renderFbarBtn();
   loadList();
@@ -2001,9 +2010,14 @@ function pickTagFilter(t) {
   renderFbarBtn();
   loadList();
 }
+/** A conversation as the Tags window works on it: where its tags are read and saved, its saves in flight, what an answer repaints. */
+const mailConv = (id, key) => ({
+  url: `/api/mail/messages/${id}/tags`, who: { key, id }, selves: state.tagsSelf,
+  apply: (tags) => applyTags(key, id, tags), reread: () => busTagsChanged(id, key),
+});
 function openTags() {
   const t = state.thread;
-  if (t) openTagDialog({ mode: 'thread', id: t.anchorId, key: t.key || null });
+  if (t) openTagDialog({ mode: 'thread', conv: mailConv(t.anchorId, t.key || null) });
 }
 async function openTagDialog(d) {
   const mine = state.tags = { ...d, on: new Map(), history: [], busy: new Map(), saving: Promise.resolve() };
@@ -2020,9 +2034,9 @@ async function openTagDialog(d) {
   E('tags-list').replaceChildren(h('li', { className: 'muted' }, 'Loading…'));
   E('tags-backdrop').classList.add('open');
   try {
-    const [, now] = await Promise.all([loadTagList(), filter ? null : api(`/api/mail/messages/${d.id}/tags`, 'GET')]);
+    const [, now] = await Promise.all([loadTagList(), filter ? null : api(d.conv.url, 'GET')]);
     if (state.tags !== mine) return;
-    if (now) { tagsAnswered(mine, now); applyTags(mine.key, mine.id, now.tags); }
+    if (now) { tagsAnswered(mine, now); d.conv.apply(now.tags); }
     E('tag-new-btn').hidden = filter;
     E('tags-q').hidden = state.tagList.length <= TAGS_SEARCH;
     renderTagList();
@@ -2048,7 +2062,7 @@ function renderTagList() {
   const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('#tags-list [data-row]');
   const keep = focused ? focused.dataset.row : null;
   E('tags-list').replaceChildren(...(list.length ? list.map((t) => {
-    if (d.mode === 'filter') return h('li', null, h('button', { className: 'tag-row', type: 'button', dataset: { row: String(t.id) }, onclick: () => pickTagFilter(t) }, tagChip(t)));
+    if (d.mode === 'filter') return h('li', null, h('button', { className: 'tag-row', type: 'button', dataset: { row: String(t.id) }, onclick: () => d.pick(t) }, tagChip(t)));
     const on = d.on.get(t.id);
     return h('li', null, h('label', { className: 'tag-row' },
       h('input', { type: 'checkbox', dataset: { row: String(t.id) }, checked: d.busy.has(t.id) ? d.busy.get(t.id) : !!on, onchange: (e) => tickTag(t, e.target.checked) }),
@@ -2072,22 +2086,22 @@ function tickTag(t, on) {
   return d.saving;
 }
 async function saveTick(d, t, on) {
-  const self = { key: d.key, id: d.id, marks: 0 };
-  state.tagsSelf.push(self);
+  const { url, who, selves, apply, reread } = d.conv;
+  const self = { ...who, marks: 0 };
+  selves.push(self);
   let saved = false; let own = 0;
   try {
-    const url = `/api/mail/messages/${d.id}/tags`;
     const out = on ? await api(url, 'POST', { tag_id: t.id }) : await api(`${url}/${t.id}`, 'DELETE');
     saved = true;
     own = out.changed ? 1 : 0;
     tagsAnswered(d, out);
-    applyTags(d.key, d.id, out.tags || []);
+    apply(out.tags || []);
   } catch (err) {
     const msg = `Couldn't ${on ? 'add' : 'remove'} “${t.name}”: ${err.message}`;
     if (state.tags === d) tagsError(msg); else toast(msg);
   } finally {
-    state.tagsSelf.splice(state.tagsSelf.indexOf(self), 1);
-    if (self.marks > own) busTagsChanged(d.id, d.key);   // somebody else changed this conversation meanwhile
+    selves.splice(selves.indexOf(self), 1);
+    if (self.marks > own) reread();   // somebody else changed this conversation meanwhile
     d.busy.delete(t.id);
     if (state.tags === d) renderTagList();   // a tick that failed goes back to what is true
   }
@@ -4953,6 +4967,10 @@ const ph = {
   timers: [],
   sending: false,
   unreadTotal: 0,     // GET /api/phone-lines/readable unread_total (the tab badge; the shell's Comms badge adds it to mail's)
+  shows: '',          // what ph.rows were read with (phoneLoad): rows are never left standing under another line, view, search or tag
+  tagFilter: null,    // the tag the conversation lists are narrowed to: { id, name }. The call log is not
+  tagsSelf: [],       // this pane's own tag writes in flight: { line, party, marks } (phTagsMarked)
+  tagsSaid: [],       // every answer about a line's tags on a number since the page opened: { line, party, tags } (phTagsSince)
   readSeq: 0,         // bumped by every read / unread this page marks: a thread read that began before one says nothing about it
   linesLoaded: false, // readable fetched at boot (badge) — phoneBoot reuses it once
 };
@@ -5146,7 +5164,7 @@ function renderPhoneLines() {
   if (ph.lineId != null) sel.value = String(ph.lineId);
   sel.hidden = !ph.lines.length;
   E('ph-new').hidden = allOn ? !phSendable().length : !phCanSend(phLine());
-  E('ph-v-sms').disabled = E('ph-v-all').disabled = E('ph-v-calls').disabled = E('ph-refresh').disabled = E('ph-q').disabled = !ph.lines.length;
+  E('ph-v-sms').disabled = E('ph-v-all').disabled = E('ph-v-calls').disabled = E('ph-refresh').disabled = E('ph-q').disabled = E('ph-f-tag').disabled = !ph.lines.length;
 }
 
 function selectLine(id) {
@@ -5281,6 +5299,7 @@ function setPhoneView(view) {
   setPressed('ph-v-sms', view === 'sms');
   setPressed('ph-v-all', view === 'all');
   setPressed('ph-v-calls', view === 'calls');
+  E('ph-f-tag').hidden = view === 'calls';   // the call log has no conversations to narrow; the filter waits for them
   phoneLoad();
 }
 
@@ -5298,13 +5317,19 @@ async function phoneLoad({ append = false, silent = false } = {}) {
   }
   if (!append && !silent) E('ph-status').textContent = 'Loading…';
   const path = ph.view === 'calls' ? 'calls' : 'conversations';
+  const asks = { ...(ph.view === 'sms' ? { kind: 'sms' } : {}), ...(phTagOn() ? { tag_id: ph.tagFilter.id } : {}), ...(ph.q ? { q: ph.q } : {}) };
+  const shows = JSON.stringify([scope, path, asks]);
+  if (ph.shows !== shows) append = false;   // the rows on the screen are of another list: there is nothing to add to
   try {
-    const q = { ...(ph.view === 'sms' ? { kind: 'sms' } : {}), ...(ph.q ? { q: ph.q } : {}), ...(append && ph.next ? { cursor: ph.next } : {}) };
+    const asked = ph.tagsSaid.length;
+    const q = { ...asks, ...(append && ph.next ? { cursor: ph.next } : {}) };
     const params = Object.keys(q).length ? q : null;
     const data = await api(`/api/phone-lines/${scope}/${path}`, 'GET', params);
     if (seq !== ph.seq) return;
     const rows = Array.isArray(data && (ph.view === 'calls' ? data.calls : data.conversations)) ? (ph.view === 'calls' ? data.calls : data.conversations) : [];
+    if (path === 'conversations') for (const r of rows) r.tags = phTagsSince(asked, r.other_party, r.line_ids || [scope], r.tags);
     ph.rows = append ? ph.rows.concat(rows) : rows;
+    ph.shows = shows;
     ph.next = (data && data.next_cursor) || null;
     ph.search = (data && data.search) || null;
     renderPhoneList();
@@ -5314,6 +5339,7 @@ async function phoneLoad({ append = false, silent = false } = {}) {
     ph.enterOpen = false;
     E('ph-status').textContent = '';
     showError(E('ph-error'), `Couldn't load ${ph.view === 'calls' ? 'calls' : 'conversations'}: ${err.message}`);
+    if (ph.shows !== shows) { ph.rows = []; ph.next = null; ph.search = null; ph.shows = ''; E('ph-list').replaceChildren(); }   // what stood there answers another question
   }
 }
 
@@ -5331,6 +5357,7 @@ function convoRow(c) {
       h('span', { className: 'date' }, listDate(last.at))),
     c.contact ? h('div', { className: 'r2' }, h('span', { className: 'kind' }, fmtPhone(c.other_party))) : null,
     convoSnippet(last, mine),
+    phRowChips(c.tags),
     phMatchNote(c),
     phIsAll() ? phLineTags(c.line_ids) : null,
   );
@@ -5391,12 +5418,13 @@ function renderPhoneList() {
   const s = ph.q ? ph.search : null;
   const capped = s && Array.isArray(s.capped) && s.capped.length
     ? ' — many names match; only the first 200 numbers each are searched, type more to narrow' : '';
-  E('ph-status').textContent = n ? `${n}${ph.next ? '+' : ''} ${noun}${n === 1 ? '' : 's'}${ph.q ? ` matching “${ph.q}”` : ''}${capped}` : (capped ? capped.slice(3) : '');
+  E('ph-status').textContent = n ? `${n}${ph.next ? '+' : ''} ${noun}${n === 1 ? '' : 's'}${ph.q ? ` matching “${ph.q}”` : ''}${phTagOn() ? ` tagged “${phTagSaid()}”` : ''}${capped}` : (capped ? capped.slice(3) : '');
   if (!n) {
     const where = phIsAll() ? 'your lines' : 'this line';
     const what = ph.view === 'calls' ? 'calls' : ph.view === 'sms' ? 'texts' : 'texts or calls';
     list.replaceChildren(h('li', { className: 'empty' },
-      ph.q ? `No ${what} on ${where} match “${ph.q}” — search by a phone number (3+ digits), a contact's name, a case number, or a #reference number.`
+      phTagOn() ? `No ${what} on ${where}${ph.q ? ` match “${ph.q}” and` : ''} have the tag “${phTagSaid()}”.`
+        : ph.q ? `No ${what} on ${where} match “${ph.q}” — search by a phone number (3+ digits), a contact's name, a case number, or a #reference number.`
         : ph.view === 'calls' ? `No calls on ${where}.` : ph.view === 'sms' ? `No texts on ${where}.` : `No texts or calls on ${where}.`));
     return;
   }
@@ -5431,6 +5459,7 @@ async function openConversation(party, contact, { silent = false, older = false,
   try {
     const params = older && ph.thread && ph.thread.next ? { cursor: ph.thread.next } : null;
     const readSeq = ph.readSeq;
+    const asked = ph.tagsSaid.length;
     const data = await api(`/api/phone-lines/${scope}/conversations/${encodeURIComponent(party)}`, 'GET', params);
     if (seq !== ph.tseq || ph.party !== party) return;
     const msgs = Array.isArray(data && data.messages) ? data.messages : [];
@@ -5450,6 +5479,7 @@ async function openConversation(party, contact, { silent = false, older = false,
     ph.thread = { party, contact: (data && data.contact) || contact || null, messages, next, line_ids: (data && data.line_ids) || null,
       readBy: older ? (prev && prev.readBy) || null : (readSeq === ph.readSeq && data && data.read_by) || null,
       tasks: (!older && data && data.tasks) || (prev && prev.tasks) || [],   // an earlier page carries none
+      tags: phTagsSince(asked, party, phIsAll() ? (data && data.line_ids) || [] : [scope], (!older && data && data.tags) || (prev && prev.tags) || []),   // nor these
       archiveAdmin: !!(data && data.archive_admin), cases: prev ? prev.cases : undefined };   // the contact's cases survive a quiet re-read
     paintHead(party, ph.thread.contact, ph.thread.line_ids);
     paintCompose(party);
@@ -5461,6 +5491,94 @@ async function openConversation(party, contact, { silent = false, older = false,
     if (seq !== ph.tseq) return;
     if (!silent) E('ph-body').replaceChildren(h('div', { className: 'inline-error' }, `Couldn't open this conversation: ${err.message}`));
   }
+}
+
+// ── Tags on a phone conversation (T3) ───────────────────────
+/*
+ * The mail tags' list, chips and window (T2, above) over another conversation:
+ * ONE line and ONE outside number. A row or an open conversation of All numbers
+ * can merge several lines: it shows the tags of each (`line_ids` on a tag says
+ * which), and offers the window only while the number has used one of the
+ * caller's lines, because a change names its line.
+ */
+const phTagOn = () => !!ph.tagFilter && ph.view !== 'calls';
+const phTagSaid = () => ph.tagFilter.name || 'One tag';
+const phRowChips = (tags) => (tags && tags.length ? h('span', { className: 'chips' }, ...rowTagChips(tags)) : null);
+/** The open conversation's one line, or null: nothing recorded yet, or several lines merged. */
+function phTagLine(t) {
+  if (!t.messages.length) return null;
+  if (!phIsAll()) return ph.lineId;
+  return t.line_ids && t.line_ids.length === 1 ? t.line_ids[0] : null;
+}
+function paintPhoneTags() {
+  const box = E('ph-tags');
+  const t = ph.thread && ph.thread.party === ph.party ? ph.thread : null;
+  const line = t && phTagLine(t);
+  const several = !!(t && phIsAll() && t.line_ids && t.line_ids.length > 1);
+  const on = (x) => (several ? ` (${(x.line_ids || []).map(phLineShort).join(', ')})` : '');
+  const kids = t ? [
+    ...(t.tags || []).map((x) => tagChip(x, `${x.name} — added by ${tagBy(x.by)}${x.at ? ` on ${fullDate(x.at)}` : ''}${on(x)}`)),
+    ...(line ? [h('button', { className: 'linkish', type: 'button', id: 'ph-tags-btn', title: 'Put tags on this conversation or take them off — everyone who can read the line sees them', onclick: openPhoneTags }, icon('fa-tag'), ' Tags…')] : []),
+    ...(several ? [h('span', { className: 'muted', id: 'ph-tags-lines' }, 'On several lines: open one line to change its tags.')] : []),
+  ] : [];
+  box.hidden = !kids.length;
+  box.replaceChildren(...kids);
+}
+const phoneConv = (line, party) => ({
+  url: `/api/phone-lines/${line}/conversations/${party}/tags`, who: { line, party }, selves: ph.tagsSelf,
+  apply: (tags) => applyPhoneTags(line, party, tags), reread: () => phTagsChanged(line, party),
+});
+function openPhoneTags() {
+  const line = ph.thread && phTagLine(ph.thread);
+  if (line) openTagDialog({ mode: 'thread', conv: phoneConv(line, ph.thread.party) });
+}
+/** `tags` (of one or more lines) with `line`'s replaced by what the server has just said of it. */
+function phLineTagsNow(tags, line, now) {
+  const out = (tags || []).map((t) => ({ ...t, line_ids: (t.line_ids || [line]).filter((id) => id !== line) })).filter((t) => t.line_ids.length);
+  for (const t of now) {
+    const had = out.find((x) => x.id === t.id);
+    if (had) had.line_ids.push(line); else out.push({ ...t, line_ids: [line] });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+/** One line's tags on a number as the server has just answered them, into the row and the open conversation that show that line. */
+function applyPhoneTags(line, party, tags) {
+  ph.tagsSaid.push({ line, party, tags });
+  const shown = (lineIds) => (phIsAll() ? (lineIds || []).includes(line) : ph.lineId === line);
+  const t = ph.thread;
+  if (t && t.party === party && shown(t.line_ids)) { t.tags = phLineTagsNow(t.tags, line, tags); paintPhoneTags(); }
+  const row = ph.view === 'calls' ? null : ph.rows.find((r) => r.other_party === party && shown(r.line_ids));
+  if (row) {
+    row.tags = phLineTagsNow(row.tags, line, tags);
+    const li = [...E('ph-list').querySelectorAll('.msg[data-party]')].find((x) => x.dataset.party === party);
+    const old = li && li.querySelector('.chips');
+    if (old) old.remove();
+    const chips = phRowChips(row.tags);
+    if (li && chips) li.querySelector('.snippet').after(chips);
+  }
+  phTagListSoon();
+}
+let phTagListTimer = null;
+/** A list narrowed to a tag may have gained or lost a conversation: read it again, quietly, once. */
+function phTagListSoon() {
+  if (!phTagOn()) return;
+  clearTimeout(phTagListTimer);
+  phTagListTimer = setTimeout(() => { if (phTagOn()) phoneLoad({ silent: true }); }, 250);
+}
+/** A read that was already on its way when a line's tags were answered carries the old ones: every answer since `asked`, over what it brought. */
+function phTagsSince(asked, party, lineIds, tags) {
+  return ph.tagsSaid.slice(asked).filter((s) => s.party === party && lineIds.includes(s.line)).reduce((was, s) => phLineTagsNow(was, s.line, s.tags), tags || []);
+}
+function phSetTagFilter(t) { ph.tagFilter = t; paintTagFilter('ph-f-tag', t); }
+function phPickTagFilter(t) {
+  closeTags();
+  phSetTagFilter({ id: t.id, name: t.name });
+  phoneLoad();
+}
+function phToggleTagFilter() {
+  if (!ph.tagFilter) { openTagDialog({ mode: 'filter', pick: phPickTagFilter }); return; }
+  phSetTagFilter(null);
+  phoneLoad();
 }
 
 // ── Read state writers (comms-polish-2 B) ──────────────────
@@ -5556,6 +5674,7 @@ function paintHead(party, contact, lineIds) {
   const by = readByText(rb);
   E('ph-title').replaceChildren(...[phWho(party, contact), sub ? h('span', { className: 'who-sub' }, sub) : null,
     by ? h('span', { className: 'who-sub readby', title: rb.name || '' }, by) : null].filter(Boolean));
+  paintPhoneTags();
   paintPhoneTasks();
   const known = !!(contact && contact.contact_id);
   const b = E('ph-contact');
@@ -6460,6 +6579,7 @@ function closePhoneThread() {
   ph.tseq++;
   E('phone').classList.remove('show-thread');
   E('ph-head').hidden = true;
+  paintPhoneTags();
   paintPhoneTasks();
   E('ph-compose').hidden = true;
   E('ph-nosend').hidden = true;
@@ -6588,6 +6708,7 @@ function wirePhone() {
   E('ph-v-sms').addEventListener('click', () => setPhoneView('sms'));
   E('ph-v-all').addEventListener('click', () => setPhoneView('all'));
   E('ph-v-calls').addEventListener('click', () => setPhoneView('calls'));
+  E('ph-f-tag').addEventListener('click', phToggleTagFilter);
   E('ph-q').addEventListener('input', () => {
     clearTimeout(ph.qTimer);
     ph.enterOpen = false; // only an Enter after the last keystroke opens anything
@@ -6757,7 +6878,29 @@ async function busTagsChanged(id, key) {
     if (busTagReads.get(conv) === seq) applyTags(key, id, out.tags || []);
   } catch (_) { /* the next read of the list shows it */ }
 }
+// The Phone tab's (T3): `phone:<line>:<number>` {tags_changed: 1, line_id,
+// other_party}. The same rule, over one line's conversation with one number.
+function phTagsMarked(line, party) {
+  const self = ph.tagsSelf.find((s) => s.line === line && s.party === party);
+  if (self) self.marks++; else phTagsChanged(line, party);
+}
+const phTagReads = new Map(); // line|number → the newest read asked for
+async function phTagsChanged(line, party) {
+  if (!ph.booted || !phLineById(line)) return;
+  if (!(ph.thread && ph.thread.party === party) && !ph.rows.some((r) => r.other_party === party)) { phTagListSoon(); return; }
+  const conv = `${line}|${party}`;
+  const seq = (phTagReads.get(conv) || 0) + 1;
+  phTagReads.set(conv, seq);
+  try {
+    const out = await api(phoneConv(line, party).url, 'GET');
+    if (phTagReads.get(conv) === seq) applyPhoneTags(line, party, out.tags || []);
+  } catch (_) { /* the next read of the list shows it */ }
+}
 if (window.YC) {
+  window.YC.on('phone:*', '*', (fields) => {
+    const line = Number(fields.line_id);
+    if (fields.tags_changed && Number.isSafeInteger(line) && phPartyOk(fields.other_party)) phTagsMarked(line, String(fields.other_party));
+  });
   window.YC.on('mail:*', '*', (fields, msg) => {
     const id = Number(String(msg.addr).slice('mail:'.length));
     if (!Number.isSafeInteger(id) || id < 1) return;

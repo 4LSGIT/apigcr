@@ -6,6 +6,41 @@
    "other_party": "5555550199",
    "task_counts": { "open": 1, "done": 1 },
    "count": 14,
+   "tags": [
+    {
+     "id": 3,
+     "name": "Internationalreorganization-xx",
+     "colour": "teal",
+     "line_ids": [
+      1,
+      2
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Waiting on client",
+     "colour": "orange",
+     "line_ids": [
+      1
+     ]
+    },
+    {
+     "id": 1,
+     "name": "Urgent",
+     "colour": "red",
+     "line_ids": [
+      2
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Chapter 13 plan review",
+     "colour": "purple",
+     "line_ids": [
+      1
+     ]
+    }
+   ],
    "last_id": 40,
    "last": {
     "id": 40,

@@ -31,9 +31,21 @@
  *   TASKS (services/taskOriginService.js): a conversation in the lists carries
  *   `task_counts` {open, done} | null, a thread's newest page `tasks`: those made
  *   from it, on the lines the caller can read.
+ *   TAGS (services/commTagService.js; the shared list is /api/comm-tags). A tag is on
+ *   ONE line's conversation with a number. The lists carry `tags` [{id, name, colour,
+ *   line_ids}] per row and narrow by ?tag_id=; a thread's newest page carries `tags`,
+ *   each with who put it on and when too. All numbers merges the tags of the lines the
+ *   caller can read; a tag is put on or taken off on a line, never on "all".
+ *   GET    /api/phone-lines/:id/conversations/:party/tags         can_read — {tags, history}
+ *   POST   /api/phone-lines/:id/conversations/:party/tags         can_read — {tag_id}: put it on
+ *   DELETE /api/phone-lines/:id/conversations/:party/tags/:tagId  can_read — take it off, whoever
+ *                                                    put it on. Both idempotent → {line_id,
+ *                                                    other_party, changed, tags, history}. 404 a
+ *                                                    line that is not theirs (whatever the number),
+ *                                                    and a number the line has no text or call with
  *   GET    /api/phone-lines/all/conversations        every READABLE line at once ("All numbers"):
  *                                                    one row per OUTSIDE number, newest first,
- *                                                    line_ids + last.line_id ?kind=&q=&cursor=&limit=
+ *                                                    line_ids + last.line_id ?kind=&tag_id=&q=&cursor=&limit=
  *   GET    /api/phone-lines/all/conversations/:party one number across the readable lines,
  *                                                    merged; items carry line_id ?cursor=&limit=
  *   GET    /api/phone-lines/all/calls                every readable line's call log, merged;
@@ -51,7 +63,7 @@
  *   DELETE /api/phone-lines/:id/grants/:grantId      SU or can_manage   ownership-scoped
  *   GET    /api/phone-lines/:id/conversations        can_read — conversations (texts AND calls) per
  *                                                    number, newest activity first
- *                                                    ?kind=sms (texts only) &q=&cursor=&limit=≤100
+ *                                                    ?kind=sms (texts only) &tag_id=&q=&cursor=&limit=≤100
  *   GET    /api/phone-lines/:id/conversations/:party can_read — one conversation (its texts AND
  *                                                    calls, each item `kind` sms|call), newest
  *                                                    page returned oldest-first ?cursor=&limit=
@@ -123,6 +135,7 @@ const archiveView = require('../services/commsArchiveView');
 const { idempotentRequest, sendIdempotencyError, releaseOnRefusalOnly } = require('../lib/requestIdempotency');
 const optout = require('../services/optoutService');
 const taskOrigin = require('../services/taskOriginService');
+const commTags = require('../services/commTagService');
 
 const TOOL = 'phone_lines';
 const SEND_TOOL = 'phone_send';
@@ -247,6 +260,9 @@ async function resolveManage(req, res, { write }) {
   return { id, access, via: 'manage' };
 }
 
+/** The lines of `ids` in a readableScope, as commTagService takes them: [{ id, number }]. */
+const linesUsed = ({ idOf }, ids) => [...idOf].filter(([, id]) => ids.includes(id)).map(([number, id]) => ({ id, number }));
+
 /** The channel this route writes is pinned: a body may only repeat it. */
 function pinnedChannel(body) {
   if (body && body.channel_type !== undefined && body.channel_type !== CHANNEL) {
@@ -296,7 +312,11 @@ router.get('/api/phone-lines/first-seen', jwtOrApiKey, requireJwt, async (req, r
 router.get('/api/phone-lines/all/conversations', jwtOrApiKey, requireJwt, async (req, res) => {
   try {
     const out = await phone.listAllConversations(req.db, req.auth.userId, req.query || {});
-    if (out.conversations.length) await taskOrigin.countOnConversations(req.db, (await phone.readableScope(req.db, req.auth.userId)).numbers, out.conversations);
+    if (out.conversations.length) {
+      const scope = await phone.readableScope(req.db, req.auth.userId);
+      await taskOrigin.countOnConversations(req.db, scope.numbers, out.conversations);
+      await commTags.onPhoneList(req.db, out.conversations, (c) => linesUsed(scope, c.line_ids));
+    }
     res.json({ status: 'success', all: true, ...out });
   } catch (err) {
     sendError(res, 'GET /api/phone-lines/all/conversations', err);
@@ -307,9 +327,10 @@ router.get('/api/phone-lines/all/conversations/:party', jwtOrApiKey, requireJwt,
   try {
     const out = await phone.listAllMessages(req.db, req.auth.userId, req.params.party, req.query || {});
     if (!(req.query || {}).cursor) {
-      const { numbers } = await phone.readableScope(req.db, req.auth.userId);
-      Object.assign(out, await phone.threadState(req.db, numbers, out.other_party));
-      await taskOrigin.attachToConversation(req.db, numbers, out);
+      const scope = await phone.readableScope(req.db, req.auth.userId);
+      Object.assign(out, await phone.threadState(req.db, scope.numbers, out.other_party));
+      await taskOrigin.attachToConversation(req.db, scope.numbers, out);
+      await commTags.onPhoneThread(req.db, out, linesUsed(scope, out.line_ids));
     }
     await archiveView.decorate(req.db, req.auth, out);
     auditSummaryViews(req, out);
@@ -464,6 +485,7 @@ router.get('/api/phone-lines/:id/conversations', jwtOrApiKey, requireJwt, async 
     const { line } = await phone.resolveRead(req.db, req.auth.userId, req.params.id);
     const out = await phone.listConversations(req.db, line, req.query || {}, { withUnread: true });
     await taskOrigin.countOnConversations(req.db, [line.phone_number], out.conversations);
+    await commTags.onPhoneList(req.db, out.conversations, () => [{ id: line.id, number: line.phone_number }]);
     res.json({ status: 'success', line_id: line.id, ...out });
   } catch (err) {
     sendError(res, 'GET /api/phone-lines/:id/conversations', err);
@@ -479,6 +501,7 @@ router.get('/api/phone-lines/:id/conversations/:party', jwtOrApiKey, requireJwt,
     if (!(req.query || {}).cursor) {
       Object.assign(out, await phone.threadState(req.db, [line.phone_number], out.other_party));
       await taskOrigin.attachToConversation(req.db, [line.phone_number], out);
+      await commTags.onPhoneThread(req.db, out, out.messages.length ? [{ id: line.id, number: line.phone_number }] : []);
     }
     await archiveView.decorate(req.db, req.auth, out, { lineId: line.id });
     auditSummaryViews(req, out);
@@ -509,6 +532,50 @@ for (const [method, read] of [['post', true], ['delete', false]]) {
     }
   });
 }
+
+// ─── /api/phone-lines/:id/conversations/:party/tags ───  the tags of ONE line's conversation
+/**
+ * The conversation, for a person who can read its line; the line is judged first,
+ * so what a line they cannot read has had is never said. Every tag route goes
+ * through here. Null = the 400 has been sent.
+ */
+async function readableConversation(req, res) {
+  if (lineIdOf(req, res) == null) return null;
+  const { line } = await phone.resolveRead(req.db, req.auth.userId, req.params.id);
+  const event = await phone.loadConversation(req.db, line, req.params.party);
+  return { line_id: line.id, other_party: event.other_party, conv: commTags.conversationOfPhone(event) };
+}
+/** After a change: what the conversation carries now. The sync bus reads line_id, other_party and changed. */
+async function tagsAnswer(req, { conv, ...at }, { changed }) {
+  return { status: 'success', ...at, changed, ...(await commTags.ofConversation(req.db, conv)) };
+}
+
+router.get('/api/phone-lines/:id/conversations/:party/tags', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    const at = await readableConversation(req, res);
+    if (at) res.json({ status: 'success', ...(await commTags.ofConversation(req.db, at.conv)) });
+  } catch (err) {
+    sendError(res, 'GET /api/phone-lines/:id/conversations/:party/tags', err);
+  }
+});
+
+router.post('/api/phone-lines/:id/conversations/:party/tags', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    const at = await readableConversation(req, res);
+    if (at) res.json(await tagsAnswer(req, at, await commTags.setTag(req.db, at.conv, (req.body || {}).tag_id, req.auth.userId)));
+  } catch (err) {
+    sendError(res, 'POST /api/phone-lines/:id/conversations/:party/tags', err);
+  }
+});
+
+router.delete('/api/phone-lines/:id/conversations/:party/tags/:tagId', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    const at = await readableConversation(req, res);
+    if (at) res.json(await tagsAnswer(req, at, await commTags.removeTag(req.db, at.conv, req.params.tagId, req.auth.userId)));
+  } catch (err) {
+    sendError(res, 'DELETE /api/phone-lines/:id/conversations/:party/tags/:tagId', err);
+  }
+});
 
 // ─── GET /api/phone-lines/:id/calls ───
 router.get('/api/phone-lines/:id/calls', jwtOrApiKey, requireJwt, async (req, res) => {
