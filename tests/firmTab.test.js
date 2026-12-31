@@ -1452,4 +1452,74 @@ describe('settings arc: the firm settings sections', () => {
     expect(puts(t.backend).map((c) => c.endpoint)).toEqual(['/api/ui-config']);
     expect(t.F.Page.dirty()).toBe(false);
   });
+
+  // Tenancy E2 (Fred's ruling 2026-12-31): alert_auto_send_to_operator is a switch a superuser presses, in
+  // Notifications & routing. The control is the REAL page's, drawn by the real ycSettingRows; the question goes
+  // through the page's own ask() — Swal when the page has it (injected here: the CDN script is not loaded in jsdom).
+  describe('the superuser\'s switch: Send error alerts to YisraCase support automatically', () => {
+    const KEY = 'alert_auto_send_to_operator';
+    const suBoot = async ({ value = '0', su = true, answer = true } = {}) => {
+      const t = await boot({ users: USERS, settings: { values: { ...SETTING_VALUES, [KEY]: value }, caps: { firm: true, system: false, su } } });
+      const asked = [];
+      t.firm.Swal = { fire: async (o) => { asked.push(o); return { isConfirmed: answer }; } };
+      const cb = () => srow(t, KEY).querySelector('.ycsr-main input[type=checkbox]');
+      const press = async () => { const c = cb(); c.checked = !c.checked; t.fire(c, 'change'); await flush(); };
+      return { ...t, asked, cb, press };
+    };
+
+    test('a superuser sees a switch in Notifications & routing; ON asks once in plain words, then ONE PUT; the page\'s Save stays hidden', async () => {
+      const t = await suBoot();
+      expect(srow(t, KEY).closest('.fm-section').id).toBe('fm-sec-routing');
+      expect([t.cb().checked, srow(t, KEY).querySelector('.ycsr-posture').textContent]).toEqual([false, 'Only a superuser can change this. It is saved as soon as you switch it; you may be asked for your password.']);
+      await t.press();
+      expect(t.asked).toEqual([{ icon: 'question', title: 'Turn this on?', showCancelButton: true, confirmButtonText: 'Turn on',
+        text: 'The text of this firm\'s error and critical system alerts will be emailed to the platform operator (YisraCase support) automatically after each alert sweep, until this is switched off. That text may quote names and details from this firm\'s records.' }]);
+      expect(puts(t.backend)).toEqual([{ endpoint: `/api/app-settings/${KEY}`, method: 'PUT', payload: { value: '1' } }]);
+      expect([t.backend.st.settings.value(KEY), t.cb().checked, sstatus(t, KEY)]).toEqual(['1', true, 'Saved']);
+      expect([section(t, 'routing').isDirty(), t.saveBtnShown()]).toEqual([false, false]);
+      expect(t.$('#fm-sec-routing .fm-sec-status').textContent).toBe('All changes saved');
+      // OFF: no question
+      await t.press();
+      expect([t.asked.length, puts(t.backend).map((c) => c.payload.value), t.backend.st.settings.value(KEY), t.cb().checked]).toEqual([1, ['1', '0'], '0', false]);
+    });
+
+    test('Cancel leaves it off and sends nothing', async () => {
+      const t = await suBoot({ answer: false });
+      await t.press();
+      expect([t.asked.length, puts(t.backend), t.cb().checked, t.backend.st.settings.value(KEY)]).toEqual([1, [], false, '0']);
+    });
+
+    test('a refused save (403, 401, 500) leaves the switch showing the stored value', async () => {
+      for (const [status, message, line] of [
+        [403, 'Send error alerts to YisraCase support automatically is changed only by a superuser, signed in as themselves', 'Send error alerts to YisraCase support automatically is changed only by a superuser, signed in as themselves'],
+        [401, 'Elevation required — confirm your password to use superuser tools.', 'Not changed: Elevation required — confirm your password to use superuser tools.'],
+        [500, 'Settings request failed', 'Not changed: Settings request failed']]) {
+        const t = await suBoot();
+        const real = t.top.apiSend;
+        t.top.apiSend = async (p, m, b) => { if (m === 'PUT') throw Object.assign(new Error(message), { name: 'ApiError', status }); return real(p, m, b); };
+        await t.press();
+        expect([status, t.cb().checked, t.cb().disabled, sstatus(t, KEY), t.backend.st.settings.value(KEY)]).toEqual([status, false, false, line, '0']);
+        expect([section(t, 'routing').isDirty(), t.saveBtnShown()]).toEqual([false, false]);
+      }
+    });
+
+    test('an admin who is not a superuser sees it read-only, with the hint that says who can change it', async () => {
+      for (const [value, text] of [['1', 'On (1)'], ['0', 'Off (0)']]) {
+        const t = await suBoot({ value, su: false });
+        const row = srow(t, KEY);
+        expect(row.querySelectorAll('input, select, textarea, button')).toHaveLength(0);
+        expect([row.querySelector('.ycsr-ro').textContent, row.querySelector('.ycsr-posture').textContent]).toEqual([text, 'Only a superuser can change this, signed in as themselves.']);
+        expect(row.querySelector('.ycsr-desc').textContent).toBe(reg.get(KEY).desc);
+        // the admin still edits the rows beside it
+        expect(sctl(t, 'office_alerts_to')).not.toBeNull();
+      }
+    });
+
+    test('the three Config tabs hand the confirm its button label (Restore unless the row names another)', () => {
+      for (const f of ['firm.html', 'lists.html', 'system.html']) {
+        const src = fs.readFileSync(path.join(ROOT, 'public/caseconfig', f), 'utf8');
+        expect([f, src.split('confirm: (title, text, okLabel) => ask(title, text, okLabel || \'Restore\'),').length]).toEqual([f, 2]);
+      }
+    });
+  });
 });

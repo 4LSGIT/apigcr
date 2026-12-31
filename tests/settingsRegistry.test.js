@@ -33,7 +33,7 @@ const line = (e) => [e.kind, e.home, e.section, reg.editOf(e), e.type].join(' ')
 
 describe('classification snapshot', () => {
   const SNAPSHOT = {
-    "alert_auto_send_to_operator": "firm firm routing console bool",
+    "alert_auto_send_to_operator": "firm firm routing su bool",
     "alert_cooldown_hours": "system system alerts ui number",
     "alert_critical_sms_to": "firm firm routing ui phone",
     "alert_email_min_severity": "system system alerts ui enum",
@@ -309,7 +309,9 @@ describe('shape invariants', () => {
     } else {
       expect(e.options).toBeUndefined();
     }
-    expect(['ui', 'console', 'page']).toContain(reg.editOf(e));
+    expect(['ui', 'console', 'page', 'su']).toContain(reg.editOf(e));
+    if (reg.editOf(e) === 'su') expect([e.automation, e.alsoWrite, ['firm', 'vocab', 'system'].includes(e.kind)]).toEqual([undefined, undefined, true]);
+    if (e.confirmOn !== undefined) expect([e.type, typeof e.confirmOn, e.confirmOn.length > 20]).toEqual(['bool', 'string', true]);
     expect(typeof e.page).toBe(reg.editOf(e) === 'page' ? 'string' : 'undefined');
     expect(typeof e.label).toBe('string');
     expect(e.label.length).toBeGreaterThan(0);

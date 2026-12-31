@@ -85,12 +85,34 @@ turns it on.
   alerts to YisraCase support automatically** (the setting
   `alert_auto_send_to_operator`; see
   [Firm and system settings](../05-Subsystems/15-firm-and-system-settings.md)).
-  Stored as `1` or `0`; never set is off. It is the firm's own setting, and
-  **only a superuser can change it**: the Firm page shows it read-only
-  ("Changed from the SU db console only."), and a superuser sets it from the
-  SU database console, which asks for their password again. Nobody else can —
-  not an admin, not an API key or automation, and not code filed by a
-  connected AI app.
+  The switch stores `1` or `0` and nothing else; never set is off, and so is
+  anything that is not `1`. It is the firm's own
+  setting, and **only a superuser can change it**, signed in as themselves:
+  for a superuser the row is a switch, for everyone else it is read-only and
+  says "Only a superuser can change this, signed in as themselves."
+- **Switching it:** the switch saves at once — it does not wait for the
+  page's Save — and YisraCase may ask for the superuser's password first, as
+  it does for other superuser acts (a password given a short while ago still
+  counts, so it is not asked every time). Switching it **on** asks once, "Turn this
+  on?", and says in plain words that the text of the firm's error and
+  critical alerts will be emailed to the operator after each alert sweep
+  until it is switched off; **Turn on** confirms, Cancel leaves it off.
+  Switching it **off** asks nothing. If the save is refused or fails, the
+  switch goes back to what is stored. Every change is kept in the setting's
+  **History** (who, when, before and after) and in the admin audit log; the
+  switch's History is a record only, with no Restore button.
+- **Who cannot:** an admin, any other role, an API key, the internal
+  credential, the AI user, a superuser using View-as, an automation, a Casey
+  card, and code filed by a connected AI app. Each is refused with one
+  sentence and the setting is not changed; a refused attempt through the
+  settings page's route is itself recorded in the admin audit log.
+- **The SU database console** still changes it for a superuser — it is the
+  firm's own database — but a change made there leaves no History entry, and
+  the console stores whatever is typed: the alert sweep reads it as on only
+  when it is `1` (spaces around it ignored). Use the switch.
+- **On the platform operator's own firm** the switch is shown and can be
+  switched, and does nothing: that firm's alerts are already in its own
+  System Alerts and it sends itself no email.
 - **What leaves the firm:** the text of this firm's **error** and
   **critical** alerts — title, message and technical details — by email to
   the platform operator. That text may quote names and details from your

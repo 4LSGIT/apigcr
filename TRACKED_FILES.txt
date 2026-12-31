@@ -923,6 +923,7 @@ ref/migrations/2026-12-30_yc_master_storage_buckets.sql
 ref/migrations/2026-12-31_comm_tags.sql
 ref/migrations/2026-12-31_hosts_s12_adopted_at_comment.sql
 ref/migrations/2026-12-31_system_alerts_sent_to_operator.sql
+ref/migrations/2026-12-31_system_alerts_sent_to_operator_comments.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1450,6 +1451,7 @@ scripts/storageSeamD3d1CaseFolderLink.js
 scripts/storageSeamD3d3Drop.js
 scripts/supportReplyColumns.js
 scripts/sweep_validate_live.js
+scripts/systemAlertsSentToOperatorComments.js
 scripts/systemAlertsSentToOperatorMigrate.js
 scripts/taskEmailModeMigrate.js
 scripts/taskOriginColumns.js
@@ -3058,6 +3060,8 @@ tests/systemAlertsSendToOperator.mysql.test.js
 tests/systemAlertsSendToOperator.page.test.js
 tests/systemAlertsSendToOperator.routes.test.js
 tests/systemAlertsSentToOperator.migrate.test.js
+tests/systemAlertsSentToOperatorComments.migrate.test.js
+tests/systemAlertsSentToOperatorComments.mysql.test.js
 tests/systemStatus.sweepStale.test.js
 tests/taskCreate.badInput400.test.js
 tests/taskCreate.scheduleReminders.test.js

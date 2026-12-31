@@ -569,3 +569,241 @@ describe('DB text is never markup', () => {
     expect(t.w.ycSettingRows.wsHint('a')).toBe('');
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// A superuser's switch (ROW.edit 'su', a bool): tenancy E2's
+// alert_auto_send_to_operator. The row is the server's; the fake serves
+// can_edit true for it only with caps.su (a superuser's own sign-in).
+describe('a superuser\'s switch (edit su): saved at once, asked before ON, back on the stored value when refused', () => {
+  const KEY = 'alert_auto_send_to_operator';
+  const QUESTION = reg.get(KEY).confirmOn;
+  const SU = { firm: true, system: true, su: true };
+  const { apiError } = require('./helpers/settingsApiFake');
+  async function suMount({ value, caps = SU, answer = true, ...opts } = {}) {
+    const asked = [];
+    const t = await mount({ home: 'firm', values: value === undefined ? {} : { [KEY]: value }, caps,
+      confirm: async (title, text, okLabel) => { asked.push([title, text, okLabel]); return typeof answer === 'function' ? answer() : answer; }, ...opts });
+    const cb = () => t.row(KEY).querySelector('.ycsr-main input[type=checkbox]');
+    const press = async () => { const c = cb(); c.checked = !c.checked; t.fire(c, 'change'); await flush(); };
+    const shown = () => [cb().checked, cb().disabled, t.row(KEY).querySelector('.ycsr-toggle-txt').textContent];
+    return { ...t, asked, cb, press, shown };
+  }
+
+  test('a superuser sees a switch showing the stored value, the hint that says who may change it, and History; it is never dirty', async () => {
+    const t = await suMount({ value: '0' });
+    expect(t.shown()).toEqual([false, false, 'Off (0)']);
+    expect(t.row(KEY).querySelectorAll('.ycsr-main input, .ycsr-main select, .ycsr-main textarea')).toHaveLength(1);
+    expect(t.row(KEY).querySelector('.ycsr-ro')).toBeNull();
+    expect(t.row(KEY).querySelector('.ycsr-posture').textContent).toBe('Only a superuser can change this. It is saved as soon as you switch it; you may be asked for your password.');
+    expect(t.row(KEY).querySelector('.ycsr-posture').className).toBe('yc-hint ycsr-posture');
+    expect(t.row(KEY).querySelector('label.yc-flabel').htmlFor).toBe(t.cb().id);
+    expect(t.row(KEY).querySelector('[data-ycsr="history"]')).not.toBeNull();
+    expect([t.view.isDirty(), t.view.value(KEY)]).toEqual([false, '0']);
+    const on = await suMount({ value: '1' });
+    expect(on.shown()).toEqual([true, false, 'On (1)']);
+    const unset = await suMount();
+    expect(unset.shown()).toEqual([false, false, 'Not set']);
+  });
+
+  test('turning it ON asks once, in the registry\'s words, with a Turn on button; Yes sends ONE PUT of "1" and the row is redrawn on', async () => {
+    const t = await suMount({ value: '0' });
+    await t.press();
+    expect(t.asked).toEqual([['Turn this on?', QUESTION, 'Turn on']]);
+    expect(QUESTION).toBe('The text of this firm\'s error and critical system alerts will be emailed to the platform operator (YisraCase support) automatically after each alert sweep, until this is switched off. That text may quote names and details from this firm\'s records.');
+    expect(t.puts()).toEqual([{ endpoint: `/api/app-settings/${KEY}`, method: 'PUT', payload: { value: '1' } }]);
+    expect([t.fake.value(KEY), t.shown(), t.status(KEY), t.row(KEY).querySelector('.ycsr-status').className]).toEqual(['1', [true, false, 'On (1)'], 'Saved', 'ycsr-status ok']);
+    expect([t.view.isDirty(), t.view.value(KEY), t.view.rows().find((r) => r.key === KEY).value]).toEqual([false, '1', '1']);
+    expect(t.dirtyCalls()).toBeGreaterThan(0);
+    // the page's Save has nothing of this row to send
+    expect((await t.view.save()).saved).toEqual([]);
+    expect(t.puts()).toHaveLength(1);
+  });
+
+  test('Cancel leaves it off and sends nothing; so does a confirm that throws', async () => {
+    const t = await suMount({ value: '0', answer: false });
+    await t.press();
+    expect(t.asked).toHaveLength(1);
+    expect([t.fake.st.calls.filter((c) => c.method !== 'GET'), t.shown(), t.fake.value(KEY), t.status(KEY)]).toEqual([[], [false, false, 'Off (0)'], '0', '']);
+    // it is not stuck: a second press asks again
+    await t.press();
+    expect([t.asked.length, t.shown(), t.puts()]).toEqual([2, [false, false, 'Off (0)'], []]);
+    // a change event that changes nothing (the box still shows the stored value) asks nothing and sends nothing
+    t.fire(t.cb(), 'change');
+    await flush();
+    expect([t.asked.length, t.puts(), t.cb().disabled]).toEqual([2, [], false]);
+    const boom = await suMount({ value: '0', answer: () => { throw new Error('dialog failed'); } });
+    await boom.press();
+    expect([boom.fake.st.calls.filter((c) => c.method !== 'GET'), boom.shown()]).toEqual([[], [false, false, 'Off (0)']]);
+  });
+
+  test('turning it OFF asks nothing and sends ONE PUT of "0"', async () => {
+    const t = await suMount({ value: '1' });
+    await t.press();
+    expect(t.asked).toEqual([]);
+    expect(t.puts().map((c) => c.payload)).toEqual([{ value: '0' }]);
+    expect([t.fake.value(KEY), t.shown(), t.status(KEY)]).toEqual(['0', [false, false, 'Off (0)'], 'Saved']);
+  });
+
+  test('a row without a question (no confirm_on) switches on without asking', async () => {
+    const fake = makeSettingsApi({ values: { [KEY]: '0' }, caps: SU });
+    const rows = (await fake.api('/api/app-settings?home=firm')).settings.filter((r) => r.key === KEY).map((r) => ({ ...r, confirm_on: null }));
+    const t = await suMount({ value: '0', rows });
+    await t.press();
+    expect([t.asked, t.puts().map((c) => c.payload)]).toEqual([[], [{ value: '1' }]]);
+  });
+
+  test('while the request is out the switch is disabled; a second press cannot send a second request', async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const t = await suMount({ value: '1', wrapApi: (api) => async (p, m, b) => { if (m === 'PUT') await held; return api(p, m, b); } });
+    await t.press();
+    expect([t.cb().disabled, t.status(KEY)]).toEqual([true, 'Saving…']);
+    t.fire(t.cb(), 'change');
+    await flush();
+    release();
+    await flush();
+    expect([t.puts().length, t.shown()]).toEqual([1, [false, false, 'Off (0)']]);
+  });
+
+  const FAILURES = [
+    ['403 (no longer a superuser)', () => apiError(403, 'Send error alerts to YisraCase support automatically is changed only by a superuser, signed in as themselves'), 'Send error alerts to YisraCase support automatically is changed only by a superuser, signed in as themselves'],
+    ['401 (the password prompt was cancelled)', () => Object.assign(new Error('Elevation required — confirm your password to use superuser tools.'), { status: 401 }), 'Not changed: Elevation required — confirm your password to use superuser tools.'],
+    ['500', () => Object.assign(new Error('Settings request failed'), { status: 500 }), 'Not changed: Settings request failed'],
+    ['a network failure', () => new Error('Failed to fetch'), 'Not changed: Failed to fetch'],
+  ];
+  test.each(FAILURES)('a refused or failed save (%s) puts the switch back on the stored value and says why — ON→stays off, OFF→stays on', async (_n, make, line) => {
+    for (const value of ['0', '1']) {
+      let tries = 0;
+      const t = await suMount({ value, wrapApi: (api) => async (p, m, b) => { if (m === 'PUT') { tries++; await api('/api/app-settings?home=firm'); throw make(); } return api(p, m, b); } });
+      await t.press();
+      const was = value === '1';
+      expect(t.shown()).toEqual([was, false, was ? 'On (1)' : 'Off (0)']);
+      expect([t.status(KEY), t.row(KEY).querySelector('.ycsr-status').className]).toEqual([line, 'ycsr-status err']);
+      expect([t.fake.value(KEY), t.view.isDirty(), t.view.value(KEY)]).toEqual([value, false, value]);
+      // it can be pressed again
+      expect(t.cb().disabled).toBe(false);
+      expect(tries).toBe(1);
+      await t.press();
+      expect(tries).toBe(2);
+    }
+  });
+
+  test('the server\'s own refusal is shown: the fake refuses a caller who lost the superuser role since the page loaded', async () => {
+    const t = await suMount({ value: '0' });
+    t.fake.st.caps.su = false;
+    await t.press();
+    expect([t.shown(), t.fake.value(KEY), t.status(KEY)]).toEqual([[false, false, 'Off (0)'], '0', 'Send error alerts to YisraCase support automatically is changed only by a superuser, signed in as themselves']);
+  });
+
+  test('everyone else — an admin holding firm.settings included — sees it read-only, with the hint that says who can change it', async () => {
+    for (const caps of [{ firm: true, system: true }, { firm: true, system: false }, { firm: false, system: false }]) {
+      for (const [value, text] of [['1', 'On (1)'], ['0', 'Off (0)']]) {
+        const t = await suMount({ value, caps });
+        const ro = t.row(KEY);
+        expect(ro.querySelectorAll('input, select, textarea, button')).toHaveLength(0);
+        expect(ro.querySelector('.ycsr-ro').textContent).toBe(text);
+        expect(ro.querySelector('.ycsr-posture').textContent).toBe('Only a superuser can change this, signed in as themselves.');
+        expect(ro.textContent).not.toMatch(/console/i);
+        expect((await t.view.save()).saved).toEqual([]);
+        expect(t.fake.st.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+      }
+    }
+    // an ordinary console row keeps its own sentence
+    const sys = await mount({ caps: SU });
+    expect(sys.row('app_url').querySelector('.ycsr-posture').textContent).toBe('Changed from the SU db console only.');
+  });
+
+  test('its History lists the changes and offers no restore: the switch is the one way to change it', async () => {
+    const t = await suMount({ value: '0' });
+    await t.press();          // on (asked)
+    await t.press();          // off
+    t.click(t.row(KEY).querySelector('[data-ycsr="history"]'));
+    await flush();
+    const vers = [...t.row(KEY).querySelectorAll('.ycsr-ver')];
+    expect(vers.map((v) => v.querySelector('.ycsr-ver-line').textContent.replace(/, Oct 17, 2026, [^,]+,/, ', <when>,'))).toEqual([
+      'changed “1” → “0” by Alex, <when>, in the app', 'changed “0” → “1” by Alex, <when>, in the app']);
+    expect(t.row(KEY).querySelectorAll('[data-ycsr="restore"]')).toHaveLength(0);
+    expect(t.row(KEY).querySelectorAll('.ycsr-ver-cur')).toHaveLength(0);
+    // an ordinary row beside it still offers Restore
+    const other = await mount();
+    other.type(other.ctl('firm_name'), 'Acme B');
+    await other.view.save();
+    other.click(other.row('firm_name').querySelector('[data-ycsr="history"]'));
+    await flush();
+    expect(other.row('firm_name').querySelectorAll('[data-ycsr="restore"]')).toHaveLength(1);
+  });
+
+  test('an ordinary bool is unchanged: no request until Save, no question', async () => {
+    const asked = [];
+    const t = await mount({ caps: SU, confirm: async (...a) => { asked.push(a); return true; } });
+    const cb = t.row('manage_allow_reschedule').querySelector('input[type=checkbox]');
+    cb.checked = true; t.fire(cb, 'change');
+    await flush();
+    expect([asked, t.puts(), t.view.dirtyKeys()]).toEqual([[], [], ['manage_allow_reschedule']]);
+    expect(t.row('manage_allow_reschedule').querySelector('.ycsr-posture')).toBeNull();
+  });
+
+  test('setRows while the switch\'s request is out: the late answer draws no stale row back', async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const t = await suMount({ value: '1', wrapApi: (api) => async (p, m, b) => { if (m === 'PUT') await held; return api(p, m, b); } });
+    await t.press();
+    t.view.setRows(t.served.filter((r) => r.key === 'firm_name'));
+    release();
+    await flush();
+    expect([...t.d.querySelectorAll('.ycsr-row')].map((r) => r.dataset.key)).toEqual(['firm_name']);
+  });
+
+  test('setRows while the request is out and the answer is a refusal: nothing of the replaced row is drawn back either', async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const t = await suMount({ value: '1', wrapApi: (api) => async (p, m, b) => { if (m === 'PUT') { await held; throw new Error('refused'); } return api(p, m, b); } });
+    await t.press();
+    t.view.setRows(t.served.filter((r) => r.key === 'firm_name'));
+    release();
+    await flush();
+    expect([...t.d.querySelectorAll('.ycsr-row')].map((r) => r.dataset.key)).toEqual(['firm_name']);
+    expect(t.d.querySelectorAll('input[type=checkbox]')).toHaveLength(0);
+  });
+
+  test('a keyboard press keeps its place: after the save redraws the row, the NEW switch has the focus — unless the person was not on it, or moved on meanwhile', async () => {
+    // on the switch when pressed (OFF, no question)
+    const t = await suMount({ value: '1' });
+    const old = t.cb();
+    old.focus();
+    expect(t.d.activeElement).toBe(old);
+    await t.press();
+    expect([t.status(KEY), t.cb() === old, old.isConnected, t.d.activeElement === t.cb()]).toEqual(['Saved', false, false, true]);
+    // ON, through the question
+    await t.press();
+    expect([t.asked.length, t.shown(), t.d.activeElement === t.cb()]).toEqual([1, [true, false, 'On (1)'], true]);
+    // not on the switch when it changed (a click elsewhere, a script): the focus is not taken
+    const m = await suMount({ value: '1' });
+    await m.press();
+    expect([m.status(KEY), m.d.activeElement === m.cb()]).toEqual(['Saved', false]);
+    // moved to another control while the request was out: the focus stays there
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const w = await suMount({ value: '1', wrapApi: (api) => async (p, mth, b) => { if (mth === 'PUT') await held; return api(p, mth, b); } });
+    w.cb().focus();
+    await w.press();
+    const other = w.ctl('firm_name');
+    other.focus();
+    release();
+    await flush();
+    expect([w.status(KEY), w.d.activeElement === other]).toEqual(['Saved', true]);
+  });
+
+  test('only a bool without an editor of its own is drawn as the switch: a su row of another type is an ordinary control, and one with its own editor is that editor', async () => {
+    const fake = makeSettingsApi({ values: { [KEY]: '0' }, caps: SU });
+    const base = (await fake.api('/api/app-settings?home=firm')).settings.find((r) => r.key === KEY);
+    const text = await suMount({ value: '0', rows: [{ ...base, type: 'string' }] });
+    expect(text.row(KEY).querySelectorAll('.ycsr-main input[type=checkbox]')).toHaveLength(0);
+    text.type(text.ctl(KEY), '1');
+    await flush();
+    expect([text.asked, text.puts(), text.view.dirtyKeys()]).toEqual([[], [], [KEY]]);
+    const own = await suMount({ value: '0', rows: [{ ...base, editor: 'mine' }],
+      editors: { mine: (row, ctx) => { const el = ctx.doc.createElement('span'); el.className = 'mine'; return { el, get: () => '0' }; } } });
+    expect([own.row(KEY).querySelectorAll('.ycsr-main .mine').length, own.row(KEY).querySelectorAll('.ycsr-main input[type=checkbox]').length]).toEqual([1, 0]);
+  });
+});

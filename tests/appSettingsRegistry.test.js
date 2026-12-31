@@ -328,7 +328,7 @@ describe('GET /api/app-settings — per caller', () => {
       expect(r.body.settings.filter((s) => s.registered).map((s) => s.key).sort()).toEqual(want);
     });
 
-    test(`${who}: can_edit = posture ui (not state) AND the home's write capability (or, staff JWTs, the key's alsoWrite)`, async () => {
+    test(`${who}: can_edit = posture ui (not state) AND the home's write capability (or, staff JWTs, the key's alsoWrite); posture su: a superuser's own sign-in only`, async () => {
       const db = world({ rows: ROWS() });
       const r = await call(db, 'GET', '/api/app-settings', { headers });
       // every JWT caller here holds the staff role or it / su → firm.lists
@@ -338,7 +338,8 @@ describe('GET /api/app-settings — per caller', () => {
         const e = reg.SETTINGS[s.key];
         const capHeld = (reg.capsOf(e).write === 'firm.settings' ? caps.firm : caps.system)
           || (e.alsoWrite === 'firm.lists' && lists);
-        const want = reg.editOf(e) === 'ui' && e.kind !== 'state' && capHeld;
+        const posture = reg.editOf(e) === 'ui' || (reg.editOf(e) === 'su' && who === 'su');   // tests/appSettingsGate.test.js has the su matrix
+        const want = posture && e.kind !== 'state' && capHeld;
         expect([s.key, s.can_edit]).toEqual([s.key, want]);
       }
     });
@@ -400,7 +401,7 @@ describe('GET /api/app-settings — per caller', () => {
     expect(r.firm_name).toEqual({
       key: 'firm_name', value: 'Acme Law', updated_at: T0, exists: true, registered: true, kind: 'firm', home: 'firm',
       section: 'identity', type: 'string', options: null, label: 'Firm name', description: reg.SETTINGS.firm_name.desc,
-      sort_order: 5, edit: 'ui', page: null, editor: null, env: null, required: false, can_edit: true, also_write: null, category: 'Firm identity',
+      sort_order: 5, edit: 'ui', page: null, editor: null, env: null, required: false, can_edit: true, also_write: null, confirm_on: null, category: 'Firm identity',
     });
     expect(r['fe-firm_phone']).toMatchObject({ type: 'phone', env: 'FIRM_PHONE', category: 'Firm identity' });
     expect(r['fe-lead_sources']).toMatchObject({ home: 'config', section: 'lists', category: 'Lists', kind: 'vocab' });
@@ -424,7 +425,7 @@ describe('GET /api/app-settings — per caller', () => {
     expect(byKey(r).my_var).toEqual({
       key: 'my_var', value: 'hello', updated_at: T0, exists: true, registered: false, kind: 'variable', home: 'firm',
       section: 'variables', type: 'text', options: null, label: 'my_var', description: 'A var', sort_order: 2,
-      edit: 'ui', editor: null, env: null, required: false, can_edit: false, also_write: null, category: 'Automations',
+      edit: 'ui', editor: null, env: null, required: false, can_edit: false, also_write: null, confirm_on: null, category: 'Automations',
     });
     expect(byKey(r).another_var).toMatchObject({ label: 'Another', type: 'number', sort_order: null });
     const admin = await call(world({ rows: ROWS() }), 'GET', '/api/app-settings', { headers: ADMIN });

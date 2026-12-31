@@ -168,6 +168,10 @@ const PROP_READERS = {
     'const who = sink.about(req.tenant);',
     "sink.raise(req.tenant, verdict === 'final' ? suppressed : full, coded, seams);",
   ],
+  // E2: a superuser-only setting's step-up — the elevation token is judged against the request's tenant
+  'routes/api.appSettings.js': [
+    "if (stepupEnabled() && !verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant)) {",
+  ],
   // T3: the upload's busboy callbacks run in the connection's context — the route re-enters the tenant itself
   'routes/api.assets.js': [
     'const inTenant = (fn) => (...args) => (req.tenant ? tenant.run(req.tenant, fn, ...args) : fn(...args));',

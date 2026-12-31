@@ -1,0 +1,30 @@
+-- Tenancy E2 — COMMENT-ONLY: the comments of system_alerts.sent_to_operator_at and
+-- sent_to_operator_by, rewritten so they are true for both ways an alert reaches
+-- the platform operator: a superuser's own act on the System Alerts page
+-- (sent_to_operator_by = their users.user) and the alert sweep's automatic
+-- notice when the firm's setting alert_auto_send_to_operator is on
+-- (sent_to_operator_by NULL with sent_to_operator_at set). The columns were
+-- added by 2026-12-31_system_alerts_sent_to_operator.sql, whose comments name
+-- only the first way.
+--
+-- No data, no index, no type, default or place changes: MODIFY COLUMN restates
+-- the definition the first migration wrote and changes the COMMENT alone.
+-- Nothing in the code reads a column comment, so no deploy waits for this and
+-- a tenant where it has not run behaves the same.
+--   1. node scripts/tenants.js migrate scripts/systemAlertsSentToOperatorComments.js           (CHECK, every tenant)
+--   2. node scripts/tenants.js migrate scripts/systemAlertsSentToOperatorComments.js --apply
+--      (one schema alone: node scripts/systemAlertsSentToOperatorComments.js [--database <schema>] [--apply])
+--
+-- Run it through the script, not the SU console: the script sets
+-- lock_wait_timeout, reads the live state first, refuses a column that is not
+-- exactly as the first migration left it (type, NULL, default, EXTRA, place,
+-- comment), rewrites only a comment that is still the old one (a run that
+-- stopped after the first column resumes with the second), reads every column
+-- of the table back against what it read before, and may be run again.
+-- ALGORITHM=INSTANT: the data dictionary only; a server that cannot do it that
+-- way refuses the statement and nothing changes. The two statements below are
+-- the script's own, byte for byte
+-- (tests/systemAlertsSentToOperatorComments.migrate.test.js compares them).
+--
+ALTER TABLE system_alerts MODIFY COLUMN sent_to_operator_at datetime DEFAULT NULL COMMENT 'when this alert (its title, message and context) was sent to the platform operator (UTC). Two ways, told apart by sent_to_operator_by: a superuser of this firm sent it, by their own act on the System Alerts page (POST /admin/system-alerts/:id/send-to-operator); or the alert sweep sent it automatically, because this firm''s setting alert_auto_send_to_operator is on (error and critical alerts only). Set once, after the operator''s mail service accepted the notice or stored it to go out when the operator reopens; an alert is sent at most once, by either way. NULL: never sent', ALGORITHM=INSTANT;
+ALTER TABLE system_alerts MODIFY COLUMN sent_to_operator_by int DEFAULT NULL COMMENT 'who sent the alert to the platform operator. A superuser''s own act: their users.user, the signed-in caller''s own id, never a value from a request. The automatic sweep (the firm''s setting alert_auto_send_to_operator is on): NULL, with sent_to_operator_at set. No foreign key. NULL with sent_to_operator_at NULL: never sent', ALGORITHM=INSTANT;

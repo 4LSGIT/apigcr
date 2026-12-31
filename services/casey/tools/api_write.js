@@ -50,7 +50,7 @@ const { ToolError } = require('./index_error');
 const { cleanPath, queryString } = require('./api_get');
 const { judge } = require('./lookup_routes');
 const cardRefs = require('../cardRefs');
-const { isSendPath } = require('../../../lib/caseySensitivity');
+const { isSendPath, superuserOnlySetting, SU_SETTING_REASON } = require('../../../lib/caseySensitivity');
 const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const METHODS = Object.freeze(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -110,6 +110,8 @@ function checkStep(ctx, cat, s, n) {
       : 'on the never-proposable list (consoles, auth, plumbing, Casey itself)';
     throw new ToolError('NOT_PROPOSABLE', `refused: ${row.method} ${row.path} — ${why}`, { step: n, route: row.path, auth: row.authClass, tier: `T${row.tier}` });
   }
+  // A superuser-only setting is the superuser's own press, never a card (lib/caseySensitivity.js); a reference in the key's place is judged at claim.
+  if (superuserOnlySetting(p)) throw new ToolError('NOT_PROPOSABLE', `refused: ${row.method} ${row.path} — ${SU_SETTING_REASON}`, { step: n, route: row.path, auth: row.authClass, tier: `T${row.tier}` });
   const you = judge(row, ctx.auth);
   if (you.allowed === false) throw new ToolError('FORBIDDEN', `refused: ${row.method} ${row.path} — this user may not call it (${you.reason}); say who could`, { step: n, route: row.path, reason: you.reason, tier: `T${row.tier}` });
   const isSend = isSendPath(row.path);   // the matched ROUTE decides (the model's path may differ in case or a trailing slash); lib/caseySensitivity SEND_PATHS names every outbound send

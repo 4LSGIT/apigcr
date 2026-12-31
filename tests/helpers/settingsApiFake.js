@@ -25,6 +25,10 @@
  *              system.settings / firm.lists (a key's alsoWrite — the staff
  *              role holds it; default off, so a caller is modelled as before)
  *              (change st.caps mid-test to model a role revoked since load)
+ *              caps.su — the caller is a superuser signed in as themselves:
+ *              what a key of posture 'su' needs, beside its home's capability
+ *              (routes/api.appSettings.js SUPERUSER-ONLY SETTINGS). The
+ *              step-up is the shell's apiSend's, not modelled here.
  *   required   [key] — rows served with required:true (the arc adds the field;
  *              a registry entry's own `required: true` counts too)
  */
@@ -84,7 +88,8 @@ function makeSettingsApi({ values = {}, variables = [], caps = { firm: true, sys
     return { key, value: db ? db.value : null, updated_at: db ? db.updated_at : null, exists: !!db, registered: true,
       kind: e.kind, home: e.home, section: e.section, type: e.type, options: e.options ? e.options.slice() : null,
       label: e.label, description: e.desc || null, sort_order: e.sort ?? null, edit, page: e.page || null, editor: e.editor || null,
-      env: e.env || null, can_edit: edit === 'ui' && !!c.write && mayWrite(e),
+      env: e.env || null, can_edit: (edit === 'ui' || (edit === 'su' && !!st.caps.su)) && !!c.write && mayWrite(e),
+      confirm_on: e.confirmOn || null,
       also_write: edit === 'ui' && !!c.write && !has(c.write) && e.alsoWrite && has(e.alsoWrite) ? e.alsoWrite : null,
       category: sectionTitle(e.home, e.section),
       required: e.required === true || required.includes(key) };
@@ -93,7 +98,7 @@ function makeSettingsApi({ values = {}, variables = [], caps = { firm: true, sys
     const db = st.rows.get(key);
     return { key, value: db.value, updated_at: db.updated_at, exists: true, registered: false, kind: 'variable', home: 'firm',
       section: 'variables', type: db.type, options: null, label: db.label || key, description: db.description || null,
-      sort_order: db.sort_order, edit: 'ui', editor: null, env: null, can_edit: has('firm.settings'), also_write: null,
+      sort_order: db.sort_order, edit: 'ui', editor: null, env: null, can_edit: has('firm.settings'), also_write: null, confirm_on: null,
       category: db.category, required: false };
   }
   function served() {
@@ -124,6 +129,7 @@ function makeSettingsApi({ values = {}, variables = [], caps = { firm: true, sys
       if (['secret', 'access', 'retired', 'state'].includes(e.kind) || reg.editOf(e) === 'console') {
         throw apiError(403, `${e.label} is changed from the SU db console only`);
       }
+      if (reg.editOf(e) === 'su' && !st.caps.su) throw apiError(403, `${e.label} is changed only by a superuser, signed in as themselves`);
       const c = reg.capsOf(e);
       if (!c.write || !mayWrite(e)) throw apiError(403, `Changing ${e.label} needs the ${c.write} permission`);
       const v = reg.validate(key, value);

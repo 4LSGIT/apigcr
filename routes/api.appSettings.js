@@ -31,7 +31,9 @@
  *   is_editable = 0 rows.
  *   ROW = { key, value, updated_at, exists, registered, kind, home, section,
  *           type, options, label, description, sort_order, edit, page, editor, env,
- *           required, can_edit, also_write, category }
+ *           required, can_edit, also_write, confirm_on, category }
+ *   confirm_on = the sentence an editor asks before a bool is switched ON
+ *   (the registry's confirmOn), else null.
  *   also_write = the capability THIS caller writes the key through when it is
  *   the key's alsoWrite (lib/settingsRegistry.js) and not the home's — else
  *   null (a home-capability holder, or no write at all). An editor that gates
@@ -40,7 +42,9 @@
  *   required = the registry refuses a blank value for this key (unregistered:
  *   false).
  *   can_edit = posture 'ui' (kind not state) AND the caller holds the home's
- *   WRITE capability or the key's alsoWrite (reg.writeCapsOf). category = the section's title (registered) or the DB
+ *   WRITE capability or the key's alsoWrite (reg.writeCapsOf); posture 'su':
+ *   a superuser's own sign-in (SUPERUSER-ONLY SETTINGS below) holding the
+ *   home's WRITE capability — false for everyone else. category = the section's title (registered) or the DB
  *   category (unregistered). Order: home (HOME_CAPS order), section, sort_order
  *   (unset last), key. sections = SECTIONS of every home present in settings.
  *   ?home = comma-separated homes (repeatable; empty = all); an unknown home → 400.
@@ -50,7 +54,8 @@
  *   REGISTERED key:
  *     - kind secret / access / retired / state, or posture 'console' → 403
  *       "<label> is changed from the SU db console only"; posture 'page' → 403
- *       naming the page that writes it;
+ *       naming the page that writes it; posture 'su' → SUPERUSER-ONLY
+ *       SETTINGS below;
  *     - caller holding neither the home's WRITE capability nor the key's
  *       alsoWrite → 403 "Changing <label> needs the <home cap> permission";
  *     - value not a string, or over 60000 characters → 400;
@@ -127,6 +132,24 @@
  *     refuses (409) a key that folds onto a registered one
  *     (reg.registeredSpelling).
  *
+ * SUPERUSER-ONLY SETTINGS (registry posture `edit: 'su'`; PUT and restore):
+ *   written by a superuser's OWN sign-in and by nobody else — lib/auth.superuser
+ *   isSuperuser (a staff JWT holding the su role; never an API key, never the
+ *   AI user), not a View-as session and not a connected AI app's token — with
+ *   the password step-up the superuser tools ask for (X-SU-Elevation).
+ *     - anyone else, whatever they hold → 403 "<label> is changed only by a
+ *       superuser, signed in as themselves", before any app_settings statement,
+ *       and an admin_audit_log row (tool app_settings, rejected_not_su);
+ *     - a superuser without a live step-up → 401 { error, code:
+ *       'elevation_required' } — the shell's apiSend asks for the password and
+ *       sends the request again; admin_audit_log rejected_no_elevation;
+ *     - a bool of this posture stores exactly '0' or '1' (reg.validate): blank
+ *       or any other spelling → 400;
+ *     - a write that changed the value is versioned like any other and leaves
+ *       an admin_audit_log row (tool app_settings, status ok: key, old, new, via).
+ *   History is read under the home's capability, as for any key. The SU db
+ *   console still writes the row, for a superuser, and leaves no version row.
+ *
  * HISTORY (app_settings_versions — this is the settings audit):
  *   every write through this route — PUT, POST, restore — appends ONE row in
  *   the SAME transaction as the write (req.db.withTransaction, retries:1:
@@ -163,6 +186,7 @@ const requireAuth = require('../lib/auth.requireAuth');
 const firmConfig  = require('../lib/firmConfig');
 const reg         = require('../lib/settingsRegistry');
 const { can }     = require('../lib/capabilities');
+const { isSuperuser, stepupEnabled, verifyElevationToken, auditAdminAction } = require('../lib/auth.superuser');
 const runSettings = require('../lib/codeRunSettings');
 const { logJwtApiAttempt } = jwtOrApiKey;
 
@@ -213,7 +237,8 @@ function perKeyGate(req, res, next) {
 }
 
 class HttpError extends Error {
-  constructor(status, message) { super(message); this.httpStatus = status; }
+  // body: the whole JSON answer, for the one refusal whose shape is not this route's (the step-up 401)
+  constructor(status, message, body) { super(message); this.httpStatus = status; this.body = body || null; }
 }
 
 /** A capability refusal in the handler: 403, plus the audit row a gate refusal writes. */
@@ -237,6 +262,7 @@ function changedBy(auth) {
 }
 
 function send(res, label, err) {
+  if (err && err.httpStatus && err.body) return res.status(err.httpStatus).json(err.body);
   if (err && err.httpStatus) return res.status(err.httpStatus).json({ status: 'error', message: err.message });
   console.error(`${label} error:`, err);
   return res.status(500).json({ status: 'error', message: 'Settings request failed' });
@@ -254,6 +280,40 @@ function valueShapeError(value) {
     return new HttpError(400, `value exceeds maximum length of ${MAX_VALUE_LEN} characters`);
   }
   return null;
+}
+
+// ── Superuser-only settings (posture 'su'; SUPERUSER-ONLY SETTINGS above) ──
+const SU_TOOL = 'app_settings';
+const ELEVATION_BODY = Object.freeze({
+  error: 'Elevation required — confirm your password to use superuser tools.',   // lib/auth.superuser's own sentence
+  code: 'elevation_required',
+});
+
+/** A superuser signed in as themselves: not an API key, not the AI user, not View-as, not a connected AI app. */
+function suSelf(auth) {
+  return isSuperuser(auth) && !auth.viewAs && !auth.impersonator && !auth.mcpGrant;
+}
+
+function suAudit(req, status, details) {
+  const a = req.auth || {};
+  return auditAdminAction(req.db, {
+    tool: SU_TOOL, userId: a.type === 'jwt' ? a.userId ?? null : null, username: a.username ?? a.key_label ?? null,
+    route: req.originalUrl, method: req.method, status,
+    ip: req.headers['x-forwarded-for']?.split(',').shift() || req.socket?.remoteAddress,
+    userAgent: req.headers['user-agent'] || 'unknown', details: details || null,
+  }).catch((err) => console.error('[app-settings] audit log failed:', err.message));
+}
+
+/** Throws unless the caller is a superuser, as themselves, with a live step-up. Reads no row. */
+function requireSuSelf(req, label) {
+  if (!suSelf(req.auth)) {
+    suAudit(req, 'rejected_not_su');
+    throw deny(req, `${label} is changed only by a superuser, signed in as themselves`);
+  }
+  if (stepupEnabled() && !verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant)) {
+    suAudit(req, 'rejected_no_elevation');
+    throw new HttpError(401, ELEVATION_BODY.error, ELEVATION_BODY);
+  }
 }
 
 /**
@@ -275,8 +335,10 @@ function authorize(req, key, { forHistory = false } = {}) {
     if (!cap) throw new HttpError(404, 'Setting not found');
   } else if (reg.editOf(entry) === 'page') {
     throw new HttpError(403, `${label} is changed in ${entry.page}`);
-  } else if (!cap || CONSOLE_KINDS.includes(entry.kind) || reg.editOf(entry) !== 'ui') {
+  } else if (!cap || CONSOLE_KINDS.includes(entry.kind) || !['ui', 'su'].includes(reg.editOf(entry))) {
     throw new HttpError(403, `${label} is changed from the SU db console only`);
+  } else if (reg.editOf(entry) === 'su') {
+    requireSuSelf(req, label);
   }
   if (!mayWrite(req.auth, entry)) throw deny(req, `${what(label)} needs the ${cap} permission`);
   return { entry, label };
@@ -329,7 +391,7 @@ async function writeValue(req, key, gate, valueFor, via) {
     }
     await conn.query(SQL_VERSION_INSERT, [key, cur ? cur.value : null, value, changedBy(req.auth), via]);
     const [[row]] = await conn.query(SQL_ROW_OUT, [key]);
-    return { changed: true, setting: { key: row.key, value: row.value, updated_at: row.updated_at } };
+    return { changed: true, old: cur ? cur.value : null, setting: { key: row.key, value: row.value, updated_at: row.updated_at } };
   }, { retries: 1 });
 
   let out;
@@ -345,6 +407,10 @@ async function writeValue(req, key, gate, valueFor, via) {
   // Same-instance firmConfig consumers pick up the change immediately;
   // other instances converge within the firmConfig TTL.
   if (out.changed) firmConfig.invalidate();
+  // A superuser-only setting: the change is a superuser act, recorded with the others (the version row is the history).
+  if (out.changed && gate.entry && reg.editOf(gate.entry) === 'su') {
+    await suAudit(req, 'ok', { key, old_value: out.old, new_value: out.setting.value, via });
+  }
   if (out.changed && key === 'storage_provider') await require('../services/documentSourceService').refreshConfigured(req.db);   // D3e: the writers read the cached value
   return out;
 }
@@ -378,7 +444,9 @@ function writeVia(auth, entry) {
 const mayWrite = (auth, entry) => writeVia(auth, entry) !== null;
 
 function canEdit(auth, entry) {
-  return reg.editOf(entry) === 'ui' && !CONSOLE_KINDS.includes(entry.kind) && mayWrite(auth, entry);
+  if (CONSOLE_KINDS.includes(entry.kind) || !mayWrite(auth, entry)) return false;
+  const posture = reg.editOf(entry);
+  return posture === 'ui' || (posture === 'su' && suSelf(auth));
 }
 
 /** ROW.also_write: the alsoWrite capability this caller edits the key through. */
@@ -427,7 +495,7 @@ router.get('/api/app-settings', jwtOrApiKey, async (req, res) => {
         options: e.options ? e.options.slice() : null, label: e.label || key, description: e.desc || null,
         sort_order: e.sort == null ? null : e.sort, edit: reg.editOf(e), page: e.page || null, editor: e.editor || null, env: e.env || null,
         required: e.required === true, can_edit: canEdit(auth, e), also_write: alsoWriteOf(auth, e),
-        category: sec ? sec.title : null,
+        confirm_on: e.confirmOn || null, category: sec ? sec.title : null,
       });
     }
     if (variables) {
@@ -438,7 +506,7 @@ router.get('/api/app-settings', jwtOrApiKey, async (req, res) => {
           registered: false, kind: 'variable', home: 'firm', section: 'variables', type: row.type,
           options: null, label: row.label || row.key, description: row.description == null ? null : row.description,
           sort_order: row.sort_order == null ? null : Number(row.sort_order), edit: 'ui', editor: null, env: null,
-          required: false, can_edit: caps.firm, also_write: null, category: row.category == null ? null : row.category,
+          required: false, can_edit: caps.firm, also_write: null, confirm_on: null, category: row.category == null ? null : row.category,
         });
       }
     }
@@ -638,3 +706,4 @@ router.post('/api/app-settings', staffGate, async (req, res) => {
 module.exports = router;
 
 module.exports.validateByType = validateByType; // the registry's own — exported for existing tests
+module.exports._suSelf = suSelf; // for tests/appSettingsGate.test.js

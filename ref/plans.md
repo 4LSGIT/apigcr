@@ -943,14 +943,41 @@ time-limited), never a bypass account.
       tenant's text that leaves its store: the firm setting
       `alert_auto_send_to_operator` (Firm settings, routing; off unless
       exactly `1`, no row = off; a sealed code run may not change it, as
-      every `alert_` setting). WHO MAY SET IT (the arc manager's stricter
-      default, 2026-12-31, told to Fred): a superuser only, from the SU
-      db console — the registry's `edit: 'console'`, so the settings
-      route refuses every writer (a `firm.settings` holder, an API key,
-      the internal credential, an AI user, a superuser's own PUT) with
-      one sentence, automation may not write it, and the Firm page shows
-      it read-only. A switch on the Firm page that a superuser presses is
-      not built. While it is on, the firm's sweep
+      every `alert_` setting). WHO MAY SET IT (Fred's ruling of
+      2026-12-31: pressable, by a superuser): a superuser only, on the
+      Firm page — the registry's `edit: 'su'`, so the settings route
+      (PUT and restore) writes it only for a superuser's own sign-in
+      with step-up elevation and refuses every other writer (a
+      `firm.settings` holder, `it`, an API key, the internal credential,
+      an AI user, View-as) with one sentence and no statement on
+      `app_settings` (the refusal itself is an `admin_audit_log` row);
+      automation may
+      not write it and a Casey card naming it is refused at proposal and
+      at claim. Through the route the value is exactly `0` or `1` (the
+      db console stores whatever is typed; the sweep reads on only for
+      a trimmed `1`). Each change writes an
+      `app_settings_versions` row and an `admin_audit_log` row. The Firm
+      page draws a switch for a superuser (saved at once; ON asks first)
+      and a read-only value for everyone else. The SU db console still
+      writes it for a superuser and leaves no version row. Open: a
+      restore of a version whose old value was "no row" answers 400
+      (blank is not `0` or `1`), and the page offers no Restore for it.
+      Open too: the platform operator's own seeded user in a provisioned
+      tenant (`services/platform/provisionTenant.js`: users row 1,
+      username `operator`, role su, enabled by `tenants.js
+      operator-login`) is a superuser to this gate, so the operator
+      could give the firm's consent itself. Nothing marks that row but
+      its id and its username — `user_type` is 1, there is no column
+      and no token claim, and the wired tenant's own user 1 is a real
+      person — so refusing it needs a marker first (a `users` column or
+      a user kind, set by the seed).
+      The two columns' schema comments describe both sends once
+      `scripts/systemAlertsSentToOperatorComments.js` has run on a
+      schema (comment-only, `ALGORITHM=INSTANT`; record in
+      `ref/migrations/2026-12-31_system_alerts_sent_to_operator_comments.sql`);
+      after it, the first migration's own CHECK reads NO-GO there
+      ("comment differs from the migration file"), which is expected.
+      While it is on, the firm's sweep
       (`lib/alerting.js` `_autoSendToOperator`, the last step of
       `runErrorSweep`, whatever the firm's own digest did) mails ONE
       operator notice of kind `alert_auto` per sweep. WHAT IT SENDS: the

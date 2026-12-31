@@ -19,7 +19,9 @@
  *                 of one page load: the credential / sequence lists, ONE GET
  *                 each, made only when a row of that type is drawn
  *     editors,    optional { <ROW.editor>: (row, ctx) → editor | null } (below)
- *     confirm,    optional async (title, text) → boolean; default window.confirm
+ *     confirm,    optional async (title, text, okLabel?) → boolean; default
+ *                 window.confirm. okLabel names the confirming button when it
+ *                 is not a restore ('Turn on')
  *     empty,      optional text shown when there are no rows
  *     onDirty,    optional () → void — after anything that may change isDirty()
  *   });
@@ -86,9 +88,22 @@
  * shell's window.top.loadFirmData() runs once: the shell's own surfaces (the Cases-tab type filter, the Events
  * filter, firm logo / phone) re-read firmData. can_edit false: the value as
  * text, no controls; edit
- * 'console' says it is changed from the SU db console. A row whose ROW.editor
+ * 'console' says it is changed from the SU db console; edit 'su' says only a
+ * superuser can change it. A row whose ROW.editor
  * names no editor the page passed is shown read-only (a key with a dedicated
  * editor is never edited blind from a plain row).
+ *
+ * A SUPERUSER'S SWITCH (ROW.edit 'su', type bool, can_edit — the server says
+ * so for a superuser's own sign-in only): the checkbox SAVES AT ONCE, by
+ * itself, and is never part of save(): it is never dirty. Turning it on asks
+ * first — confirm('Turn this on?', ROW.confirm_on, 'Turn on') when the row
+ * carries a confirm_on; cancel leaves it off and sends nothing. Turning it off
+ * asks nothing. While the PUT is out the checkbox is disabled (the shell's
+ * apiSend asks for the superuser's password when the server wants the
+ * step-up). A refusal or a failure puts the checkbox back on the stored value
+ * and says why on the status line. Its History lists the changes and offers no
+ * restore: the switch is the one way to change it, so the question is always
+ * asked.
  *
  * EDITORS: editors[ROW.editor](row, ctx) builds a dedicated control for that
  * key (the Firm tab's Dropbox folder templates). ctx = { doc, id, changed() }:
@@ -359,6 +374,35 @@
     return { el: lab, focusId: ctx.id, get: function () { return cur; } };
   }
 
+  /** A superuser's switch (edit 'su'): saves at once through ctx.commit(value, revert) and always reports the
+   *  stored string, so it is never dirty. Turning it on asks first (ctx.ask), when the row says what to ask. */
+  function suSwitchControl(ctx, s, row) {
+    var doc = ctx.doc;
+    var on0 = s.trim() === '1';
+    var cb = mk(doc, 'input');
+    cb.type = 'checkbox';
+    cb.id = ctx.id;
+    cb.checked = on0;
+    var lab = mk(doc, 'label', 'ycsr-toggle');
+    lab.appendChild(cb);
+    lab.appendChild(mk(doc, 'span', 'ycsr-toggle-txt', boolText(s)));
+    var busy = false;                                    // one question, one request at a time
+    function back() { cb.checked = on0; cb.disabled = false; busy = false; }
+    cb.addEventListener('change', function () {
+      var want = cb.checked;
+      if (busy || want === on0) return;
+      var focused = doc.activeElement === cb;             // a keyboard press: the redrawn switch gets the focus back
+      busy = true;
+      cb.disabled = true;
+      var asked = want && row.confirm_on ? ctx.ask('Turn this on?', String(row.confirm_on), 'Turn on') : Promise.resolve(true);
+      asked.then(function (ok) {
+        if (!ok) { back(); return; }
+        return ctx.commit(want ? '1' : '0', back, focused);
+      }, back);
+    });
+    return { el: lab, focusId: ctx.id, get: function () { return s; } };
+  }
+
   /** A select: blank (none when the row is required — a blank stored value
    *  shows a disabled "Choose…"), then the kept stored value (if not
    *  offered), then opts. */
@@ -622,6 +666,25 @@
       it.dom.status.textContent = msg || '';
       it.dom.status.className = 'ycsr-status' + (kind ? ' ' + kind : '');
     }
+    /** A control that saves by itself (a superuser's switch): PUT now; the row is redrawn from the answer, or
+     *  `revert` puts the control back and the status line says why. A row the view no longer holds (setRows ran
+     *  while the request was out) is not drawn back: redraw() refuses it. */
+    function commitNow(it, value, revert, refocus) {
+      setStatus(it, 'Saving…', '');
+      return Promise.resolve()
+        .then(function () { return api('/api/app-settings/' + encodeURIComponent(it.row.key), 'PUT', { value: value }); })
+        .then(function (r) {
+          adopt(it, r && r.setting, value, true);
+          setStatus(it, 'Saved', 'ok');
+          // The redraw replaced the control the person was on. Give the new one the focus, unless they moved on.
+          var at = doc.activeElement, next = refocus && it.ctl && it.ctl.focusId ? doc.getElementById(it.ctl.focusId) : null;
+          if (next && (!at || at === doc.body || !at.isConnected)) next.focus();
+          onDirty();
+        }, function (e) {
+          revert();
+          setStatus(it, errMsg(e, 'Not changed'), 'err');
+        });
+    }
     function changed(it) {
       if (it.dom) {
         it.dom.el.classList.toggle('is-dirty', dirty(it));
@@ -648,12 +711,16 @@
       var main = mk(doc, 'div', 'ycsr-main');
 
       var ctl = null, canEdit = editable(row), roNote = null;
-      var ctx = { doc: doc, id: id, required: required, users: users(), lk: lk, pending: pending, changed: function () { changed(it); } };
+      var ctx = { doc: doc, id: id, required: required, users: users(), lk: lk, pending: pending, changed: function () { changed(it); },
+        ask: function (title, text, okLabel) { return Promise.resolve().then(function () { return confirmFn(title, text, okLabel); }); },
+        commit: function (value, revert, refocus) { return commitNow(it, value, revert, refocus); } };
+      var suSwitch = canEdit && row.edit === 'su' && row.type === 'bool' && !row.editor;
       if (canEdit && row.editor) {
         var f = editors[row.editor];
         if (typeof f !== 'function') { canEdit = false; roNote = 'This setting has its own editor; it is not changed here.'; }
         else ctl = f(row, { doc: doc, id: id, changed: ctx.changed }) || null;
       }
+      if (suSwitch) ctl = suSwitchControl(ctx, s, row);
       if (canEdit && !ctl) ctl = defaultControl(ctx, row, s);
       if (canEdit) {
         main.appendChild(ctl.el);
@@ -671,7 +738,10 @@
       var hints = mk(doc, 'div', 'ycsr-hints');
       if (!canEdit) {
         hints.appendChild(mk(doc, 'span', 'yc-hint ycsr-posture', row.edit === 'console'
-          ? 'Changed from the SU db console only.' : row.edit === 'page' ? 'Changed in ' + row.page + '.' : (roNote || 'Read-only — you can see it here but not change it.')));
+          ? 'Changed from the SU db console only.' : row.edit === 'page' ? 'Changed in ' + row.page + '.'
+            : row.edit === 'su' ? 'Only a superuser can change this, signed in as themselves.' : (roNote || 'Read-only — you can see it here but not change it.')));
+      } else if (suSwitch) {
+        hints.appendChild(mk(doc, 'span', 'yc-hint ycsr-posture', 'Only a superuser can change this. It is saved as soon as you switch it; you may be asked for your password.'));
       }
       if (row.env) hints.appendChild(mk(doc, 'span', 'yc-hint ycsr-env', 'Blank falls back to the ' + row.env + ' environment variable.'));
       var unset = null;
@@ -702,6 +772,7 @@
       el.appendChild(main);
       el.appendChild(hist);
       it.ctl = canEdit ? ctl : null;
+      it.noRestore = suSwitch;
       it.dom = { el: el, status: status, hist: hist, histBtn: histBtn, upd: upd, unset: unset };
       return el;
     }
@@ -781,6 +852,7 @@
         (Object.prototype.hasOwnProperty.call(VIA, v.changed_via) ? VIA[v.changed_via] : String(v.changed_via == null ? '' : v.changed_via))));
       d.appendChild(line);
       var oldv = v.old_value == null ? '' : String(v.old_value);
+      if (it.noRestore) return d;                         // a superuser's switch: changed by the switch only
       if (oldv === stored(it.row)) {
         d.appendChild(mk(doc, 'span', 'yc-hint ycsr-ver-cur', 'The value before this change is the current one.'));
       } else {

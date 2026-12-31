@@ -237,7 +237,7 @@ function rowsSection(def, rows, lookups) {
       body.appendChild(host);
       this.view = window.ycSettingRows.create({
         container: host, rows, api, users: firmUsers, lookups,
-        confirm: (title, text) => ask(title, text, 'Restore'),
+        confirm: (title, text, okLabel) => ask(title, text, okLabel || 'Restore'),
         empty: 'Nothing to set here.',
         onDirty: () => { this.status(); Page.syncTopbar(); },
       });

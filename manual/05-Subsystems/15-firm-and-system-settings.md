@@ -108,7 +108,7 @@ first.
 |---|---|
 | **Firm identity** | Name, logo, phone, website, office email, mailing address, signing attorney — on generated documents and client-facing pages |
 | **Senders** | The automations address, the default sender, the firm's email domains, the default and staff text lines |
-| **Notifications & routing** | Where IT and system alerts go, whether the text of the firm's error alerts is also sent to YisraCase support automatically (*Send error alerts to YisraCase support automatically* — off unless the firm turns it on; shown read-only, a superuser sets it from the SU db console; see [System Alerts](../08-Admin-Tools/04-system-alerts.md#sending-error-alerts-to-the-operator-automatically)), the catch-all inbox, and who gets office alerts, billing tasks, appointment follow-ups, the events digest, the website-lead summary (*Lead summary recipients*), which workflows' runs the [Leads](../01-YisraCase-overview/18-leads.md) page lists (*Lead workflows*) and which case field holds a lead's channel (*Lead channel field*), and the review notice for documents filed from Comms (*Emailed documents review*); the payment-failure drip cooldown |
+| **Notifications & routing** | Where IT and system alerts go, whether the text of the firm's error alerts is also sent to YisraCase support automatically (*Send error alerts to YisraCase support automatically* — off unless the firm turns it on; a switch only a superuser can press, signed in as themselves, saved as soon as it is switched and read-only for everyone else; see [System Alerts](../08-Admin-Tools/04-system-alerts.md#sending-error-alerts-to-the-operator-automatically)), the catch-all inbox, and who gets office alerts, billing tasks, appointment follow-ups, the events digest, the website-lead summary (*Lead summary recipients*), which workflows' runs the [Leads](../01-YisraCase-overview/18-leads.md) page lists (*Lead workflows*) and which case field holds a lead's channel (*Lead channel field*), and the review notice for documents filed from Comms (*Emailed documents review*); the payment-failure drip cooldown |
 | **Client self-service & booking** | What a client may do from their manage link (cancel, reschedule, rebook), the cutoff and horizon, and the texts sent. The firm's hours, closed days and minutes around sunset are shown here and changed in [Availability Manager](../03-YisraFlow/07-calendar-service.md#changing-the-days) |
 | **Document storage** | Where the firm's documents live (*Documents live in* — Dropbox today; the credential it connects with is under System → Integrations); the folder templates (a case folder per stage; optionally a folder per contact) and the "unsorted" folders for uploads, forms, generated and signed documents and unfiled court documents; what Comms' File attachments may file (below) |
 | **E-Sign** | Test mode, the default reminder sequence, and the credit balance and its low-credit alert |
@@ -275,6 +275,22 @@ Every change made here is recorded — who, when, the value before and after.
 A setting's **History** lists them, newest first; **Restore this value** puts
 back the value from before that change (and is itself recorded). Secrets are
 never in the history.
+
+## Settings only a superuser can switch
+
+A few settings are a superuser's alone even though they sit on a page other
+people can edit — today one: **Send error alerts to YisraCase support
+automatically** (Firm → Notifications & routing). For a superuser signed in
+as themselves it is a switch that **saves as soon as it is switched**,
+outside the page's Save; YisraCase may ask for their password first.
+Switching it on asks once before anything is saved; switching it off asks
+nothing; a save that is refused or fails puts the switch back. The switch
+stores `1` or `0` and nothing else (the SU database console stores whatever
+is typed). Everyone else sees the value read-only with
+"Only a superuser can change this, signed in as themselves." Its History
+lists every change, without **Restore this value**. A superuser can still
+change it from the SU database console, but a change made there is not in
+the History.
 
 ## Automation variables
 

@@ -144,3 +144,29 @@ test('B3 at claim: the resolved path must DISPATCH to the pinned row — two rou
   // A CONCRETE path with a body-only reference pins by DISPATCH, not by structure: /api/_pin/abc was checked at proposal as /api/_pin/:slug and stays there (a structural pin would pick the first same-shape row and refuse a valid step).
   expect(refs.resolveStep({ method: 'PATCH', path: '/api/_pin/abc', body: '{"x":"$1.v"}', tier: 1 }, new Map([[1, { status: 'applied', result: { v: 7 } }]]), ctx)).toEqual({ ok: true, path: null, body: '{"x":7}', route: '/api/_pin/:slug' });
 });
+
+// Tenancy E2: a superuser-only setting (lib/settingsRegistry.js posture `su`) is never written from a card. A key
+// written out is refused at proposal (tests/caseyApiWrite.test.js); this is the claim, where a `$N` reference in the
+// key's place is filled in — and where a card stored before the rule existed is judged again.
+test('resolveStep: a superuser-only setting is refused at claim, whether its key was written out or came from an earlier step', () => {
+  const SU = { type: 'jwt', userId: 6, username: 'IT', roles: ['su'] };
+  const KEY = 'alert_auto_send_to_operator';
+  const REASON = 'this setting is changed only by a superuser, signed in as themselves, in its own editor — never from a card';
+  const earlier = new Map([[1, { status: 'applied', result: { key: KEY, shout: KEY.toUpperCase(), other: 'firm_name' } }]]);
+  const ctx = { cat, auth: SU, cardTier: 3 };
+  for (const [method, p, body] of [
+    ['PUT', `/api/app-settings/${KEY}`, '{"value":"1"}'],
+    ['PUT', '/api/app-settings/$1.key', '{"value":"1"}'],
+    ['PUT', '/api/app-settings/$1.shout', '{"value":"1"}'],
+    ['POST', `/api/app-settings/${KEY}/restore`, '{"version_id":1}'],
+    ['POST', '/api/app-settings/$1.key/restore', '{"version_id":1}'],
+    ['PUT', `/api/app-settings/${KEY}?x=1`, '{"value":"1"}'],            // a query string does not hide the key
+    ['PUT', '/api/app-settings/$1.key?x=1', '{"value":"1"}'],
+  ]) {
+    expect([p, refs.resolveStep({ method, path: p, body, tier: 2 }, earlier, ctx)]).toEqual([p, { ok: false, ref: null, reason: REASON }]);
+  }
+  // an ordinary setting still resolves, by reference and written out
+  expect(refs.resolveStep({ method: 'PUT', path: '/api/app-settings/$1.other', body: '{"value":"x"}', tier: 2 }, earlier, ctx))
+    .toEqual({ ok: true, path: '/api/app-settings/firm_name', body: null, route: '/api/app-settings/:key' });
+  expect(refs.resolveStep({ method: 'PUT', path: '/api/app-settings/firm_name', body: '{"value":"x"}', tier: 2 }, earlier, ctx)).toEqual({ ok: true, path: null, body: null, route: null });
+});

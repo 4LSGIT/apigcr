@@ -4955,7 +4955,7 @@ per key its `kind` (firm · vocab · system · secret · state · access ·
 retired), ONE editor `home`, `section`, `type` (the validator + control:
 string, template, number, bool, email, csv, phone, url, json, json_array,
 date, enum + `options`, and the picker types user · user_csv · credential ·
-sequence, plus duration), `edit` posture (`ui` | `console`), `env` (the
+sequence, plus duration), `edit` posture (`ui` | `console` | `page` | `su`), `env` (the
 firmConfig fallback), `editor` (a dedicated editor renders it), `required`
 (blank refused) and `automation: true` (automation may write it). The row in
 `app_settings` keeps only the VALUE; its category / label / description /
@@ -5004,6 +5004,39 @@ api_key · create · restore) commit in ONE transaction; GET `/:key/history`
 version's OLD value; same checks as PUT). Secrets are never written there:
 the routes never write a secret. `firmConfig.invalidate()` after a change.
 The restore route is on the sync bus (yc-sync MATCHERS, `setting:<key>`).
+
+**Posture `su` — a superuser's switch.** A key with `edit: 'su'` sits on its
+home's page and is written by a superuser alone: `authorize()` →
+`requireSuSelf` on PUT and restore, after the sealed-run refusal and before
+the home's capability check.
+`suSelf` = `isSuperuser(auth)` (a staff JWT, role su, not the AI user) and no
+View-as, no impersonator, no MCP grant; anyone else gets 403 "<label> is
+changed only by a superuser, signed in as themselves", no statement on
+`app_settings`, and one audit row (`admin_audit_log`, tool `app_settings`,
+`rejected_not_su`). Then
+step-up: without a valid `X-SU-Elevation` the answer is 401 `{ code:
+'elevation_required' }` (`rejected_no_elevation`), which the shell's
+`apiSend` answers with the password prompt and one retry. A change writes its
+`app_settings_versions` row and an `ok` audit row (key, old, new, via). A
+`bool` key of this posture validates as EXACTLY `'0'` or `'1'` — no trim, no
+blank — so restoring a version whose old value was NULL is a 400.
+`assertSuPosture` (at load) refuses the posture on a key that is
+`automation: true`, of a kind other than firm / vocab / system, or in a home
+with no write capability. GET rows: `can_edit` true only for `suSelf`, plus
+`confirm_on` (the registry's `confirmOn`: the sentence the page asks before
+switching ON). History is read under the home's capability, as any key's.
+Casey: a card step naming such a key is refused in `api_write` (proposal) and
+`cardRefs.resolveStep` (claim) by `caseySensitivity.superuserOnlySetting` —
+a card runs in the browser as the person, so the route cannot tell it from a
+press; it folds case and trailing spaces only, so a key path that does not
+decode to plain printable ASCII is refused whatever it names (MySQL's
+collation folds accents too). OPEN: the seeded `operator` user of a
+provisioned tenant (users row 1, role su) passes `suSelf` like any
+superuser — nothing in the auth object or the `users` row marks it but its
+id and username (plans.md). Page (`public/js/ycSettingRows.js` `suSwitchControl`): a checkbox that
+saves at once through `commitNow`, never joins the page's dirty set, asks
+`confirm_on` only when turning ON, reverts on refusal, and whose History
+offers no Restore. One key today: `alert_auto_send_to_operator` (§40).
 
 **Automation (§5).** set_setting / update_db: a registered key only with
 `automation: true` (today `clio_login_code`, written by phone-ingest rule 4 —
@@ -7343,9 +7376,10 @@ host list's time limit are per tenant and unchanged.
   KIND `alert_auto` (tenancy E2; the ruling's second thing): while a firm's
   own setting `alert_auto_send_to_operator` is exactly `1` (read from its
   database at each sweep; no row = off; kind firm, home firm, routing,
-  `edit: 'console'` — a superuser's to set, from the SU db console: the
-  settings route refuses every writer and the Firm page shows it read-only;
-  an `alert_` key, so refused to a sealed run), the LAST step of its
+  `edit: 'su'` (§32) — a superuser's to switch, on the Firm page, signed in
+  as themselves with step-up; the route stores exactly `0` or `1`; every other
+  writer refused; an `alert_` key, so refused to a sealed run; the SU db
+  console still writes it and leaves no version row), the LAST step of its
   `runErrorSweep` (`lib/alerting.js` `_autoSendToOperator`; not on a dry
   run; after the digest and the heartbeat, whatever the digest did) mails
   ONE notice: its `system_alerts` rows of severity `error` / `critical` with

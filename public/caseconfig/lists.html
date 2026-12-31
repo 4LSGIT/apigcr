@@ -275,7 +275,7 @@ const Page = {
     if (!this.view) {
       this.view = window.ycSettingRows.create({
         container: host, rows, api, users: firmUsers, editors: EDITORS,
-        confirm: (title, text) => ask(title, text, 'Restore'),
+        confirm: (title, text, okLabel) => ask(title, text, okLabel || 'Restore'),
         empty: 'No lists to show.',
         onDirty: () => { this.status(); this.syncTopbar(); },
       });

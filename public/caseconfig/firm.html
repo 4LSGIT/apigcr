@@ -1883,7 +1883,7 @@ function settingsSection(def) {
         container: this.body.querySelector('.fm-set-rows'),
         rows, api, users: firmUsers, lookups: lookups || undefined,
         editors: { storageFolders: storageFoldersEditor },
-        confirm: (title, text) => ask(title, text, 'Restore'),
+        confirm: (title, text, okLabel) => ask(title, text, okLabel || 'Restore'),
         empty: this.id === 'variables' ? 'No automation variables yet.' : 'Nothing to set here.',
         onDirty: () => { this.status(); Page.syncTopbar(); },
       });

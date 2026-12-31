@@ -291,69 +291,355 @@ describe('GET /api/app-settings stays on jwtOrApiKey', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// alert_auto_send_to_operator (tenancy E2): a superuser's to set, nobody else's
+// alert_auto_send_to_operator (tenancy E2): a superuser's to switch, nobody else's
 // ─────────────────────────────────────────────────────────────────────────────
 // The key sends the TEXT of a firm's alerts out of the firm. Reading System
 // Alerts and sending one by hand are a superuser's own sign-in with step-up,
-// so the switch is held to the same: `edit: 'console'` in the registry. This
-// route refuses EVERY writer with one fixed sentence, before any app_settings
-// statement; the only way in is the SU db console, whose guard is a
-// superuser's own JWT plus the step-up (lib/auth.superuser.js).
-describe('alert_auto_send_to_operator is written by nobody through this route', () => {
+// so the switch is held to the same: `edit: 'su'` in the registry (Fred's
+// ruling 2026-12-31: pressable, by a superuser). The route lets ONE writer
+// through, on PUT and on restore: a superuser's own JWT carrying a live
+// step-up. Every other writer gets one fixed sentence before any
+// app_settings statement.
+describe('alert_auto_send_to_operator is switched by a superuser only (posture su)', () => {
+  const apiKeys = require('../lib/apiKeys');
+  const su = require('../lib/auth.superuser');
+  const reg = require('../lib/settingsRegistry');
   const KEY = 'alert_auto_send_to_operator';
-  const SENTENCE = { status: 'error', message: 'Send error alerts to YisraCase support automatically is changed from the SU db console only' };
-  const WRITERS = [
-    ['a firm.settings holder (admin role)', () => bearer({ sub: 7, username: 'adm', roles: ['staff', 'admin'] })],
-    ['the it role', () => bearer({ sub: 6, username: 'IT', roles: ['staff', 'it'] })],
-    ['a superuser\'s own sign-in', () => bearer({ sub: 6, username: 'IT', roles: ['it', 'admin', 'su'] })],
-    ['an AI user holding every role', () => bearer({ sub: 9, username: 'ai', user_type: 2, roles: ['staff', 'admin', 'it', 'su'] })],
-    ['the internal credential (x-api-key)', () => ({ 'x-api-key': process.env.INTERNAL_API_KEY })],
+  const URL = `/api/app-settings/${KEY}`;
+  const SENTENCE = { status: 'error', message: 'Send error alerts to YisraCase support automatically is changed only by a superuser, signed in as themselves' };
+  const STEP_UP = { error: 'Elevation required — confirm your password to use superuser tools.', code: 'elevation_required' };
+  const SCOPED = 'yck_' + 'g'.repeat(22);     // secret-scan: allow (a made-up key of the test's own table)
+  const ROUTE_ONLY = 'yck_' + 'h'.repeat(22); // secret-scan: allow
+  const SU = { sub: 6, username: 'IT', user_type: 1, roles: ['it', 'admin', 'su'] };
+  const elev = (userId = 6) => ({ 'x-su-elevation': su.mintElevationToken(userId) });
+  const suHeaders = () => Object.assign(bearer(SU), elev());
+
+  // One firm's app_settings row for the key (absent when `value` is undefined), its versions, the api_keys table
+  // and the two audit tables. Any other statement throws.
+  // `loose`: the row and its versions answer ANY asked key — a collation that calls the asked spelling equal to the stored one.
+  function suDb({ value, versions = [], key = KEY, loose = false } = {}) {
+    const st = { row: value === undefined ? null : { key: key, value, is_secret: 0, is_editable: 1, type: null, updated_at: '2026-12-31 10:00:00' },
+      versions: versions.map((v) => ({ ...v })), admin: [] };
+    const keys = {
+      [apiKeys.hashKey(SCOPED)]: { id: 21, label: 'firm-bot', revoked_at: null, expires_at: null, scopes: ['firm.settings'] },
+      [apiKeys.hashKey(ROUTE_ONLY)]: { id: 22, label: 'route-bot', revoked_at: null, expires_at: null, scopes: ['route:/api/app-settings'] },
+    };
+    const calls = [];
+    const query = async (sql, params = []) => {
+      const norm = String(sql).replace(/\s+/g, ' ').trim();
+      calls.push({ sql: norm, params });
+      if (/^INSERT INTO jwt_api_audit_log/.test(norm)) return [{ affectedRows: 1 }];
+      if (/^INSERT INTO admin_audit_log/.test(norm)) {
+        st.admin.push({ tool: params[0], userId: params[1], username: params[2], route: params[3], method: params[4], status: params[5], details: params[10] == null ? null : JSON.parse(params[10]) });
+        return [{ affectedRows: 1 }];
+      }
+      if (/FROM api_keys WHERE key_hash/.test(norm)) { const r = keys[params[0]]; return [r ? [{ ...r }] : []]; }
+      if (/^UPDATE api_keys SET last_used_at/.test(norm)) return [{ affectedRows: 1 }];
+      if (/^SELECT id, old_value FROM app_settings_versions WHERE id = \? AND setting_key = \?$/.test(norm)) {
+        return [st.versions.filter((v) => v.id === params[0] && (loose || params[1] === key)).map((v) => ({ id: v.id, old_value: v.old_value }))];
+      }
+      if (/^INSERT INTO app_settings_versions \(setting_key, old_value, new_value, changed_by, changed_via\)/.test(norm)) {
+        st.versions.push({ id: st.versions.length + 1, setting_key: params[0], old_value: params[1], new_value: params[2], changed_by: params[3], changed_via: params[4] });
+        return [{ affectedRows: 1 }];
+      }
+      if (/^UPDATE app_settings SET `value` = \? WHERE `key` = \?$/.test(norm) && params[1] === key) { st.row.value = params[0]; return [{ affectedRows: 1 }]; }
+      if (/^INSERT INTO app_settings \(`key`, `value`, is_secret, is_editable\) VALUES \(\?, \?, 0, 1\)$/.test(norm) && params[0] === key) {
+        st.row = { key: key, value: params[1], is_secret: 0, is_editable: 1, type: null, updated_at: '2026-12-31 11:00:00' };
+        return [{ affectedRows: 1 }];
+      }
+      if (/FROM app_settings WHERE `key` IN \(\?\)/.test(norm)) return [st.row && params[0].includes(key) ? [{ ...st.row, category: null, label: null, description: null, sort_order: null }] : []];   // GET
+      if (/FROM app_settings WHERE `key` = \?/.test(norm)) return [st.row && (loose || params[0] === key) ? [{ ...st.row }] : []];   // another key: no row
+      throw new Error('unscripted query: ' + norm);
+    };
+    const db = { calls, st, query,
+      getConnection: async () => ({ query, beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release: () => {}, destroy: () => {} }) };
+    db.withTransaction = (fn, opts) => withTransaction(db, fn, opts);
+    return db;
+  }
+  // call() with this section's database: the same bounded request, the same real router.
+  function hit(db, method, urlPath, { headers = {}, body, run = false, auth = null } = {}) {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { req.db = db; if (run) req.codeRun = Object.freeze({ id: 41, userId: 6 }); next(); });
+    app.use(require('../routes/api.appSettings'));
+    return new Promise((resolve, reject) => {
+      const server = app.listen(0, () => {
+        const payload = body === undefined ? null : JSON.stringify(body);
+        const req = http.request({ port: server.address().port, path: urlPath, method,
+          headers: Object.assign(payload ? { 'content-type': 'application/json' } : {}, headers) }, (res) => {
+          let data = '';
+          res.on('data', (c) => (data += c));
+          res.on('end', () => { server.closeAllConnections(); server.close(); resolve({ status: res.statusCode, body: JSON.parse(data || '{}'), db }); });
+        });
+        req.setTimeout(4000, () => req.destroy(new Error(`no answer from ${method} ${urlPath} in 4 s`)));
+        req.on('error', (e) => { server.closeAllConnections(); server.close(); reject(e); });
+        if (payload) req.write(payload);
+        req.end();
+      });
+    });
+  }
+  const put = (db, headers, value = '1', extra = {}) => hit(db, 'PUT', URL, { headers, body: { value }, ...extra });
+  const restore = (db, headers, extra = {}) => hit(db, 'POST', `${URL}/restore`, { headers, body: { version_id: 1 }, ...extra });
+  const OLD_ON = [{ id: 1, old_value: '1', new_value: '0' }];   // version 1 replaced '1': restoring it switches the key ON
+
+  afterEach(() => { delete process.env.SU_STEPUP; });
+
+  // Every writer that is NOT a superuser's own sign-in. Each carries a live step-up token for its own user id where
+  // it has one, so the refusal is the caller's, never a missing step-up.
+  const REFUSED = [
+    ['a firm.settings holder (admin role)', () => Object.assign(bearer({ sub: 7, username: 'adm', roles: ['staff', 'admin'] }), elev(7))],
+    ['the it role', () => Object.assign(bearer({ sub: 6, username: 'IT', roles: ['staff', 'it'] }), elev())],
+    ['an AI user holding every role', () => Object.assign(bearer({ sub: 9, username: 'ai', user_type: 2, roles: ['staff', 'admin', 'it', 'su'] }), elev(9))],
+    ['the internal credential (a NULL-scope x-api-key)', () => Object.assign({ 'x-api-key': process.env.INTERNAL_API_KEY }, elev())],
+    ['an API key scoped to firm.settings', () => Object.assign({ 'x-api-key': SCOPED }, elev())],
+    ['a superuser under live View-as', () => Object.assign(bearer({ ...SU, view_as: true, view_as_mode: 'live', act: { sub: 6, username: 'IT' } }), elev())],
+    ['a legacy "authorized - SU" token with no roles claim', () => Object.assign({ authorization: 'Bearer ' + jwt.sign({ sub: 6, username: 'IT', user_type: 1, user_auth: 'authorized - SU', aud: 'staff', ver: 1 }, SECRET, { expiresIn: '1h' }) }, elev())],
   ];
 
-  test('the registry: a firm setting on the firm page, console posture, off by default, closed to automation', () => {
-    const reg = require('../lib/settingsRegistry');
+  test('the registry: a firm setting on the firm page, posture su, off by default, closed to automation, with the question it asks', () => {
     const e = reg.get(KEY);
-    expect([e.kind, e.home, e.section, reg.editOf(e), reg.defaultOf(KEY)]).toEqual(['firm', 'firm', 'routing', 'console', '0']);
+    expect([e.kind, e.home, e.section, e.type, reg.editOf(e), reg.defaultOf(KEY)]).toEqual(['firm', 'firm', 'routing', 'bool', 'su', '0']);
     expect(reg.automationMayWrite(KEY, 0).ok).toBe(false);
     expect(e.automation).not.toBe(true);
-    expect(e.desc).toContain('Only a superuser can turn this on or off, from the SU database console');
+    expect(e.alsoWrite).toBeUndefined();
+    expect(e.confirmOn).toBe('The text of this firm\'s error and critical system alerts will be emailed to the platform operator (YisraCase support) automatically after each alert sweep, until this is switched off. That text may quote names and details from this firm\'s records.');
+    expect(e.desc).toContain('Only a superuser can switch this, here, signed in as themselves (YisraCase may ask for their password first)');
+    expect(e.desc).not.toMatch(/console/i);
+    // it is the only key of the posture today: a second one is a deliberate review of this file
+    expect(Object.keys(reg.SETTINGS).filter((k) => reg.editOf(reg.SETTINGS[k]) === 'su')).toEqual([KEY]);
+    expect([reg.suOnlyKey(KEY), reg.suOnlyKey('ALERT_auto_send_to_operator  '), reg.suOnlyKey('firm_name'), reg.suOnlyKey('nope'), reg.suOnlyKey(null)]).toEqual([true, true, false, false, false]);
   });
 
-  test.each(WRITERS)('PUT by %s → 403 with the fixed sentence, and no app_settings statement', async (_n, headers) => {
-    const r = await call('PUT', `/api/app-settings/${KEY}`, { headers: headers(), body: { value: '1' } });
+  test('the posture is refused at load on a key automation writes, on a kind no person edits, and in a home with no editor', () => {
+    const ok = { kind: 'firm', home: 'firm', section: 'routing', type: 'bool', edit: 'su', label: 'x', desc: 'x' };
+    expect(() => reg.assertSuPosture({ k: ok })).not.toThrow();
+    expect(() => reg.assertSuPosture({ k: { ...ok, edit: 'ui', automation: true } })).not.toThrow();
+    expect(() => reg.assertSuPosture({ k: { ...ok, automation: true } })).toThrow('settingsRegistry: k edit \'su\' is not allowed on an automation-writable key');
+    for (const kind of ['state', 'secret', 'access', 'retired']) expect(() => reg.assertSuPosture({ k: { ...ok, kind } })).toThrow(`settingsRegistry: k edit 'su' is not allowed on kind ${kind}`);
+    expect(() => reg.assertSuPosture({ k: { ...ok, home: 'console' } })).toThrow('settingsRegistry: k edit \'su\' is not allowed in home console');
+  });
+
+  test.each(REFUSED)('PUT by %s → 403 with the fixed sentence, no app_settings statement, and the refusal audited', async (_n, headers) => {
+    const db = suDb({ value: '0' });
+    const r = await put(db, headers());
     expect([r.status, r.body]).toEqual([403, SENTENCE]);
-    expect(settingsQueries(r.db)).toEqual([]);
-    expect(versioned(r.db)).toEqual([]);
+    expect(settingsQueries(db)).toEqual([]);
+    await flush();
+    expect(db.st.admin.map((a) => [a.tool, a.route, a.method, a.status])).toEqual([['app_settings', URL, 'PUT', 'rejected_not_su']]);
+    expect(db.st.row.value).toBe('0');
   });
 
-  test.each(WRITERS)('restore of an earlier value by %s → the same 403, and no app_settings statement', async (_n, headers) => {
-    const r = await call('POST', `/api/app-settings/${KEY}/restore`, { headers: headers(), body: { version_id: 1 } });
+  test.each(REFUSED)('restore to ON by %s → the same 403, no app_settings statement', async (_n, headers) => {
+    const db = suDb({ value: '0', versions: OLD_ON });
+    const r = await restore(db, headers());
     expect([r.status, r.body]).toEqual([403, SENTENCE]);
-    expect(settingsQueries(r.db)).toEqual([]);
+    expect(settingsQueries(db)).toEqual([]);
+    await flush();
+    expect(db.st.admin.map((a) => [a.method, a.status])).toEqual([['POST', 'rejected_not_su']]);
   });
 
-  test('a plain staff sign-in is refused too (it never held the page)', async () => {
-    const r = await call('PUT', `/api/app-settings/${KEY}`, { headers: bearer({ roles: ['staff'] }), body: { value: '1' } });
-    expect(r.status).toBe(403);
-    expect(writes(r.db)).toEqual([]);
+  test('a plain staff sign-in and a sign-in with no roles get the same sentence (never "needs the firm.settings permission")', async () => {
+    for (const roles of [['staff'], []]) {
+      const db = suDb({ value: '0' });
+      const r = await put(db, bearer({ roles }));
+      expect([r.status, r.body]).toEqual([403, SENTENCE]);
+      expect(settingsQueries(db)).toEqual([]);
+    }
   });
 
-  test.each(WRITERS.slice(0, 3))('creating it as a new variable by %s is refused: a registered key is never minted', async (_n, headers) => {
-    const r = await call('POST', '/api/app-settings', { headers: headers(), body: { key: KEY, value: '1' } });
+  test('an API key whose scopes do not name firm.settings is stopped at the mount, before the handler: 403, nothing read or written', async () => {
+    for (const send of [put, restore]) {
+      const db = suDb({ value: '0', versions: OLD_ON });
+      const r = await send(db, { 'x-api-key': ROUTE_ONLY });
+      expect(r.status).toBe(403);
+      expect(settingsQueries(db)).toEqual([]);
+      expect(db.st.row.value).toBe('0');
+    }
+  });
+
+  test('a sealed code run is refused before anything else, a superuser\'s own elevated sign-in included (the alert_ prefix rule)', async () => {
+    const runSettings = require('../lib/codeRunSettings');
+    expect(runSettings.refused(KEY)).toBe(true);
+    for (const send of [put, restore]) {
+      const db = suDb({ value: '0', versions: OLD_ON });
+      const r = await send(db, suHeaders(), ...(send === put ? ['1', { run: true }] : [{ run: true }]));
+      expect([r.status, r.body]).toEqual([403, { status: 'error', message: runSettings.MESSAGE }]);
+      expect(settingsQueries(db)).toEqual([]);
+      expect(db.st.admin).toEqual([]);
+    }
+  });
+
+  test('a superuser without a step-up → 401 elevation_required in the shape the shell answers with its password prompt; nothing read or written', async () => {
+    const WRONG_USER = { 'x-su-elevation': su.mintElevationToken(7) };
+    const STAFF_TOKEN = { 'x-su-elevation': tok(SU) };   // a session token is not a step-up
+    for (const extra of [{}, WRONG_USER, STAFF_TOKEN, { 'x-su-elevation': 'not-a-token' }]) {
+      for (const send of [put, restore]) {
+        const db = suDb({ value: '0', versions: OLD_ON });
+        const r = await send(db, Object.assign(bearer(SU), extra));
+        expect([r.status, r.body]).toEqual([401, STEP_UP]);
+        expect(settingsQueries(db)).toEqual([]);
+        await flush();
+        expect(db.st.admin.map((a) => [a.tool, a.userId, a.status])).toEqual([['app_settings', 6, 'rejected_no_elevation']]);
+      }
+    }
+  });
+
+  test('a superuser\'s own elevated sign-in switches it ON: row updated, ONE version row naming them, and the act audited', async () => {
+    const db = suDb({ value: '0' });
+    const r = await put(db, suHeaders(), '1');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ status: 'success', setting: { key: KEY, value: '1', updated_at: '2026-12-31 10:00:00' } });
+    expect(db.st.row.value).toBe('1');
+    expect(db.st.versions).toEqual([{ id: 1, setting_key: KEY, old_value: '0', new_value: '1', changed_by: 6, changed_via: 'ui' }]);
+    expect(db.st.admin).toEqual([{ tool: 'app_settings', userId: 6, username: 'IT', route: URL, method: 'PUT', status: 'ok',
+      details: { key: KEY, old_value: '0', new_value: '1', via: 'ui' } }]);
+  });
+
+  test('…and OFF again; with no row yet the first switch inserts it (old value NULL)', async () => {
+    const on = suDb({ value: '1' });
+    expect((await put(on, suHeaders(), '0')).status).toBe(200);
+    expect([on.st.row.value, on.st.versions.map((v) => [v.old_value, v.new_value, v.changed_by])]).toEqual(['0', [['1', '0', 6]]]);
+    const fresh = suDb();
+    expect((await put(fresh, suHeaders(), '1')).status).toBe(200);
+    expect([fresh.st.row.value, fresh.st.versions.map((v) => [v.old_value, v.new_value])]).toEqual(['1', [[null, '1']]]);
+    expect(fresh.st.admin.map((a) => a.details)).toEqual([{ key: KEY, old_value: null, new_value: '1', via: 'ui' }]);
+  });
+
+  test('an ordinary firm setting is not this posture: an admin changes it with no step-up, it is versioned, and no superuser audit row is written', async () => {
+    const db = suDb({ value: 'Old Name', key: 'firm_name' });
+    const r = await hit(db, 'PUT', '/api/app-settings/firm_name', { headers: bearer({ sub: 7, username: 'adm', roles: ['staff', 'admin'] }), body: { value: 'New Name' } });
+    expect([r.status, db.st.row.value]).toEqual([200, 'New Name']);
+    expect(db.st.versions).toHaveLength(1);
+    await flush();
+    expect(db.st.admin).toEqual([]);
+  });
+
+  test('the value is the STRING 1 or 0: a number, a boolean or a list that reads as one is refused by the registry itself', () => {
+    for (const v of [1, 0, true, false, ['1'], ['0'], null, undefined]) expect(reg.validate(KEY, v)).toBe('must be exactly 1 or 0');
+    expect([reg.validate(KEY, '1'), reg.validate(KEY, '0')]).toEqual([true, true]);
+  });
+
+  test('the registry checks its own su postures when it loads', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'settingsRegistry.js'), 'utf8');
+    expect(src.match(/^assertSuPosture\(SETTINGS\);$/gm)).toHaveLength(1);
+  });
+
+  // The route never folds a key. A spelling MySQL's utf8mb4_general_ci would call equal to the real key (an accent,
+  // which the registry's own folding does not cover) or one that only looks like it (a tab at the end) is not the
+  // registered key: no posture, no row of its own, and the stored row's key is compared byte for byte.
+  test.each([
+    ['an accent variant', '/api/app-settings/%C3%A1lert_auto_send_to_operator'],
+    ['a tab after the key', `/api/app-settings/${KEY}%09`],
+  ])('%s is not the key: PUT and restore answer 404 — with no row, with the real key\'s row, and when the database calls the two equal — and nothing is written', async (_n, url) => {
+    for (const make of [() => suDb(), () => suDb({ value: '0', versions: OLD_ON }), () => suDb({ value: '0', versions: OLD_ON, loose: true })]) {
+      for (const [method, path, body] of [['PUT', url, { value: '1' }], ['POST', `${url}/restore`, { version_id: 1 }]]) {
+        const db = make();
+        const before = db.st.row ? db.st.row.value : null;
+        const r = await hit(db, method, path, { headers: suHeaders(), body });
+        expect([method, r.status]).toEqual([method, 404]);
+        expect([writes(db), db.st.versions.length, db.st.row ? db.st.row.value : null]).toEqual([[], db.st.versions.length, before]);
+        expect(db.calls.filter((c) => /^(UPDATE|INSERT INTO) app_settings/.test(c.sql))).toEqual([]);
+        await flush();
+        expect(db.st.admin).toEqual([]);
+      }
+    }
+  });
+
+  test('an unchanged value writes nothing: no version row, no audit row', async () => {
+    const db = suDb({ value: '1' });
+    const r = await put(db, suHeaders(), '1');
+    expect(r.status).toBe(200);
+    expect([writes(db), db.st.versions, db.st.admin]).toEqual([[], [], []]);
+  });
+
+  test('restore by a superuser\'s own elevated sign-in: the old value comes back, versioned as a restore and audited', async () => {
+    const db = suDb({ value: '0', versions: OLD_ON });
+    const r = await restore(db, suHeaders());
+    expect([r.status, r.body.setting.value, db.st.row.value]).toEqual([200, '1', '1']);
+    expect(db.st.versions[1]).toMatchObject({ old_value: '0', new_value: '1', changed_by: 6, changed_via: 'restore' });
+    expect(db.st.admin.map((a) => [a.method, a.status, a.details])).toEqual([['POST', 'ok', { key: KEY, old_value: '0', new_value: '1', via: 'restore' }]]);
+  });
+
+  test.each([[''], [' '], [' 1'], ['1 '], ['01'], ['true'], ['on'], ['yes'], ['2'], ['-1'], ['1\n'], ['１']])('only "0" and "1" are stored: %j → 400, nothing written', async (value) => {
+    const db = suDb({ value: '0' });
+    const r = await put(db, suHeaders(), value);
+    expect([r.status, r.body]).toEqual([400, { status: 'error', message: 'must be exactly 1 or 0' }]);
+    expect([writes(db), db.st.versions, db.st.row.value]).toEqual([[], [], '0']);
+  });
+
+  test('a value that is not text is refused before the row is read; a restore that would store blank is refused too', async () => {
+    for (const value of [1, true, ['1'], { v: '1' }, null]) {
+      const db = suDb({ value: '0' });
+      const r = await put(db, suHeaders(), value);
+      expect(r.status).toBe(400);
+      expect([settingsQueries(db), db.st.row.value]).toEqual([[], '0']);
+    }
+    const db = suDb({ value: '1', versions: [{ id: 1, old_value: null, new_value: '1' }] });
+    const r = await restore(db, suHeaders());
+    expect([r.status, r.body.message, db.st.row.value, writes(db)]).toEqual([400, 'must be exactly 1 or 0', '1', []]);
+  });
+
+  test('the strict rule is the posture\'s: an ordinary bool still takes blank and a padded 1', () => {
+    expect([reg.validate('manage_allow_cancel', ''), reg.validate('manage_allow_cancel', ' 1 '), reg.validate('manage_allow_cancel', '2')]).toEqual([true, true, 'must be 1 or 0']);
+    expect([reg.validate(KEY, '0'), reg.validate(KEY, '1'), reg.validate(KEY, ''), reg.validate(KEY, ' 1 ')]).toEqual([true, true, 'must be exactly 1 or 0', 'must be exactly 1 or 0']);
+  });
+
+  test('with the step-up switched off for the whole app (SU_STEPUP=0) a superuser writes without it; everyone else is still refused', async () => {
+    process.env.SU_STEPUP = '0';
+    const db = suDb({ value: '0' });
+    expect((await put(db, bearer(SU), '1')).status).toBe(200);
+    const adm = suDb({ value: '0' });
+    expect([(await put(adm, bearer({ sub: 7, roles: ['staff', 'admin'] }))).status, adm.st.row.value]).toEqual([403, '0']);
+  });
+
+  const canEdit = async (headers) => {
+    const r = await hit(suDb({ value: '0' }), 'GET', '/api/app-settings?home=firm', { headers });
+    expect(r.status).toBe(200);
+    return r.body.settings.find((s) => s.key === KEY);
+  };
+  test('the list: can_edit is true for a superuser\'s own sign-in and false for everyone else; the row carries the posture and the question', async () => {
+    const row = await canEdit(bearer(SU));
+    expect(row).toMatchObject({ edit: 'su', can_edit: true, also_write: null, value: '0', type: 'bool', confirm_on: reg.get(KEY).confirmOn });
+    // the step-up is asked for on the write, never to see the switch
+    const others = [
+      bearer({ sub: 7, roles: ['staff', 'admin'] }), bearer({ sub: 6, roles: ['staff', 'it'] }), bearer({ roles: ['staff'] }),
+      bearer({ sub: 9, user_type: 2, roles: ['staff', 'admin', 'it', 'su'] }),
+      bearer({ ...SU, view_as: true, view_as_mode: 'live', act: { sub: 6, username: 'IT' } }),
+      { 'x-api-key': process.env.INTERNAL_API_KEY },
+    ];
+    for (const headers of others) expect(await canEdit(headers)).toMatchObject({ edit: 'su', can_edit: false, also_write: null });
+    // an ordinary firm key is unchanged: admin edits it
+    const admin = await hit(suDb({ value: '0' }), 'GET', '/api/app-settings?home=firm', { headers: bearer({ sub: 7, roles: ['staff', 'admin'] }) });
+    expect(admin.body.settings.find((s) => s.key === 'firm_name')).toMatchObject({ edit: 'ui', can_edit: true, confirm_on: null });
+  });
+
+  test('a connected AI app\'s token is not the superuser\'s own sign-in, whatever roles it carries', () => {
+    const { _suSelf } = require('../routes/api.appSettings');
+    const me = { type: 'jwt', userId: 6, user_type: 1, roles: ['su'] };
+    expect(_suSelf(me)).toBe(true);
+    expect([_suSelf({ ...me, mcpGrant: { id: 3 } }), _suSelf({ ...me, viewAs: true }), _suSelf({ ...me, impersonator: { userId: 6, username: 'IT' } }),
+      _suSelf({ ...me, type: 'api_key' }), _suSelf({ ...me, user_type: 2 }), _suSelf({ ...me, roles: ['admin', 'it'] }), _suSelf(null)]).toEqual([false, false, false, false, false, false, false]);
+  });
+
+  test.each(REFUSED.slice(0, 3).concat([['a superuser\'s own elevated sign-in', suHeaders]]))('creating it as a new variable by %s is refused: a registered key is never minted', async (_n, headers) => {
+    const db = suDb();
+    const r = await hit(db, 'POST', '/api/app-settings', { headers: headers(), body: { key: KEY, value: '1' } });
     expect([403, 409]).toContain(r.status);
-    expect(writes(r.db)).toEqual([]);
+    expect([writes(db), db.st.row]).toEqual([[], null]);
   });
 
-  test('the one way in is the SU db console: a superuser\'s own JWT — not an API key, not an AI user, not admin or it', () => {
-    const { isSuperuser } = require('../lib/auth.superuser');
-    expect(isSuperuser({ type: 'jwt', userId: 6, user_type: 1, roles: ['su'] })).toBe(true);
-    expect(isSuperuser({ type: 'jwt', userId: 9, user_type: 2, roles: ['su'] })).toBe(false);
-    expect(isSuperuser({ type: 'api_key', roles: ['su'] })).toBe(false);
-    expect(isSuperuser({ type: 'jwt', userId: 7, user_type: 1, roles: ['staff', 'admin', 'it'] })).toBe(false);
+  test('history is read under the home\'s capability, as for any key (it shows who switched it and when)', async () => {
+    const db = suDb({ value: '1' });
+    db.query = ((orig) => async (sql, params) => (/FROM app_settings_versions v LEFT JOIN users/.test(String(sql)) ? [[]] : orig(sql, params)))(db.query);
+    expect((await hit(db, 'GET', `${URL}/history`, { headers: bearer({ sub: 7, roles: ['staff', 'admin'] }) })).status).toBe(200);
+    expect((await hit(db, 'GET', `${URL}/history`, { headers: bearer({ roles: ['staff'] }) })).status).toBe(403);
+  });
+
+  test('the SU db console still reaches the row: a superuser\'s own JWT plus the step-up (it writes no version row)', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'admin.dbConsole.js'), 'utf8');
     expect(src).toContain('router.post("/admin/db/query", ...superuserOnly,');
     expect(src).toContain('router.post("/admin/db/batch", ...superuserOnly,');
-    const su = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'auth.superuser.js'), 'utf8');
-    expect(su).toContain('return [jwtOrApiKey, makeSuperuserCheck(tool), makeElevationCheck(tool), makeRateLimitMiddleware(tool)];');
+    const guard = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'auth.superuser.js'), 'utf8');
+    expect(guard).toContain('return [jwtOrApiKey, makeSuperuserCheck(tool), makeElevationCheck(tool), makeRateLimitMiddleware(tool)];');
   });
 });

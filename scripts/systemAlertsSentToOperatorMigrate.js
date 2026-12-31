@@ -12,6 +12,9 @@
 //   system_alerts.sent_to_operator_by   int NULL — users.user of the person
 //                                       who sent it. No foreign key.
 //
+// Once scripts/systemAlertsSentToOperatorComments.js has run on a schema, this script's CHECK reads NO-GO there
+// ("comment differs from the migration file"), by design: the two comments were rewritten, the columns are as added.
+//
 // TWO statements, one per column, each built below from the column's one
 // definition — the same list the result is read back against, so what is
 // added and what is verified cannot differ

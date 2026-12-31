@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-31T23:19:31.040Z
+-- Generated: 2026-12-31T23:53:49.468Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:02e702a678b73457b3bf17200d9dc2ae
+-- Fingerprint: sha256:a1f0e540121749526c1459df73705f0d
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -3141,7 +3141,7 @@ CREATE TABLE `hosts` (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
   `cf_custom_hostname_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Cloudflare''s id of this host''s custom hostname on the platform zone (Cloudflare for SaaS: a client''s own hostname, attached by scripts/frontDoor.js hostname add). NULL = not attached that way. Written and read by that script only: the app does not read it',
-  `cf_adopted_at` datetime DEFAULT NULL COMMENT 'UTC. Set when a host the app already served (an active row) was attached as a client hostname (scripts/frontDoor.js hostname add --adopt), in the statement that writes cf_custom_hostname_id. While set, that script never switches the row off: hostname remove refuses it. Cleared, with the id, by hostname release. NULL = not adopted. Written and read by that script only: the app does not read it'
+  `cf_adopted_at` datetime DEFAULT NULL COMMENT 'UTC. Set when an ACTIVE row — a public host the app already served, or a portal row — was attached as a custom hostname (scripts/frontDoor.js hostname add --adopt), in the statement that writes cf_custom_hostname_id. While set, that script never switches the row off: hostname remove refuses it. Cleared, with the id, by hostname release. NULL = not adopted. Written and read by that script only: the app does not read it'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The host names the firm answers on (lib/publicHosts.js is the one reader). Which hosts are public is a security boundary: authored page HTML serves only on a public host, never on the app host that holds the staff login. Rows are written by scripts/frontDoor.js (its host and hostname stages), which writes the name''s row in the tenant registry in the same transaction; a row changed in the SU db console does not reach the registry (the script''s check stage shows the difference). The app picks a change up within 60 s.';
 
 -- --------------------------------------------------------

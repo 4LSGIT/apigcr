@@ -866,6 +866,7 @@ describe('a confirmed request the route answers with a question for the person',
       'lib/auth.superuser.js': 1,                 // makeElevationCheck: a middleware in front of every superuser tool's handler
       'lib/codeRunGate.js': 1,                    // isQuestion: one line that reads the two, and answers neither
       'routes/api.mail.js': 2,                    // send and scheduled send: first thing in the handler, before validation and dispatch
+      'routes/api.appSettings.js': 1,             // requireSuSelf (a superuser-only setting): a sealed run is refused before it, and it answers before any statement on app_settings
       'routes/api.codeBox.js': 1,                 // the list of named people (PUT snippet-openers): never-allowed to a sealed run, and answered before the list is written
       'routes/api.mailboxes.js': 1,               // rejectNoElevation: called before a route's first write (four callers, and api.mailProvider's one)
       'routes/api.mcpOauthConnections.js': 1,     // never-allowed to a sealed run

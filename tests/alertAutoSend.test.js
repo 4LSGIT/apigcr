@@ -287,15 +287,15 @@ describe('the switch is the firm\'s own setting, and it is OFF unless it is exac
     expect(mockSent).toHaveLength(1);
   });
 
-  test('it is registered as the firm\'s own setting, off by default, a superuser\'s to set (console posture), and running code may not change it', () => {
+  test('it is registered as the firm\'s own setting, off by default, a superuser\'s to switch (posture su), and running code may not change it', () => {
     const reg = require('../lib/settingsRegistry');
     expect(reg.isRegistered(KEY)).toBe(true);
     const s = reg.get(KEY);
-    expect([s.kind, s.home, s.section, s.type, s.default, reg.editOf(s)]).toEqual(['firm', 'firm', 'routing', 'bool', '0', 'console']);
+    expect([s.kind, s.home, s.section, s.type, s.default, reg.editOf(s)]).toEqual(['firm', 'firm', 'routing', 'bool', '0', 'su']);
     expect(reg.automationMayWrite(KEY, 0).ok).toBe(false);
     expect([reg.get('alert_recipients').kind, reg.get('alert_recipients').home, reg.get('alert_recipients').section]).toEqual(['firm', 'firm', 'routing']);
     expect(s.label).toBe('Send error alerts to YisraCase support automatically');
-    for (const part of ['platform operator (YisraCase support)', 'automatically', 'once per alert sweep (every 15 minutes)', 'Only a superuser can turn this on or off, from the SU database console', 'may quote names and details from this firm\'s records', 'Warnings are not sent', 'off, which is the default']) expect(s.desc).toContain(part);
+    for (const part of ['platform operator (YisraCase support)', 'automatically', 'once per alert sweep (every 15 minutes)', 'Only a superuser can switch this, here, signed in as themselves (YisraCase may ask for their password first)', 'switching it on asks first', 'every change is kept in its History', 'may quote names and details from this firm\'s records', 'Warnings are not sent', 'Off is the default']) expect(s.desc).toContain(part);
     expect(reg.defaultOf(KEY)).toBe('0');
     expect(reg.validate(KEY, '1')).toBe(true);
     expect(reg.validate(KEY, 'true')).not.toBe(true);

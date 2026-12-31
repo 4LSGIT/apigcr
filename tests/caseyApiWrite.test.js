@@ -219,3 +219,47 @@ describe('S3c references', () => {
     expect(cards._store.cards.size).toBe(0);
   });
 });
+
+// Tenancy E2: a setting only a superuser changes (lib/settingsRegistry.js posture `su`) is the superuser's own press.
+// The browser runs an approved card as the person, with their own step-up, so the settings route cannot tell a card
+// from that press: the refusal is the tool's, before anything is stored, for every caller — the superuser included.
+describe('a superuser-only setting is never on a card', () => {
+  const KEY = 'alert_auto_send_to_operator';
+  const SENTENCE = (route) => `refused: ${route} — this setting is changed only by a superuser, signed in as themselves, in its own editor — never from a card`;
+  const PATHS = [
+    ['PUT', `/api/app-settings/${KEY}`, { value: '1' }, 'PUT /api/app-settings/:key'],
+    ['PUT', `/api/app-settings/${KEY.toUpperCase()}`, { value: '1' }, 'PUT /api/app-settings/:key'],
+    ['PUT', `/API/App-Settings/${KEY}/`, { value: '1' }, 'PUT /api/app-settings/:key'],
+    ['PUT', `/api/app-settings/${KEY}%20`, { value: '1' }, 'PUT /api/app-settings/:key'],
+    ['POST', `/api/app-settings/${KEY}/restore`, { version_id: 1 }, 'POST /api/app-settings/:key/restore'],
+  ];
+  test.each(PATHS)('%s %s → refused for a superuser and an admin alike, nothing stored', async (method, p, body, route) => {
+    for (const auth of [SU, ADMIN]) {
+      const r = await run(auth, { summary: 'turn it on', steps: [{ method, path: p, body, purpose: 'switch it' }] });
+      expect([r.ok, r.error.code, r.error.message]).toEqual([false, 'NOT_PROPOSABLE', SENTENCE(route)]);
+      expect(await cards.getCard(dbStub, 1, auth.userId)).toBeNull();
+    }
+  });
+
+  test('…as a later step too: the whole card is refused; an ordinary setting is still proposed', async () => {
+    const bad = await run(SU, { summary: 's', steps: [{ method: 'PUT', path: '/api/app-settings/firm_name', body: { value: 'Acme' }, purpose: 'rename' },
+      { method: 'PUT', path: `/api/app-settings/${KEY}`, body: { value: '1' }, purpose: 'switch it' }] });
+    expect([bad.ok, bad.error.code]).toEqual([false, 'NOT_PROPOSABLE']);
+    expect(await cards.getCard(dbStub, 1, SU.userId)).toBeNull();
+    const ok = await run(ADMIN, { summary: 's', steps: [{ method: 'PUT', path: '/api/app-settings/firm_name', body: { value: 'Acme' }, purpose: 'rename' }] });
+    expect([ok.ok, ok.data.steps.map((s) => s.route)]).toEqual([true, ['/api/app-settings/:key']]);
+  });
+
+  test('the rule reads the path the way the route would: its PUT and its restore, any case, a trailing slash, a key folded for case and trailing spaces; a key it cannot read, or that is not plain ASCII, is refused', () => {
+    const { superuserOnlySetting } = require('../lib/caseySensitivity');
+    const yes = [`/api/app-settings/${KEY}`, `/api/app-settings/${KEY}/`, `/api/app-settings/${KEY}/restore`, `/api/app-settings/${KEY}/RESTORE/`,
+      `/API/APP-SETTINGS/Alert_Auto_Send_To_Operator`, `/api/app-settings/${KEY}%20%20`, `/api/app-settings/${encodeURIComponent(KEY)}`, '/api/app-settings/%E0%A4%A',
+      // not plain printable ASCII once decoded: refused whatever it names — MySQL's collation folds more than this rule does
+      '/api/app-settings/%C3%A1lert_auto_send_to_operator', `/api/app-settings/${KEY}%09`, `/api/app-settings/${KEY}%09/restore`, `/api/app-settings/${KEY}%00`,
+      '/api/app-settings/alert_auto_send_to_operat%D0%BEr', '/api/app-settings/caf%C3%A9', '/api/app-settings/firm_name%7F', '/api/app-settings/%1Ffirm_name'];
+    const no = ['/api/app-settings/firm_name', '/api/app-settings/firm_name/restore', '/api/app-settings/my%20own%20key~', '/api/app-settings/%20x', '/api/app-settings', `/api/app-settings/${KEY}/history`,
+      `/api/app-settings/x/${KEY}`, `/api/other/${KEY}`, '/api/app-settings/$1.key', '', null, undefined];
+    expect(yes.map((p) => [p, superuserOnlySetting(p)])).toEqual(yes.map((p) => [p, true]));
+    expect(no.map((p) => [p, superuserOnlySetting(p)])).toEqual(no.map((p) => [p, false]));
+  });
+});

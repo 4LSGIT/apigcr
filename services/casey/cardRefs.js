@@ -200,6 +200,9 @@ function resolveStep(step, earlier, { cat, auth, cardTier }) {
       bodySent = JSON.stringify(r.body);
     }
   }
+  // A superuser-only setting is never written from a card, whether its key was written out or filled in just now (lib/caseySensitivity.js).
+  const sens = require('../../lib/caseySensitivity');          // lazy require (convention)
+  if (sens.superuserOnlySetting(splitQuery(pathSent || step.path)[0])) return { ok: false, ref: null, reason: sens.SU_SETTING_REASON };
   if (pathSent == null && bodySent == null) return { ok: true, path: null, body: null, route: null };
   // The resolved path must dispatch to the route the proposal pinned — by structure for a template, by dispatch for a
   // concrete path (a body-only reference) — and be clean as a template is.
