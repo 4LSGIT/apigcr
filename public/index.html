@@ -3131,6 +3131,50 @@
       if (url === YC_SHELL_LOGO_FALLBACK) localStorage.removeItem(YC_SHELL_LOGO_CACHE);
       else localStorage.setItem(YC_SHELL_LOGO_CACHE, url);
     } catch (_) { /* storage off: the next load shows the mark until firm data arrives */ }
+    ycShellIconApply(settings);
+  }
+  // The browser-tab icon is the firm's as well: its "App tab icon" setting
+  // (fe-app_favicon_url), held to the same http(s) check as the logo. A good
+  // address is put on every icon link in the head, without the sizes / type
+  // that described the page's own files. Blank or refused: the links stay as
+  // the page wrote them (on localhost, as the DEV block left them), and links
+  // repainted earlier get their own attributes back. Remembered like the
+  // logo, so a reload and the sign-in dialog show the firm's icon.
+  const YC_SHELL_ICON_CACHE = 'yc_shell_icon';
+  const YC_SHELL_ICON_ATTRS = ['href', 'sizes', 'type'];
+  let ycShellIconOwn = null;   // [link, its own [name, value] pairs], kept while the firm's icon is shown
+  function ycShellIconPick(settings) {
+    const v = settings && typeof settings.app_favicon_url === 'string' ? settings.app_favicon_url.trim() : '';
+    return ycShellLogoOk(v) ? v : '';
+  }
+  function ycShellIconPaint(url) {
+    if (!url) {
+      if (!ycShellIconOwn) return;
+      for (const [link, own] of ycShellIconOwn) {
+        for (const a of YC_SHELL_ICON_ATTRS) link.removeAttribute(a);
+        for (const [a, v] of own) link.setAttribute(a, v);   // in the order the page wrote them
+      }
+      ycShellIconOwn = null;
+      return;
+    }
+    const links = [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')];
+    if (!ycShellIconOwn) {
+      ycShellIconOwn = links.map((link) => [link,
+        [...link.attributes].filter((a) => YC_SHELL_ICON_ATTRS.includes(a.name)).map((a) => [a.name, a.value])]);
+    }
+    for (const link of links) {
+      link.removeAttribute('sizes');
+      link.removeAttribute('type');
+      if (link.getAttribute('href') !== url) link.setAttribute('href', url);
+    }
+  }
+  function ycShellIconApply(settings) {
+    const url = ycShellIconPick(settings);
+    ycShellIconPaint(url);
+    try {
+      if (url) localStorage.setItem(YC_SHELL_ICON_CACHE, url);
+      else localStorage.removeItem(YC_SHELL_ICON_CACHE);
+    } catch (_) { /* storage off: the next load shows the page's own icon until firm data arrives */ }
   }
   (() => {
     const img = document.getElementById('hdrLogo');
@@ -3138,6 +3182,9 @@
     let cached = null;
     try { cached = localStorage.getItem(YC_SHELL_LOGO_CACHE); } catch (_) {}
     if (ycShellLogoOk(cached)) ycShellLogoPaint(cached);
+    let icon = null;
+    try { icon = localStorage.getItem(YC_SHELL_ICON_CACHE); } catch (_) {}
+    if (ycShellLogoOk(icon)) ycShellIconPaint(icon);
   })();
   </script>
     <div class="hdr-search">

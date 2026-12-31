@@ -294,8 +294,8 @@ export command). Non-secret values inline.
   mail on the platform tenant" (the readiness gate, what to watch, the way back). Once it
   is set it is one more name the private export and any `--env-vars-file` JSON must carry:
   a rebuild from an older export, or a deploy with a file that lacks it, unsets it without
-  an error and the sink is the wired tenant's again. `OPERATOR_NOTICES` (not a secret; NOT
-  SET on the service) — exactly `platform` makes the platform tenant the sender of the
+  an error and the sink is the wired tenant's again. `OPERATOR_NOTICES` (not a secret; set
+  to `platform` on the service since 2026-12-31) — exactly `platform` makes the platform tenant the sender of the
   operator's notices (a session's alert, an issue report, a feature request: its mailbox,
   senders and phone line); unset, blank or anything else leaves them with the wired tenant.
   A switch of its own, set on another day than `ALERT_SINK`. Before setting it:

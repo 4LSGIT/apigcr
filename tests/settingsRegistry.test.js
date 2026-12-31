@@ -182,6 +182,7 @@ describe('classification snapshot', () => {
     "esign_webhook_token": "secret console console ui string",
     "event_digest_recipients": "firm firm routing ui user_csv",
     "feedback_notify_to": "firm firm routing ui user_csv",
+    "fe-app_favicon_url": "firm firm identity ui url",
     "fe-app_logo_url": "firm firm identity ui url",
     "fe-case_types": "vocab config types ui json",
     "fe-event_types": "retired console console ui json_array",

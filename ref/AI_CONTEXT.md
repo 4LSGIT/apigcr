@@ -7222,7 +7222,8 @@ host list's time limit are per tenant and unchanged.
   at that moment — `platformDb.platformNow()` (the sink's own test: known,
   active, a pool handed out) and its settings read at least once. The switch
   is its own, not `ALERT_SINK` (a critical alert texts, and the platform
-  tenant needs a phone line first), read per call, and is NOT set; any other
+  tenant needs a phone line first), read per call, and is set to `platform`
+  in production since 2026-12-31; any other
   value leaves the wired tenant and is logged once. Platform wanted and not
   to be had → the wired tenant is the operator for that notice (delivered by
   the firm beats not delivered): one log line per change and one

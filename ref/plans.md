@@ -417,9 +417,7 @@ time-limited), never a bypass account.
   requiring it to be a name the registry gives that tenant
   (`tenant.ownerOfHost`, today read by `lib/frontDoor.js` alone), at
   provisioning and wherever `app_url` is written, would keep a live token off
-  any other origin; the operator has no identity of its own while env
-  `OPERATOR_NOTICES` is unset (R3, below) — another tenant's operator notices
-  leave from the firm's sender and are logged in the firm's `email_log`; the per-tenant budget of operator notices is in
+  any other origin; the per-tenant budget of operator notices is in
   memory per instance (N instances allow N times it); the function catalog still shows
   4LSG's addresses and user 6 as `validate_case_trustee`'s defaults to every
   tenant's editor. Left
@@ -988,8 +986,8 @@ time-limited), never a bypass account.
       is a Google or Pabbly sender reads NO-GO.
     - `routes/alert-test.js` serves a legacy mock feed under a name that
       reads as an alert test.
-  - **R3 — operator notices: the platform tenant's, behind a switch that is
-    not set.** BUILT. `lib/operatorNotice.js` `noticeOwner()` is the one
+  - **R3 — operator notices: the platform tenant's, behind a switch.** BUILT,
+    and the switch set in production (2026-12-31). `lib/operatorNotice.js` `noticeOwner()` is the one
     answer to "who is the operator, for a notice", and `asOperator()` asks it
     at each notice: the wired tenant unless env `OPERATOR_NOTICES` is exactly
     `platform` and the platform tenant can be had (`lib/platformDb.js`
@@ -997,11 +995,11 @@ time-limited), never a bypass account.
     otherwise the wired tenant sends that notice, with one log line per
     change and an `operator_notice_fallback` alert a day through the sink. A
     switch of its own, apart from `ALERT_SINK`, because a critical alert
-    texts. With it unset nothing behaves differently.
+    texts. With it unset the wired tenant is the operator, as before R3.
     What the flip needs (`ref/TENANCY_RUNBOOK.md`, "Moving the operator's
     notices to the platform tenant"): on the platform tenant an `email_it`
     row, an `email_automations` sender that can send (and `alert_from_email`
-    if it is another address), `firm_timezone`, and — the open item — a
+    if it is another address), `firm_timezone`, and a
     phone line of its own with `alert_critical_sms_to` and `sms_staff_from`:
     `scripts/tenantNoticeReadiness.js` says NO-GO without it, because a
     critical alert would be mailed and no longer texted.

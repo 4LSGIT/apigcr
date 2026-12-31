@@ -813,7 +813,7 @@ Which one is env `OPERATOR_NOTICES` on the service (`lib/operatorNotice.js`
 wired tenant (the firm), as it has always been. It is a switch of its own,
 apart from `ALERT_SINK`, and is flipped on its own day: a critical alert
 texts, and the platform tenant needs a phone line before it can. The switch
-is NOT set. It is one environment variable; there is no migration and
+is SET to `platform` since 2026-12-31. It is one environment variable; there is no migration and
 nothing to deploy with it.
 
 **What changes when it is set.** Every notice goes to the platform tenant's

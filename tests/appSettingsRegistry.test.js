@@ -450,7 +450,7 @@ describe('GET /api/app-settings — per caller', () => {
       expect([S[i - 1].key, S[i].key, cmp < 0]).toEqual([S[i - 1].key, S[i].key, true]);
     }
     const keys = S.map((s) => s.key);
-    expect(keys.slice(0, 4)).toEqual(['firm_name', 'fe-firm_logo_url', 'fe-app_logo_url', 'fe-firm_phone']);   // identity, sort 5 / 10 / 12 / 20
+    expect(keys.slice(0, 5)).toEqual(['firm_name', 'fe-firm_logo_url', 'fe-app_logo_url', 'fe-app_favicon_url', 'fe-firm_phone']);   // identity, sort 5 / 10 / 12 / 13 / 20
     expect(keys.indexOf('esign_credit_alert_threshold')).toBeLessThan(keys.indexOf('first_var'));   // variables close the firm home
     expect(keys.indexOf('zz_var')).toBeLessThan(keys.indexOf('portal_live'));
     expect(keys.indexOf('cta_default_timeout_repeatable')).toBeLessThan(keys.indexOf('app_url'));   // cta before system

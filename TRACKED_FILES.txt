@@ -2971,6 +2971,7 @@ tests/sharedValuesMigrate.test.js
 tests/sharedValuesPage.test.js
 tests/shellBrand.test.js
 tests/shellFraming.test.js
+tests/shellTabIcon.test.js
 tests/signatureBlock.pane.test.js
 tests/signatureGuard.routes.test.js
 tests/signatureHtml.test.js
