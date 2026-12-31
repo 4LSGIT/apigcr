@@ -55,6 +55,10 @@ the text, open the alert's row and press **Send to operator**.
   mail did go. Do not send it again: the row shows **Sent to operator — not
   recorded** in place of the button until the page is reloaded, and after a
   reload the button is back although the alert was sent.
+- Alerts leave a firm one at a time. If another send from this firm is under
+  way at that moment — another superuser's, or the automatic sending below —
+  the page says the alert is being sent to the operator at this moment and
+  nothing is sent; press again a moment later.
 - A firm may send 30 alerts an hour. If the page says the alert could not be
   sent, nothing was recorded as sent and the button stays for another try.
 
@@ -70,6 +74,48 @@ anyone else in the operator's place.
 
 Code filed by a connected AI app that tries to send an alert to the operator
 is stopped until you confirm it, like an email it would send.
+
+### Sending error alerts to the operator automatically
+
+A firm can let its error alerts go to the platform operator (YisraCase
+support) without anyone pressing the button. It is **off** unless the firm
+turns it on.
+
+- **Where:** YisraCase Config → Firm → Notifications & routing, **Send error
+  alerts to YisraCase support automatically** (the setting
+  `alert_auto_send_to_operator`; see
+  [Firm and system settings](../05-Subsystems/15-firm-and-system-settings.md)).
+  Stored as `1` or `0`; never set is off. It is the firm's own setting, and
+  **only a superuser can change it**: the Firm page shows it read-only
+  ("Changed from the SU db console only."), and a superuser sets it from the
+  SU database console, which asks for their password again. Nobody else can —
+  not an admin, not an API key or automation, and not code filed by a
+  connected AI app.
+- **What leaves the firm:** the text of this firm's **error** and
+  **critical** alerts — title, message and technical details — by email to
+  the platform operator. That text may quote names and details from your
+  records. Long text is shortened: the first 4,000 characters of a message
+  and the first 2,000 of the details.
+- **What does not:** warnings; an alert that is more than a day old, so
+  turning the setting on sends nothing from the past; an alert a superuser
+  already sent with **Send to operator**.
+- **How often:** one email per alert sweep (every 15 minutes), with up to 20
+  alerts, oldest first. If more are waiting the email says how many, and they
+  follow in later emails, 20 at a time. In a storm of errors that is 80 an
+  hour: an alert that is still waiting when it is 24 hours old is **not
+  sent**. It stays in System Alerts, where a superuser can send it by hand.
+- **The mark:** an alert sent this way shows **Sent to operator
+  automatically** and the date on its open row, where the button would be.
+  One a person sent shows **Sent to operator** and the date. Either way it is
+  not sent again.
+- Turning the setting off stops it from the next 15-minute round. Alerts
+  already sent stay marked.
+
+If the operator cannot be reached, nothing is sent and nothing is marked; the
+same alerts go with a later round while they are less than a day old. While
+the operator's office is closed the email waits there, and the alerts are
+marked as sent from the moment it is queued. The operator's own firm sends
+itself nothing: its alerts are already in its own System Alerts.
 
 ### How alerts get raised
 
@@ -157,6 +203,20 @@ recurring job, and is exposed as the `run_error_sweep`
   delivery, enrollment or job, opened in the Automations pane — when its
   latest row names one. A critical alert's immediate email carries the same
   link.
+
+- **Last**, on a firm whose setting `alert_auto_send_to_operator` is `1`:
+  **one** operator notice (kind `alert_auto`, AI_CONTEXT §40) with the firm's
+  error and critical alerts that have `sent_to_operator_at IS NULL` and were
+  created in the last 24 hours, oldest first, 20 at most; then one conditional
+  `UPDATE` stamps those rows with `sent_to_operator_by` NULL. Before the mail
+  it proves the rows can be written (the same `UPDATE` shape setting a NULL to
+  NULL); if that fails nothing is sent. It runs under
+  the named lock `alert_auto_send:<schema>` (the hand send takes the same
+  one), is skipped on a dry run, and
+  cannot fail the sweep: on any failure nothing is sent or stamped, no alert
+  is raised, and the sweep's result carries `operator_auto.code`
+  (`lib/alerting.js` `_autoSendToOperator`; the text is built by
+  `lib/alertReport.js`).
 
 Phase A also runs **state checks**. These are for things that are broken
 without any row saying "failed". Each opens one alert while the condition
@@ -252,5 +312,5 @@ columns, and the page then draws no button.
 
 | Table | Holds |
 |---|---|
-| `system_alerts` | The rows. `sent_to_operator_at` / `sent_to_operator_by`: when and by whom (`users.user`) the alert was sent to the platform operator; NULL when it never was |
+| `system_alerts` | The rows. `sent_to_operator_at` / `sent_to_operator_by`: when and by whom (`users.user`) the alert was sent to the platform operator; both NULL when it never was; the date with a NULL person when the firm's sweep sent it automatically |
 | `alert_state` | Per-`group_key` first/last seen, `last_alerted_at` throttle, lifetime `occurrence_count` |

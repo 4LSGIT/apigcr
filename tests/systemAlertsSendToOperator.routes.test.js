@@ -34,13 +34,27 @@ process.env.SU_STEPUP = '0';            // the step-up has one test of its own, 
 
 const mockFlat = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const mockNoColumn = () => Object.assign(new Error("Unknown column 'sent_to_operator_at' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR', errno: 1054 });
+// The lock the send shares with the sweep's automatic notice: lib/dbLock.js's own expression for the name (the real
+// module, read when a statement arrives), pinned below against what the route and the sweep hold.
+const mockLockSql = () => {
+  const expr = mockFlat(jest.requireActual('../lib/dbLock').literalExpr('alert_auto_send'));
+  return { get: `SELECT GET_LOCK(${expr}, ?) AS got`, release: `SELECT RELEASE_LOCK(${expr})` };
+};
 const MOCK_LIST = 'SELECT id, source, kind, group_key, severity, title, message, context, ref_table, ref_id, digested_at, resolved_at, acked_at, acked_by, created_at';
 // One tenant's database: its settings, its alerts, and every statement it was sent.
 function mockMakeDb(name) {
-  const db = { name, settings: {}, alerts: new Map(), seen: new Map(), users: new Map(), sql: [], audits: [], columns: true, noSeenTable: false, failStamp: null, failRead: null };
+  const db = { name, settings: {}, alerts: new Map(), seen: new Map(), users: new Map(), sql: [], audits: [], columns: true, noSeenTable: false, failStamp: null, failRead: null, lockHeld: false, locks: [] };
   db.query = async (sql, params = []) => {
     const f = mockFlat(sql);
     db.sql.push([f, params]);
+    // One holder per database, as the engine has it between two connections; the wait must be 0.
+    if (f === mockLockSql().get) {
+      if (params.length !== 1 || params[0] !== 0) throw new Error('the lock was asked for with a wait');
+      if (db.lockHeld) { db.locks.push('busy'); return [[{ got: 0 }], []]; }
+      db.lockHeld = true; db.locks.push('got');
+      return [[{ got: 1 }], []];
+    }
+    if (f === mockLockSql().release) { if (!db.lockHeld) throw new Error('a lock was released that nobody held'); db.lockHeld = false; db.locks.push('released'); return [[{ r: 1 }], []]; }
     if (/^INSERT INTO admin_audit_log/i.test(f)) { db.audits.push(params); return [{ affectedRows: 1 }, []]; }
     if (f.startsWith('SELECT `value` FROM app_settings WHERE `key` = ?')) return [db.settings[params[0]] != null ? [{ value: db.settings[params[0]] }] : [], []];
     if (f.startsWith('SELECT `key`, `value` FROM app_settings')) return [Object.entries(db.settings).filter(([k, v]) => v != null && params[0].includes(k)).map(([key, value]) => ({ key, value })), []];
@@ -165,7 +179,13 @@ beforeAll((done) => {
   app.use(require('../routes/admin.systemAlerts'));
   server = app.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
 });
-afterAll((done) => { for (const k of ['OPERATOR_NOTICES', 'ALERT_SINK', 'SU_STEPUP']) delete process.env[k]; jest.restoreAllMocks(); server.close(done); });
+afterAll((done) => { for (const k of ['OPERATOR_NOTICES', 'ALERT_SINK', 'SU_STEPUP']) delete process.env[k]; jest.restoreAllMocks(); server.closeAllConnections(); server.close(done); });
+
+// Every gate a test closes is opened again when the test ends, passed or failed: a request or a step left waiting
+// on one would keep the server (and the lock's connection) busy and the jest process from exiting.
+const gatesToOpen = [];
+afterEach(() => { for (const open of gatesToOpen.splice(0)) open(); });
+
 
 beforeEach(async () => {
   process.env.OPERATOR_NOTICES = 'platform';
@@ -173,7 +193,7 @@ beforeEach(async () => {
   mockSent.length = 0; mockMail.fails = null; mockMail.held = null; mockMail.gate = null;
   for (const db of Object.values(mockDbs)) {
     db.sql.length = 0; db.audits.length = 0; db.alerts.clear(); db.seen.clear(); db.users.clear();
-    db.columns = true; db.noSeenTable = false; db.failStamp = null; db.failRead = null; db.goneAtStamp = false;
+    db.columns = true; db.noSeenTable = false; db.failStamp = null; db.failRead = null; db.goneAtStamp = false; db.lockHeld = false; db.locks.length = 0;
   }
   await has(W, FIRM); await has(D, BIRCH); await has(P, PLAT);
   for (const db of Object.values(mockDbs)) db.sql.length = 0;
@@ -544,11 +564,13 @@ describe('a value from the request cannot reach SQL', () => {
     const got = await send(D, 5, { auth, raw });
     expect(got.status).toBe(200);
     expect(mockDbs[2].sql.filter(([f]) => !/^INSERT INTO admin_audit_log/i.test(f)).map(([f, p]) => [f.slice(0, 30), p])).toEqual([
+      ['SELECT GET_LOCK(IF(CHAR_LENGTH', [0]],
       ['SELECT id, source, kind, group', ['5']],
       ['SELECT first_seen, last_seen, ', ['route_500:GET /api/cases/:id']],
       ['SELECT user_name FROM users WH', [auth.userId]],
       ['UPDATE system_alerts SET sent_', [auth.userId, '5']],
       ['SELECT sent_to_operator_at FRO', ['5']],
+      ['SELECT RELEASE_LOCK(IF(CHAR_LE', []],
     ]);
     expect(mockDbs[2].alerts.get('5').sent_to_operator_by).toBe(auth.userId);
   });
@@ -622,11 +644,77 @@ describe('an alert\'s text is never delivered by the FALLBACK (the notice is sen
   });
 });
 
+// Whatever a test did — sent, refused, failed — no request leaves the lock behind.
+afterEach(() => {
+  expect(Object.values(mockDbs).map((db) => db.lockHeld)).toEqual([false, false, false]);
+});
+
+describe('the lock shared with the sweep\'s automatic notice', () => {
+  test('the statements are lib/alertReport.js SEND_LOCK, which is lib/dbLock.js\'s name for alert_auto_send in this database (tests/dbLock.sweep.test.js holds lib/alerting.js to the same one)', () => {
+    const { SEND_LOCK } = require('../lib/alertReport');
+    expect(SEND_LOCK).toBe(require('../lib/dbLock').literalExpr('alert_auto_send'));
+    expect(mockLockSql().get).toBe(mockFlat(`SELECT GET_LOCK(${SEND_LOCK}, ?) AS got`));
+    expect(SEND_LOCK).toContain("'alert_auto_send'");
+    expect(SEND_LOCK).toContain('DATABASE()');
+  });
+
+  test('a send takes it before it reads the alert and releases it after the stamp, in the firm\'s own database only', async () => {
+    give(D);
+    expect((await send(D)).status).toBe(200);
+    const order = mockDbs[2].sql.map(([f]) => f).filter((f) => /GET_LOCK|RELEASE_LOCK|\bsystem_alerts\b/.test(f) && !/^INSERT INTO admin_audit_log/i.test(f));
+    expect(order.map((f) => f.slice(0, 24))).toEqual([
+      'SELECT GET_LOCK(IF(CHAR_',
+      'SELECT id, source, kind,',
+      'UPDATE system_alerts SET',
+      'SELECT sent_to_operator_',
+      'SELECT RELEASE_LOCK(IF(C',
+    ]);
+    expect(mockDbs[2].locks).toEqual(['got', 'released']);
+    expect([mockDbs[1].locks, mockDbs[3].locks]).toEqual([[], []]);
+  });
+
+  test('held by the sweep (or by anyone): 409 with the in-flight sentence; nothing read, mailed or stamped, and the holder\'s lock is left alone', async () => {
+    give(D);
+    mockDbs[2].lockHeld = true;
+    const got = await send(D);
+    expect([got.status, got.body]).toEqual([409, { error: 'This alert is being sent to the operator at this moment.', code: 'in_flight' }]);
+    expect(mockSent).toHaveLength(0);
+    expect(alertSql(D)).toEqual([]);
+    expect(mockDbs[2].locks).toEqual(['busy']);
+    expect(mockDbs[2].lockHeld).toBe(true);
+    expect(auditOf(D).map((a) => [a.status, a.error])).toEqual([['rejected_in_flight', 'This alert is being sent to the operator at this moment.']]);
+    expect(mockDbs[2].alerts.get('5').sent_to_operator_at == null).toBe(true);
+    // free again: the same alert is sent
+    mockDbs[2].lockHeld = false;
+    expect((await send(D)).status).toBe(200);
+    expect(mockSent).toHaveLength(1);
+  });
+
+  test.each([
+    ['no such alert', (db) => { db.alerts.clear(); }, 404],
+    ['already sent', (db) => { db.alerts.get('5').sent_to_operator_at = new Date(); }, 409],
+    ['a schema without the columns', (db) => { db.columns = false; }, 503],
+    ['the read fails', (db) => { db.failRead = new Error('gone away'); }, 500],
+    ['the mail fails', () => { mockMail.fails = 'relay said: no'; }, 502],
+    ['the stamp fails', (db) => { db.failStamp = new Error('read only'); }, 200],
+  ])('released on every way out: %s', async (_n, arrange, status) => {
+    give(D);
+    arrange(mockDbs[2]);
+    expect((await send(D)).status).toBe(status);
+    expect(mockDbs[2].locks).toEqual(['got', 'released']);
+  });
+
+  test('a bad id is refused before the lock is asked for', async () => {
+    expect((await send(D, 'x')).status).toBe(400);
+    expect(mockDbs[2].locks).toEqual([]);
+  });
+});
+
 describe('two requests for one alert at the same moment', () => {
   test('in one process the second is refused while the first is in flight: one mail, one stamp', async () => {
     give(D);
     let open;
-    mockMail.gate = new Promise((r) => { open = r; });
+    mockMail.gate = new Promise((r) => { open = r; gatesToOpen.push(r); });
     const first = send(D);
     for (let i = 0; i < 200 && !mockDbs[2].sql.some(([f]) => f.startsWith('SELECT user_name')); i += 1) await settle();
     const second = await send(D);
@@ -639,10 +727,10 @@ describe('two requests for one alert at the same moment', () => {
     expect((await send(D)).body.code).toBe('already_sent');
   });
 
-  test('the hold is one alert\'s and one firm\'s: another alert, and the same id in another firm, are sent meanwhile; and a refusal releases it', async () => {
+  test('the in-process hold is one alert\'s and the lock one firm\'s: the same id in another firm is sent meanwhile, another alert of the same firm waits; and a refusal releases both', async () => {
     give(D); give(D, ALERT({ id: 6 })); give(W);
     let open;
-    mockMail.gate = new Promise((r) => { open = r; });
+    mockMail.gate = new Promise((r) => { open = r; gatesToOpen.push(r); });
     const first = send(D);
     // bounded: until tenant 2's request has read its own row and stands at the mail service, which holds it open
     const mailCalls = () => require('../services/emailService').sendEmail.mock.calls.length;
@@ -652,16 +740,20 @@ describe('two requests for one alert at the same moment', () => {
     expect(mailCalls()).toBe(before + 1);
     expect(mockSent).toHaveLength(0);
     mockMail.gate = null;                       // the first stays held on the promise it already awaits; later sends go through
-    // WHILE tenant 2's alert 5 is held: the same id in the other firm, and another alert of tenant 2, are sent to the end
+    // WHILE tenant 2's alert 5 is held: the same id in the other firm is sent to the end
     const firm = await send(W);
     expect([firm.status, firm.body.ok]).toEqual([200, true]);
+    expect(mockSent.map((x) => x.m.subject.slice(0, 20))).toEqual(['[tenant 3 4lsg] [Yis']);
+    // another alert of tenant 2 waits its turn: sends from one database go one at a time (the lock is the database's)
     const other = await send(D, 6);
-    expect([other.status, other.body.ok]).toEqual([200, true]);
-    expect(mockSent.map((x) => x.m.subject.slice(0, 20))).toEqual(['[tenant 3 4lsg] [Yis', '[tenant 2 birch-firm']);
+    expect([other.status, other.body.code]).toEqual([409, 'in_flight']);
+    expect(mockDbs[2].alerts.get('6').sent_to_operator_at == null).toBe(true);
     // and tenant 2's alert 5 itself is still held
     expect((await send(D)).body.code).toBe('in_flight');
     open();
     expect((await first).status).toBe(200);
+    expect(mockSent).toHaveLength(2);
+    expect((await send(D, 6)).status).toBe(200);
     expect(mockSent).toHaveLength(3);
     // a 404 and a failed send leave no hold behind
     expect((await send(D, 77)).status).toBe(404);

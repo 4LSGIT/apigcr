@@ -38,7 +38,8 @@ const { cfg } = require("../lib/firmConfig");
 const { tenantKey } = require("../lib/rateLimiter");
 const { asOperator, mark } = require("../lib/operatorNotice");
 const emailService = require("../services/emailService");
-const appBuild = require("../lib/appBuild");
+const { operatorMail, SEND_LOCK } = require("../lib/alertReport");   // the mail's text and its bounds, and the lock, shared with the sweep's automatic notice
+const common = require("../services/commsArchiveCommon");
 
 const router = express.Router();
 const guard = superuserOnlyFor("system_alerts");
@@ -238,7 +239,8 @@ router.post("/admin/system-alerts/reopen",  guard, (req, res) => runAction(req, 
 //                  operator reopens) and stamped: sent_to_operator_at / _by
 //   400            a bad id, or this firm IS the operator (it has the row)
 //   404            no such alert
-//   409            already sent (the stamp), or being sent at this moment
+//   409            already sent (the stamp), or being sent at this moment: this alert in this process, or ANY send
+//                  from this database — another superuser's, or the sweep's automatic notice — holding SEND_LOCK
 //   429            the firm's hourly budget of these notices is spent
 //   502            the operator could not be reached or its mail failed — and,
 //                  while env OPERATOR_NOTICES says platform, whenever the
@@ -258,68 +260,11 @@ router.post("/admin/system-alerts/reopen",  guard, (req, res) => runAction(req, 
 // fixed sentence and its key in SENT_SENTENCES — and so is the audit row; the provider's error and the operator's settings go to the
 // server log only. Plain text only — the mail service escapes it into HTML.
 
-const SUBJECT_TITLE_MAX = 120;
-const MESSAGE_MAX = 32 * 1024;      // characters of the alert's message in the mail
-const CONTEXT_MAX = 16 * 1024;      // characters of the alert's context JSON in the mail
 const ID_RE = /^[1-9]\d{0,17}$/;
 
 const sending = new Set();          // `t<tenant>:<alert id>` of the sends in flight in this process
 
 const noSuchColumn = (err) => !!err && (err.code === "ER_BAD_FIELD_ERROR" || err.errno === 1054);
-
-// `text` cut to `max` characters, with a line saying how much was left out.
-function bounded(text, max) {
-  const s = String(text);
-  if (s.length <= max) return s;
-  return `${s.slice(0, max)}\n… [truncated: the first ${max} of ${s.length} characters]`;
-}
-
-// A DATETIME as mysql2 hands it (a Date on a UTC pool) → `YYYY-MM-DD HH:MM:SS UTC`; anything else as text.
-function when(v) {
-  if (v == null) return null;
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : `${v.toISOString().slice(0, 19).replace("T", " ")} UTC`;
-  return String(v);
-}
-
-// The mail for one alert row: subject and plain text. Built in the SENDING firm's context.
-function operatorMail(row, { seen, senderName, senderId }) {
-  let ctx = "";
-  if (row.context != null && row.context !== "") {
-    try { ctx = JSON.stringify(typeof row.context === "string" ? JSON.parse(row.context) : row.context, null, 2); }
-    catch (_) { ctx = String(row.context); }
-  }
-  // One line, and no control character: a subject is a mail HEADER, and the title is whatever raised the alert.
-  const oneLine = String(row.title == null ? "" : row.title).replace(/\s+/g, " ").replace(/[\x00-\x1f\x7f]/g, "").trim();
-  const title = oneLine.length > SUBJECT_TITLE_MAX ? `${oneLine.slice(0, SUBJECT_TITLE_MAX - 1)}…` : oneLine;
-  const facts = [
-    ["Sent by", `${senderName} (user ${senderId})`],
-    ["Alert", `#${row.id}`],
-    ["Severity", row.severity],
-    ["Source", row.source],
-    ["Kind", row.kind],
-    ["Group", row.group_key],
-    ["Created", when(row.created_at)],
-    ["First seen", seen ? when(seen.first_seen) : null],
-    ["Last seen", seen ? when(seen.last_seen) : null],
-    ["Occurrences", seen && seen.occurrence_count != null ? String(seen.occurrence_count) : null],
-    ["App build", `${appBuild.build}${appBuild.commit ? ` (commit ${String(appBuild.commit).slice(0, 12)})` : ""}`],
-  ];
-  const text = [
-    "A superuser of this firm sent this alert from the firm's own System Alerts to the platform operator.",
-    "",
-    ...facts.filter(([, v]) => v != null && v !== "").map(([k, v]) => `${k}: ${v}`),
-    "",
-    "--- title ---",
-    String(row.title == null ? "" : row.title),
-    "",
-    "--- message ---",
-    row.message == null || row.message === "" ? "(none)" : bounded(row.message, MESSAGE_MAX),
-    "",
-    "--- context ---",
-    ctx ? bounded(ctx, CONTEXT_MAX) : "(none)",
-  ].join("\n");
-  return { subject: `[YisraCase] Alert report: ${title || `alert #${row.id}`}`, text };
-}
 
 const SENT_SENTENCES = Object.freeze({
   bad_id: "The alert's id must be a whole number.",
@@ -344,7 +289,12 @@ router.post("/admin/system-alerts/:id/send-to-operator", guard, async (req, res)
   const key = tenantKey(req, `alert:${id}`);
   if (sending.has(key)) return say(409, "in_flight", "rejected_in_flight");
   sending.add(key);
+  // The sweep's automatic notice (lib/alerting.js) reads, mails and stamps under this database's SEND_LOCK; so does
+  // this route, without waiting, so one alert is never mailed by both. Taken = the same answer as a send in flight.
+  let lock = null;
   try {
+    lock = await common.acquireLock(req.db, SEND_LOCK, 0);
+    if (!lock) return await say(409, "in_flight", "rejected_in_flight");
     let row;
     try {
       [[row]] = await req.db.query(
@@ -423,6 +373,7 @@ router.post("/admin/system-alerts/:id/send-to-operator", guard, async (req, res)
     await audit(req, "send_to_operator", { id }, "error", "failed", Date.now() - started);
     return res.status(500).json({ error: "Failed to send the alert to the operator" });
   } finally {
+    if (lock) await lock.release();
     sending.delete(key);
   }
 });

@@ -35,7 +35,10 @@
  * ONE STATEMENT LATER THAN THE RECORDING, declared rather than re-recorded
  * (SINCE below): every sweep that is not a dry run asks whether a mail provider
  * credential is chosen (services/mailProviderWatchService.js). None is here, so
- * that read, at the very end, is all the watch may do.
+ * that read, at the very end, is all the watch may do. AND ONE MORE after it
+ * (SINCE_AUTO, tenancy E2): the sweep reads the firm's own switch
+ * alert_auto_send_to_operator. It is not set here, so that read is all the
+ * automatic alert report may do: no other statement, no mail.
  *
  * Clock values are masked (<iso>, <ts>, <day>, <date>); a text over 300
  * characters is kept as its length, SHA-256 and first 120 characters. Every name, address
@@ -231,9 +234,10 @@ afterAll(() => {
 
 /** The recording with the statement added since it was made: the last of all, after the digest and the heartbeat. */
 const SINCE = "SELECT `value` FROM app_settings WHERE `key` = 'mail_provider_credential_id' LIMIT 1";
+const SINCE_AUTO = 'SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1';
 function withWatch(name, events) {
   if (!name.startsWith('sweep | ') || name.includes('dry run')) return events;
-  return [...events, ['q', 'platform', SINCE, []]];
+  return [...events, ['q', 'platform', SINCE, []], ['q', 'platform', SINCE_AUTO, ['alert_auto_send_to_operator']]];
 }
 
 /**

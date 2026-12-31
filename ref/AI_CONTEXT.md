@@ -7068,7 +7068,10 @@ configurable), `lib/masterCredentials.js` (the cipher).
   links, CTA mint, closed hours — whatever tenant the caller is in. A handle
   nobody handed out: the ambient tenant, else the only tenant, else
   `ALERT_HANDLE_UNOWNED` (the row is still inserted; a critical pages the last
-  resort; `runErrorSweep` rejects before any query). The last-resort slot is
+  resort; `runErrorSweep` rejects before any query). The sweep's last step,
+  for a firm that switched it on, mails its error and critical alerts to the
+  platform operator (`_autoSendToOperator`, operator notice kind `alert_auto`
+  — the operator-notice bullet below). The last-resort slot is
   one for the platform (the criticals of the sink's owner — the implicit
   tenant — and unowned ones) and
   one PER other tenant (`fire({reason, tenantId})`), same content-free body.
@@ -7288,7 +7291,7 @@ host list's time limit are per tenant and unchanged.
   operator's handle unavailable, no tenant in context — sends nothing and never falls back
   to the caller's settings (`/api/alert/it` → 502). Two limits on another
   tenant, neither on the operator's own calls. BUDGET: 30 notices an hour per
-  origin tenant and kind (`alert` / `feature` / `issue` / `alert_report`), counted in memory
+  origin tenant and kind (`alert` / `feature` / `issue` / `alert_report` / `alert_auto`), counted in memory
   per instance before `fn` runs; over it `asOperator` throws
   `OPERATOR_NOTICE_BUDGET`, nothing is sent, the request itself still
   succeeds where it did (a filed report says `emailed:false`; the alert route
@@ -7336,7 +7339,53 @@ host list's time limit are per tenant and unchanged.
   `failed`, nothing sent, nothing stamped (audit `rejected_no_platform`):
   one law firm's alert text is not mailed to another firm. With the switch
   unset the wired tenant is the operator by design and the option changes
-  nothing. No other notice passes the option.
+  nothing. Two notices pass the option: this one and `alert_auto`.
+  KIND `alert_auto` (tenancy E2; the ruling's second thing): while a firm's
+  own setting `alert_auto_send_to_operator` is exactly `1` (read from its
+  database at each sweep; no row = off; kind firm, home firm, routing,
+  `edit: 'console'` — a superuser's to set, from the SU db console: the
+  settings route refuses every writer and the Firm page shows it read-only;
+  an `alert_` key, so refused to a sealed run), the LAST step of its
+  `runErrorSweep` (`lib/alerting.js` `_autoSendToOperator`; not on a dry
+  run; after the digest and the heartbeat, whatever the digest did) mails
+  ONE notice: its `system_alerts` rows of severity `error` / `critical` with
+  `sent_to_operator_at IS NULL` and `created_at` inside 24 hours, `ORDER BY
+  created_at, id LIMIT 20`, built by `lib/alertReport.js` `autoMail` (the
+  module that also builds E1's mail: same fact lines and sections; message
+  4,000 characters, context 2,000, the text at most 120 KB — an alert that
+  does not fit is left out WHOLE and counted as waiting). To the operator's
+  `email_it` from its `email_automations`, plain text, purpose `later`,
+  subject `[YisraCase] Alert report (automatic): N alert(s)`, `platformOnly`.
+  BEFORE the mail, a write probe over the same ids (`SET sent_to_operator_by
+  = NULL … AND sent_to_operator_at IS NULL`, which changes nothing): if it
+  throws — writes refused, a row locked past the lock wait — nothing is sent
+  (`failed`). Without it a stamp that could not be written would have every
+  sweep mail the same rows again for 24 hours (about 96 times; four sweeps an
+  hour never reach the 30-an-hour budget); what is left is a stamp failing
+  after a probe that passed (`sent_unrecorded`, an error line each sweep).
+  THEN one conditional UPDATE over exactly the ids in the text:
+  `sent_to_operator_at = UTC_TIMESTAMP(), sent_to_operator_by = NULL …
+  AND sent_to_operator_at IS NULL` — a NULL person with a date IS the
+  automatic mark (the page: "Sent to operator automatically <date>"); a held
+  notice is stamped when queued. ONE AT A TIME PER DATABASE: the read, the
+  mail and the stamp run under the named lock `alert_auto_send:<schema>`
+  (`lib/dbLock.js`, no wait; the expression is `lib/alertReport.js`
+  `SEND_LOCK`). E1's route takes the SAME lock, no wait, around its read,
+  mail and stamp and answers its 409 `in_flight` when it is taken — so a
+  hand send and the automatic notice never mail one alert together, and hand
+  sends from one database go one at a time. The job claim serializes ordinary ticks, but a
+  sweep past the runner's 15-minute recovery window is queued again and the
+  internal function can be run by hand; a sweep that finds the lock sends
+  nothing (`busy`). IT NEVER FAILS THE SWEEP AND NEVER CALLS `alert()`: no
+  platform, budget, mail error, missing columns, lock busy → nothing sent,
+  nothing stamped, heartbeat untouched, one log line, and a code in the
+  sweep's answer (`operator_auto: { code, sent, … }`: `sent`, `none`, `busy`,
+  `is_operator`, `no_platform`, `budget`, `no_columns`, `failed`,
+  `sent_unrecorded`). An alert row about a failed send would be an error
+  alert the next sweep tries to send. The operator's own tenant: `fn` gets no
+  origin, nothing is sent, nothing is logged. `sent_unrecorded`: the mail
+  left and the stamp failed — an error line, and the next sweep sends those
+  rows again.
   A sealed code run is ASKED before the route (kind `notify`, its own
   words, `ask: true` in `lib/codeRunRules.js`) — a fourth asked exception,
   the arc manager's stricter default of 2026-12-31, not one of the owner's

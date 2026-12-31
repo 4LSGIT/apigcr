@@ -26,6 +26,7 @@ lib/aiPrompts/followupTriage.js
 lib/aiPrompts/index.js
 lib/aiPrompts/reportBuild.js
 lib/alertLastResort.js
+lib/alertReport.js
 lib/alerting.js
 lib/apiKeys.js
 lib/appBuild.js
@@ -1785,6 +1786,8 @@ tests/aiUserB2Comments.mysql.test.js
 tests/aiUserB2Comments.olderScripts.test.js
 tests/aiUserB2Comments.test.js
 tests/aimatch.service.test.js
+tests/alertAutoSend.mysql.test.js
+tests/alertAutoSend.test.js
 tests/alertDelivery.twoTenants.test.js
 tests/alertLastResort.tenants.test.js
 tests/alertLastResort.test.js

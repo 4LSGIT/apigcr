@@ -937,10 +937,65 @@ time-limited), never a bypass account.
       of kind `alert_report` (`lib/operatorNotice.js`), once per alert
       (`system_alerts.sent_to_operator_at` / `_by`, added by
       `scripts/systemAlertsSentToOperatorMigrate.js`). Manual:
-      `manual/08-Admin-Tools/04-system-alerts.md`. (2) NOT BUILT: perhaps a
+      `manual/08-Admin-Tools/04-system-alerts.md`. (2) BUILT (tenancy E2): a
       per-tenant switch that sends every error's text to the operator
       without asking. The switch is the tenant's to set, since it is the
-      tenant's text that leaves its store. Left open by (1): the page is
+      tenant's text that leaves its store: the firm setting
+      `alert_auto_send_to_operator` (Firm settings, routing; off unless
+      exactly `1`, no row = off; a sealed code run may not change it, as
+      every `alert_` setting). WHO MAY SET IT (the arc manager's stricter
+      default, 2026-12-31, told to Fred): a superuser only, from the SU
+      db console — the registry's `edit: 'console'`, so the settings
+      route refuses every writer (a `firm.settings` holder, an API key,
+      the internal credential, an AI user, a superuser's own PUT) with
+      one sentence, automation may not write it, and the Firm page shows
+      it read-only. A switch on the Firm page that a superuser presses is
+      not built. While it is on, the firm's sweep
+      (`lib/alerting.js` `_autoSendToOperator`, the last step of
+      `runErrorSweep`, whatever the firm's own digest did) mails ONE
+      operator notice of kind `alert_auto` per sweep. WHAT IT SENDS: the
+      firm's `error` and `critical` alerts that were never sent to the
+      operator and are at most 24 hours old, oldest first, 20 at most —
+      per alert its fact lines, title, message (first 4,000 characters)
+      and context (first 2,000), the whole text at most 120 KB — and it
+      then stamps exactly the alerts whose text was in the notice,
+      `sent_to_operator_at` with `sent_to_operator_by` NULL, which the
+      page shows as "Sent to operator automatically". WHAT IT NEVER SENDS:
+      a warning or an info row; an alert older than a day (switching it on
+      sends no history); an alert a superuser already sent; anything while
+      the platform tenant cannot be had (`platformOnly`, as (1)); anything
+      from the operator's own tenant; a row in the operator's
+      `system_alerts` (it is mail, the sink keeps codes only). A failure
+      sends nothing, stamps nothing, fails no sweep and raises no alert:
+      one log line and a code in the sweep's answer. The rows are proved
+      writable BEFORE the mail (an UPDATE of the same shape over the same
+      ids that changes nothing): a database that refuses writes or a row
+      locked past the lock wait sends nothing. The read, the mail and the
+      stamp run under the named lock `alert_auto_send:<schema>`, and a
+      superuser's own send (1) takes the same lock without waiting, so
+      one alert is not mailed by both; while either is in flight a hand
+      send from that firm answers its 409 "being sent at this moment".
+      The shared send lock is held across the operator's mail call, so
+      a provider that hangs holds it: every hand send of that firm
+      answers 409 and every sweep is `busy` meanwhile. How long depends
+      on the operator's mail adapter (`services/adapters/email/`): smtp
+      is bounded (20 s connect, 15 s greeting, 120 s idle); gmail awaits
+      a `fetch` with no time limit of its own, so only Node's defaults
+      end it (about 5 minutes without response headers); pabbly does
+      not await its request, so it cannot hold the lock at all. A time
+      limit on the gmail send is the cleanup. On a firm whose `system_alerts`
+      holds very few rows MySQL reads the whole primary key for the
+      check and the stamp and locks every row it reads, so a long-held
+      lock on ANY alert row there fails that sweep's notice (nothing
+      sent; the next sweep tries again).
+      No migration. Left open by (2): a stamp that fails AFTER a probe
+      that passed leaves the rows unsent on record, and every sweep mails
+      them again while they are inside the 24 hours — about 96 times at
+      four sweeps an hour, which never reaches the 30-an-hour budget
+      (said in the log as an error each time, shown nowhere); a critical
+      alert waits for the operator's open hours like
+      any other (`purpose: later`); the two columns' schema COMMENTs still
+      describe a person's send only (a comment-only migration). Left open by (1): the page is
       not told who the operator is, so the operator's own superuser sees
       the button until the first press is refused; a notice the
       operator's mail service HELD is stamped as sent when it was stored,

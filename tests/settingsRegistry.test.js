@@ -33,6 +33,7 @@ const line = (e) => [e.kind, e.home, e.section, reg.editOf(e), e.type].join(' ')
 
 describe('classification snapshot', () => {
   const SNAPSHOT = {
+    "alert_auto_send_to_operator": "firm firm routing console bool",
     "alert_cooldown_hours": "system system alerts ui number",
     "alert_critical_sms_to": "firm firm routing ui phone",
     "alert_email_min_severity": "system system alerts ui enum",

@@ -97,11 +97,13 @@ function call(method, urlPath, { headers = {}, body } = {}) {
         let data = '';
         res.on('data', (c) => (data += c));
         res.on('end', () => {
-          server.close();
+          server.closeAllConnections(); server.close();
           resolve({ status: res.statusCode, body: JSON.parse(data || '{}'), db });
         });
       });
-      req.on('error', (e) => { server.close(); reject(e); });
+      // bounded: a route that never answers fails the test and frees the port, it does not hang the run
+      req.setTimeout(4000, () => req.destroy(new Error(`no answer from ${method} ${urlPath} in 4 s`)));
+      req.on('error', (e) => { server.closeAllConnections(); server.close(); reject(e); });
       if (payload) req.write(payload);
       req.end();
     });
@@ -285,5 +287,73 @@ describe('GET /api/app-settings stays on jwtOrApiKey', () => {
     const portal = jwt.sign({ sub: 7, aud: 'contact', ver: 1 }, SECRET, { expiresIn: '1h' });
     const r = await call('GET', '/api/app-settings', { headers: { authorization: 'Bearer ' + portal } });
     expect(r.status).toBe(401);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// alert_auto_send_to_operator (tenancy E2): a superuser's to set, nobody else's
+// ─────────────────────────────────────────────────────────────────────────────
+// The key sends the TEXT of a firm's alerts out of the firm. Reading System
+// Alerts and sending one by hand are a superuser's own sign-in with step-up,
+// so the switch is held to the same: `edit: 'console'` in the registry. This
+// route refuses EVERY writer with one fixed sentence, before any app_settings
+// statement; the only way in is the SU db console, whose guard is a
+// superuser's own JWT plus the step-up (lib/auth.superuser.js).
+describe('alert_auto_send_to_operator is written by nobody through this route', () => {
+  const KEY = 'alert_auto_send_to_operator';
+  const SENTENCE = { status: 'error', message: 'Send error alerts to YisraCase support automatically is changed from the SU db console only' };
+  const WRITERS = [
+    ['a firm.settings holder (admin role)', () => bearer({ sub: 7, username: 'adm', roles: ['staff', 'admin'] })],
+    ['the it role', () => bearer({ sub: 6, username: 'IT', roles: ['staff', 'it'] })],
+    ['a superuser\'s own sign-in', () => bearer({ sub: 6, username: 'IT', roles: ['it', 'admin', 'su'] })],
+    ['an AI user holding every role', () => bearer({ sub: 9, username: 'ai', user_type: 2, roles: ['staff', 'admin', 'it', 'su'] })],
+    ['the internal credential (x-api-key)', () => ({ 'x-api-key': process.env.INTERNAL_API_KEY })],
+  ];
+
+  test('the registry: a firm setting on the firm page, console posture, off by default, closed to automation', () => {
+    const reg = require('../lib/settingsRegistry');
+    const e = reg.get(KEY);
+    expect([e.kind, e.home, e.section, reg.editOf(e), reg.defaultOf(KEY)]).toEqual(['firm', 'firm', 'routing', 'console', '0']);
+    expect(reg.automationMayWrite(KEY, 0).ok).toBe(false);
+    expect(e.automation).not.toBe(true);
+    expect(e.desc).toContain('Only a superuser can turn this on or off, from the SU database console');
+  });
+
+  test.each(WRITERS)('PUT by %s → 403 with the fixed sentence, and no app_settings statement', async (_n, headers) => {
+    const r = await call('PUT', `/api/app-settings/${KEY}`, { headers: headers(), body: { value: '1' } });
+    expect([r.status, r.body]).toEqual([403, SENTENCE]);
+    expect(settingsQueries(r.db)).toEqual([]);
+    expect(versioned(r.db)).toEqual([]);
+  });
+
+  test.each(WRITERS)('restore of an earlier value by %s → the same 403, and no app_settings statement', async (_n, headers) => {
+    const r = await call('POST', `/api/app-settings/${KEY}/restore`, { headers: headers(), body: { version_id: 1 } });
+    expect([r.status, r.body]).toEqual([403, SENTENCE]);
+    expect(settingsQueries(r.db)).toEqual([]);
+  });
+
+  test('a plain staff sign-in is refused too (it never held the page)', async () => {
+    const r = await call('PUT', `/api/app-settings/${KEY}`, { headers: bearer({ roles: ['staff'] }), body: { value: '1' } });
+    expect(r.status).toBe(403);
+    expect(writes(r.db)).toEqual([]);
+  });
+
+  test.each(WRITERS.slice(0, 3))('creating it as a new variable by %s is refused: a registered key is never minted', async (_n, headers) => {
+    const r = await call('POST', '/api/app-settings', { headers: headers(), body: { key: KEY, value: '1' } });
+    expect([403, 409]).toContain(r.status);
+    expect(writes(r.db)).toEqual([]);
+  });
+
+  test('the one way in is the SU db console: a superuser\'s own JWT — not an API key, not an AI user, not admin or it', () => {
+    const { isSuperuser } = require('../lib/auth.superuser');
+    expect(isSuperuser({ type: 'jwt', userId: 6, user_type: 1, roles: ['su'] })).toBe(true);
+    expect(isSuperuser({ type: 'jwt', userId: 9, user_type: 2, roles: ['su'] })).toBe(false);
+    expect(isSuperuser({ type: 'api_key', roles: ['su'] })).toBe(false);
+    expect(isSuperuser({ type: 'jwt', userId: 7, user_type: 1, roles: ['staff', 'admin', 'it'] })).toBe(false);
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'admin.dbConsole.js'), 'utf8');
+    expect(src).toContain('router.post("/admin/db/query", ...superuserOnly,');
+    expect(src).toContain('router.post("/admin/db/batch", ...superuserOnly,');
+    const su = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'auth.superuser.js'), 'utf8');
+    expect(su).toContain('return [jwtOrApiKey, makeSuperuserCheck(tool), makeElevationCheck(tool), makeRateLimitMiddleware(tool)];');
   });
 });

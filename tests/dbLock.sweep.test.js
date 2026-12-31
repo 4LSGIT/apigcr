@@ -167,6 +167,8 @@ describe('1. no lock function outside lib/dbLock and the two expression takers',
 
 describe('2. every expression handed to the two acquireLock functions names DATABASE()', () => {
   const CALLS = [
+    ['lib/alerting.js', 'common.acquireLock(db, AUTO_SEND_LOCK, 0)'],
+    ['routes/admin.systemAlerts.js', 'common.acquireLock(req.db, SEND_LOCK, 0)'],
     ['services/commsArchiveAdmin.js', 'common.acquireLock(db, _laneLock(row), limits.lockWaitS)'],
     ['services/commsArchiveMediaSweep.js', 'common.acquireLock(db, LOCK_EXPR)'],
     ['services/commsArchiveSweep.js', 'common.acquireLock(db, LOCK_EXPR)'],
@@ -201,6 +203,18 @@ describe('2. every expression handed to the two acquireLock functions names DATA
     expect(require(`../services/${m}`).LOCK_EXPR).toContain('DATABASE()');
   });
 
+  test("lib/alertReport.js SEND_LOCK is lib/dbLock's literalExpr(alert_auto_send), which names DATABASE(); the sweep's automatic alert report (lib/alerting.js) and a superuser's own send (routes/admin.systemAlerts.js) take that ONE lock", () => {
+    const { SEND_LOCK } = require('../lib/alertReport');
+    const { AUTO_SEND_LOCK } = require('../lib/alerting');
+    expect(SEND_LOCK).toBe(dbLock.literalExpr('alert_auto_send'));
+    expect(SEND_LOCK).toContain('DATABASE()');
+    expect(AUTO_SEND_LOCK).toBe(SEND_LOCK);
+    // each names it once, from the one module — neither writes a lock name of its own
+    expect(CODE['lib/alerting.js']).toContain("const AUTO_SEND_LOCK = require('./alertReport').SEND_LOCK;");
+    expect(CODE['routes/admin.systemAlerts.js']).toContain('const { operatorMail, SEND_LOCK } = require("../lib/alertReport");');
+    for (const f of ['lib/alerting.js', 'routes/admin.systemAlerts.js']) expect([f, /alert_auto_send['"`]/.test(CODE[f])]).toEqual([f, false]);
+  });
+
   test("commsArchiveAdmin's lane locks name DATABASE()", () => {
     const { SWEEP_LOCKS } = require('../services/commsArchiveAdmin');
     expect(Object.keys(SWEEP_LOCKS).sort()).toEqual(['cliff', 'media']);
@@ -220,6 +234,7 @@ describe('3. who uses lib/dbLock, and no bare name anywhere', () => {
   const REQ = /require\(\s*['"`]((?:\.\.?\/)+(?:lib\/)?dbLock)(?:\.js)?['"`]\s*\)/;
   test('the exact requirers', () => {
     expect(FILES.filter((f) => REQ.test(CODE[f]))).toEqual([
+      'lib/alertReport.js',
       'lib/sequenceEngine.js',
       'routes/api.keyTasks.js',
       'routes/booking.js',

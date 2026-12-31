@@ -148,7 +148,7 @@ function rowProblem(c, r) {
 const S = (fn, why) => ({ v: 'STAFF', fn, re: fn.startsWith('sendEmail') ? STAFF_MAIL : STAFF_SMS, why });
 const A = (fn, why) => ({ v: 0, fn, re: fn.startsWith('sendEmail') ? AUTO_MAIL : AUTO_SMS, why });
 const INVENTORY = {
-  'lib/alerting.js': [A('sendEmail', 'system alert'), A('sendSms', 'system alert text')],
+  'lib/alerting.js': [A('sendEmail', 'system alert'), A('sendSms', 'system alert text'), A('sendEmail', 'a firm\'s error alerts, sent to the platform operator by its sweep (tenancy E2): the operator\'s notice, not a person\'s mail')],
   'lib/internal_functions/communication.js': [A('sendSms', 'send_sms'), A('sendEmail', 'send_email'), A('sendMms', 'send_mms')],
   'lib/internal_functions/connections.js': [A('sendEmail', 'connection notice')],
   'lib/internal_functions/court.js': [A('sendEmail', 'court digest')],
@@ -272,7 +272,7 @@ describe('the caller inventory', () => {
       });
     }
     expect(named).toEqual({
-      'lib/alerting.js': ['system alert: alert', 'system alert text: alert'],
+      'lib/alerting.js': ['system alert: alert', 'system alert text: alert', 'a firm\'s error alerts, sent to the platform operator by its sweep (tenancy E2): the operator\'s notice, not a person\'s mail: later'],
       'lib/internal_functions/communication.js': ['send_sms: purposeOf(params)', 'send_email: purposeOf(params)', 'send_mms: purposeOf(params)'],
       'lib/internal_functions/court.js': ['court digest: staff'],
       'lib/internal_functions/leadSummary.js': ['lead summary: staff'],
@@ -315,7 +315,7 @@ describe('the caller inventory', () => {
 
   test('the scan sees the calls a grep sees (the scanner is not blind): 87 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(90);   // (+1 tenancy E1: a system alert sent to the platform operator) (+2 MCP OAuth P1d: a connection's IT alert and its email_send) (+1 MCP OAuth P1c-3b: the week-before notice of the developer tools) (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(91);   // (+1 tenancy E2: a firm's error alerts sent to the platform operator by its sweep) (+1 tenancy E1: a system alert sent to the platform operator) (+2 MCP OAuth P1d: a connection's IT alert and its email_send) (+1 MCP OAuth P1c-3b: the week-before notice of the developer tools) (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     // 'null' (a send that states nothing) had one user, the legacy /ringcentral shims, deleted 2026-12-24;
     // a new row with v: null is a ruling to record here, never a default.

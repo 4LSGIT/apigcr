@@ -231,6 +231,9 @@ let operatorSend = false, operatorIsUs = false;
 // `recorded: false`): the row still reads unsent, so the button is not drawn
 // for them again in this page — a second press would be a second mail.
 const sentUnrecorded = new Set();
+// A row with sent_to_operator_at and NO sent_to_operator_by was sent by the
+// firm's sweep, not by a person (the firm setting alert_auto_send_to_operator,
+// tenancy E2): it reads "Sent to operator automatically <date>".
 
 // ── rendering ────────────────────────────────────────────────────────────────
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
@@ -322,7 +325,7 @@ function detailRow(r) {
       ${!r.resolved_at ? `<button onclick="doAction('resolve', [${r.id}])">Resolve</button>` : ""}
       ${r.acked_at || r.resolved_at ? `<button onclick="doAction('reopen', [${r.id}])">Reopen</button>` : ""}
       ${r.sent_to_operator_at
-        ? `<span class="sent-op" title="${esc(r.sent_to_operator_at)}">Sent to operator ${esc(fmtTs(r.sent_to_operator_at))}</span>`
+        ? `<span class="sent-op" title="${esc(r.sent_to_operator_at)}">Sent to operator ${r.sent_to_operator_by == null ? "automatically " : ""}${esc(fmtTs(r.sent_to_operator_at))}</span>`
         : sentUnrecorded.has(r.id) ? `<span class="sent-op">Sent to operator — not recorded</span>`
         : operatorSend && !operatorIsUs ? `<button data-act="send-operator" onclick="sendAlertToOperator(${r.id})">Send to operator</button>` : ""}
     </div>`;

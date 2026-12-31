@@ -107,10 +107,14 @@ const [AT, BY] = ['sent_to_operator_at', 'sent_to_operator_by'];
 const TABLES = ['system_alerts', 'alert_state', 'users', 'admin_audit_log'];
 const settle = () => new Promise((r) => setImmediate(r));
 
+// Every gate a test closes is opened again when the test ends, passed or failed: a request or a step left waiting
+// on one would keep the server (and the lock's connection) busy and the jest process from exiting.
+const gatesToOpen = [];
+
 // One table of ref/database.sql: its CREATE, its keys and its AUTO_INCREMENT — the three places the dump keeps them.
 function ddlFor(table) {
   const dump = fs.readFileSync(path.join(__dirname, '..', 'ref', 'database.sql'), 'utf8');
-  const create = new RegExp('^CREATE TABLE `' + table + '` \\([\\s\\S]*?^\\) ENGINE=[^;]*;', 'm').exec(dump);
+  const create = new RegExp('^CREATE TABLE `' + table + '` \\([\\s\\S]*?^\\) ENGINE=.*;$', 'm').exec(dump);   // to the end of its last line: a table COMMENT may hold a semicolon
   if (!create) throw new Error(`ref/database.sql has no table ${table}`);
   const after = (title) => {
     const at = dump.indexOf(`-- ${title} for table \`${table}\`\n`);
@@ -178,7 +182,7 @@ d('tenancy E1 on a real MySQL — the migration and the route\'s SQL', () => {
 
   afterAll(async () => {
     for (const k of ['OPERATOR_NOTICES', 'SU_STEPUP']) delete process.env[k];
-    if (server) await new Promise((done) => server.close(done));
+    if (server) { server.closeAllConnections(); await new Promise((done) => server.close(done)); }
     if (pool) {
       for (const t of TABLES) await q(`DROP TABLE IF EXISTS \`${t}\``).catch(() => {});
       await pool.end();
@@ -192,6 +196,7 @@ d('tenancy E1 on a real MySQL — the migration and the route\'s SQL', () => {
     for (const m of ['log', 'warn', 'error']) jest.spyOn(console, m).mockImplementation((...a) => { logged.push(a.map(String).join(' ')); });
   });
   afterEach(() => { jest.restoreAllMocks(); });
+  afterEach(() => { for (const open of gatesToOpen.splice(0)) open(); });   // the header of gatesToOpen
 
   describe('the migration script', () => {
     test('the table as ref/database.sql has it, before the migration: CHECK is a GO that writes nothing', async () => {
@@ -372,7 +377,7 @@ d('tenancy E1 on a real MySQL — the migration and the route\'s SQL', () => {
     test('two requests for one alert in one process: one mail, one stamp, the second refused while the first is in flight', async () => {
       const row = await alertRow();
       let open;
-      mockMail.gate = new Promise((r) => { open = r; });
+      mockMail.gate = new Promise((r) => { open = r; gatesToOpen.push(r); });
       const first = SU();
       const p1 = send(row.id, first);
       for (let i = 0; i < 400 && require('../services/emailService').sendEmail.mock.calls.filter(([, m]) => m.subject.includes(row.title)).length < 1; i += 1) await new Promise((r) => setTimeout(r, 5));
@@ -398,6 +403,123 @@ d('tenancy E1 on a real MySQL — the migration and the route\'s SQL', () => {
       expect(new Date(mine[AT]).toISOString()).toBe(new Date((await stampOf(row.id)).at).toISOString());
       expect(got.body.total).toBe(got.body.rows.length);
     });
+  });
+
+  // Tenancy E2: the sweep's automatic notice (lib/alerting.js _autoSendToOperator — the REAL one here, beside the
+  // mocked module the route's other dependencies see) and this route read, mail and stamp under ONE named lock of the
+  // database. Only the engine can show two connections meeting on it.
+  describe('a hand send and the sweep\'s automatic notice at the same moment: one alert is mailed once', () => {
+    const realAlerting = jest.requireActual('../lib/alerting');
+    const mailsNaming = (row) => mockSent.filter(({ m }) => `${m.subject}\n${m.text}`.includes(row.title)).length;
+    const mailCalls = (re) => require('../services/emailService').sendEmail.mock.calls.filter(([, m]) => re.test(m.subject)).length;
+    // bounded: 400 polls of 5 ms
+    const until = async (fn) => { for (let i = 0; i < 400 && !(await fn()); i += 1) await new Promise((r) => setTimeout(r, 5)); return fn(); };
+    async function recent(over) {
+      const row = await alertRow(over);
+      await q('UPDATE system_alerts SET created_at = NOW() - INTERVAL 5 MINUTE WHERE id = ?', [row.id]);
+      return row;
+    }
+    async function step() {
+      const out = {};
+      const thrown = await tenant.run(D, () => realAlerting._autoSendToOperator(pool, D, out)).then(() => null, (e) => e);
+      await settle();
+      return { out, thrown };
+    }
+    const lockFree = async () => Number((await q(`SELECT IS_FREE_LOCK(${require('../lib/alertReport').SEND_LOCK}) AS free`))[0].free);
+
+    beforeAll(async () => {
+      if (!(await names()).includes(AT)) expect((await migrate(true)).ok).toBe(true);
+      await q('DROP TABLE IF EXISTS `app_settings`');
+      for (const sql of ddlFor('app_settings')) await q(sql);
+      await q("INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES ('alert_auto_send_to_operator', '1', 0, 1)");
+    }, 60000);
+    afterAll(async () => { await q('DROP TABLE IF EXISTS `app_settings`').catch(() => {}); }, 60000);
+    beforeEach(async () => {
+      await q('DELETE FROM system_alerts');
+      require('../services/emailService').sendEmail.mockClear();
+    });
+    afterEach(async () => { expect(await lockFree()).toBe(1); });
+
+    test('the hand send is at its mail: the sweep finds the lock taken and sends nothing; afterwards it sends only what the hand send did not', async () => {
+      const byHand = await recent();
+      const other = await recent();
+      let open;
+      mockMail.gate = new Promise((r) => { open = r; gatesToOpen.push(r); });
+      const auth = SU();
+      const hand = send(byHand.id, auth);
+      expect(await until(() => mailCalls(/A request failed/) >= 1 && mailCalls(/automatic/) === 0)).toBe(true);
+      expect(await lockFree()).toBe(0);
+      const during = await step();
+      expect(during.thrown).toBeNull();
+      expect(during.out).toEqual({ operator_auto: { code: 'busy', sent: 0 } });
+      expect(mailCalls(/automatic/)).toBe(0);
+      open();
+      expect((await hand).status).toBe(200);
+      mockMail.gate = null;
+      const after = await step();
+      expect(after.out.operator_auto).toEqual({ code: 'sent', sent: 1, recorded: 1, waiting: 0 });
+      expect([mailsNaming(byHand), mailsNaming(other), mockSent.length]).toEqual([1, 1, 2]);
+      expect([(await stampOf(byHand.id)).by, (await stampOf(other.id)).by]).toEqual([auth.userId, null]);
+      expect((await stampOf(other.id)).at).not.toBeNull();
+    }, 30000);
+
+    test('the sweep is at its mail: a hand send of an alert in that notice is answered 409 in flight and mails nothing; afterwards the alert reads already sent', async () => {
+      const a = await recent();
+      const b = await recent();
+      let open;
+      mockMail.gate = new Promise((r) => { open = r; gatesToOpen.push(r); });
+      const sweep = step();
+      expect(await until(() => mailCalls(/automatic/) >= 1)).toBe(true);
+      const during = await send(a.id);
+      expect([during.status, during.body]).toEqual([409, { error: 'This alert is being sent to the operator at this moment.', code: 'in_flight' }]);
+      expect(mailCalls(/A request failed/)).toBe(0);
+      open();
+      expect((await sweep).out.operator_auto).toEqual({ code: 'sent', sent: 2, recorded: 2, waiting: 0 });
+      mockMail.gate = null;
+      const later = await send(a.id);
+      expect([later.status, later.body.code]).toEqual([409, 'already_sent']);
+      expect([mailsNaming(a), mailsNaming(b), mockSent.length]).toEqual([1, 1, 1]);
+      expect([(await stampOf(a.id)).by, (await stampOf(b.id)).by]).toEqual([null, null]);
+    }, 30000);
+
+    test('started together, eight times over: whichever takes the lock, the alert is in exactly one mail and stamped once', async () => {
+      const seen = [];
+      for (let round = 0; round < 8; round += 1) {
+        mockSent.length = 0;
+        const row = await recent();
+        const auth = SU();
+        const [hand, sweep] = await Promise.all([send(row.id, auth), step()]);
+        expect(sweep.thrown).toBeNull();
+        const how = `${hand.status === 200 ? 'hand' : hand.body.code}/${sweep.out.operator_auto.code}`;
+        seen.push(how);
+        expect(['hand/busy', 'hand/none', 'in_flight/sent', 'already_sent/sent']).toContain(how);
+        expect([round, mailsNaming(row)]).toEqual([round, 1]);
+        const stamp = await stampOf(row.id);
+        expect(stamp.at).not.toBeNull();
+        expect(stamp.by).toBe(hand.status === 200 ? auth.userId : null);
+        await q('DELETE FROM system_alerts');
+      }
+      expect(seen).toHaveLength(8);
+    }, 60000);
+
+    test('the lock is this database\'s own: the same name held in ANOTHER database refuses neither', async () => {
+      const other = `${TWIN.config.database.replace(/_test$/, '')}_lockb_test`;
+      const holder = await mysql.createConnection({ ...TWIN.config, database: undefined });
+      try {
+        await holder.query(`CREATE DATABASE IF NOT EXISTS \`${other}\``);
+        await holder.query(`USE \`${other}\``);
+        const [[got]] = await holder.query(`SELECT GET_LOCK(${require('../lib/alertReport').SEND_LOCK}, 0) AS got`);
+        expect(Number(got.got)).toBe(1);
+        const row = await recent();
+        expect((await send(row.id)).status).toBe(200);
+        const next = await recent();
+        expect((await step()).out.operator_auto.code).toBe('sent');
+        expect([mailsNaming(row), mailsNaming(next)]).toEqual([1, 1]);
+      } finally {
+        await holder.query(`DROP DATABASE IF EXISTS \`${other}\``).catch(() => {});
+        await holder.end();
+      }
+    }, 30000);
   });
 
   describe('a schema that lags: the code deployed before the migration ran there', () => {

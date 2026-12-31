@@ -23,7 +23,11 @@
  *     the page says not to send again and draws no button for that row;
  *   - the server's refusals: is_operator hides the control on every row,
  *     no_columns hides it, already_sent re-reads and shows the stamp, any
- *     other failure leaves the button and shows the server's sentence as TEXT.
+ *     other failure leaves the button and shows the server's sentence as TEXT;
+ *   - (tenancy E2) a row the firm's SWEEP sent — the date with no person, the
+ *     firm setting alert_auto_send_to_operator — reads "Sent to operator
+ *     automatically <date>" and offers no button; a row a person sent does
+ *     not say "automatically".
  */
 
 'use strict';
@@ -43,6 +47,9 @@ const fresh = (v) => JSON.parse(JSON.stringify(v));
 const EVIL = '<img src=x onerror="window.top.__pwned=1">';
 const BTN = 'button[data-act="send-operator"]';
 const SENT_AT = '2026-12-31T14:05:00.000Z';
+// The person the route stamps beside the date (sent_to_operator_by): a row with the date and NO person was sent by the
+// firm's sweep and reads otherwise (the last describe of this file).
+const BY = 6;
 // the page's own date form (month/day hour:minute, local), computed here from the Date
 const shown = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
@@ -105,7 +112,7 @@ async function boot(world) {
 function world(over = {}) {
   const w = {
     rows: [ROW(7), ROW(8)], operator_send: true, answer: true,
-    send: async (id) => { w.rows.find((r) => r.id === id).sent_to_operator_at = SENT_AT; return { ok: true, sent_to_operator_at: SENT_AT }; },
+    send: async (id) => { Object.assign(w.rows.find((r) => r.id === id), { sent_to_operator_at: SENT_AT, sent_to_operator_by: BY }); return { ok: true, sent_to_operator_at: SENT_AT }; },
     ...over,
   };
   return w;
@@ -168,7 +175,7 @@ describe('System Alerts page — Send to operator', () => {
 
   test('a send the operator\'s mail gate HELD: the page says it will be delivered when the operator\'s office reopens', async () => {
     const w = world();
-    w.send = async (id) => { w.rows.find((r) => r.id === id).sent_to_operator_at = SENT_AT; return { ok: true, sent_to_operator_at: SENT_AT, held: true }; };
+    w.send = async (id) => { Object.assign(w.rows.find((r) => r.id === id), { sent_to_operator_at: SENT_AT, sent_to_operator_by: BY }); return { ok: true, sent_to_operator_at: SENT_AT, held: true }; };
     const p = await boot(w);
     await p.open(7);
     await p.click(p.doc.querySelector(BTN));
@@ -206,7 +213,7 @@ describe('System Alerts page — Send to operator', () => {
     ['says nothing about it (an older server)', undefined],
     ['says something that is not true (a string)', 'true'],
   ])('a list that %s: no button on an unsent alert — and an alert already sent still shows its stamp', async (_n, flag) => {
-    const p = await boot(world({ operator_send: flag, rows: [ROW(7), ROW(8, { sent_to_operator_at: SENT_AT })] }));
+    const p = await boot(world({ operator_send: flag, rows: [ROW(7), ROW(8, { sent_to_operator_at: SENT_AT, sent_to_operator_by: BY })] }));
     await p.open(7);
     expect(p.doc.querySelectorAll(BTN)).toHaveLength(0);
     expect(p.doc.querySelector('.row-actions').textContent.replace(/\s+/g, ' ').trim()).toBe('Ack Resolve');
@@ -246,7 +253,7 @@ describe('System Alerts page — Send to operator', () => {
 
   test('the server answers that it was already sent (another person, another tab): the list is read again and the row shows the stamp', async () => {
     const w = world();
-    w.send = async (id) => { w.rows.find((r) => r.id === id).sent_to_operator_at = SENT_AT; throw apiError(409, { error: 'This alert was already sent to the operator.', code: 'already_sent' }); };
+    w.send = async (id) => { Object.assign(w.rows.find((r) => r.id === id), { sent_to_operator_at: SENT_AT, sent_to_operator_by: BY }); throw apiError(409, { error: 'This alert was already sent to the operator.', code: 'already_sent' }); };
     const p = await boot(w);
     await p.open(7);
     const before = p.lists();
@@ -283,12 +290,61 @@ describe('System Alerts page — Send to operator', () => {
   });
 
   test('a stamp is drawn as text: a value that is not a date cannot bring markup into the row', async () => {
-    const p = await boot(world({ rows: [ROW(7, { sent_to_operator_at: `">${EVIL}` })] }));
+    const p = await boot(world({ rows: [ROW(7, { sent_to_operator_at: `">${EVIL}`, sent_to_operator_by: BY })] }));
     await p.open(7);
     const sent = p.doc.querySelector('.sent-op');
     expect(sent.getAttribute('title')).toBe(`">${EVIL}`);
     expect(p.doc.querySelector('tr.detail .row-actions img')).toBeNull();
     expect(p.window.top.__pwned).toBeUndefined();
+    expect(p.doc.querySelectorAll(BTN)).toHaveLength(0);
+  });
+});
+
+describe('System Alerts page — an alert the firm\'s sweep sent automatically (tenancy E2)', () => {
+  test('sent_to_operator_at with NO sent_to_operator_by: the open row reads "Sent to operator automatically <date>" where the button would be, and offers no button', async () => {
+    const p = await boot(world({ rows: [ROW(7, { sent_to_operator_at: SENT_AT, sent_to_operator_by: null }), ROW(8)] }));
+    await p.open(7);
+    const sent = p.doc.querySelectorAll('tr.detail .sent-op');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].textContent).toBe(`Sent to operator automatically ${shown(SENT_AT)}`);
+    expect(sent[0].getAttribute('title')).toBe(SENT_AT);
+    expect(sent[0].closest('.row-actions').textContent.replace(/\s+/g, ' ').trim()).toBe(`Ack Resolve Sent to operator automatically ${shown(SENT_AT)}`);
+    expect(p.doc.querySelectorAll(BTN)).toHaveLength(0);
+    expect(p.posts()).toEqual([]);
+    expect(p.errors).toEqual([]);
+    // the unsent row beside it still offers the button
+    await p.open(8);
+    expect(p.doc.querySelectorAll(BTN)).toHaveLength(1);
+    expect(p.doc.querySelector('.sent-op')).toBeNull();
+  });
+
+  test('the person is missing from the row altogether (a list that names no sent_to_operator_by): read as automatic too', async () => {
+    const row = ROW(7, { sent_to_operator_at: SENT_AT });
+    delete row.sent_to_operator_by;
+    const p = await boot(world({ rows: [row] }));
+    await p.open(7);
+    expect(p.doc.querySelector('tr.detail .sent-op').textContent).toBe(`Sent to operator automatically ${shown(SENT_AT)}`);
+  });
+
+  test.each([[41], [0]])('a row a person sent (sent_to_operator_by %i) does not say "automatically"', async (by) => {
+    const p = await boot(world({ rows: [ROW(7, { sent_to_operator_at: SENT_AT, sent_to_operator_by: by })] }));
+    await p.open(7);
+    expect(p.doc.querySelector('tr.detail .sent-op').textContent).toBe(`Sent to operator ${shown(SENT_AT)}`);
+    expect(p.doc.querySelectorAll(BTN)).toHaveLength(0);
+  });
+
+  test('an unsent row never says it: no date, no mark, whatever the person column holds', async () => {
+    const p = await boot(world({ rows: [ROW(7, { sent_to_operator_at: null, sent_to_operator_by: null })] }));
+    await p.open(7);
+    expect(p.doc.querySelector('.sent-op')).toBeNull();
+    expect(p.doc.querySelector('tr.detail').textContent).not.toContain('automatically');
+    expect(p.doc.querySelectorAll(BTN)).toHaveLength(1);
+  });
+
+  test('on a firm whose list says its database lacks the columns, an automatic mark is still drawn from what the row holds, and no button', async () => {
+    const p = await boot(world({ operator_send: false, rows: [ROW(7, { sent_to_operator_at: SENT_AT, sent_to_operator_by: null })] }));
+    await p.open(7);
+    expect(p.doc.querySelector('tr.detail .sent-op').textContent).toBe(`Sent to operator automatically ${shown(SENT_AT)}`);
     expect(p.doc.querySelectorAll(BTN)).toHaveLength(0);
   });
 });

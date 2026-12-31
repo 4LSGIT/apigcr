@@ -320,7 +320,7 @@ describe('who asks about the sink', () => {
     const tell = notice.slice(notice.indexOf('function tellFallback('), notice.indexOf('function noteFallback('));
     expect(tell).toContain("kind: 'operator_notice_fallback'");
     // the message does not say "nothing is lost" of what the fallback REFUSES (tenancy E1, platformOnly)
-    expect(tell).toContain('an alert report sent from a firm\'s System Alerts (Send to operator) is refused during the fallback, nothing recorded, and can be sent again after.');
+    expect(tell).toContain('A firm\'s alert TEXT is NOT sent meanwhile, in either of its two ways: an alert report sent from a firm\'s System Alerts (Send to operator) is refused during the fallback, nothing recorded, and can be sent again after; and the automatic alert report of a firm that switched it on (alert_auto_send_to_operator) is refused too — its alerts stay unsent and are sent by a later sweep once the platform tenant is back, while they are less than 24 hours old.');
     expect(tell).not.toContain('Nothing is lost.');
     expect(tell).toContain('const told = alert(platform.platformDb(), {');
     // a notice is never sent through the sink's handle: fn gets the operator's own, one of two
@@ -401,6 +401,18 @@ describe('who the operator is, for a notice', () => {
     expect(hits(codeOf('lib/operatorNotice.js'), /process\.env/)).toEqual(['const raw = process.env[NOTICES_ENV];']);
     expect(hits(codeOf('lib/operatorNotice.js'), /^const NOTICES_(?:ENV|PLATFORM)\b/)).toEqual(["const NOTICES_ENV = 'OPERATOR_NOTICES';", "const NOTICES_PLATFORM = 'platform';"]);
     expect(hits(codeOf('lib/operatorNotice.js'), /ALERT_SINK|sinkOwner|isSinkOwner/)).toEqual([]);
+  });
+
+  test('who sends a notice as the operator, exactly — and the two that carry a firm\'s own alert text ask for platformOnly, each as its own kind', () => {
+    expect(Object.keys(where(/\basOperator\(/)).filter((rel) => rel !== 'lib/operatorNotice.js')).toEqual(
+      ['lib/alerting.js', 'routes/admin.systemAlerts.js', 'routes/api.alertIt.js', 'routes/api.featureRequests.js', 'routes/api.issueReports.js', 'services/itAlert.js']);
+    expect(where(/platformOnly: true/)).toEqual({
+      'lib/alerting.js': ["}, { kind: 'alert_auto', platformOnly: true });"],                  // tenancy E2: the sweep's automatic alert report
+      'routes/admin.systemAlerts.js': ['}, { kind: "alert_report", platformOnly: true });'],   // tenancy E1: one alert, sent by a superuser
+    });
+    // lib/alerting.js reaches the sink for its own duties, so it is not in the list below; its one notice is this one
+    expect(hits(codeOf('lib/alerting.js'), /\basOperator\(/)).toEqual(['const sentMail = await asOperator(db, async (opDb, origin) => {']);
+    expect(hits(codeOf('lib/alerting.js'), /noticeOwner|OPERATOR_NOTICES/)).toEqual([]);
   });
 
   test('the callers hand the decision over: none of them names a tenant or the switch', () => {
