@@ -1287,9 +1287,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   Cloudflare validated over HTTP once the `CNAME` existed, and the platform
   zone's Cache Rule keeps `/portal/portal.js` out of the cache on a custom
   hostname (`prove` GO). Still open:
-  - `hostname release` of a portal row has not been run for real. The
-    comment of `hosts.cf_adopted_at` still speaks of "a host the app already
-    served": a comment-only migration should say a portal row too. The keyless `prove` of
+  - `hostname release` of a portal row has not been run for real. The keyless `prove` of
     such a host does not make the keyed proofs (the host and kind the app
     derived, the tenant entered, the client address, uploads, the path
     forms) and does not ask `/p`.

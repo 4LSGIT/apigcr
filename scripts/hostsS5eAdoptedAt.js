@@ -57,6 +57,8 @@ function assertTestUrl(testUrl) {
   return u;
 }
 
+const LATER_COMMENT = "UTC. Set when an ACTIVE row — a public host the app already served, or a portal row — was attached as a custom hostname (scripts/frontDoor.js hostname add --adopt), in the statement that writes cf_custom_hostname_id. While set, that script never switches the row off: hostname remove refuses it. Cleared, with the id, by hostname release. NULL = not adopted. Written and read by that script only: the app does not read it";
+
 /** Every column (shape, position, collation, comment), every key, the row count. */
 async function state(conn) {
   const [cols] = await conn.query(
@@ -89,7 +91,8 @@ function pending(st) {
   if (!c) return true;
   if (c.short !== COLUMN.short) throw new Error(`${TABLE}.${COLUMN.name} exists as ${c.short}, expected ${COLUMN.short} — a column of that name this script did not add; not touching it`);
   if (c.pos !== st.cols.length) throw new Error(`${TABLE}.${COLUMN.name} exists but is not the last column — a column of that name this script did not add; not touching it`);
-  if (c.comment !== COLUMN.comment) throw new Error(`${TABLE}.${COLUMN.name} exists with another comment than this script writes — read it before changing it:\n  ${c.comment}`);
+  // the comment this script writes, or the one scripts/hostsS12AdoptedAtComment.js rewrote it to (same column, same shape)
+  if (c.comment !== COLUMN.comment && c.comment !== LATER_COMMENT) throw new Error(`${TABLE}.${COLUMN.name} exists with another comment than this script writes — read it before changing it:\n  ${c.comment}`);
   return false;
 }
 

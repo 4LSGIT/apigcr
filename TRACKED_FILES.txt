@@ -921,6 +921,7 @@ ref/migrations/2026-12-30_phone_shared_read_comments.sql
 ref/migrations/2026-12-30_task_origin.sql
 ref/migrations/2026-12-30_yc_master_storage_buckets.sql
 ref/migrations/2026-12-31_comm_tags.sql
+ref/migrations/2026-12-31_hosts_s12_adopted_at_comment.sql
 ref/migrations/2026-12-31_system_alerts_sent_to_operator.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1243,6 +1244,7 @@ scripts/hookAsyncReceiverS0.js
 scripts/hookDedupS3.js
 scripts/hookExecutionsHeaderScrub.js
 scripts/hostRoutesS2Migrate.js
+scripts/hostsS12AdoptedAtComment.js
 scripts/hostsS3aMigrate.js
 scripts/hostsS3cComments.js
 scripts/hostsS4aComments.js

@@ -97,7 +97,10 @@ describe('the texts', () => {
     const ddl = tableDdl('hosts').split('\n');
     expect(ddl.some((l) => l.trim().startsWith('`' + NEEDS + '` '))).toBe(true);
     const col = ddl.find((l) => l.trim().startsWith('`cf_adopted_at` '));
-    if (col) expect(col.trim().replace(/,$/, '')).toBe('`cf_adopted_at` ' + COLUMN.ddl + " COMMENT '" + COLUMN.comment.replace(/'/g, "''") + "'");
+    // the script's comment, or the one scripts/hostsS12AdoptedAtComment.js rewrites it to (the dump follows the live schema)
+    const later = require('../scripts/hostsS12AdoptedAtComment').TARGETS[0];
+    expect(later.old).toBe(COLUMN.comment);
+    if (col) expect([COLUMN.comment, later.now].map((c) => '`cf_adopted_at` ' + COLUMN.ddl + " COMMENT '" + c.replace(/'/g, "''") + "'")).toContain(col.trim().replace(/,$/, ''));
   });
 
   test('the migration record carries the statement, word for word, and no other', () => {
@@ -334,5 +337,91 @@ suite('hosts on the real engine', () => {
       await publicHosts.prime();
       expect({ list: publicHosts.list(), primary: publicHosts.primary(), brand: publicHosts.primaryFor(7) }).toEqual(before);
     } finally { publicHosts._test({ db: null, resetCache: true }); }
+  });
+
+  // scripts/hostsS12AdoptedAtComment.js: the comment says a portal row too (hosts-s12). Comment only.
+  describe('the later comment (scripts/hostsS12AdoptedAtComment.js)', () => {
+    const s12 = require('../scripts/hostsS12AdoptedAtComment');
+    const T = s12.TARGETS[0];
+    const srun = async (opts = {}) => {
+      const log = [];
+      let err = null;
+      let res = null;
+      try { res = await s12.run(conn, { say: (x) => log.push(x), ...opts }); } catch (e) { err = e; }
+      return { log: log.join('\n'), err, res };
+    };
+    beforeEach(async () => { expect((await crun({ apply: true })).err).toBeNull(); });
+
+    test('CHECK names the comment and writes nothing', async () => {
+      const before = await cols();
+      const r = await srun();
+      expect(r.err).toBeNull();
+      expect(r.res).toEqual({ ok: true, changed: [] });
+      expect(r.log).toMatch(/^comments to rewrite: hosts\.cf_adopted_at$/m);
+      expect(r.log).toMatch(/GO — CHECK passed, nothing written\./);
+      expect(await cols()).toEqual(before);
+    });
+
+    test('--apply rewrites that one comment: every other column, key and row is as before; a rerun does nothing', async () => {
+      const [before, keysBefore, rowsBefore] = [await cols(), await keys(), await hosts()];
+      const r = await srun({ apply: true });
+      expect(r.err).toBeNull();
+      expect(r.res).toEqual({ ok: true, changed: ['hosts.cf_adopted_at'] });
+      const after = await cols();
+      expect(after).toEqual(before.map((c) => (c.name === 'cf_adopted_at' ? { ...c, comment: T.now } : c)));
+      expect(T.now).not.toBe(T.old);
+      expect(T.now).toMatch(/or a portal row/);
+      expect(await keys()).toEqual(keysBefore);
+      expect(await hosts()).toEqual(rowsBefore);
+      const again = await srun({ apply: true });
+      expect(again.err).toBeNull();
+      expect(again.res).toEqual({ ok: true, changed: [] });
+      expect(again.log).toMatch(/already names a portal row; nothing to do\./);
+      expect(await cols()).toEqual(after);
+    });
+
+    test('a comment that is neither text is refused and left', async () => {
+      await conn.query('ALTER TABLE hosts MODIFY COLUMN `cf_adopted_at` datetime DEFAULT NULL COMMENT ?', ['somebody else wrote this']);
+      const before = await cols();
+      const r = await srun({ apply: true });
+      expect(String(r.err && r.err.message)).toMatch(/hosts\.cf_adopted_at has a comment that is neither the old nor the new one/);
+      expect(await cols()).toEqual(before);
+    });
+
+    test('a column of another shape is refused and left', async () => {
+      await conn.query('ALTER TABLE hosts MODIFY COLUMN `cf_adopted_at` timestamp NULL DEFAULT NULL COMMENT ?', [T.old]);
+      const before = await cols();
+      const r = await srun({ apply: true });
+      expect(String(r.err && r.err.message)).toMatch(/hosts\.cf_adopted_at is timestamp\|YES\|NULL\|null, expected datetime\|YES\|NULL\|null/);
+      expect(await cols()).toEqual(before);
+    });
+
+    test('the column\'s own migration reads the rewritten comment as its own: nothing to do, nothing refused', async () => {
+      expect((await srun({ apply: true })).err).toBeNull();
+      const before = await cols();
+      const r = await crun({ apply: true });
+      expect(r.err).toBeNull();
+      expect(r.res).toEqual({ ok: true, changed: false });
+      expect(await cols()).toEqual(before);
+    });
+  });
+});
+
+describe('scripts/hostsS12AdoptedAtComment.js, without a database', () => {
+  const s12 = require('../scripts/hostsS12AdoptedAtComment');
+  test('one target, the old text is the one the column was added with, the new one fits a column comment', () => {
+    expect(s12.TARGETS).toHaveLength(1);
+    const T = s12.TARGETS[0];
+    expect([T.table, T.column, T.ddl]).toEqual(['hosts', 'cf_adopted_at', COLUMN.ddl]);
+    expect(T.old).toBe(COLUMN.comment);
+    expect(T.now.length).toBeLessThanOrEqual(1024);
+    expect(T.now).toMatch(/^UTC\. Set when an ACTIVE row — a public host the app already served, or a portal row — was attached as a custom hostname/);
+    expect(T.now).toMatch(/the app does not read it$/);
+  });
+  test('the migration record carries the statement, word for word, and no other', () => {
+    const T = s12.TARGETS[0];
+    const record = fs.readFileSync(path.join(ROOT, 'ref', 'migrations', '2026-12-31_hosts_s12_adopted_at_comment.sql'), 'utf8');
+    expect(record.includes('ALTER TABLE `hosts` MODIFY COLUMN `cf_adopted_at` ' + T.ddl + "\n  COMMENT '" + T.now.replace(/'/g, "''") + "', ALGORITHM=INPLACE, LOCK=NONE;")).toBe(true);
+    expect(record.match(/^ALTER TABLE/gm)).toHaveLength(1);
   });
 });
