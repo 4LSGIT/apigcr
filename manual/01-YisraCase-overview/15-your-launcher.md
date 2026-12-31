@@ -680,6 +680,10 @@ Things to know about a sealed run:
     phone line (its password or its messages would later go where the
     request says).
 
+  One more is asked about because a firm's own records leave the firm:
+  sending the text of one of the firm's system alerts to the people who run
+  YisraCase (**Send to operator** on System Alerts).
+
   What you are **not** asked about: everything else your login may do. No
   window appears when the code:
   - cancels, moves, books or changes a client's appointment (the client is

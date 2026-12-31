@@ -113,7 +113,7 @@ const BY_LINE = {
     ["if (verdict.kind === 'implicit' || t === registry().implicit()) return enter(t);", 'R5', 'the same, after the wait'],
   ],
   'lib/operatorNotice.js': [
-    ['return (wantsPlatform() && platformIfReady()) || { who: tenant.implicit(), db: wired };', 'R3', 'operatorNow(), behind noticeOwner(): the wired tenant unless env OPERATOR_NOTICES says the platform tenant and it can be had'],
+    ['return (wanted && platformIfReady()) || { who: tenant.implicit(), db: wired, fellBack: wanted };', 'R3', 'operatorNow(), behind noticeOwner(): the wired tenant unless env OPERATOR_NOTICES says the platform tenant and it can be had (fellBack: it was wanted and could not be had)'],
   ],
   'lib/platformDb.js': [
     ['return (wantsPlatform() && platformIfThere()) || tenant.implicit();', 'SINK-DEF', 'sinkOwner(): the one answer — the wired tenant unless the switch says the platform tenant and it can be written to'],
@@ -319,10 +319,14 @@ describe('who asks about the sink', () => {
     expect(hits(codeOf('lib/operatorNotice.js'), /\bplatformDb\(\)|\bowns\(/)).toEqual(['const told = alert(platform.platformDb(), {']);
     const tell = notice.slice(notice.indexOf('function tellFallback('), notice.indexOf('function noteFallback('));
     expect(tell).toContain("kind: 'operator_notice_fallback'");
+    // the message does not say "nothing is lost" of what the fallback REFUSES (tenancy E1, platformOnly)
+    expect(tell).toContain('an alert report sent from a firm\'s System Alerts (Send to operator) is refused during the fallback, nothing recorded, and can be sent again after.');
+    expect(tell).not.toContain('Nothing is lost.');
     expect(tell).toContain('const told = alert(platform.platformDb(), {');
     // a notice is never sent through the sink's handle: fn gets the operator's own, one of two
     expect(notice).toContain('  return tenant.run(operator, () => fn(operatorDb(), origin));');
-    expect(notice).toContain('  return (wantsPlatform() && platformIfReady()) || { who: tenant.implicit(), db: wired };');
+    expect(notice).toContain('  const wanted = wantsPlatform();\n');
+    expect(notice).toContain('  return (wanted && platformIfReady()) || { who: tenant.implicit(), db: wired, fellBack: wanted };');
     expect(notice).toContain('  return why === null ? { who: got.who, db: () => got.db } : null;');
   });
 });
@@ -376,16 +380,19 @@ describe('who the operator is, for a notice', () => {
       'lib/operatorNotice.js': [
         'function platformIfReady() {',
         'function operatorNow() {',
-        'return (wantsPlatform() && platformIfReady()) || { who: tenant.implicit(), db: wired };',
+        'return (wanted && platformIfReady()) || { who: tenant.implicit(), db: wired, fellBack: wanted };',
         'function noticeOwner() {',
         'return operatorNow().who;',
-        'const { who: operator, db: operatorDb } = operatorNow();',
+        'const { who: operator, db: operatorDb, fellBack } = operatorNow();',
       ],
     });
     const src = fs.readFileSync(path.join(ROOT, 'lib/operatorNotice.js'), 'utf8');
     const fn = src.slice(src.indexOf('function asOperator('), src.indexOf('/** `mail` with the origin'));
     // the operator's own notice where the caller stands; anyone else's inside the operator's context, on the operator's handle
-    expect(fn).toContain("  const t = tenant.currentOrOnly('operatorNotice', asOperator);\n  const { who: operator, db: operatorDb } = operatorNow();\n  if (t === operator) return fn(db, null);");
+    // (tenancy E1) between the two: a notice that asked for `platformOnly` is refused while the wired tenant answers as
+    // the FALLBACK — before the operator's-own return, so the wired firm is refused too, and before any budget is spent
+    expect(fn).toContain("  const t = tenant.currentOrOnly('operatorNotice', asOperator);\n  const { who: operator, db: operatorDb, fellBack } = operatorNow();\n  if (o && o.platformOnly === true && fellBack === true) {\n");
+    expect(fn).toContain("    err.code = 'OPERATOR_NOTICE_NO_PLATFORM';\n    throw err;\n  }\n  if (t === operator) return fn(db, null);\n  const kind = ");
     expect(fn).not.toMatch(/implicit\(|platform\(|wiredDb|process\.env/);
   });
 
@@ -397,7 +404,7 @@ describe('who the operator is, for a notice', () => {
   });
 
   test('the callers hand the decision over: none of them names a tenant or the switch', () => {
-    for (const rel of ['routes/api.alertIt.js', 'routes/api.issueReports.js', 'routes/api.featureRequests.js', 'services/itAlert.js']) {
+    for (const rel of ['routes/api.alertIt.js', 'routes/api.issueReports.js', 'routes/api.featureRequests.js', 'services/itAlert.js', 'routes/admin.systemAlerts.js']) {
       expect([rel, hits(codeOf(rel), /\basOperator\(/).length]).toEqual([rel, 1]);
       expect([rel, hits(codeOf(rel), /\bimplicit\(\)|\bplatform\(\)|\bisPlatform\(|noticeOwner|OPERATOR_NOTICES|wiredDb|platformDb/)]).toEqual([rel, []]);
     }

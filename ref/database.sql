@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-31T02:09:44.400Z
+-- Generated: 2026-12-31T17:47:59.072Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:d14a8f3115c2201944c954534833b215
+-- Fingerprint: sha256:60e2cd0c35a2d899632c194bc63e4837
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4824,7 +4824,9 @@ CREATE TABLE `system_alerts` (
   `resolved_at` datetime DEFAULT NULL,
   `acked_at` datetime DEFAULT NULL,
   `acked_by` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `sent_to_operator_at` datetime DEFAULT NULL COMMENT 'when a superuser of this firm sent this alert (its title, message and context) to the platform operator (UTC), by their own act on the System Alerts page (POST /admin/system-alerts/:id/send-to-operator). Set once, after the operator''s mail service accepted the notice or stored it to go out when the operator reopens; an alert is sent at most once. NULL: never sent that way',
+  `sent_to_operator_by` int DEFAULT NULL COMMENT 'users.user of the person who sent the alert to the platform operator: the signed-in caller''s own id, never a value from a request. No foreign key. NULL unless sent_to_operator_at is set'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------

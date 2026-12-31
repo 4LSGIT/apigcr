@@ -177,6 +177,7 @@ describe('lib/rateLimiter.tenantKey', () => {
       'lib/auth.mcp.js': ['? grantAuditLimited(tenantKey(req, `mcp-refused-g:${grantId}`))', ': junkAuditLimited(tenantKey(req, `mcp-refused-ip:${ip}`));'],
       'lib/auth.superuser.js': ['const { ok, limit, retryInMs } = rateLimitCheck(tool, require("./rateLimiter").tenantKey(req, req.auth.userId));'],
       'lib/rateLimiter.js': ['function tenantKey(req, key) {'],
+      'routes/admin.systemAlerts.js': ['const key = tenantKey(req, `alert:${id}`);'],
       'routes/api.aiInbox.js': [
         "if (callLimited(tenantKey(req, `ai-inbox-u${userId}`))) { res.status(429).json({ status: 'error', code: 'slow_down', message: SLOW_DOWN }); return null; }",
         "if (flagLimited(tenantKey(req, `ai-inbox-flag-u${userId}`))) return res.status(429).json({ status: 'error', code: 'flag_limit', message: FLAG_LIMIT });",

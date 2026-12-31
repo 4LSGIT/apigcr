@@ -389,6 +389,40 @@ describe('POST /api/issue-reports', () => {
   });
 });
 
+describe('POST /api/issue-reports — a notice HELD for the operator\'s closed hours is not "emailed"', () => {
+  const HELD = { held: true, until: '2026-07-16T13:00:00.000Z', reason: 'closed for the day', job_id: 12 };
+
+  test.each([[3], [2]])('from tenant %i: filed, emailed false and held true, emailed_at NOT stamped; the row says held and nothing of the operator\'s hours', async (id) => {
+    mockSendHeld = HELD;
+    const got = await issue(BY[id], { mails: 0 });
+    expect([got.status, got.body]).toEqual([201, { id: 41, emailed: false, held: true, email_error: 'held: the notice goes out when the operator reopens' }]);
+    expect(mockDbs[id].updates).toEqual([['UPDATE issue_reports SET email_error = ? WHERE id = ?', ['held: the notice goes out when the operator reopens', 41]]]);
+    expect(all([got.body, mockDbs[id].updates])).not.toMatch(OF_PLATFORM);
+    expect(mockDbs[1].calls.filter((q) => /issue_reports/.test(q))).toEqual([]);
+  });
+
+  test('the platform tenant\'s own report is told why and until when; still not stamped as emailed', async () => {
+    mockSendHeld = HELD;
+    const got = await issue(P, { mails: 0 });
+    expect(got.body).toEqual({ id: 41, emailed: false, held: true, email_error: 'held: closed for the day; it goes at 2026-07-16T13:00:00.000Z' });
+    expect(mockDbs[1].updates).toEqual([['UPDATE issue_reports SET email_error = ? WHERE id = ?', ['held: closed for the day; it goes at 2026-07-16T13:00:00.000Z', 41]]]);
+    mockDbs[1].updates.length = 0;
+    mockSendHeld = { held: true };                       // a held answer with no reason and no time
+    expect((await issue(P, { mails: 0 })).body).toEqual({ id: 41, emailed: false, held: true, email_error: 'held: the firm is closed' });
+  });
+
+  test('a send that went (the mail service answers without held) is stamped as before, with no held in the answer', async () => {
+    for (const answer of [null, { held: false }]) {
+      mockSendHeld = answer;
+      mockDbs[3].updates.length = 0;
+      expect((await issue(W)).body).toEqual({ id: 41, emailed: true });
+      // a person filed it: it waits only while the operator is closed (purpose `later`), and is nobody's own mail (sent_by 0)
+      expect([mockSent[mockSent.length - 1].m.sent_by, mockSent[mockSent.length - 1].m.purpose]).toEqual([0, 'later']);
+      expect(mockDbs[3].updates.map(([f]) => f)).toEqual(['UPDATE issue_reports SET emailed_at = NOW() WHERE id = ?']);
+    }
+  });
+});
+
 describe('POST /api/feature-requests and a staff comment', () => {
   test.each([
     ['a new request', featNew, 3], ['a new request', featNew, 2], ['a staff comment', featComment, 3],

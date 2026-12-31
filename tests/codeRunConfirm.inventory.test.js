@@ -115,6 +115,8 @@ const JOB = 'create or change a scheduled job, which can send to an address or n
 const SENDER = 'change where a stored login, mailbox or phone line points, which can send its password or its messages somewhere else';
 // Three kinds are here by the owner's ruling as stated exceptions, although the request names no destination:
 // campaign (a bulk send started or resumed), sql (the database console), sender (a stored login, mailbox or line).
+// A fourth is not the owner's (tenancy E1, the stricter default until the owner rules): one notify route, a system
+// alert's text sent to the platform operator — a firm's own records leave the firm.
 const ASKED_ROUTES = Object.freeze([
   ['PATCH /api/campaigns/:id', 'campaign', 'start or resume a bulk send'],
   ['PATCH /api/gcal/events/:id', 'event', INVITE],
@@ -122,6 +124,7 @@ const ASKED_ROUTES = Object.freeze([
   ['PATCH /scheduled-jobs/:id', 'job', JOB],
   ['POST /admin/db/batch', 'sql', 'run SQL in the database console'],
   ['POST /admin/db/query', 'sql', 'run SQL in the database console'],
+  ['POST /admin/system-alerts/:id/send-to-operator', 'notify', 'send the text of one of this firm\'s system alerts to the people who run YisraCase'],
   ['POST /api/campaigns', 'campaign', 'start a bulk send, which can fetch an attachment from an address it names'],
   ['POST /api/campaigns/transports/:id/release', 'campaign', 'start or resume a bulk send'],
   ['POST /api/credentials', 'sender', SENDER],
@@ -196,7 +199,7 @@ const KIND_ROUTES = Object.freeze({
   ],
   notify: [
     'POST /api/feature-requests', 'PATCH /api/feature-requests/:id', 'POST /api/feature-requests/:id/comments', 'POST /api/issue-reports',
-    'POST /api/issue-reports/:id/respond',
+    'POST /api/issue-reports/:id/respond', 'POST /admin/system-alerts/:id/send-to-operator',
   ],
   task: [
     'POST /api/followups/:id(\\d+)/flag', 'POST /api/followups/:id(\\d+)/task', 'POST /api/followups/report',
@@ -284,7 +287,7 @@ describe('which requests a run asks its user about', () => {
     }
     found.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     expect(found).toEqual(ASKED_ROUTES.map((a) => [...a]));
-    expect(ASKED_ROUTES.length).toBe(30);
+    expect(ASKED_ROUTES.length).toBe(31);
     for (const [, , label] of ASKED_ROUTES) expect(label).toMatch(/^[a-z][A-Za-z ,']{8,119}$/);
   });
 
@@ -292,7 +295,7 @@ describe('which requests a run asks its user about', () => {
     expect(rules.ASKED).toBeUndefined();
     for (const r of rules.CONFIRM) expect([String(r.re), r.ask === true || r.ask === undefined]).toEqual([String(r.re), true]);
     const flagged = rules.CONFIRM.filter((r) => r.ask === true);
-    expect(flagged.length).toBe(24);
+    expect(flagged.length).toBe(25);
     for (const r of flagged) {
       const hits = ASKED_ROUTES.filter(([key]) => r.re.test(`${key.slice(0, key.indexOf(' '))} ${concreteOf(key.slice(key.indexOf(' ') + 1)).toLowerCase()}`));
       expect([String(r.re), hits.length > 0]).toEqual([String(r.re), true]);
@@ -316,7 +319,7 @@ describe('which requests a run asks its user about', () => {
       ['court', 'POST', '/api/court-preview/run', false], ['link', 'POST', '/api/documents/7/share', false], ['link', 'POST', '/api/intake/case', false],
       ['outside', 'POST', '/api/dropbox/move', false], ['portal', 'PUT', '/api/portal-access-admin/contacts/7', false], ['publish', 'POST', '/api/pages', false],
       ['runner', 'POST', '/process-jobs', false], ['runner', 'GET', '/process-jobs', false], ['sender', 'PUT', '/api/credentials/7', true], ['sender', 'PATCH', '/api/mailboxes/7', true], ['sql', 'POST', '/admin/db/query', true], ['sql', 'POST', '/admin/db/batch', true],
-      ['start', 'POST', '/workflows/7/start', false], ['definition', 'PUT', '/workflows/7', false], ['notify', 'POST', '/api/issue-reports', false],
+      ['start', 'POST', '/workflows/7/start', false], ['definition', 'PUT', '/workflows/7', false], ['notify', 'POST', '/api/issue-reports', false], ['notify', 'POST', '/admin/system-alerts/7/send-to-operator', true],
       ['recipient', 'PATCH', '/api/contact-emails/7', false], ['settings', 'PUT', '/api/app-settings/x', false], ['task', 'POST', '/api/followups/7/task', false],
       ['unlisted', 'POST', '/api/a-route-added-tomorrow', false],
     ];

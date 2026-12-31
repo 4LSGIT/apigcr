@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-31T10:11:04.853Z_  
-_956 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 375, PUT: 45, _ALL: 2_
+_Generated 2026-12-31T17:47:51.326Z_  
+_957 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 376, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -46,6 +46,7 @@ _956 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 375, PUT: 45, _ALL:
 | POST | `/admin/db/schema/save-to-ref` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/admin/elevate` | `jwtOrApiKey`, `superuserCheck`, `rateLimitMiddleware` | — |
 | GET | `/admin/system-alerts` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
+| POST | `/admin/system-alerts/:id/send-to-operator` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/admin/system-alerts/ack` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/admin/system-alerts/reopen` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/admin/system-alerts/resolve` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
@@ -1221,4 +1222,4 @@ _956 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 375, PUT: 45, _ALL:
 
 ---
 
-_956 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 375, PUT: 45, _ALL: 2_
+_957 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 376, PUT: 45, _ALL: 2_

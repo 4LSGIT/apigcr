@@ -11235,7 +11235,18 @@ async function initAuth() {
           clearDraft();
           Swal.close();
 
-          if (r && r.emailed === false) {
+          if (r && r.emailed === false && r.held === true) {
+            // Filed, and the notice is stored to go out when support reopens:
+            // not sent yet, and not a failure either.
+            Swal.fire({
+              icon: 'info',
+              title: 'Saved \u2014 it will be delivered when support reopens',
+              html: 'Your report was recorded. Support is closed at the moment, so the '
+                  + 'email about it waits until support reopens. '
+                  + 'If it\u2019s urgent, mention it directly as well.',
+              confirmButtonColor: ACCENT
+            });
+          } else if (r && r.emailed === false) {
             // The row is filed; only the notification failed. Say exactly that
             // rather than a cheerful "Sent!" that isn't true.
             Swal.fire({

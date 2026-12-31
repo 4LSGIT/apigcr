@@ -1,0 +1,24 @@
+-- Tenancy E1 — system_alerts.sent_to_operator_at and sent_to_operator_by: when one
+-- alert of a firm was sent to the platform operator by a superuser of that
+-- firm, and by whom (ref/plans.md R2c, the ruling of 2026-12-30, thing (1);
+-- POST /admin/system-alerts/:id/send-to-operator). Both NULL on every existing
+-- row: never sent.
+--
+-- DEPLOY ORDER — THE HOUSE ORDER: THIS FIRST, ON EVERY TENANT SCHEMA.
+--   1. node scripts/tenants.js migrate scripts/systemAlertsSentToOperatorMigrate.js           (CHECK, every tenant)
+--   2. node scripts/tenants.js migrate scripts/systemAlertsSentToOperatorMigrate.js --apply
+--      (one schema alone: node scripts/systemAlertsSentToOperatorMigrate.js [--database <schema>] [--apply])
+-- Deployed first, the code fails quiet: the list of alerts reads as before and
+-- offers no "Send to operator", and the send route answers 503.
+--
+-- Run it through the script, not the SU console: the script sets
+-- lock_wait_timeout, reads the live state first, refuses a column of another
+-- shape, adds only what is absent (a run that stopped after the first column
+-- resumes with the second), verifies what it added and may be run again.
+-- ALGORITHM=INSTANT: metadata only; a server that cannot do it that way
+-- refuses the statement and nothing is added. The two statements below are
+-- the script's own, byte for byte
+-- (tests/systemAlertsSentToOperator.migrate.test.js compares them).
+--
+ALTER TABLE system_alerts ADD COLUMN sent_to_operator_at datetime DEFAULT NULL COMMENT 'when a superuser of this firm sent this alert (its title, message and context) to the platform operator (UTC), by their own act on the System Alerts page (POST /admin/system-alerts/:id/send-to-operator). Set once, after the operator''s mail service accepted the notice or stored it to go out when the operator reopens; an alert is sent at most once. NULL: never sent that way' AFTER created_at, ALGORITHM=INSTANT;
+ALTER TABLE system_alerts ADD COLUMN sent_to_operator_by int DEFAULT NULL COMMENT 'users.user of the person who sent the alert to the platform operator: the signed-in caller''s own id, never a value from a request. No foreign key. NULL unless sent_to_operator_at is set' AFTER sent_to_operator_at, ALGORITHM=INSTANT;

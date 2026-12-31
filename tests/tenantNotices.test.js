@@ -241,6 +241,9 @@ const SITES = {
 };
 
 // Recorded on the base commit — see the header. `${site}/${settings state}`.
+// The three issue/* digests were recorded again for tenancy E1 (2026-12-31): the issue report's notice now names
+// its purpose (`purpose: 'later'` — a person filed it; it waits only while the operator is closed). Nothing else of
+// the mail changed.
 const CAPTURE = {
   'alertCritical/env': 'a75f9e366fb5cae5',
   'alertCritical/rows': '5ee3e5cf11062586',
@@ -269,9 +272,9 @@ const CAPTURE = {
   'grant/env': 'bfd52843df3a878c',
   'grant/rows': '64ba4710243011ba',
   'grant/unset': 'fef7e7faffbe0cf2',
-  'issue/env': '57f208298ddfcd71',
-  'issue/rows': '98501e54f5a787fd',
-  'issue/unset': '9529dab10cf405f7',
+  'issue/env': 'aaabb2a398016f04',
+  'issue/rows': '2f43185ca11e9663',
+  'issue/unset': '27af2ad91409f119',
   'rc/env': '6de768e078a5f3f6',
   'rc/rows': '032303de9c3e3524',
   'rc/unset': '8b48b791b25ea187',

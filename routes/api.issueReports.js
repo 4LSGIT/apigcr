@@ -37,6 +37,13 @@
  *   honestly say "sent" vs "saved, but the email didn't go out". Costs ~1s on
  *   a button press a user is already watching — the right trade.
  *
+ * HELD IS NOT EMAILED
+ *   While the operator is closed the mail service stores the notice and
+ *   answers { held: true } (services/sendGate.js): it has not gone out. The
+ *   row then keeps emailed_at NULL and says why in email_error ("held: …"),
+ *   and the answer is `emailed: false, held: true`. Nothing stamps emailed_at
+ *   when the held notice later goes: the stored job is the operator's.
+ *
  * TRUST
  *   `context` is client-supplied. It is size-capped before insert and every
  *   value is HTML-escaped on the way into the email. Nothing in it is ever
@@ -364,6 +371,7 @@ router.post('/api/issue-reports', jwtOrApiKey, async (req, res) => {
 
     // ── notify (awaited — see the header note on Cloud Run CPU throttling) ──
     let emailed = false;
+    let held = false;
     let emailErr = null;
     try {
       // To the platform operator, for every tenant (lib/operatorNotice.js). The
@@ -377,12 +385,16 @@ router.post('/api/issue-reports', jwtOrApiKey, async (req, res) => {
         pageUrl, context: parsedCtx,
       });
 
-      await asOperator(db, async (opDb, origin) => {
+      const sent = await asOperator(db, async (opDb, origin) => {
         try {
           const to = ADMIN_EMAIL();
           if (!to) throw new Error('no email_it setting configured');
           const { subject, html, text } = mark(origin, mail);
-          await emailService.sendEmail(opDb, { from: FROM_ADDR(), to, subject, html, text, sent_by: 0 });
+          // `later`: a person filed it — it waits only while the operator is closed (services/sendGate.js), not for a quiet day or the night.
+          const out = await emailService.sendEmail(opDb, { from: FROM_ADDR(), to, subject, html, text, sent_by: 0, purpose: 'later' });
+          // Stored for the operator's open hours, not sent. When and why are the operator's: another tenant is told neither.
+          if (out && out.held) return { held: true, why: origin ? null : `${out.reason || 'the firm is closed'}${out.until ? `; it goes at ${out.until}` : ''}` };
+          return { held: false };
         } catch (e) {
           if (!origin) throw e;
           // Another tenant's row and answer never carry the operator's own error text.
@@ -390,9 +402,16 @@ router.post('/api/issue-reports', jwtOrApiKey, async (req, res) => {
           throw new Error('the notice to the platform operator could not be sent');
         }
       }, { kind: 'issue' });
-      emailed = true;
-      await db.query('UPDATE issue_reports SET emailed_at = NOW() WHERE id = ?', [id])
-        .catch((e) => console.error('[issue-reports] emailed_at stamp failed:', e.message));
+      if (sent && sent.held) {
+        held = true;
+        emailErr = sent.why ? `held: ${sent.why}` : 'held: the notice goes out when the operator reopens';
+        await db.query('UPDATE issue_reports SET email_error = ? WHERE id = ?', [clamp(emailErr, 255), id])
+          .catch((e) => console.error('[issue-reports] held note failed:', e.message));
+      } else {
+        emailed = true;
+        await db.query('UPDATE issue_reports SET emailed_at = NOW() WHERE id = ?', [id])
+          .catch((e) => console.error('[issue-reports] emailed_at stamp failed:', e.message));
+      }
     } catch (e) {
       emailErr = e.message || String(e);
       console.error('[issue-reports] email failed:', emailErr);
@@ -404,7 +423,7 @@ router.post('/api/issue-reports', jwtOrApiKey, async (req, res) => {
 
     // 201 either way: the report IS filed. `emailed` lets the dialog tell the
     // truth rather than promise a notification that never left.
-    res.status(201).json({ id, emailed, ...(emailed ? {} : { email_error: emailErr }) });
+    res.status(201).json({ id, emailed, ...(held ? { held: true } : {}), ...(emailed ? {} : { email_error: emailErr }) });
 
   } catch (err) {
     console.error('POST /api/issue-reports error:', err);
@@ -459,7 +478,9 @@ router.get('/api/issue-reports', jwtOrApiKey, requireAdmin, async (req, res) => 
     // Counts are filter-independent — they describe the whole table, so the
     // cards keep meaning something while you are filtered down to one row.
     // never_emailed is the one that earns its place: it is the ONLY surface
-    // that shows a report whose notification silently failed to leave.
+    // that shows a report whose notification silently failed to leave. A
+    // notice HELD for the operator's open hours (email_error 'held: …') did
+    // not fail: it is not counted.
     const [[counts]] = await req.db.query(
       `SELECT
          SUM(resolved_at IS NULL)                          AS open_total,
@@ -469,7 +490,7 @@ router.get('/api/issue-reports', jwtOrApiKey, requireAdmin, async (req, res) => 
          SUM(resolved_at IS NULL AND kind = 'casey')       AS open_casey,
          SUM(resolved_at IS NULL AND kind = 'from_casey')  AS open_from_casey,
          SUM(resolved_at >= NOW() - INTERVAL 7 DAY)        AS resolved_7d,
-         SUM(emailed_at IS NULL)                           AS never_emailed
+         SUM(emailed_at IS NULL AND (email_error IS NULL OR email_error NOT LIKE 'held:%')) AS never_emailed
        FROM issue_reports`
     );
 

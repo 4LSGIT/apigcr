@@ -161,6 +161,7 @@ const INVENTORY = {
   'lib/internal_functions/tasks.js': [A('sendEmail', 'task summary'), A('sendSms', 'task summary')],
   'lib/internal_functions/trustee.js': [A('sendEmail', 'trustee dry-run debug mail')],
   'lib/job_executor.js': [A('sendEmail', 'task due'), A('sendSms', 'task due'), A('sendEmail', 'task starts'), A('sendSms', 'task starts')],
+  'routes/admin.systemAlerts.js': [A('sendEmail', 'one system alert, sent to the platform operator by a superuser (tenancy E1): the operator\'s notice, not a person\'s mail')],
   'routes/api.alertIt.js': [A('sendEmail', 'IT alert'), A('sendSms', 'IT alert text')],
   'routes/api.cta.js': [S('sendEmail', 'SU sends a CTA (JWT-only)'), S('sendSms', 'SU sends a CTA (JWT-only)')],
   'routes/api.emailCredentials.js': [A('sendEmail', 'sender test: canned text (ruled 0)')],
@@ -276,8 +277,10 @@ describe('the caller inventory', () => {
       'lib/internal_functions/court.js': ['court digest: staff'],
       'lib/internal_functions/leadSummary.js': ['lead summary: staff'],
       'lib/internal_functions/mailDigest.js': ['mail digest: staff'],
+      'routes/admin.systemAlerts.js': ['one system alert, sent to the platform operator by a superuser (tenancy E1): the operator\'s notice, not a person\'s mail: later'],
       'routes/api.alertIt.js': ['IT alert: severity === critical ? alert : later', 'IT alert text: alert'],
       'routes/api.emailCredentials.js': ['sender test: canned text (ruled 0): person'],
+      'routes/api.issueReports.js': ['issue report notice: later'],
       'routes/auth.password.js': ['password reset: reply'],
       'routes/auth.profile.js': ['staff address changed: the old address, IT (one loop): reply'],
       'routes/auth.recovery.js': ['recovery address: the code to the address being confirmed: reply', 'recovery address change asked for: the staff address, the reset address, IT (one loop): reply', 'recovery address changed: the staff address, the old reset address, IT (one loop): reply'],
@@ -312,7 +315,7 @@ describe('the caller inventory', () => {
 
   test('the scan sees the calls a grep sees (the scanner is not blind): 87 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(89);   // (+2 MCP OAuth P1d: a connection's IT alert and its email_send) (+1 MCP OAuth P1c-3b: the week-before notice of the developer tools) (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(90);   // (+1 tenancy E1: a system alert sent to the platform operator) (+2 MCP OAuth P1d: a connection's IT alert and its email_send) (+1 MCP OAuth P1c-3b: the week-before notice of the developer tools) (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     // 'null' (a send that states nothing) had one user, the legacy /ringcentral shims, deleted 2026-12-24;
     // a new row with v: null is a ruling to record here, never a default.

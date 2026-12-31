@@ -2779,7 +2779,7 @@ Before the setting is turned on anywhere — it is off, and stays off:
   filed code writes records that stored rules react to, and saves or changes
   the rules themselves, without the person being asked (Fred's ruling of
   2026-12-27: only a call that sends to a destination the call itself names
-  asks, with three stated exceptions).
+  asks, with three stated exceptions, and a fourth the owner has not ruled on).
 - **The superuser step-up bound to the run.** A password confirmation asked
   for by filed code must serve that run only.
 - **The outside-hosts door.** The routes of §13.7 that can make YisraCase
@@ -2852,6 +2852,15 @@ large. Every rule of the three kinds carries the flag:
 | `sql` | `POST /admin/db/query`, `POST /admin/db/batch` | "run SQL in the database console" | a statement can read or write anything, and queue a job that sends |
 | `sender` | `POST` and `PUT` on `/api/credentials` and `/api/email-credentials`, `POST /api/credentials/:id/revoke`, `POST /api/mailboxes`, `PATCH /api/mailboxes/:id`, `POST /api/phone-lines/admin`, `PUT /api/phone-lines/admin/:id` | "change where a stored login, mailbox or phone line points, which can send its password or its messages somewhere else" | the stored secret or its messages later go where the request says |
 
+**A fourth, not one of the owner's three** (tenancy E1; the arc manager's
+stricter default, 2026-12-31, until the owner rules):
+`POST /admin/system-alerts/:id/send-to-operator`, kind `notify`, shown as
+"send the text of one of this firm's system alerts to the people who run
+YisraCase". The destination is the platform operator's stored mailbox, so it
+does not meet the test either; it is asked because the text of a firm's own
+alert, which may quote its records, leaves the firm. The other `notify`
+routes send what the caller wrote and are not asked.
+
 **Every route still has a classification.** For a sealed run every staff
 route that is not a GET is **never** (`RULES`, §13.1), or has a **kind**, or
 is a line of the read list (`lib/codeRunRules.js` `kindOf`, `classify`).
@@ -2915,7 +2924,7 @@ person is shown them only for a rule that asks.
 | Kind | Asked | Routes |
 |---|---|---|
 | send | yes, but for the attachments notice (it goes to the reviewer on file) | mailbox send and scheduled send, the attachments notice, the sending-account test, an action link by email or text, a phone line's SMS and its test, the internal SMS send |
-| notify | no | feature requests (file, change, comment), issue reports (file, respond) |
+| notify | one of six | feature requests (file, change, comment), issue reports (file, respond): no. A system alert's text sent to the platform operator: yes (above) |
 | task | no | a follow-up turned into a task, flagged or reported. A staff task itself — create, change, complete, reopen, transfer (`/api/tasks`) — is a line of the read list (Fred, 2026-12-27): a `read` connection makes a task unasked (§12 P1d), and for a run the route lets its notice go only to active staff. |
 | appointment | no: the client is a stored contact, and the request carries switches and the text of the message, not an address | create, cancel, reschedule, no-show, and the plain change of an appointment (its time, client and status by another door) |
 | event | the two Google Calendar writes that carry `attendees` (create, change): yes. Its delete and the firm's own event routes: no | events (one, a batch, a change, a cancel, which also takes it off the outside calendar) and the Google Calendar event routes |

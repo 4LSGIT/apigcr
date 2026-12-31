@@ -103,6 +103,8 @@ const STATE = {
   'lib/tickFanOut.js': { failures: 'T' },
   'routes/admin.apiTester.js': { schemaReady: 'T' },
   'routes/admin.dbConsole.js': { schemaReady: 'T' },
+  // E1: the sends to the operator in flight in this process — keyed `t<tenant id>:alert:<alert id>` (rateLimiter.tenantKey of the request)
+  'routes/admin.systemAlerts.js': { sending: 'T' },
   'routes/api.alertIt.js': { hits: 'T' },
   'routes/api.commTags.js': { createLimited: 'T' },
   'routes/api.commsArchive.js': { purgeLimited: 'T', mintLimited: 'T', searchLimited: 'T', resummarizeLimited: 'T', redoLimited: 'T', failedPw: 'T' },

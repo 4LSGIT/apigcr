@@ -33,6 +33,44 @@ Reopen puts it back to fully open if you were wrong.
 Status (default open), severity (`critical` / `error` / `warning`), source, and
 a substring search across title, message and kind.
 
+### Send to operator
+
+The platform operator (YisraCase support) sees a firm's failure as a code
+only: the text of an alert stays in the firm's own records. When support needs
+the text, open the alert's row and press **Send to operator**.
+
+- The page asks first, and says what happens: the alert's title, message and
+  technical details **leave this firm** and are emailed to the platform
+  operator. They may quote names or other details from your records. Answer no
+  and nothing is sent.
+- An alert can be sent **once**. Afterwards the row shows **Sent to operator**
+  and the date where the button was, for everyone who opens it.
+- Sending changes nothing else: the alert stays open, acked or resolved as it
+  was.
+- While the operator's office is closed the notice waits there and goes out
+  when it reopens; the page says so. The alert is marked as sent from the
+  moment it is queued, not from the moment it is delivered, and it still
+  cannot be sent a second time.
+- If the page says the alert **was emailed but could not be recorded**, the
+  mail did go. Do not send it again: the row shows **Sent to operator — not
+  recorded** in place of the button until the page is reloaded, and after a
+  reload the button is back although the alert was sent.
+- A firm may send 30 alerts an hour. If the page says the alert could not be
+  sent, nothing was recorded as sent and the button stays for another try.
+
+The button is not shown on a firm whose database has not yet been updated for
+it. The platform operator's own firm does see it: the page is not told who the
+operator is. The first press there is refused — the page says the alert is
+already in the operator's own System Alerts, nothing is sent — and the button
+is then hidden until the page is reloaded.
+
+If the platform operator cannot be reached at that moment, nothing is sent and
+nothing is recorded; try again later. An alert's text is never delivered to
+anyone else in the operator's place.
+
+Code filed by a connected AI app that tries to send an alert to the operator
+is stopped until you confirm it, like an email it would send.
+
 ### How alerts get raised
 
 Alerts are grouped by a **group key**, so a hundred repeats of the same failure
@@ -176,10 +214,43 @@ rejections audited. Every write is audited to `admin_audit_log` with
 | `/admin/system-alerts/ack` | POST | `{ids:[…]}` → sets `acked_at` / `acked_by` |
 | `/admin/system-alerts/resolve` | POST | `{ids:[…]}` → sets `resolved_at`, acking first if needed |
 | `/admin/system-alerts/reopen` | POST | `{ids:[…]}` → clears ack and resolve |
+| `/admin/system-alerts/:id/send-to-operator` | POST | No body. Mails that one alert's text to the platform operator and sets `sent_to_operator_at` / `sent_to_operator_by`. `200 {ok, sent_to_operator_at, held?}` |
+
+**Send to operator** in detail. The mail is an operator notice of kind
+`alert_report` (AI_CONTEXT §40): it goes to the operator's `email_it` from the
+operator's `email_automations`, its subject is
+`[tenant <id> <slug>] [YisraCase] Alert report: <title>` and its plain-text body
+names the firm, who sent it, the alert's id, severity, source, kind and group,
+when it was created, the group's first / last seen and count, the app build,
+then the title, the message (first 32,768 characters) and the context as
+indented JSON (first 16,384). The stamp is written after the mail service took
+the notice, by one conditional `UPDATE … WHERE sent_to_operator_at IS NULL`.
+
+| Answer | When |
+|---|---|
+| `400 bad_id` | the id in the path is not a whole number |
+| `400 is_operator` | this firm is the platform operator |
+| `404 not_found` | no such alert |
+| `409 already_sent` / `in_flight` | the alert carries the stamp / is being sent at this moment |
+| `429 budget` | the firm's 30 an hour are spent |
+| `502 failed` | the operator could not be reached or its mail failed; nothing is stamped. Also whenever env `OPERATOR_NOTICES` says `platform` and the platform tenant cannot be had: the notice is sent with `platformOnly`, so the wired tenant never delivers it as the fallback (audit status `rejected_no_platform`) |
+| `503 no_columns` | this database lacks the two columns (`scripts/systemAlertsSentToOperatorMigrate.js` has not run) |
+
+Every refusal is `{error, code}` with a fixed sentence; nothing of the
+operator's settings or its mail provider's error comes back. `held: true` on a
+200 means the operator's mail service stored the notice for its open hours;
+`recorded: false` means the mail left and the stamp could not be written: the
+page then says not to send again and draws no button for that row while it
+stays open. A held notice is stamped when it is stored, not when it goes out.
+The subject is one header line: the title's whitespace is collapsed and its
+control characters (`\x00`–`\x1f`, `\x7f`) are removed. A sealed code run is
+asked before this route (`lib/codeRunRules.js`, `ask: true`). The
+list answers `operator_send: true|false` — false when the database lacks the
+columns, and the page then draws no button.
 
 ### Tables
 
 | Table | Holds |
 |---|---|
-| `system_alerts` | The rows |
+| `system_alerts` | The rows. `sent_to_operator_at` / `sent_to_operator_by`: when and by whom (`users.user`) the alert was sent to the platform operator; NULL when it never was |
 | `alert_state` | Per-`group_key` first/last seen, `last_alerted_at` throttle, lifetime `occurrence_count` |

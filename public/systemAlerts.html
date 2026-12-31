@@ -106,6 +106,7 @@
   .row-actions button { background:var(--surface-2); color:var(--text); border:1px solid var(--border);
     border-radius:4px; padding:4px 10px; cursor:pointer; font-size:11px; }
   .row-actions button:hover { border-color:var(--accent); }
+  .row-actions .sent-op { align-self:center; font-size:11px; color:var(--text-muted); }
 
   .empty { padding:30px; color:var(--text-muted); text-align:center; }
   /* Pager buttons/text come from the shared pager (/js/ycPager.js); this
@@ -221,6 +222,15 @@ const E = (id) => document.getElementById(id);
 let LIMIT = YcPager.getLimit('systemAlerts', 100);
 let offset = 0, total = 0, rows = [], selected = new Set(), expanded = null;
 let autoTimer = null, sourcesLoaded = false;
+// "Send to operator" (tenancy E1). operatorSend: the list said this firm's
+// database has the two columns. operatorIsUs: the server answered that this
+// firm IS the platform operator — learned from the first refusal, since the
+// page is not told who the operator is; the control is then hidden.
+let operatorSend = false, operatorIsUs = false;
+// Alerts whose mail went and whose stamp could not be written (the answer said
+// `recorded: false`): the row still reads unsent, so the button is not drawn
+// for them again in this page — a second press would be a second mail.
+const sentUnrecorded = new Set();
 
 // ── rendering ────────────────────────────────────────────────────────────────
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
@@ -311,6 +321,10 @@ function detailRow(r) {
       ${!r.acked_at && !r.resolved_at ? `<button onclick="doAction('ack', [${r.id}])">Ack</button>` : ""}
       ${!r.resolved_at ? `<button onclick="doAction('resolve', [${r.id}])">Resolve</button>` : ""}
       ${r.acked_at || r.resolved_at ? `<button onclick="doAction('reopen', [${r.id}])">Reopen</button>` : ""}
+      ${r.sent_to_operator_at
+        ? `<span class="sent-op" title="${esc(r.sent_to_operator_at)}">Sent to operator ${esc(fmtTs(r.sent_to_operator_at))}</span>`
+        : sentUnrecorded.has(r.id) ? `<span class="sent-op">Sent to operator — not recorded</span>`
+        : operatorSend && !operatorIsUs ? `<button data-act="send-operator" onclick="sendAlertToOperator(${r.id})">Send to operator</button>` : ""}
     </div>`;
   tr.appendChild(td);
   return tr;
@@ -341,6 +355,7 @@ async function load() {
   try {
     const data = await api(`/admin/system-alerts?${p}`, "GET");
     rows = data.rows; total = data.total;
+    operatorSend = data.operator_send === true;
     const c = data.counts;
     E("cCrit").textContent = c.open_critical; E("cErr").textContent = c.open_error;
     E("cWarn").textContent = c.open_warning; E("cAck").textContent = c.acked;
@@ -376,6 +391,38 @@ async function doAction(action, ids) {
   }
 }
 window.doAction = doAction;
+
+// One alert's text, sent to the platform operator by this person's own act.
+// The question says in plain words what leaves the firm; nothing is sent
+// unless it is answered yes. The row stays open: after a send it shows
+// "Sent to operator <date>" where the button was.
+const SEND_OPERATOR_ASK = (id) =>
+  `Send alert #${id} to the platform operator (YisraCase support)?\n\n` +
+  "The alert's text — its title, message and technical details — will leave this firm and be emailed to the platform operator. " +
+  "It may quote names or other details from your records. It can be sent once.";
+async function sendAlertToOperator(id) {
+  if (!confirm(SEND_OPERATOR_ASK(id))) return;
+  try {
+    const r = await api(`/admin/system-alerts/${id}/send-to-operator`, "POST");
+    expanded = id;
+    if (r && r.recorded === false) {
+      sentUnrecorded.add(id);
+      await load();
+      setStatus(`<span class="err">Alert #${id} was emailed to the operator, but that could not be recorded here. Do not send it again.</span>`);
+      return;
+    }
+    await load();
+    setStatus(`<span class="ok">✓ Alert #${id} was sent to the operator` +
+      (r && r.held ? " — it will be delivered when the operator's office reopens" : "") + "</span>");
+  } catch (err) {
+    const code = err && err.body && err.body.code;
+    if (code === "is_operator") operatorIsUs = true;
+    if (code === "no_columns") operatorSend = false;
+    if (code === "already_sent") { expanded = id; await load(); } else render();
+    setStatus(`<span class="err">✗ ${esc((err && err.message) || "The alert could not be sent to the operator.")}</span>`);
+  }
+}
+window.sendAlertToOperator = sendAlertToOperator;
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 ["fStatus", "fSeverity", "fSource"].forEach((id) =>

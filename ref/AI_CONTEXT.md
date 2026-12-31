@@ -7257,7 +7257,7 @@ host list's time limit are per tenant and unchanged.
   them are one fallback. No setting is new: the operator's `email_it`, its
   `email_automations` (`alert_from_email` first for the alert route), its SMS
   line and list, its closed hours, its mail credentials and `email_log`.
-  `asOperator(db, fn)` runs `fn(db, null)` in place for the operator itself
+  `asOperator(db, fn, { kind, platformOnly? })` runs `fn(db, null)` in place for the operator itself
   (the firm with the switch unset: unchanged byte for byte) and, for another
   tenant, `fn(<the operator's handle>, origin)` inside `tenant.run(operator)`
   — `wiredDb()` for the wired tenant, the handle `platformNow()` gave for the
@@ -7288,7 +7288,7 @@ host list's time limit are per tenant and unchanged.
   operator's handle unavailable, no tenant in context — sends nothing and never falls back
   to the caller's settings (`/api/alert/it` → 502). Two limits on another
   tenant, neither on the operator's own calls. BUDGET: 30 notices an hour per
-  origin tenant and kind (`alert` / `feature` / `issue`), counted in memory
+  origin tenant and kind (`alert` / `feature` / `issue` / `alert_report`), counted in memory
   per instance before `fn` runs; over it `asOperator` throws
   `OPERATOR_NOTICE_BUDGET`, nothing is sent, the request itself still
   succeeds where it did (a filed report says `emailed:false`; the alert route
@@ -7299,6 +7299,53 @@ host list's time limit are per tenant and unchanged.
   could not be reached") — the provider's error, the operator's numbers,
   which of its settings is missing and its closed hours go to the server log
   only.
+  HELD IS NOT SENT: while the operator is closed its mail service stores a
+  notice and answers `{ held: true }`. An issue report then keeps
+  `emailed_at` NULL, stores `email_error` "held: …" (the reason and the time
+  for the operator's own caller; "held: the notice goes out when the operator
+  reopens" for another tenant) and answers `emailed:false, held:true`;
+  nothing stamps `emailed_at` when the stored notice later goes.
+  KIND `alert_report` (tenancy E1; `ref/plans.md` R2c, the ruling's first
+  thing): `POST /admin/system-alerts/:id/send-to-operator`
+  (`routes/admin.systemAlerts.js`, the page's own superuser guard, no body)
+  mails ONE row of the caller's `system_alerts` — title, message, context,
+  the group's first / last seen and count, who sent it, the app build — to
+  the operator's `email_it` from its `email_automations` (settings only: no
+  literal, no env), plain text, purpose `later`, and then stamps
+  `sent_to_operator_at` / `sent_to_operator_by` with one conditional UPDATE
+  (`… AND sent_to_operator_at IS NULL`). Once per alert: 409 `already_sent`
+  by the stamp, 409 `in_flight` for a second request in the same process;
+  across instances a second mail is possible and the stamp is written once.
+  400 `is_operator` when `fn` is handed no origin (the caller IS the
+  operator — a caller never asks `noticeOwner()` itself), 429 `budget`, 502
+  `failed` (nothing stamped), 503 `no_columns` on a schema where
+  `scripts/systemAlertsSentToOperatorMigrate.js` has not run — the list
+  (`GET /admin/system-alerts`) reads around the missing columns and answers
+  `operator_send:false`, and the page then draws no button. A held notice
+  is stamped WHEN IT IS QUEUED, not when it goes out, answered `held:true`,
+  and can still be sent only once; a mail that left with a stamp that
+  failed answers 200 `recorded:false`, and the page then says not to send
+  again and draws no button for that row while it stays open. Every refusal
+  is `{ error, code }` with a fixed sentence. The subject is one header
+  line: whitespace collapsed, control characters removed.
+  NEVER BY THE FALLBACK: the notice is sent with `asOperator`'s
+  `platformOnly: true`. While `OPERATOR_NOTICES` says `platform` and the
+  wired tenant answers in the platform tenant's place, `asOperator` throws
+  `OPERATOR_NOTICE_NO_PLATFORM` before `fn` and before the budget — for
+  every caller, the wired firm included — and the route answers 502
+  `failed`, nothing sent, nothing stamped (audit `rejected_no_platform`):
+  one law firm's alert text is not mailed to another firm. With the switch
+  unset the wired tenant is the operator by design and the option changes
+  nothing. No other notice passes the option.
+  A sealed code run is ASKED before the route (kind `notify`, its own
+  words, `ask: true` in `lib/codeRunRules.js`) — a fourth asked exception,
+  the arc manager's stricter default of 2026-12-31, not one of the owner's
+  three; the other `notify` routes are not asked.
+  An issue report's notice is sent with purpose `later` (a person filed
+  it: it waits only while the operator is closed); `GET /api/issue-reports`
+  leaves a held row (`email_error LIKE 'held:%'`) out of `never_emailed`,
+  the Support Inbox marks it "held", and the shell's dialog says "Saved —
+  it will be delivered when support reopens".
   The helper lives beside `lib/tenant`, not in `firmConfig`, because suites mock
   `firmConfig` with partial factories.
 - `invalidate()` / `prime()` (and `publicHosts.ready()` / `isReady()`) act on

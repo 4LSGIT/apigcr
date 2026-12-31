@@ -97,6 +97,14 @@ When you hit send, the confirmation distinguishes *"sent"* from *"saved, but the
 email didn't go out."* That costs about a second on a button press you're
 already watching, and it means a report never silently fails to reach anyone.
 
+A notice that is only **held** is not "sent", and it has not failed either.
+While the office that receives the reports is closed, its mail service stores
+the notice and sends it when the office reopens. The report is filed and the
+dialog says **Saved — it will be delivered when support reopens**. In the
+Support Inbox the row's Emailed column shows the word **held** (not the ✗), the
+open row says **Held — not sent yet**, and the report is not counted under
+**Email failed**.
+
 ---
 
 ## Technical reference
@@ -131,6 +139,19 @@ post-response work can stall indefinitely or never run.
 
 Here the send is awaited and its outcome is returned to the caller, which is
 what lets the dialog be honest about whether the email went out.
+
+The outcome has three shapes. Sent: `{id, emailed: true}` and `emailed_at` is
+stamped. Failed: `{id, emailed: false, email_error}`. Held by the receiving
+office's closed hours (`services/sendGate.js`): `{id, emailed: false, held:
+true, email_error: "held: …"}` — `emailed_at` stays NULL and `email_error`
+holds the same text (for the operator's own report the reason and the time it
+goes; for another tenant only "held: the notice goes out when the operator
+reopens"). Nothing stamps `emailed_at` when the held notice later goes.
+The notice is sent with purpose `later` (`services/sendGate.js`): a person
+filed it, so it waits only while the receiving office is closed — not for a
+quiet day or the night, as an `automated` message to a non-staff address
+would. The list's `never_emailed` count leaves out a row whose `email_error`
+begins `held:`.
 
 *(The same reasoning drove split-phase dispatch in the trigger system — see
 [YisraFlow chapter 15](../03-YisraFlow/15-triggers.md).)*

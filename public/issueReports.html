@@ -83,6 +83,7 @@
   .state.open { color:var(--danger); } .state.resv { color:var(--ok); }
   .muted { color:var(--text-muted); }
   .mailfail { color:var(--warn); }
+  .mailheld { color:var(--text-muted); font-size:11px; }
 
   /* detail expansion */
   tr.detail td { background:var(--surface); padding:10px 14px 12px; }
@@ -271,6 +272,9 @@ function ago(ts) {
 }
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
+// Not emailed, and the note says the notice is held for the receiving office's open hours.
+const isHeldMail = (r) => !r.emailed_at && typeof r.email_error === "string" && r.email_error.startsWith("held:");
+
 function render() {
   const tb = E("tbody");
   tb.innerHTML = "";
@@ -282,9 +286,13 @@ function render() {
     tr.dataset.id = r.id;
     // emailed_at NULL is the interesting case — the report exists but the
     // notification never left, so nobody was told. Surface it loudly.
+    // A notice HELD for the receiving office's open hours (email_error
+    // "held: …") did not fail: it has its own quiet mark.
     const mail = r.emailed_at
       ? '<span style="color:var(--ok)">✓</span>'
-      : `<span class="mailfail" title="${esc(r.email_error || "not sent")}">✗</span>`;
+      : isHeldMail(r)
+        ? `<span class="mailheld" title="${esc(r.email_error)}">held</span>`
+        : `<span class="mailfail" title="${esc(r.email_error || "not sent")}">✗</span>`;
     tr.innerHTML = `
       <td onclick="event.stopPropagation()"><input type="checkbox" data-id="${r.id}" ${selected.has(r.id) ? "checked" : ""}></td>
       <td class="mono">${r.id}</td>
@@ -387,7 +395,9 @@ function detailRow(listRow) {
     ["theme",        dig(ctx, "session.theme")],
     ["jwt expiry",   dig(ctx, "session.jwt_expires_in_min") != null
                        ? `${dig(ctx, "session.jwt_expires_in_min")} min` : null],
-    ["emailed",      full.emailed_at || `NOT SENT — ${full.email_error || "unknown error"}`],
+    ["emailed",      full.emailed_at || (isHeldMail(full)
+                       ? `Held — not sent yet (${String(full.email_error).slice(5).trim() || "it goes out when support reopens"})`
+                       : `NOT SENT — ${full.email_error || "unknown error"}`)],
     ["resolved",     full.resolved_at ? `${full.resolved_at} by ${full.resolved_by || "?"}` : null],
     ["reply",        full.replied_at
                        ? `${outcomeLabel(full)} — sent ${full.replied_at}${full.reply_message ? " (with a message)" : ""}`

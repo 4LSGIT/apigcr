@@ -922,20 +922,37 @@ time-limited), never a bypass account.
       owner changes. The operator's steps, what to watch and the way back:
       `ref/TENANCY_RUNBOOK.md`, "Moving the operator's alerts to the
       platform tenant". No migration, no settings key.
-      WHAT REMAINS is setting the env on the service, which waits for:
-      - the readiness gate's GO for the platform tenant (R2b; it read GO,
-        8 of 8, on 2026-12-30 — run it again on the day).
-      RULED (Fred, 2026-12-30): the firm then becomes "another tenant" — its
+      The env is set on the service: `ALERT_SINK` is `platform` in
+      production since 2026-12-30, after the readiness gate read GO for the
+      platform tenant that day (R2b; 8 of 8). Nothing of the flip remains.
+      RULED (Fred, 2026-12-30): the firm is now "another tenant" — its
       5xx, failed tick pass and failed boot step reach the operator as a
       coded row, the text of a 5xx or a tick failure goes to the firm's own
       System Alerts, and the text of a failed boot step and of a process
       guard's fault is in the process log alone. Accepted, and with it two
-      things to build, neither started: (1) a way for a tenant's staff to
-      SEND an error report to the operator — one alert row of their own,
-      text included, by their own act (an operator notice of a new kind,
-      `lib/operatorNotice.js`); (2) perhaps a per-tenant switch that sends
-      every error's text to the operator without asking. The switch is the
-      tenant's to set, since it is the tenant's text that leaves its store.
+      things to build. (1) BUILT (tenancy E1): a tenant's superuser SENDS
+      one alert row of their own to the operator, text included, by their
+      own act — **Send to operator** on the open row of System Alerts,
+      `POST /admin/system-alerts/:id/send-to-operator`, an operator notice
+      of kind `alert_report` (`lib/operatorNotice.js`), once per alert
+      (`system_alerts.sent_to_operator_at` / `_by`, added by
+      `scripts/systemAlertsSentToOperatorMigrate.js`). Manual:
+      `manual/08-Admin-Tools/04-system-alerts.md`. (2) NOT BUILT: perhaps a
+      per-tenant switch that sends every error's text to the operator
+      without asking. The switch is the tenant's to set, since it is the
+      tenant's text that leaves its store. Left open by (1): the page is
+      not told who the operator is, so the operator's own superuser sees
+      the button until the first press is refused; a notice the
+      operator's mail service HELD is stamped as sent when it was stored,
+      not when it went out; a send whose stamp could not be written
+      (`recorded:false`) is remembered by the open page only, so after a
+      reload the button is back for an alert that was mailed. Two stricter
+      defaults in (1) are the arc manager's, 2026-12-31, and wait for
+      Fred's word: the notice is never delivered by the wired-tenant
+      fallback (`platformOnly`; 502 while the platform tenant cannot be
+      had), and a sealed code run is asked before the route — a fourth
+      asked exception beside the three of Fred's 2026-12-27 ruling
+      (`lib/codeRunRules.js`, `ref/MCP_OAUTH_DESIGN.md` §13.4).
       Also ruled: the two alerts about the sink itself staying in the firm's
       digest is fine while its recipients are the operator.
       Known limits, each a later slice if wanted:

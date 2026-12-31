@@ -76,7 +76,7 @@ const CLASSES = ['who', 'byId', 'staff', 'person', 'ai', 'flags', 'never'];
 // how far below a statement's end its JavaScript judge may stand
 const JUDGE_LINES = 14;
 
-const CLASS_COUNTS = { who: 77, byId: 48, staff: 17, person: 28, ai: 4, flags: 9, never: 13 };
+const CLASS_COUNTS = { who: 77, byId: 49, staff: 17, person: 28, ai: 4, flags: 9, never: 13 };
 // how many proofs are SQL in the statement's text, and how many are a JavaScript judge after it
 const SQL_COUNT = 32;
 const JS_COUNT = 26;
@@ -130,6 +130,9 @@ const INVENTORY = {
   'lib/usersLock.js': [
     ['never', "THE LOCK (lockUsers): every row, FOR UPDATE, for every create, every enable, an admin's edit that names a name, a username or an authorized user_auth, and a person's own new name or username. The cap, an active AI user's name being nobody else's, the last id and a free username are judged over all of them (userKind.nameHolder, isAi), whatever their kind"],
     ['never', "is this username taken, asked on the connection that holds the lock (and once before it, for the order of the refusals): every row counts, whatever its kind"],
+  ],
+  'routes/admin.systemAlerts.js': [
+    ['byId'],
   ],
   'routes/admin.users.js': [
     ['flags', "flagsOf("],
