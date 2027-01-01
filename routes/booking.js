@@ -225,6 +225,7 @@ const { generateToken, PUBLIC_TOKEN_RE } = require('../lib/token');
 const apptIcs          = require('../lib/apptIcs');
 const shellMeta        = require('../lib/shellMeta');
 const bookingQuestions = require('../lib/bookingQuestions');
+const slotPick = require('../lib/bookingSlotPick');
 const bookingConsent   = require('../lib/bookingConsent');
 const bookingConsentService = require('../services/bookingConsentService');
 const bookingFields = require('../services/bookingFieldService');
@@ -814,7 +815,9 @@ router.get('/api/book/:slug/slots', async (req, res) => {
     for (const pid of sel.pids) {
       for (const s of (perProvider[pid] || [])) set.add(s);
     }
-    res.json({ success: true, slots: [...set].sort() });
+    // "Times shown per day": only what is SHOWN. The POST books any open time,
+    // so one that leaves the list while a visitor types still books.
+    res.json({ success: true, slots: slotPick.pick([...set], view.slots_per_day, { viewId: view.id, date: dateStr }) });
   } catch (err) {
     console.error('GET /api/book/:slug/slots error:', err);
     res.status(500).json({ status: 'error', message: 'Internal error' });

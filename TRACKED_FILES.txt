@@ -44,6 +44,7 @@ lib/blankDateToNull.js
 lib/bookShell.js
 lib/bookingConsent.js
 lib/bookingQuestions.js
+lib/bookingSlotPick.js
 lib/bookingSrc.js
 lib/brandedPage.js
 lib/capabilities.js
@@ -924,6 +925,7 @@ ref/migrations/2026-12-31_comm_tags.sql
 ref/migrations/2026-12-31_hosts_s12_adopted_at_comment.sql
 ref/migrations/2026-12-31_system_alerts_sent_to_operator.sql
 ref/migrations/2026-12-31_system_alerts_sent_to_operator_comments.sql
+ref/migrations/2027-01-01_booking_views_slots_per_day.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1131,6 +1133,7 @@ scripts/billingB1aSchema.js
 scripts/billingClioFetch.js
 scripts/billingClioImport.js
 scripts/bookingRedirectColumn.js
+scripts/bookingSlotsPerDayColumn.js
 scripts/brandsBr13PortalCardsBrandId.js
 scripts/brandsBr14MarketingSender.js
 scripts/brandsBr14bUnsubBrand.js
@@ -1865,6 +1868,8 @@ tests/bookingBrandPicker.test.js
 tests/bookingFirmTz.test.js
 tests/bookingRedirect.test.js
 tests/bookingRedirectColumn.mysql.test.js
+tests/bookingSlotsPerDay.test.js
+tests/bookingSlotsPerDayColumn.mysql.test.js
 tests/bookingSrcTag.hook.test.js
 tests/bookingSrcTag.mysql.test.js
 tests/bookingSrcTag.test.js

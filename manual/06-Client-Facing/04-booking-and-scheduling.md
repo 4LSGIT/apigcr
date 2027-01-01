@@ -40,6 +40,12 @@ them removes the slot.
 4. Set the **guard rails**: `min_notice_min` (how soon is too soon),
    `horizon_days` (how far ahead), `granularity_min` (slot spacing),
    `buffer_min` (padding around existing appointments).
+   **Times shown per day** (optional) makes the page show only that many of each
+   day's open times, spread across the day; blank shows them all. It is a
+   display limit, not a cap on bookings: when a shown time is booked, another
+   open one takes its place. Reloading the page shows the same times. Where the
+   visitor picks the host, the number is per host. A client rescheduling from
+   their manage link, and staff, still see every open time.
 5. Brand it — title, subtitle, accent colour, logo, thank-you HTML, footer.
    Thank-you HTML and the footer go onto the page as written, so on Save the
    manager checks them for a tag that is never closed, a closing tag missing
@@ -500,6 +506,8 @@ Work down this list — it's ordered by how often each one is the answer:
 5. A **block** (personal or firm-wide) covers it.
 6. An **event** — not just appointments — occupies it.
 7. The slot doesn't land on a **`granularity_min`** boundary.
+8. The page has **Times shown per day** set, and this open time isn't one of
+   those picked.
 
 ### Anti-abuse, and the one symptom it causes
 
@@ -864,6 +872,7 @@ The public page reads the row whole and books as before.
 | `provider_mode`, `provider_ids` | `fixed_one` / `client_choice` / `any_auto` |
 | `appt_type`, `type_key`, `appt_length`, `platform` | What gets booked — `type_key` comes from the [calendar type registry](../05-Subsystems/11-calendar-types.md) |
 | `buffer_min`, `min_notice_min`, `horizon_days`, `granularity_min` | The guard rails |
+| `slots_per_day` | How many of a day's open times the page shows; NULL = all. Applied only to the public slots answer (`lib/bookingSlotPick.js`, a fixed order per page and date); the booking itself accepts any open time |
 | `identity_mode` | `public` or `prefill` |
 | `page_windows` | Optional per-page bookable windows; validated on read, alerting on bad config |
 | `source_tag` | Written to `appts.appt_source` — alone, or as `<source_tag or slug>:<tag>` when the booking carried a valid `?src=<tag>` (below) |

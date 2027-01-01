@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-31T23:53:49.468Z
+-- Generated: 2027-01-01T00:23:34.626Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:a1f0e540121749526c1459df73705f0d
+-- Fingerprint: sha256:a7ddc960392f986076ed624271fbd2da
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -632,6 +632,7 @@ CREATE TABLE `booking_views` (
   `min_notice_min` smallint NOT NULL DEFAULT '120',
   `horizon_days` smallint NOT NULL DEFAULT '30',
   `granularity_min` smallint NOT NULL DEFAULT '15',
+  `slots_per_day` smallint unsigned DEFAULT NULL COMMENT 'How many of the open times of a day the public booking page shows, 1-100; NULL = all. Display only, not a cap on bookings: a booked time is replaced by another open one, and the booking accepts any open time (lib/bookingSlotPick.js). App-validated, not DB-enforced',
   `identity_mode` enum('public','prefill') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public',
   `source_tag` varchar(60) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `collect_note` tinyint(1) NOT NULL DEFAULT '0',

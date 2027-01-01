@@ -409,9 +409,16 @@
         <input type="number" id="f-horizon" min="1" max="365" value="30">
       </div>
       <div class="field">
-        <label for="f-source">Source tag (optional → appts.appt_source)</label>
-        <input type="text" id="f-source" maxlength="60">
+        <label for="f-slots-per-day">Times shown per day (optional)</label>
+        <input type="number" id="f-slots-per-day" min="1" max="100" placeholder="All">
+        <div class="hint">The page shows this many of the day's open times, spread
+        across the day. When one is booked, another takes its place. Blank = every
+        open time.</div>
       </div>
+    </div>
+    <div class="field">
+      <label for="f-source">Source tag (optional → appts.appt_source)</label>
+      <input type="text" id="f-source" maxlength="60">
     </div>
 
     <h4>Availability windows (optional)</h4>
@@ -1652,6 +1659,7 @@ function openEditor(id) {
   E('f-buffer').value      = v ? v.buffer_min : 0;
   E('f-notice').value      = v ? v.min_notice_min : 120;
   E('f-horizon').value     = v ? v.horizon_days : 30;
+  E('f-slots-per-day').value = v && v.slots_per_day != null ? v.slots_per_day : '';
   E('f-source').value      = v && v.source_tag ? v.source_tag : '';
 
   renderWindows(v ? v.page_windows : []); // null/[]/missing → zero rows
@@ -1693,6 +1701,13 @@ function hideErr() {
   E('modal-err').classList.remove('show');
 }
 
+/** Blank = null (every open time). Text the number box cannot read is NaN, refused below, never taken for blank. */
+function slotsPerDayValue() {
+  const el = E('f-slots-per-day');
+  if (el.validity && el.validity.badInput) return NaN;
+  return el.value.trim() === '' ? null : Number(el.value);
+}
+
 function collectPayload() {
   const providerIds = [...E('f-providers').querySelectorAll('input:checked')]
     .map(cb => Number(cb.value));
@@ -1718,6 +1733,7 @@ function collectPayload() {
     buffer_min:       Number(E('f-buffer').value),
     min_notice_min:   Number(E('f-notice').value),
     horizon_days:     Number(E('f-horizon').value),
+    slots_per_day:    slotsPerDayValue(),
     source_tag:       E('f-source').value.trim() || null,
     page_windows:     collectWindows(),
     provider_mode:    E('f-provider-mode').value,
@@ -1757,6 +1773,9 @@ function clientValidate(p) {
   }
   if (!Number.isInteger(p.horizon_days) || p.horizon_days < 1 || p.horizon_days > 365) {
     return 'Horizon must be 1–365 days.';
+  }
+  if (p.slots_per_day != null && (!Number.isInteger(p.slots_per_day) || p.slots_per_day < 1 || p.slots_per_day > 100)) {
+    return 'Times shown per day must be 1–100, or blank to show every open time.'; // mirrors lib/bookingSlotPick.js MAX
   }
   if (Array.isArray(p.page_windows)) {
     if (p.page_windows.length > 28) {

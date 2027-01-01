@@ -34,6 +34,7 @@
  *   - appt_length int 1–127 (appts.appt_length is tinyint even though
  *     booking_views.appt_length is smallint — booking.js enforces 1–127)
  *   - granularity_min ≥ 5; horizon_days 1–365; buffer/min_notice ≥ 0
+ *   - slots_per_day null (every open time is shown) or 1–100
  *   - brand_id null (the firm) or an existing brands row
  *   - create_case_type (leads L1b) null = a booking makes no case, or one of
  *     the firm's case types (lib/caseTypeVocab — the setting the editor's
@@ -76,6 +77,7 @@ const brandService = require('../services/brandService');
 const caseTypeVocab = require('../lib/caseTypeVocab');
 const shareImageUrl = require('../lib/shareImageUrl');
 const bookingQuestions = require('../lib/bookingQuestions');
+const slotPick = require('../lib/bookingSlotPick');
 const bookingConsent = require('../lib/bookingConsent');
 const bookingFields = require('../services/bookingFieldService');
 const { workingName } = require('../lib/staffName');
@@ -92,7 +94,7 @@ const IDENTITY_MODES = ['public', 'prefill'];
 const FIELDS = [
   'slug', 'active', 'provider_mode', 'provider_ids', 'page_windows',
   'appt_type', 'type_key', 'appt_length', 'platform',
-  'buffer_min', 'min_notice_min', 'horizon_days', 'granularity_min',
+  'buffer_min', 'min_notice_min', 'horizon_days', 'granularity_min', 'slots_per_day',
   'identity_mode', 'source_tag', 'collect_note',
   'confirm_template', 'confirm_sms', 'confirm_email', 'hook_id',
   'title', 'subtitle', 'accent_color', 'logo_url', 'logo_link_url', 'thankyou_html',
@@ -303,6 +305,15 @@ async function validateView(db, v, { isCreate = false, stored = null, storedQues
 
   out.granularity_min = intIn(v.granularity_min === undefined ? 15 : v.granularity_min, 5, 1440);
   if (out.granularity_min === null) return { error: 'granularity_min must be an integer ≥ 5.' };
+
+  // slots_per_day — how many of a day's open times the page shows
+  // (lib/bookingSlotPick.js); null = all of them.
+  if (v.slots_per_day == null || v.slots_per_day === '') {
+    out.slots_per_day = null;
+  } else {
+    out.slots_per_day = intIn(v.slots_per_day, 1, slotPick.MAX);
+    if (out.slots_per_day === null) return { error: `slots_per_day must be an integer 1–${slotPick.MAX}, or null to show every open time.` };
+  }
 
   out.horizon_days = intIn(v.horizon_days === undefined ? 30 : v.horizon_days, 1, 365);
   if (out.horizon_days === null) return { error: 'horizon_days must be an integer 1–365.' };
