@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2027-01-01T00:50:36.428Z_  
-_958 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 377, PUT: 45, _ALL: 2_
+_Generated 2027-01-01T03:36:14.302Z_  
+_959 routes total — DELETE: 75, GET: 399, PATCH: 61, POST: 377, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -606,6 +606,7 @@ _958 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 377, PUT: 45, _ALL:
 | GET | `/api/pages/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/pages/:id` | `jwtOrApiKey` | — |
 | POST | `/api/pages/:id/create-hook` | `staffAuth` | — |
+| GET | `/api/pages/stats` | `jwtOrApiKey` | — |
 | POST | `/api/pdf/parse` | `jwtOrApiKey`, `multerMiddleware` | — |
 | GET | `/api/phone-ingest/executions` | `jwtOrApiKey` | — |
 | GET | `/api/phone-ingest/executions/:id` | `jwtOrApiKey` | — |
@@ -1223,4 +1224,4 @@ _958 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 377, PUT: 45, _ALL:
 
 ---
 
-_958 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 377, PUT: 45, _ALL: 2_
+_959 routes total — DELETE: 75, GET: 399, PATCH: 61, POST: 377, PUT: 45, _ALL: 2_

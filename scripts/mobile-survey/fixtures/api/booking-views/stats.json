@@ -199,6 +199,28 @@
           }
         ],
         "other": 0
+      },
+      "host": {
+        "none": 12,
+        "top": [
+          {
+            "value": "4lsg.com",
+            "visits": 3900
+          },
+          {
+            "value": "book.a-clients-own-domain.example",
+            "visits": 610
+          },
+          {
+            "value": "www.4lsg.com",
+            "visits": 180
+          },
+          {
+            "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddd.example",
+            "visits": 90
+          }
+        ],
+        "other": 28
       }
     },
     {
@@ -247,6 +269,16 @@
         "none": 3,
         "top": [],
         "other": 0
+      },
+      "host": {
+        "none": 0,
+        "top": [
+          {
+            "value": "4lsg.com",
+            "visits": 3
+          }
+        ],
+        "other": 0
       }
     },
     {
@@ -287,6 +319,11 @@
         "other": 0
       },
       "ad": {
+        "none": 0,
+        "top": [],
+        "other": 0
+      },
+      "host": {
         "none": 0,
         "top": [],
         "other": 0

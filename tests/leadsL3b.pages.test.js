@@ -11,7 +11,8 @@
  *                they answer, and when they fail every cell reads "—" and the
  *                list, the editor and the buttons work as before
  *   Sources      a dialog per view: tags with visits beside bookings, the utm
- *                values and the referring site
+ *                values, the referring site and the host the page was opened
+ *                on (leads L3d)
  *   HOSTILE TEXT a tag, a utm value and a host are a visitor's own text: each
  *                is in the page as text, creates no element and runs nothing
  *
@@ -31,6 +32,7 @@ const RAW = fs.readFileSync(path.join(__dirname, '..', 'public', 'bookingviewsma
 const BARE = RAW.replace(/<script[^>]*\bsrc=[^>]*><\/script>/g, '').replace(/<link [^>]*>/g, '');
 const IMG = '<img src=x onerror=window.__pwned=1>';
 const SCRIPT = '"><script>window.__pwned=2</script>';
+const HOST_IMG = '<img src=x onerror=window.__pwned=3>.example';   // a Host header is the client's own text
 const LONG_HOST = ('a'.repeat(60) + '.').repeat(4) + 'example';   // 251 characters, one run
 const DASH = '\u2014';
 
@@ -68,6 +70,7 @@ const STATS = (days, over = {}) => ({
       utm_campaign: { none: 1230, top: [{ value: 'x'.repeat(64), visits: 4 }], other: 0 },
       ref_host: { none: 1233, top: [{ value: LONG_HOST, visits: 1 }], other: 0 },
       ad: { none: 1134, top: [{ value: 'google', visits: 100 }], other: 0 },
+      host: { none: 2, top: [{ value: 'firm.example', visits: 1200 }, { value: HOST_IMG, visits: 30 }], other: 2 },
     },
     { id: 2, slug: 'mediate', visits: 0, visitor_days: 0, bookings: 2, sources: { none: { visits: 0, bookings: 2 }, rows: [], other: { visits: 0, bookings: 0 } }, utm_source: EMPTY_DIM, utm_medium: EMPTY_DIM, utm_campaign: EMPTY_DIM, ref_host: EMPTY_DIM },
     { id: 3, slug: 'old', visits: 4, visitor_days: 3, bookings: 6, sources: ZERO, utm_source: EMPTY_DIM, utm_medium: EMPTY_DIM, utm_campaign: EMPTY_DIM, ref_host: EMPTY_DIM },
@@ -286,7 +289,7 @@ describe('Sources: where one view\'s visitors came from', () => {
     expect([p.sourcesOpen(), p.editorOpen()]).toEqual([true, false]);
     expect(p.$('#st-title').textContent).toBe('Where visitors came from: consult');
     expect(p.$('#st-summary').textContent).toBe('The last 30 days: 1,234 visits on 987 visitor-days, 12 bookings (1.0% of visits). A booking is counted by the day it was made, canceled ones too; a rescheduled appointment once.');
-    expect(p.$$('#st-body h4').map((h) => h.textContent)).toEqual(['By source tag', 'utm_source', 'utm_medium', 'utm_campaign', 'Came from (the site that linked or embeds the page)', 'Ad click (google: the address carried a gclid; facebook: an fbclid)']);
+    expect(p.$$('#st-body h4').map((h) => h.textContent)).toEqual(['By source tag', 'utm_source', 'utm_medium', 'utm_campaign', 'Came from (the site that linked or embeds the page)', 'Ad click (google: the address carried a gclid; facebook: an fbclid)', 'By host (the domain the page was opened on)']);
   });
 
   test('tags: visits beside bookings and the share; a tag whose visits are not known apart; no tag; the rest', async () => {
@@ -307,11 +310,14 @@ describe('Sources: where one view\'s visitors came from', () => {
     const p = await boot();
     await p.openSources(1);
     const tables = p.$$('#st-body table');
-    expect(tables).toHaveLength(5);               // tags + four of the five values; utm_medium has none
+    expect(tables).toHaveLength(6);               // tags + five of the six values; utm_medium has none
     expect(p.table(tables[1])).toEqual([['google', '20'], [SCRIPT, '10'], ['Other values', '4'], ['(none)', '1,200']]);
     expect(p.table(tables[2])).toEqual([['x'.repeat(64), '4'], ['(none)', '1,230']]);
     expect(p.table(tables[3])).toEqual([[LONG_HOST, '1'], ['(none)', '1,233']]);
     expect(p.table(tables[4])).toEqual([['google', '100'], ['(none)', '1,134']]);
+    // By host (leads L3d): the firm's own name apart from another domain the page was opened on
+    expect(p.table(tables[5])).toEqual([['firm.example', '1,200'], [HOST_IMG, '30'], ['Other values', '2'], ['(none)', '2']]);
+    expect(tables[5].previousElementSibling.textContent).toBe('By host (the domain the page was opened on)');
     expect(p.$$('#st-body .st-empty').map((d) => d.textContent)).toEqual(['None on any visit.']);
     expect(p.$('#st-body .st-empty').previousElementSibling.textContent).toBe('utm_medium');
   });
@@ -321,7 +327,7 @@ describe('Sources: where one view\'s visitors came from', () => {
     await p.openSources(4);
     expect(p.$('#st-summary').textContent).toContain('The last 30 days: 0 visits on 0 visitor-days, 0 bookings.');
     expect(p.table(p.$$('#st-body table')[0])).toEqual([['(no tag)', '0', '0', DASH]]);
-    expect(p.$$('#st-body .st-empty')).toHaveLength(5);
+    expect(p.$$('#st-body .st-empty')).toHaveLength(6);
   });
 
   test('HOSTILE TEXT stays text: no element is made of it, nothing runs, and it reads back exactly', async () => {
@@ -330,10 +336,10 @@ describe('Sources: where one view\'s visitors came from', () => {
     expect(p.$$('#st-backdrop img, #st-backdrop script, #list-region img')).toHaveLength(0);
     expect(p.w.__pwned).toBeUndefined();
     const values = p.$$('#st-body td.st-value').map((td) => td.textContent);
-    expect(values).toEqual(['site-a', IMG, 'late', 'google', SCRIPT, 'x'.repeat(64), LONG_HOST, 'google']);
+    expect(values).toEqual(['site-a', IMG, 'late', 'google', SCRIPT, 'x'.repeat(64), LONG_HOST, 'google', 'firm.example', HOST_IMG]);
     for (const td of p.$$('#st-body td')) expect(td.children).toHaveLength(0);
     // the words the page itself supplies are marked apart from a visitor's
-    expect(p.$$('#st-body td.st-fixed').map((td) => td.textContent)).toEqual(['(no tag)', 'Other tags', 'Other values', '(none)', '(none)', '(none)', '(none)']);
+    expect(p.$$('#st-body td.st-fixed').map((td) => td.textContent)).toEqual(['(no tag)', 'Other tags', 'Other values', '(none)', '(none)', '(none)', '(none)', 'Other values', '(none)']);
   });
 
   test('a view whose own name is hostile is a title in text', async () => {
@@ -401,6 +407,8 @@ describe('on source', () => {
     const lengths = (d) => d.top.map((r) => r.value.length);
     expect(Math.max(...lengths(one.utm_source), ...lengths(one.utm_medium), ...lengths(one.utm_campaign))).toBe(64);
     expect(Math.max(...lengths(one.ref_host))).toBe(253);
+    expect(Math.max(...lengths(one.host))).toBe(253);          // By host (leads L3d): as long as a name can be
+    expect(one.host.top.length).toBeGreaterThanOrEqual(3);     // the firm's own names and another domain
     expect(one.sources.rows).toHaveLength(10);
     expect(Math.max(...one.sources.rows.map((r) => r.src.length))).toBe(30);
     expect(one.sources.rows.some((r) => r.visits === null)).toBe(true);
@@ -411,7 +419,7 @@ describe('on source', () => {
       const s = v.sources;
       expect(s.none.visits + s.other.visits + s.rows.reduce((n, r) => n + (r.visits || 0), 0)).toBe(v.visits);
       expect(s.none.bookings + s.other.bookings + s.rows.reduce((n, r) => n + r.bookings, 0)).toBe(v.bookings);
-      for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'ref_host', 'ad']) {
+      for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'ref_host', 'ad', 'host']) {
         expect(v[k].none + v[k].other + v[k].top.reduce((n, r) => n + r.visits, 0)).toBe(v.visits);
       }
     }

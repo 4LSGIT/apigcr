@@ -184,9 +184,10 @@ body. Governing migrations in `ref/migrations/`.*
   `lib/bookingSrc.js` `apptSourceTag` (the inverse of `composeApptSource`, which lives there
   too now), never from string functions in SQL; (7) the page reads the counts APART from
   the list (a failure is a dash in each cell) and writes every value with `textContent` —
-  `src`, utm values and `ref_host` are a visitor's own text. The answer's `host` list (the
-  host a visit was served on) is returned and not shown; a landing page's visits are stored
-  (next but one entry) and not read here. Left: `ref/plans.md` "From the leads arc — L3".
+  `src`, utm values, `ref_host` and `host` are a visitor's own text. The answer's `host`
+  list (the host a visit was served on) is the dialog's "By host". A landing page's visits
+  are read by the same statements under another kind (the entry after L3d-1 below). Left:
+  `ref/plans.md` "From the leads arc — L3".
 - **An appointment keeps the visit it was booked on (12-29; leads L3c — manual 06 chapter 4
   "Where one appointment came from" / "The visit a booking was made on"):** `book.html`
   sends the visit's token as `visit`; `pageVisitService.findBookingVisit` (text + shape
@@ -241,8 +242,30 @@ body. Governing migrations in `ref/migrations/`.*
   is written root-relative; `book.html` `visitValues` reads `ad` for this; (7) one report
   per load whatever the page holds (`window.__ycVisit`): a copy pasted in from another
   page's served source is inert. A booking view's counts are still `kind` `booking` only —
-  a page and a view can share an id. Left: `ref/plans.md` "From the leads arc — L3"
-  (L3d-2, the page's numbers on a screen).
+  a page and a view can share an id. Left: `ref/plans.md` "From the leads arc — L3".
+- **The counts of a landing page, for staff (01-01; leads L3d-2 — manual 06 chapter 6
+  "Reading a page's visits"):** `GET /api/pages/stats?days=7|30|90`
+  (`routes/api.pages.js`, the page list's gate, declared before `/:id`) →
+  `bookingStatsService.pageStats`, read-only, no migration; Landing Pages shows visits ·
+  visitor-days per page and a Sources dialog, and both Sources dialogs have "By host".
+  Invariants: (1) **one set of statements for both kinds** — `WINDOW_SQL`, `VISITS_SQL`
+  and `BREAKDOWN_SQL` are the booking page's own, with the kind a bound value (`booking` →
+  `booking_views.id`, `page` → `pages.id`); `readWindow` / `visitReads` / `fold` /
+  `valueList` are shared, so a definition (visits, visitor-days, the window, the cut)
+  changes in one place; a third kind of page is a third caller, never a copy; (2) a visit
+  is never read under the other kind — a page and a view share ids; (3) `counting_since`
+  is the first visit **of the bound kind** (landing pages were counted later than booking
+  pages); its `?` stands BEFORE the zone's in the statement — a scripted database does not
+  notice the two binds swapped, `tests/leadsL3d2.mysql.test.js` does; (4) a page has no
+  bookings: its answer is `pages: [{ id, slug, visits, visitor_days, src, utm_source,
+  utm_medium, utm_campaign, ref_host, ad, host }]`, each list `{ none, top ≤ 10, other }`
+  summing to the page's visits, one entry per row of `pages` (drafts too; a visit to a
+  deleted page is nowhere); (5) the route's 500 is a fixed sentence (the pages API's
+  style), not the error's message; (6) the pane reads the counts APART from the list, and
+  the list re-renders from `state.stats`: every outcome of the read (an answer, a failure,
+  a new request) replaces it before the repaint, so a failed read is a dash in every
+  cell, never a zero and never the last window's count; every value is written with
+  `textContent`. Left: `ref/plans.md` "From the leads arc — L3".
 - **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
   proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
   like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`

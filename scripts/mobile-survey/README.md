@@ -180,10 +180,18 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
   in the shot at every width. Before this the route answered the empty default and the dialog drew no appointment.
 - `GET /api/booking-views/stats` (leads L3b): `fixtures/api/booking-views/stats.json` — the counts of the three
   booking views (the mock ignores `?days=`): one with ten source tags (one of 30 characters, one whose visits are
-  not known apart), ten utm_source values, 64-character utm values and a 253-character referring host; one with more
+  not known apart), ten utm_source values, 64-character utm values, a 253-character referring host and a By host list
+  (leads L3d-2: the firm's names, another domain, a 253-character host); one with more
   bookings than visits (a share over 100%); one with nothing. They feed the Booking Manager's count cells (in the
   panel's own shot) and its Sources dialog (`panel:bookingDiv:sources`, open on the first view). A dialog that does not
   open, or that does not draw the host, is a failure.
+- `GET /api/pages/stats` (leads L3d-2): `fixtures/api/pages/stats.json` — the counts of the one page of
+  `fixtures/api/pages.json` (the mock ignores `?days=`): ten source tags (one of 30 characters), ten utm_source values
+  (one of 100 characters, longer than the column holds), 64-character utm values, a 253-character referring host and,
+  under By host, the firm's names, another domain and a 255-character host (the column's width), each one unbroken
+  run. They feed the Landing Pages count cell (in the panel's own shot) and its Sources dialog
+  (`panel:landingPagesDiv:sources`, opened on the Pages view after the address steps). A dialog that does not open, or
+  whose longest value is not the 255-character host, is a failure.
 - `POST /__mock/ai-inbox { list, notice }` — From your AI: `list` is `items` (the default,
   `fixtures/api/ai-inbox.json`) or `empty`; `notice: true` makes `GET /api/ai-inbox/new` answer
   `fixtures/api/ai-inbox/new.json` (it answers nothing otherwise, so no other step of the walk meets the

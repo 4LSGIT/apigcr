@@ -5306,8 +5306,8 @@ appointment came from"). The rest:
     day: `CONVERT_TZ(visited_at, '+00:00', ?)` with the zone bound) is a chart or a table
     of its own; visitors per firm day would count a visitor twice across UTC midnight
     (`visitor_day_hash` is per UTC day) — say so on the screen or count by UTC day.
-  - **Landing pages.** Page Manager has no counts (L3d-2, below). A landing page's visits
-    are recorded as `kind = 'page'`; `bookingStatsService` reads `kind = 'booking'` only.
+  - **Landing pages.** Landed as L3d-2: `bookingStatsService.pageStats`, the same
+    statements with `kind = 'page'` bound. What that left is "Left out of L3d-2", below.
   - **The share is a comparison, not a conversion rate.** Bookings and visits are counted
     apart, so it can pass 100% (bookings from before visits were counted, a blocked
     report, a visit before the window). L3c's link makes an exact "visits that booked"
@@ -5342,14 +5342,35 @@ appointment came from"). The rest:
     L3c; `kind` and `target_id` name only a booking page, and the table's own comment only
     the booking page's route, though a landing page's visit is stored there too
     (`kind = 'page'`, `target_id` = `pages.id`). One COMMENT-only migration, per tenant.
-- **L3d-2 — a landing page's numbers, on a screen.** The visits are stored
-  (`kind = 'page'`, `target_id` = `pages.id`; `routes/pageLanding.js` `POST /p/:slug/visit`)
-  and the served host is a value of a booking view's counts (`host` in
-  `bookingStatsService` `VALUE_DIMS`); neither is shown. To build: a read for pages in the
-  shape of `bookingStatsService` (visits, visitor-days and the same value lists per page,
-  over the firm's window), its route beside the pages API, a Visits column and a Sources
-  dialog in Page Manager, and a "By host" list in both dialogs — which is where a page on a
-  client's own domain shows apart from the same page on the firm's. With its own survey.
+- **Left out of L3d-2** (landed: `GET /api/pages/stats`, the Visits · visitor-days column
+  and the Sources dialog of Landing Pages, "By host" in both dialogs; manual 06 chapter 6
+  "Reading a page's visits").
+  - **"Page visits that booked", exactly.** Landing Pages shows visits only. A booking made
+    after a click through is counted in Booking Manager under the source the page carried;
+    nothing names the PAGE (first item of "Left out of L3d-1"). With that `from` value
+    stored, a Booked column per page is `page_visits` joined to itself and to `appt_id`.
+  - **Form submissions beside the visits.** A page's leads are its hook's executions
+    (`hook_executions` by `pages.hook_slug`); a "Visits → submitted" cell is a second read
+    over another table, with the same "two counts, not a funnel" wording as L3b until a
+    submission names its visit.
+  - **By host, per address.** The host is the domain only. Two addresses of one page on one
+    host (`/offer` and `/spring`) are one line: `page_visits` stores no path, by the
+    privacy contract of L3a. Telling them apart is a `host_routes.id` column on the visit,
+    not the path.
+  - **A host any client can set.** While `front_door_mode` is off, `page_visits.host` is
+    the request's own header, so "By host" can hold invented names (bounded: ten listed,
+    the rest one number). Behind the front door only attached hostnames reach the app.
+  - **`counting_since` scans the kind.** `MIN(visited_at) … WHERE kind = ?` reads every
+    index entry of that kind (`idx_page_visits_target` is `kind, target_id, visited_at`).
+    Fine at today's size; at millions of rows store the first day, or add `(kind,
+    visited_at)`.
+  - **The counts after a page is made or deleted.** The pane reads the counts once per
+    window; a page made since reads 0 until the window changes or the pane reopens. Read
+    them again with the list if that confuses anyone.
+  - **One helper file for the two panes.** `pageManager.html` and
+    `bookingviewsmanager.html` each carry the dialog's helpers (`node`, `countText`,
+    `statsTable`, `statsRow`, `valuesBlock`) and its CSS; `tests/leadsL3d2.pages.test.js`
+    holds the CSS rules equal. A shared `public/js/` file ends the copy.
 - **Left out of L3d-1.**
   - **From a page's visit to the booking.** The carry puts the page's `src` / `utm_` /
     `ad` on the booking link, so the booking page's own visit — and the appointment's

@@ -3,8 +3,16 @@
 // The counts of a public booking page, per booking view (leads L3b): how many
 // times it was opened, how many bookings were made on it, and where the
 // visitors came from. Read by GET /api/booking-views/stats
-// (routes/api.bookingViews.js) and by nothing else. It reads only; nothing
-// here writes.
+// (routes/api.bookingViews.js). And the counts of a landing page, per page
+// (leads L3d): pageStats(), read by GET /api/pages/stats (routes/api.pages.js).
+// Nothing else reads either. It reads only; nothing here writes.
+//
+// ONE SET OF STATEMENTS FOR BOTH. The window, the visits and the value lists
+// are the same statements with the kind of visit bound (booking → the row is a
+// booking_views.id, page → a pages.id, lib/pageVisit.js KINDS), folded by the
+// same functions. A page has no bookings: its answer has none, and its src is
+// one more value list. A visit is never read under the other kind, so a page
+// and a booking view that share an id never share a count.
 //
 // WHAT IS COUNTED, EXACTLY
 //   visits        rows of page_visits (kind booking) for the view, visited_at
@@ -59,6 +67,7 @@ const { apptSourceTag } = require('../lib/bookingSrc');
 const DAYS = [7, 30, 90];
 const DEFAULT_DAYS = 30;
 const KIND = 'booking';
+const PAGE_KIND = 'page';
 const SOURCE_FETCH = 50;            // tags read per view, by visits
 const SOURCE_ROWS = 10;             // tags listed per view
 const TOP_VALUES = 10;              // of each utm value, of the referring host, of the ad click and of the served host, per view
@@ -67,6 +76,8 @@ const BOOKING_SOURCE_ROWS = 2000;   // (view, appt_source) groups read
 // own names and a client's own domain attached as a hostname. NULL ("none") =
 // the request named no host that reads as one.
 const VALUE_DIMS = ['utm_source', 'utm_medium', 'utm_campaign', 'ref_host', 'ad', 'host'];
+// A landing page's lists: its tag is a value like the others (no bookings beside it).
+const PAGE_DIMS = ['src', ...VALUE_DIMS];
 
 // The one definition of ?days=. A request value is TEXT before it is anything
 // else: an array, an object or a number is not a string of digits.
@@ -80,15 +91,20 @@ function parseDays(v) {
 
 // since      the UTC instant of the firm's midnight (days - 1) days ago
 // first_day  that day as the firm writes it
-// counting_since  the firm's day of the first visit ever recorded, or NULL
-// Binds: zone, days-1, zone, zone, days-1, zone, now (NULL = the server's clock).
+// counting_since  the firm's day of the first visit of this KIND ever recorded,
+//                 or NULL. By kind: landing pages were counted later than
+//                 booking pages, and each screen says since when ITS visits are.
+// Binds, in the order the statement reads them: zone, days-1, zone, zone,
+// days-1, kind, zone, now (NULL = the server's clock).
 const WINDOW_SQL = `
   SELECT CONVERT_TZ(TIMESTAMP(DATE(CONVERT_TZ(n.now_utc, '+00:00', ?)) - INTERVAL ? DAY), ?, '+00:00') AS since,
          DATE_FORMAT(DATE(CONVERT_TZ(n.now_utc, '+00:00', ?)) - INTERVAL ? DAY, '%Y-%m-%d') AS first_day,
-         DATE_FORMAT(CONVERT_TZ((SELECT MIN(visited_at) FROM page_visits), '+00:00', ?), '%Y-%m-%d') AS counting_since
+         DATE_FORMAT(CONVERT_TZ((SELECT MIN(visited_at) FROM page_visits WHERE kind = ?), '+00:00', ?), '%Y-%m-%d') AS counting_since
     FROM (SELECT COALESCE(?, UTC_TIMESTAMP()) AS now_utc) n`;
 
 const VIEWS_SQL = 'SELECT id, slug, source_tag FROM booking_views ORDER BY id';
+// The firm's own rows, drafts too: a page that was live last week has visits.
+const PAGES_SQL = 'SELECT id, slug FROM pages ORDER BY id';
 
 const VISITS_SQL = `
   SELECT target_id AS view_id, COUNT(*) AS visits,
@@ -133,38 +149,33 @@ function coded(code, message) {
   return err;
 }
 
-// → { days, zone, since, first_day, counting_since, views: [ … ] }
-//   db    anything with query(sql, params) → [rows]
-//   days  7, 30 or 90 (anything else throws: the route validates first)
-//   zone  the firm's zone, from the caller (firmTz())
-//   now   a Date to stand in for the server's clock — tests only
-async function stats(db, { days, zone, now = null }) {
+// The window of one request, from the database's own clock and zones.
+// → { w, since } or throws (days and zone are judged first: nothing is read).
+async function readWindow(db, kind, { days, zone, now }) {
   if (!DAYS.includes(days)) throw coded('BOOKING_STATS_DAYS', 'days must be 7, 30 or 90');
   if (typeof zone !== 'string' || zone === '') throw coded('BOOKING_STATS_ZONE', 'no time zone given');
   const back = days - 1;
-  const [[w]] = await db.query(WINDOW_SQL, [zone, back, zone, zone, back, zone, now]);
+  const [[w]] = await db.query(WINDOW_SQL, [zone, back, zone, zone, back, kind, zone, now]);
   const since = w && w.since;
   if (!(since instanceof Date) || Number.isNaN(since.getTime())) {
     throw coded('BOOKING_STATS_NO_WINDOW', 'The database could not work out where the firm\'s day begins (its time zone tables)');
   }
+  return { w, since };
+}
 
+// The two reads of the visits of one kind since the boundary, not awaited:
+// [ visits and visitor-days per target, every value list per target ].
+function visitReads(db, kind, since) {
   const dimBinds = [];
-  for (const dim of ['src', ...VALUE_DIMS]) dimBinds.push(KIND, since, (dim === 'src' ? SOURCE_FETCH : TOP_VALUES) + 1);
-  const [[views], [visitRows], [dimRows], [bookRows], [bookSrcRows]] = await Promise.all([
-    db.query(VIEWS_SQL),
-    db.query(VISITS_SQL, [KIND, since]),
-    db.query(BREAKDOWN_SQL, dimBinds),
-    db.query(BOOKINGS_SQL, [since]),
-    db.query(BOOKING_SOURCES_SQL, [since, BOOKING_SOURCE_ROWS]),
-  ]);
+  for (const dim of ['src', ...VALUE_DIMS]) dimBinds.push(kind, since, (dim === 'src' ? SOURCE_FETCH : TOP_VALUES) + 1);
+  return [db.query(VISITS_SQL, [kind, since]), db.query(BREAKDOWN_SQL, dimBinds)];
+}
 
+// Map(target id → { row, visits, visitor_days, dims }) over the firm's own
+// rows (`targets`). A visit to a row that is gone is nowhere.
+function fold(targets, visitRows, dimRows) {
   const out = new Map();
-  for (const v of views) {
-    out.set(Number(v.id), {
-      view: v, visits: 0, visitor_days: 0, bookings: 0,
-      dims: {}, booked: new Map(),
-    });
-  }
+  for (const t of targets) out.set(Number(t.id), { row: t, visits: 0, visitor_days: 0, dims: {} });
   for (const r of visitRows) {
     const e = out.get(Number(r.view_id));
     if (e) { e.visits = num(r.visits); e.visitor_days = num(r.visitor_days); }
@@ -180,6 +191,34 @@ async function stats(db, { days, zone, now = null }) {
   for (const e of out.values()) {
     for (const d of Object.values(e.dims)) d.rows.sort((a, b) => (b.n - a.n) || byName(a.value, b.value));
   }
+  return out;
+}
+
+// One value of a target's visits: { none, top: at most TOP_VALUES, other },
+// so none + top + other is always the target's visits.
+function valueList(e, dim) {
+  const d = e.dims[dim] || { none: 0, rows: [] };
+  const top = d.rows.slice(0, TOP_VALUES).map((r) => ({ value: r.value, visits: r.n }));
+  return { none: d.none, top, other: Math.max(0, e.visits - d.none - top.reduce((s, r) => s + r.visits, 0)) };
+}
+
+// → { days, zone, since, first_day, counting_since, views: [ … ] }
+//   db    anything with query(sql, params) → [rows]
+//   days  7, 30 or 90 (anything else throws: the route validates first)
+//   zone  the firm's zone, from the caller (firmTz())
+//   now   a Date to stand in for the server's clock — tests only
+async function stats(db, { days, zone, now = null }) {
+  const { w, since } = await readWindow(db, KIND, { days, zone, now });
+
+  const [[views], [visitRows], [dimRows], [bookRows], [bookSrcRows]] = await Promise.all([
+    db.query(VIEWS_SQL),
+    ...visitReads(db, KIND, since),
+    db.query(BOOKINGS_SQL, [since]),
+    db.query(BOOKING_SOURCES_SQL, [since, BOOKING_SOURCE_ROWS]),
+  ]);
+
+  const out = fold(views, visitRows, dimRows);
+  for (const e of out.values()) { e.view = e.row; e.bookings = 0; e.booked = new Map(); }
   for (const r of bookRows) {
     const e = out.get(Number(r.view_id));
     if (e) e.bookings = num(r.bookings);
@@ -210,12 +249,35 @@ function shape(e) {
     bookings: e.bookings,
     sources: sources(e),
   };
-  for (const dim of VALUE_DIMS) {
-    const d = e.dims[dim] || { none: 0, rows: [] };
-    const top = d.rows.slice(0, TOP_VALUES).map((r) => ({ value: r.value, visits: r.n }));
-    o[dim] = { none: d.none, top, other: Math.max(0, e.visits - d.none - top.reduce((s, r) => s + r.visits, 0)) };
-  }
+  for (const dim of VALUE_DIMS) o[dim] = valueList(e, dim);
   return o;
+}
+
+// The counts of the firm's landing pages (leads L3d): the arguments, the
+// window and the refusals of stats().
+// → { days, zone, since, first_day, counting_since, pages: [ … ] }
+//   one entry per row of pages, a draft and a page nobody opened included:
+//   { id, slug, visits, visitor_days, and one { none, top, other } for each
+//     of PAGE_DIMS }. Every list is at most TOP_VALUES long.
+async function pageStats(db, { days, zone, now = null }) {
+  const { w, since } = await readWindow(db, PAGE_KIND, { days, zone, now });
+  const [[pages], [visitRows], [dimRows]] = await Promise.all([
+    db.query(PAGES_SQL),
+    ...visitReads(db, PAGE_KIND, since),
+  ]);
+  const out = fold(pages, visitRows, dimRows);
+  return {
+    days,
+    zone,
+    since: since.toISOString(),
+    first_day: w.first_day || null,
+    counting_since: w.counting_since || null,
+    pages: [...out.values()].map((e) => {
+      const o = { id: Number(e.row.id), slug: String(e.row.slug), visits: e.visits, visitor_days: e.visitor_days };
+      for (const dim of PAGE_DIMS) o[dim] = valueList(e, dim);
+      return o;
+    }),
+  };
 }
 
 // The tags of a view, visits beside bookings.
@@ -251,7 +313,7 @@ function sources(e) {
 }
 
 module.exports = {
-  stats, parseDays,
-  DAYS, DEFAULT_DAYS, SOURCE_FETCH, SOURCE_ROWS, TOP_VALUES, BOOKING_SOURCE_ROWS, VALUE_DIMS,
-  WINDOW_SQL, VIEWS_SQL, VISITS_SQL, BREAKDOWN_SQL, BOOKINGS_SQL, BOOKING_SOURCES_SQL,
+  stats, pageStats, parseDays,
+  DAYS, DEFAULT_DAYS, SOURCE_FETCH, SOURCE_ROWS, TOP_VALUES, BOOKING_SOURCE_ROWS, VALUE_DIMS, PAGE_DIMS,
+  WINDOW_SQL, VIEWS_SQL, PAGES_SQL, VISITS_SQL, BREAKDOWN_SQL, BOOKINGS_SQL, BOOKING_SOURCES_SQL,
 };

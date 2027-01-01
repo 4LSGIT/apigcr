@@ -180,7 +180,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'keyDelegation.mysql.test.js', 'keyEditRenew.mysql.test.js', 'keyExpiry.mysql.test.js',
       'keyRenewalRequests.mysql.test.js', 'keyScopes.mysql.test.js', 'keySelfRevoke.mysql.test.js',
       'keyTasks.mysql.test.js', 'keyWhoami.mysql.test.js', 'launcherC3.mysql.test.js',
-      'launcherL5.migration.mysql.test.js', 'launcherL5.pickers.mysql.test.js', 'leadSummary.mysql.test.js', 'leadsL1b.mysql.test.js', 'leadsL1c.mysql.test.js', 'leadsL2a.mysql.test.js', 'leadsL2b.mysql.test.js', 'leadsL2c.mysql.test.js', 'leadsL3a.mysql.test.js', 'leadsL3b.mysql.test.js', 'leadsL3c.mysql.test.js', 'leadsL3d.mysql.test.js',
+      'launcherL5.migration.mysql.test.js', 'launcherL5.pickers.mysql.test.js', 'leadSummary.mysql.test.js', 'leadsL1b.mysql.test.js', 'leadsL1c.mysql.test.js', 'leadsL2a.mysql.test.js', 'leadsL2b.mysql.test.js', 'leadsL2c.mysql.test.js', 'leadsL3a.mysql.test.js', 'leadsL3b.mysql.test.js', 'leadsL3c.mysql.test.js', 'leadsL3d.mysql.test.js', 'leadsL3d2.mysql.test.js',
       'leadsService.mysql.test.js', 'listSorting.mysql.test.js', 'logCommDate.mysql.test.js', 'loginLinkPasswordScrub.mysql.test.js',
       'mailEventIngest.mysql.test.js', 'mailProviderView.mysql.test.js', 'mailProviderWatch.mysql.test.js', 'mailSharedRead.mysql.test.js', 'mailboxAdd.mysql.test.js', 'mailboxContentKey.mysql.test.js', 'mailboxCreate.mysql.test.js', 'mailboxLogin.mysql.test.js', 'mailboxPassword.mysql.test.js', 'mailboxRepairShellRows.mysql.test.js', 'mailboxRetire.mysql.test.js',
       'mailboxS2.mysql.test.js', 'mailboxS2L.mysql.test.js', 'mailboxS2P.mysql.test.js', 'mailboxS3.mysql.test.js',

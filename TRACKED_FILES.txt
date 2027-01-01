@@ -1386,6 +1386,7 @@ scripts/mobile-survey/fixtures/api/mcp-oauth/connections.json
 scripts/mobile-survey/fixtures/api/mcp-oauth/request/SurveyRequestId0000001.json
 scripts/mobile-survey/fixtures/api/pages.json
 scripts/mobile-survey/fixtures/api/pages/4.json
+scripts/mobile-survey/fixtures/api/pages/stats.json
 scripts/mobile-survey/fixtures/api/phone-lines/1/calls.json
 scripts/mobile-survey/fixtures/api/phone-lines/1/conversations.json
 scripts/mobile-survey/fixtures/api/phone-lines/1/conversations/5555550198.json
@@ -2671,6 +2672,9 @@ tests/leadsL3c.mysql.test.js
 tests/leadsL3c.pages.test.js
 tests/leadsL3d.mysql.test.js
 tests/leadsL3d.page.test.js
+tests/leadsL3d2.mysql.test.js
+tests/leadsL3d2.pages.test.js
+tests/leadsL3d2.stats.test.js
 tests/leadsService.mysql.test.js
 tests/leadsService.test.js
 tests/leadsUi.test.js

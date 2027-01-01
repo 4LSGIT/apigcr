@@ -54,6 +54,50 @@
     max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .muted { color: var(--text-muted); }
 
+  /* ── Visits (leads L3d) — the rules of bookingviewsmanager.html ── */
+  .stats-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+    margin-bottom: 8px; font-size: 12px; color: var(--text-muted);
+  }
+  .stats-bar select {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 4px 8px; font-size: 12px; max-width: 100%;
+  }
+  .stats-bar select:focus { outline: none; border-color: var(--accent); }
+  .stats-hint { font-size: 11px; color: var(--text-muted); margin-top: 8px; overflow-wrap: anywhere; }
+  table.list .stats-cell { white-space: nowrap; }
+  table.list .stats-cell .st-days { color: var(--text-muted); }
+  table.list .stats-cell button {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer; margin-left: 8px;
+  }
+  table.list .stats-cell button:hover { border-color: var(--accent); }
+  /* The Sources dialog. Every value in it is a visitor's own text and may be
+     one unbroken run (a 255-character host name): fixed columns, and the text
+     breaks anywhere instead of widening the dialog. */
+  .st-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+  .st-table th, .st-table td {
+    border-bottom: 1px solid var(--border); padding: 5px 6px; text-align: left;
+    vertical-align: top; overflow-wrap: anywhere; word-break: break-word;
+  }
+  .st-table th { color: var(--text-muted); font-size: 10.5px; font-weight: 600; }
+  /* A heading is the page's own word, never a visitor's: it breaks at a space
+     or not at all. */
+  .st-table th { overflow-wrap: normal; word-break: normal; }
+  .st-table th.n { white-space: nowrap; }
+  .st-table .n { width: 62px; text-align: right; }
+  .st-table td.st-fixed { color: var(--text-muted); font-style: italic; }
+  .st-summary, .st-empty { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+  .st-empty { font-style: italic; }
+  @media (max-width: 480px) { .st-table .n { width: 54px; } .st-table th.n, .st-table td.n { padding-left: 2px; } }
+  .modal.st-modal { max-width: 760px; }
+  .modal.st-modal h3 { overflow-wrap: anywhere; }
+  .modal.st-modal h4 {
+    margin: 18px 0 10px; font-size: 11px; font-weight: 600; color: var(--text-muted);
+    text-transform: uppercase; letter-spacing: 0.06em;
+    border-bottom: 1px solid var(--border); padding-bottom: 5px;
+  }
+
   /* ── Buttons ───────────────────────────────────────────────── */
   .btn {
     background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
@@ -361,6 +405,21 @@
   </div>
 </div>
 
+<!-- Sources modal (leads L3d): where one page's visitors came from. Filled by
+     openSources() with DOM nodes and textContent only. -->
+<div class="modal-backdrop" id="st-backdrop">
+  <div class="modal st-modal" role="dialog" aria-modal="true" aria-labelledby="st-title">
+    <h3 id="st-title">Where visitors came from</h3>
+    <div class="st-summary" id="st-summary"></div>
+    <div id="st-body"></div>
+    <div class="modal-actions">
+      <div class="right">
+        <button class="btn" id="st-close" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Preview modal -->
 <div class="modal-backdrop" id="preview-backdrop">
   <div class="modal preview-modal">
@@ -386,7 +445,10 @@
 let api = null;
 
 // ── State ───────────────────────────────────────────────────
-const state = { pages: [], pagesLoaded: false, editingId: null };
+const state = { pages: [], pagesLoaded: false, editingId: null,
+  // leads L3d: the counts. stats = { days, first_day, counting_since, byId: Map(page id → counts) } once
+  // they are read; null while they load, and null with statsFailed when they could not be read.
+  statsDays: 30, stats: null, statsFailed: false, statsSeq: 0 };
 
 // ── Helpers ─────────────────────────────────────────────────
 const E = (id) => document.getElementById(id);
@@ -468,7 +530,7 @@ function renderList() {
   const region = E('list-region');
   const rows = state.pages;
   const body = rows.length === 0
-    ? `<tr class="empty-row"><td colspan="6">No landing pages yet — click "+ New Page" to add one.</td></tr>`
+    ? `<tr class="empty-row"><td colspan="7">No landing pages yet — click "+ New Page" to add one.</td></tr>`
     : rows.map(listRow).join('');
 
   region.innerHTML = `
@@ -478,6 +540,14 @@ function renderList() {
         <button class="btn primary" id="new-btn">+ New Page</button>
       </div>
     </div>
+    <div class="stats-bar">
+      <label for="stats-days">Visits for</label>
+      <select id="stats-days">
+        <option value="7">the last 7 days</option>
+        <option value="30">the last 30 days</option>
+        <option value="90">the last 90 days</option>
+      </select>
+    </div>
     <table class="list">
       <thead>
         <tr>
@@ -485,15 +555,24 @@ function renderList() {
           <th>Addresses</th>
           <th>Status</th>
           <th>Hook</th>
+          <th title="Times the page was opened, then visitor-days: a visitor is counted once for each day they came. Visitor-days are not people.">Visits &middot; visitor-days</th>
           <th>Updated</th>
           <th>Actions</th>
         </tr>
       </thead>
       <tbody>${body}</tbody>
     </table>
+    <div class="stats-hint" id="stats-hint"></div>
   `;
 
   E('new-btn').addEventListener('click', () => openEditor(null));
+  E('stats-days').addEventListener('change', (e) => {
+    const n = Number(e.target.value);
+    if (!STATS_DAYS.includes(n)) return;
+    state.statsDays = n;
+    loadStats();
+  });
+  paintStats();
 
   region.querySelectorAll('tr[data-id]').forEach(tr => {
     const id = Number(tr.dataset.id);
@@ -536,6 +615,7 @@ function listRow(p) {
       <td class="host-cell" title="${esc(mine.join(', '))}">${hostPath}</td>
       <td>${statusBadge(p)}</td>
       <td>${hookBadge(p)}</td>
+      <td class="stats-cell" data-stats-for="${Number(p.id)}"></td>
       <td class="muted">${esc(fmtDate(p.updated_at))}</td>
       <td class="actions-cell">
         <button data-action="copy" title="Copy /p/ URL">Copy URL</button>
@@ -546,6 +626,154 @@ function listRow(p) {
       </td>
     </tr>
   `;
+}
+
+// ── Visits (leads L3d) ──────────────────────────────────────
+// GET /api/pages/stats?days=N — what each number is, and is not, is the header
+// of services/bookingStatsService.js. Read APART from the list and never in
+// its way: until it answers a cell reads "…", and when it fails "—" (never a
+// zero that was not counted). Every outcome of the read replaces state.stats
+// and repaints, and renderList() paints the cells it has just made from it.
+// A tag, a utm value, a referring host and the host a page was opened on are a
+// VISITOR'S OWN TEXT: every value from this answer is written with
+// textContent, into nodes made here — never into markup.
+const STATS_DAYS = [7, 30, 90];
+// [key of the answer, heading, the column's heading, the line with no value, the line of the rest]
+const STATS_VALUES = [
+  ['src', 'By source tag', 'Source tag (?src=)', '(no tag)', 'Other tags'],
+  ['utm_source', 'utm_source'], ['utm_medium', 'utm_medium'], ['utm_campaign', 'utm_campaign'],
+  ['ref_host', 'Came from (the site that linked or embeds the page)'],
+  ['ad', 'Ad click (google: the address carried a gclid; facebook: an fbclid)'],
+  ['host', 'By host (the domain the page was opened on)'],
+];
+const DASH = '\u2014';
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function node(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = String(text);
+  return n;
+}
+/** A count as text; anything that is not a count is a dash. */
+function countText(n) {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n.toLocaleString('en-US') : DASH;
+}
+function statsOf(id) {
+  const s = state.stats && state.stats.byId.get(Number(id));
+  // a page the answer does not list had nothing
+  return s || { visits: 0, visitor_days: 0 };
+}
+
+async function loadStats() {
+  const seq = ++state.statsSeq;           // a slower answer for another window is dropped
+  state.stats = null;
+  state.statsFailed = false;
+  paintStats();
+  try {
+    const data = await api('/api/pages/stats?days=' + state.statsDays, 'GET');
+    if (seq !== state.statsSeq) return;
+    if (!data || !Array.isArray(data.pages)) throw new Error('no counts in the answer');
+    state.stats = {
+      days: STATS_DAYS.includes(data.days) ? data.days : state.statsDays,
+      first_day: DAY_RE.test(data.first_day) ? data.first_day : '',
+      counting_since: DAY_RE.test(data.counting_since) ? data.counting_since : '',
+      byId: new Map(data.pages.filter(v => v && typeof v === 'object').map(v => [Number(v.id), v])),
+    };
+  } catch (_) {
+    if (seq !== state.statsSeq) return;
+    state.stats = null;
+    state.statsFailed = true;             // the list stays as it is
+  }
+  paintStats();
+}
+
+function statsHintText() {
+  if (state.statsFailed) return 'Visits could not be loaded. The list is complete without them.';
+  if (!state.stats) return 'Loading visits' + '\u2026';
+  const s = state.stats;
+  return 'Visits ' + '\u00B7' + ' visitor-days: how often the page was opened' +
+    ' in the last ' + s.days + ' days' + (s.first_day ? ' (from ' + s.first_day + ', by the firm\'s days)' : '') +
+    ', then on how many visitor-days. ' +
+    (s.counting_since ? 'Visits are counted from ' + s.counting_since : 'No visit has been counted yet') +
+    '; a page that runs no script (a link preview, most robots) is not counted.' +
+    ' Visitor-days are not people: one visitor on two days is two.';
+}
+
+/** Fill the count cells, the selector and the hint from state. Safe at any time. */
+function paintStats() {
+  const region = E('list-region');
+  region.querySelectorAll('td.stats-cell').forEach(td => {
+    const id = Number(td.dataset.statsFor);
+    td.textContent = '';
+    if (!state.stats) {
+      td.appendChild(node('span', 'muted', state.statsFailed ? DASH : '\u2026'));
+      return;
+    }
+    const s = statsOf(id);
+    td.appendChild(node('span', 'st-visits', countText(s.visits)));
+    td.appendChild(document.createTextNode(' \u00B7 '));
+    td.appendChild(node('span', 'st-days', countText(s.visitor_days)));
+    const b = node('button', '', 'Sources');
+    b.type = 'button';
+    b.dataset.action = 'sources';
+    b.title = 'Where the visitors came from';
+    b.addEventListener('click', e => { e.stopPropagation(); openSources(id); });
+    td.appendChild(b);
+  });
+  const sel = E('stats-days');
+  if (sel) sel.value = String(state.statsDays);
+  const hint = E('stats-hint');
+  if (hint) hint.textContent = statsHintText();
+}
+
+function statsTable(heads) {
+  const t = node('table', 'st-table');
+  const tr = t.appendChild(node('thead')).appendChild(node('tr'));
+  heads.forEach((h, i) => tr.appendChild(node('th', i ? 'n' : '', h)));
+  t.appendChild(node('tbody'));
+  return t;
+}
+/** One row: the name (a visitor's text unless `fixed`), then cells of text. */
+function statsRow(table, name, cells, fixed) {
+  const tr = table.tBodies[0].appendChild(node('tr'));
+  tr.appendChild(node('td', fixed ? 'st-fixed' : 'st-value', name));
+  cells.forEach(c => tr.appendChild(node('td', 'n', c)));
+  return tr;
+}
+const pair = (o) => (o && typeof o === 'object' ? o : {});
+
+function valuesBlock([, label, head = 'Value', noneText = '(none)', otherText = 'Other values'], d, frag) {
+  const v = pair(d);
+  const top = (Array.isArray(v.top) ? v.top : []).filter(r => r && typeof r === 'object');
+  frag.appendChild(node('h4', '', label));
+  if (!top.length && !(v.other > 0)) {
+    frag.appendChild(node('div', 'st-empty', 'None on any visit.'));
+    return;
+  }
+  const t = statsTable([head, 'Visits']);
+  top.forEach(r => statsRow(t, r.value, [countText(r.visits)], false));
+  if (v.other > 0) statsRow(t, otherText, [countText(v.other)], true);
+  statsRow(t, noneText, [countText(v.none)], true);
+  frag.appendChild(t);
+}
+
+function openSources(id) {
+  const p = state.pages.find(x => Number(x.id) === id);
+  if (!p || !state.stats) return;
+  const s = statsOf(id);
+  E('st-title').textContent = 'Where visitors came from: ' + p.slug;
+  E('st-summary').textContent = 'The last ' + state.stats.days + ' days: ' + countText(s.visits) + ' visits on ' +
+    countText(s.visitor_days) + ' visitor-days.';
+  const body = E('st-body');
+  body.textContent = '';
+  const frag = document.createDocumentFragment();
+  STATS_VALUES.forEach(v => valuesBlock(v, s[v[0]], frag));
+  body.appendChild(frag);
+  E('st-backdrop').classList.add('open');
+}
+function closeSources() {
+  E('st-backdrop').classList.remove('open');
 }
 
 // ── Editor ──────────────────────────────────────────────────
@@ -1042,8 +1270,13 @@ function init() {
   E('addr-backdrop').addEventListener('click', e => {
     if (e.target === E('addr-backdrop')) closeAddrEditor();
   });
+  E('st-close').addEventListener('click', closeSources);
+  E('st-backdrop').addEventListener('click', e => {
+    if (e.target === E('st-backdrop')) closeSources();
+  });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
+    if (E('st-backdrop').classList.contains('open')) return closeSources();
     if (E('addr-backdrop').classList.contains('open')) return closeAddrEditor();
     if (E('preview-backdrop').classList.contains('open')) return closePreview();
     if (E('edit-backdrop').classList.contains('open')) return closeEditor();
@@ -1055,6 +1288,7 @@ function init() {
 
   loadPages();
   loadRoutes();
+  loadStats();       // apart from the list: it neither waits for it nor holds it up
 }
 
 // ── Boot ────────────────────────────────────────────────────

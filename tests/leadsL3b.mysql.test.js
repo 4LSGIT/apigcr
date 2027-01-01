@@ -186,14 +186,16 @@ d('leads L3b: the counts of a booking page (real engine)', () => {
     });
 
     test('the boundary comes back from the engine as a Date, and is bound as one', async () => {
-      const [[w]] = await pool.query(svc.WINDOW_SQL, [DETROIT, 6, DETROIT, DETROIT, 6, DETROIT, new Date(NOW)]);
+      const [[w]] = await pool.query(svc.WINDOW_SQL, [DETROIT, 6, DETROIT, DETROIT, 6, 'booking', DETROIT, new Date(NOW)]);
       expect(w.since).toBeInstanceOf(Date);
       expect(w.since.toISOString()).toBe('2026-12-21T05:00:00.000Z');
       expect(typeof w.first_day).toBe('string');
     });
 
-    test('counting_since is the firm\'s day of the first visit ever recorded, whatever the window; null with none', async () => {
+    test('counting_since is the firm\'s day of the first booking visit ever recorded, whatever the window; null with none', async () => {
       await view(1, 'consult');
+      expect((await run(7, NOW)).counting_since).toBeNull();
+      await visit(1, '2026-09-01 12:00:00', { kind: 'page' });   // a landing page's visit is not a booking page's (leads L3d)
       expect((await run(7, NOW)).counting_since).toBeNull();
       await visit(1, '2026-10-02 03:30:00');      // the evening of the 1st in Detroit (UTC-4)
       await visit(1, '2026-12-27 12:00:00');

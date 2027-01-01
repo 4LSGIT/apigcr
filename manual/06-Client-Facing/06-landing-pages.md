@@ -186,7 +186,7 @@ Facebook ad (the address carried a `gclid` or an `fbclid`), and the host name of
 the site they came from. Never the visitor's IP address or browser, never a full
 address, never the ad's click id, never anything that says who the visitor is.
 A link preview or a robot that runs no script is not counted. The numbers are
-stored now; a screen that shows them per page is still to come.
+in the page list ("Reading a page's visits", below).
 
 **It carries the page's source into a booking.** When a visitor arrives with a
 tag or utm values (an ad link such as `…/offer?src=fb-jan&utm_source=facebook`)
@@ -208,6 +208,44 @@ touched, and a link to another site is left alone.
   stored, with no script. A page that sets its own
   `Content-Security-Policy` in a `<meta>` tag and forbids inline scripts stops
   the script in the browser: such a page is not counted and carries nothing.
+
+### Reading a page's visits
+
+The **Pages** list has a column **Visits · visitor-days**, one cell per page,
+for the last 7, 30 or 90 days (the selector above the list; 30 to begin with).
+The days are the firm's own: "the last 7 days" is today and the six days before
+it, from midnight in the firm's time zone.
+
+| What you see | What it is |
+|---|---|
+| The first number | **Visits**: how many times the page was opened and reported it. Reloading counts again. |
+| The second number | **Visitor-days**: the same visitor on the same day is one, however often they open the page; the same visitor on two days is two, because nothing connects one day to the next. Not people. "Day" here is the UTC day. A visit with no address to tell it apart by is its own visitor-day. |
+| **Sources** | Opens a list for that page: its visits by `?src=` tag, by `utm_source`, `utm_medium`, `utm_campaign`, by the site the visitor came from, by ad click (Google or Facebook), and **by host**. Each list shows its ten biggest values, puts the rest on one line ("Other …") and the visits with no value on another. |
+
+- **By host is where one page on two domains comes apart.** A page opened on
+  the firm's own name and the same page opened at an address on another domain
+  (a brand's, a client's own) are two lines there, each with its visits.
+- **A draft is listed too**, with whatever it was visited while it was live. A
+  page made after the counts were read shows 0 until you change the window or
+  open Landing Pages again.
+- **The values are whatever the visitor's address said.** Anyone can open a
+  page with an invented tag or utm value.
+- **These are visits, not leads.** A form submission is the page's hook
+  (Automations → Hooks shows its runs); a booking made after a click through
+  to a booking page is in Booking Manager, under the source the page carried
+  there. Nothing counts "visits to this page that booked".
+- If the counts cannot be loaded, every cell shows a dash — not a zero — and
+  the rest of Landing Pages works as usual. Choosing a window tries again.
+- The hint under the list says since which day visits are counted: a page's
+  visits from before that day were never recorded.
+
+For whoever maintains it: `GET /api/pages/stats?days=7|30|90` (staff sign-in
+or API key, the gate of the page list; absent → 30, anything else → `400`) →
+`services/bookingStatsService.js` `pageStats` — the booking page's own
+statements with the kind `page` bound, so every definition is the one in
+chapter 4, "The counts". One entry per page: `id`, `slug`, `visits`,
+`visitor_days`, and `src`, `utm_source`, `utm_medium`, `utm_campaign`,
+`ref_host`, `ad`, `host`, each `{ none, top (at most 10), other }`.
 
 ### Built-in spam protection
 

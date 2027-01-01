@@ -373,13 +373,13 @@ describe('POST /api/pages/:id/create-hook (ruling F1)', () => {
   const created = (db) => db.calls.some(c => /^INSERT INTO hooks/.test(c.sql));
   const CREATE = '/api/pages/4/create-hook';
 
-  test('inventory: create-hook mounts the gate; the five page-CRUD routes stay on jwtOrApiKey', () => {
+  test('inventory: create-hook mounts the gate; the five page-CRUD routes and the visit counts (leads L3d-2) stay on jwtOrApiKey', () => {
     const layers = pages.stack.filter(l => l.route).map(l => ({
       sig: `${Object.keys(l.route.methods)[0].toUpperCase()} ${l.route.path}`, first: l.route.stack[0].handle.name,
     }));
     expect(layers.filter(l => l.first === 'staffAuth').map(l => l.sig)).toEqual(['POST /api/pages/:id/create-hook']);
     expect(layers.filter(l => l.first === 'jwtOrApiKey').map(l => l.sig).sort()).toEqual([
-      'DELETE /api/pages/:id', 'GET /api/pages', 'GET /api/pages/:id', 'PATCH /api/pages/:id', 'POST /api/pages',
+      'DELETE /api/pages/:id', 'GET /api/pages', 'GET /api/pages/:id', 'GET /api/pages/stats', 'PATCH /api/pages/:id', 'POST /api/pages',
     ]);
     const code = fs.readFileSync(path.join(__dirname, '..', 'routes', 'api.pages.js'), 'utf8')
       .split('\n').filter(l => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n');

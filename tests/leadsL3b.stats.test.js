@@ -215,7 +215,8 @@ describe('GET /api/booking-views/stats — who may ask, and for what', () => {
     const db = use();
     const r = await get('/api/booking-views/stats' + qs);
     expect([r.status, r.body.days]).toEqual([200, days]);
-    expect(paramsOf(db, 'window')).toEqual(['America/Detroit', days - 1, 'America/Detroit', 'America/Detroit', days - 1, 'America/Detroit', null]);
+    // the kind is bound too: counting_since is the first BOOKING visit, not a landing page's (leads L3d)
+    expect(paramsOf(db, 'window')).toEqual(['America/Detroit', days - 1, 'America/Detroit', 'America/Detroit', days - 1, 'booking', 'America/Detroit', null]);
   });
 });
 
@@ -225,7 +226,7 @@ describe('GET /api/booking-views/stats — what is bound', () => {
     const db = use();
     const r = await get('/api/booking-views/stats?days=7');
     expect(r.body.zone).toBe('Asia/Jerusalem');
-    expect(paramsOf(db, 'window').filter((p) => typeof p === 'string')).toEqual(['Asia/Jerusalem', 'Asia/Jerusalem', 'Asia/Jerusalem', 'Asia/Jerusalem']);
+    expect(paramsOf(db, 'window').filter((p) => typeof p === 'string')).toEqual(['Asia/Jerusalem', 'Asia/Jerusalem', 'Asia/Jerusalem', 'booking', 'Asia/Jerusalem']);
     for (const sql of [svc.WINDOW_SQL, svc.VIEWS_SQL, svc.VISITS_SQL, svc.BREAKDOWN_SQL, svc.BOOKINGS_SQL, svc.BOOKING_SOURCES_SQL]) {
       expect(sql).not.toMatch(/[A-Z][a-z]+\/[A-Z]/);
       expect(sql).not.toMatch(/\$\{/);

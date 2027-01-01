@@ -1108,7 +1108,8 @@ function listRow(v) {
 // GET /api/booking-views/stats?days=N — what each number is, and is not, is
 // the header of services/bookingStatsService.js. Read APART from the list and
 // never in its way: until it answers a cell reads "…", and when it fails "—".
-// A tag, a utm value and a referring host are a VISITOR'S OWN TEXT: every
+// A tag, a utm value, a referring host and the host the page was opened on (leads
+// L3d: the firm's own names, a client's own domain) are a VISITOR'S OWN TEXT: every
 // value from this answer is written with textContent, into nodes made here —
 // never into markup.
 const STATS_DAYS = [7, 30, 90];
@@ -1116,6 +1117,7 @@ const STATS_VALUES = [
   ['utm_source', 'utm_source'], ['utm_medium', 'utm_medium'], ['utm_campaign', 'utm_campaign'],
   ['ref_host', 'Came from (the site that linked or embeds the page)'],
   ['ad', 'Ad click (google: the address carried a gclid; facebook: an fbclid)'],
+  ['host', 'By host (the domain the page was opened on)'],
 ];
 const DASH = '\u2014';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

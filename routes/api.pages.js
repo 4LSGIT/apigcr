@@ -6,6 +6,9 @@
  *
  * JWT-gated CRUD (jwtOrApiKey):
  *   GET    /api/pages                  — lean list (no html column)
+ *   GET    /api/pages/stats            — visits per page over the firm's last
+ *                                          7, 30 or 90 days (leads L3d,
+ *                                          services/bookingStatsService.js pageStats)
  *   GET    /api/pages/:id              — full row (manager preview reads html here)
  *   POST   /api/pages                  — create { slug, html, status?,
  *                                          hook_slug?, thankyou_url?, meta_title? }
@@ -49,6 +52,8 @@ const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const requireAuth = require('../lib/auth.requireAuth');
 const pageService = require('../services/pageService');
 const hookService = require('../services/hookService');
+const bookingStats = require('../services/bookingStatsService');
+const { firmTz } = require('../lib/firmTime');
 
 function errBody(msg) {
   return { status: 'error', message: msg };
@@ -62,6 +67,23 @@ router.get('/api/pages', jwtOrApiKey, async (req, res) => {
   } catch (err) {
     console.error('GET /api/pages error:', err);
     res.status(500).json(errBody('Failed to list pages'));
+  }
+});
+
+// COUNTS — visits per page (leads L3d; declared before /:id, or "stats" would
+// be read as an id). ?days= 7, 30 or 90 (absent → 30); anything else is a 400,
+// judged as TEXT first: ?days[]=30 arrives as an array. What each number means
+// is the header of services/bookingStatsService.js. The same gate as the list
+// above; it reads only, and every list in its answer is bounded there.
+router.get('/api/pages/stats', jwtOrApiKey, async (req, res) => {
+  const days = bookingStats.parseDays(req.query ? req.query.days : undefined);
+  if (days === null) return res.status(400).json(errBody('days must be 7, 30 or 90.'));
+  try {
+    const out = await bookingStats.pageStats(req.db, { days, zone: firmTz() });
+    res.json({ status: 'success', ...out });
+  } catch (err) {
+    console.error('GET /api/pages/stats error:', err);
+    res.status(500).json(errBody('Failed to read page visits'));
   }
 });
 

@@ -1,0 +1,206 @@
+{
+  "status": "success",
+  "days": 30,
+  "zone": "America/Detroit",
+  "since": "2026-11-29T05:00:00.000Z",
+  "first_day": "2026-11-29",
+  "counting_since": "2026-12-31",
+  "pages": [
+    {
+      "id": 4,
+      "slug": "spring-bankruptcy-consult",
+      "visits": 3120,
+      "visitor_days": 2644,
+      "src": {
+        "none": 1400,
+        "top": [
+          {
+            "value": "ditchurdebt",
+            "visits": 610
+          },
+          {
+            "value": "a23456789-b23456789_c234567890",
+            "visits": 420
+          },
+          {
+            "value": "mibankruptcy-blog",
+            "visits": 210
+          },
+          {
+            "value": "google-business-profile",
+            "visits": 140
+          },
+          {
+            "value": "facebook-page",
+            "visits": 96
+          },
+          {
+            "value": "newsletter-2027-01",
+            "visits": 70
+          },
+          {
+            "value": "partner-site-detroit",
+            "visits": 52
+          },
+          {
+            "value": "flyer",
+            "visits": 40
+          },
+          {
+            "value": "qr-office-door",
+            "visits": 31
+          },
+          {
+            "value": "yelp",
+            "visits": 22
+          }
+        ],
+        "other": 29
+      },
+      "utm_source": {
+        "none": 1800,
+        "top": [
+          {
+            "value": "google",
+            "visits": 700
+          },
+          {
+            "value": "facebook",
+            "visits": 260
+          },
+          {
+            "value": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+            "visits": 120
+          },
+          {
+            "value": "newsletter",
+            "visits": 90
+          },
+          {
+            "value": "bing",
+            "visits": 50
+          },
+          {
+            "value": "instagram",
+            "visits": 34
+          },
+          {
+            "value": "linkedin",
+            "visits": 22
+          },
+          {
+            "value": "nextdoor",
+            "visits": 16
+          },
+          {
+            "value": "yelp",
+            "visits": 12
+          },
+          {
+            "value": "partner.site+spring_2027",
+            "visits": 9
+          }
+        ],
+        "other": 7
+      },
+      "utm_medium": {
+        "none": 1900,
+        "top": [
+          {
+            "value": "cpc",
+            "visits": 800
+          },
+          {
+            "value": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+            "visits": 240
+          },
+          {
+            "value": "email",
+            "visits": 100
+          },
+          {
+            "value": "social",
+            "visits": 80
+          }
+        ],
+        "other": 0
+      },
+      "utm_campaign": {
+        "none": 2300,
+        "top": [
+          {
+            "value": "spring 2027 - chapter 7 - southeast michigan - search - broad",
+            "visits": 540
+          },
+          {
+            "value": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "visits": 200
+          },
+          {
+            "value": "brand",
+            "visits": 80
+          }
+        ],
+        "other": 0
+      },
+      "ref_host": {
+        "none": 1500,
+        "top": [
+          {
+            "value": "www.google.com",
+            "visits": 1100
+          },
+          {
+            "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddd.example",
+            "visits": 300
+          },
+          {
+            "value": "l.facebook.com",
+            "visits": 140
+          },
+          {
+            "value": "www.bing.com",
+            "visits": 80
+          }
+        ],
+        "other": 0
+      },
+      "ad": {
+        "none": 2200,
+        "top": [
+          {
+            "value": "google",
+            "visits": 700
+          },
+          {
+            "value": "facebook",
+            "visits": 220
+          }
+        ],
+        "other": 0
+      },
+      "host": {
+        "none": 8,
+        "top": [
+          {
+            "value": "4lsg.com",
+            "visits": 2100
+          },
+          {
+            "value": "www.a-clients-own-domain.example",
+            "visits": 720
+          },
+          {
+            "value": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo.sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+            "visits": 200
+          },
+          {
+            "value": "offers.a-long-second-public-domain-of-the-firm.example",
+            "visits": 92
+          }
+        ],
+        "other": 0
+      }
+    }
+  ]
+}

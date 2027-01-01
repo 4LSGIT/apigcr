@@ -430,7 +430,7 @@ today and the six days before it, from midnight in the firm's time zone.
 | **Visits** | How many times the page was opened and reported it (the section above). Reloading counts again. |
 | **Booked** | Appointments made on that page in those days, counted by the day each was **made**, not the day it is for. A canceled or missed appointment still counts: the booking happened. An appointment the client later moved counts once, on the day it was first made. |
 | The percentage | Booked ÷ visits. |
-| **Sources** | Opens a list for that page: the same two numbers for each `?src=` tag, then the visits by `utm_source`, `utm_medium`, `utm_campaign`, by the site the visitor came from, and by ad click (Google or Facebook). Each list shows its ten biggest values and puts the rest on one line. |
+| **Sources** | Opens a list for that page: the same two numbers for each `?src=` tag, then the visits by `utm_source`, `utm_medium`, `utm_campaign`, by the site the visitor came from, by ad click (Google or Facebook), and **by host** — the domain the page was opened on. Each list shows its ten biggest values and puts the rest on one line. |
 
 **What the numbers are not:**
 
@@ -454,9 +454,13 @@ today and the six days before it, from midnight in the firm's time zone.
 - **Tags and utm values are whatever the visitor's address said.** Anyone can
   open a booking page with an invented tag. Sources with bookings are listed
   first for that reason: a booking cannot be invented by the thousand.
-- **Only booking pages are shown here.** A landing page's visits are recorded
-  (chapter 6, "Every live page counts its visits") and have no screen yet
-  (`ref/plans.md`, "From the leads arc — L3").
+- **By host is where one page on two domains comes apart.** A booking page
+  opened on the firm's own name and the same page opened on another domain
+  attached to the firm (a brand's, a client's own) are two lines there. The
+  host is what the visitor's browser asked for; "(none)" is a visit whose
+  request named no host that reads as one.
+- **Only booking pages are shown here.** A landing page's visits are in
+  **Landing Pages** (chapter 6, "Reading a page's visits").
 
 If the counts cannot be loaded, the cells show a dash and the rest of Booking
 Manager works as usual.
@@ -1196,7 +1200,7 @@ booking view:
 | `visitor_days` | `COUNT(DISTINCT visitor_day_hash)` + one for each row whose hash is NULL |
 | `bookings` | `appts` rows with `appt_view_id` = the view, `rescheduled_from_appt_id IS NULL`, `appt_create_date >= since`; every `appt_status` |
 | `sources` | `none` (no tag), `rows` (at most 10 tags: `src`, `visits`, `bookings`; ordered by bookings, then visits, then name), `other` — so `none + rows + other` is the view's total. `visits` is `null` for a booked tag outside the 50 tags read |
-| `utm_source`, `utm_medium`, `utm_campaign`, `ref_host`, `ad` | `none` (NULL), `top` (at most 10 `{ value, visits }`), `other` |
+| `utm_source`, `utm_medium`, `utm_campaign`, `ref_host`, `ad`, `host` | `none` (NULL), `top` (at most 10 `{ value, visits }`), `other`. `host` is `page_visits.host`, the host name the page was served on |
 
 `since` is the UTC instant of the firm's midnight `days − 1` days ago, worked
 out by the database in one statement from its own clock:
@@ -1207,7 +1211,9 @@ whose zone is UTC). It needs the server's named time zones; where they are
 missing the answer is NULL and the route answers `500`
 (`BOOKING_STATS_NO_WINDOW`) rather than counting nothing. The response also
 carries `since`, `first_day` (the firm's first day of the window) and
-`counting_since` (the firm's day of the first visit ever stored, or null).
+`counting_since` (the firm's day of the first booking-page visit ever stored,
+or null). A landing page's counts are the same statements with the kind
+`page` bound: `GET /api/pages/stats` (chapter 6, "Reading a page's visits").
 
 A booking's tag is read out of `appts.appt_source` by `lib/bookingSrc.js`
 `apptSourceTag`, the inverse of `composeApptSource`: what follows the last `:`
