@@ -85,8 +85,10 @@ gated('template fidelity on a real engine', () => {
   const VIEW_ONLY = { user: `${P}_view`, password: 'tplfix-Twin-View-Value-0002' };
   const server = { host: CONFIG.host, port: CONFIG.port, user: CONFIG.user, password: CONFIG.password, timezone: 'Z' };
   const DUMP = fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8');
-  // the dump as lib/schemaDump.js wrote it before: no SQL SECURITY, a MODIFY that ends at AUTO_INCREMENT
-  const asOlder = (text) => text.replace(/^CREATE SQL SECURITY \w+ VIEW /gm, 'CREATE VIEW ').replace(/^( {2}MODIFY `[^`]+` .+? AUTO_INCREMENT).*;$/gm, '$1;');
+  // the dump as lib/schemaDump.js wrote it before: no SQL SECURITY, a MODIFY that ends at AUTO_INCREMENT. Of the views only
+  // ai_spend: it was the one view then, and a view made since (page_visit_report, leads L3f) was never written without its
+  // SQL SECURITY, nor is it one the repair script knows.
+  const asOlder = (text) => text.replace(/^CREATE SQL SECURITY \w+ VIEW `ai_spend` /gm, 'CREATE VIEW `ai_spend` ').replace(/^( {2}MODIFY `[^`]+` .+? AUTO_INCREMENT).*;$/gm, '$1;');
   const OLDER = asOlder(DUMP);
   const WHOLE_COMMENT = / COMMENT ('(?:[^'\\]|''|\\[\s\S])*')$/;
   let root; let revokesBefore; let built; let commented;
@@ -133,7 +135,7 @@ gated('template fidelity on a real engine', () => {
   }
   // the schema the template built BEFORE it put anything back: the same statements, minus what `restored` names
   const asBuiltBefore = (tpl) => tpl.statements.map((s) => {
-    if (s.kind === 'view') return s.sql.replace(/^CREATE SQL SECURITY INVOKER VIEW /, 'CREATE VIEW ');
+    if (s.kind === 'view' && s.name === 'ai_spend') return s.sql.replace(/^CREATE SQL SECURITY INVOKER VIEW /, 'CREATE VIEW ');
     if (s.kind === 'alter' && /\n {2}MODIFY /.test(s.sql)) return s.sql.replace(/^([\s\S]+? AUTO_INCREMENT)[\s\S]*$/, '$1');
     return s.sql;
   });
@@ -163,7 +165,8 @@ gated('template fidelity on a real engine', () => {
 
   describe('the cause, and the template', () => {
     test('the older dump text, loaded as it stands: the view is SQL SECURITY DEFINER and the AUTO_INCREMENT columns have lost their comment', async () => {
-      expect(OLDER).not.toMatch(/^CREATE SQL SECURITY/m);
+      expect(OLDER).not.toMatch(/^CREATE SQL SECURITY \w+ VIEW `ai_spend`/m);
+      expect(OLDER).toMatch(/^CREATE VIEW `ai_spend` AS /m);
       expect(commented.map((c) => `${c.table}.${c.column}`)).toEqual(expect.arrayContaining(['email_designs.id', 'key_renewal_requests.id']));
       await fresh(OLD_DB, template.splitSql(OLDER));
       expect(await security(OLD_DB)).toEqual(['DEFINER']);
@@ -219,7 +222,8 @@ gated('template fidelity on a real engine', () => {
       // and the same text as the dump wrote it before is NOT: exactly the two things differ
       await fresh(BACK, template.splitSql(asOlder(body)));
       const older = await snapshot(BACK);
-      expect(older.views.map((v) => v.s)).toEqual(['DEFINER']);
+      expect(older.views.filter((v) => v.t === 'ai_spend').map((v) => v.s)).toEqual(['DEFINER']);
+      expect(older.views.filter((v) => v.t !== 'ai_spend')).toEqual(a.views.filter((v) => v.t !== 'ai_spend'));
       expect(a.columns.filter((c, i) => JSON.stringify(c) !== JSON.stringify(older.columns[i])).map((c) => `${c.t}.${c.c}`)).toEqual(commented.map((c) => `${c.table}.${c.column}`));
       expect({ ...older, views: null, columns: null }).toEqual({ ...a, views: null, columns: null });
     });

@@ -235,7 +235,10 @@ gated('schema drift on a real engine', () => {
     const blind = pool({ database: A, user: BLIND.user, password: BLIND.password });
     const [t] = await blind.query(drift.OWN_SQL.triggers);
     const [v] = await blind.query(drift.OWN_SQL.views);
-    expect([t.length, v.map((x) => String(x.definition))]).toEqual([0, ['']]);   // what "nothing there" would have been read from
+    // what "nothing there" would have been read from: no trigger, and every view of the schema with an empty text
+    expect(v.length).toBe(template.buildTemplate(DUMP).counts.views);
+    expect(v.length).toBeGreaterThan(0);
+    expect([t.length, v.map((x) => String(x.definition))]).toEqual([0, v.map(() => '')]);
     await expect(drift.read(blind)).rejects.toMatchObject({ code: 'DRIFT_BLIND', reason: 'triggers' });
     await expect(drift.check(pool({ database: SRC }), blind)).rejects.toMatchObject({ code: 'DRIFT_BLIND', side: 'tenant' });
     // SHOW VIEW alone is missing: still refused, by the view's empty text

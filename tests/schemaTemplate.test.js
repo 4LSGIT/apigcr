@@ -250,7 +250,16 @@ describe('what the template puts back: a view\'s SQL SECURITY and an AUTO_INCREM
     expect(VIEW_SECURITY).toBe('INVOKER');
     expect(view(old)).toMatch(/^CREATE SQL SECURITY INVOKER VIEW `ai_spend` AS select /);
     expect(view(old)).toBe(splitSql(OLD).find((s) => s.startsWith('CREATE VIEW `ai_spend`')).replace('CREATE VIEW ', 'CREATE SQL SECURITY INVOKER VIEW '));
-    expect(old.restored).toEqual({ views: ['ai_spend'], comments: tails.map(({ table, column }) => ({ table, column })) });
+    // every view of the dump, in its order. The dump is regenerated from the live schema by every land, so it holds
+    // ai_spend and, from the day its migration runs, page_visit_report (leads L3f) — and NO other: a view nobody listed
+    // here fails this test. A slice that adds a view names it in KNOWN_VIEWS in a test-only precursor that lands BEFORE
+    // the view is made on any tenant.
+    const KNOWN_VIEWS = ['ai_spend', 'page_visit_report'];
+    const views = [...OLD.matchAll(/^CREATE VIEW `([^`]+)` AS /gm)].map((m) => m[1]);
+    expect(views).toContain('ai_spend');
+    expect({ unknown: views.filter((v) => !KNOWN_VIEWS.includes(v)), twice: views.filter((v, i) => views.indexOf(v) !== i) }).toEqual({ unknown: [], twice: [] });
+    expect(views.length).toBe(DUMP_COUNTS.views);
+    expect(old.restored).toEqual({ views, comments: tails.map(({ table, column }) => ({ table, column })) });
     for (const t of tails) {
       expect(modify(old, t.table)).toBe(`ALTER TABLE \`${t.table}\`\n  MODIFY ${lineOf(OLD, t.table, t.column).replace(t.tail, '')} AUTO_INCREMENT${t.tail}`);
       expect(modify(old, t.table)).toMatch(/ AUTO_INCREMENT COMMENT '.+'$/);
