@@ -494,8 +494,9 @@ describe('public/bookingviewsmanager.html — the Text message consent card', ()
     expect(card).toMatch(/<textarea id="f-sms-consent-text" rows="4" maxlength="600" placeholder="[^"]+"><\/textarea>/);   // empty: no wording ships
     expect((card.match(/<div class="hint">/g) || []).length).toBe(2);
     expect(card).not.toMatch(/style=|\son[a-z]+=/);
-    const fn = html.slice(html.indexOf('function syncConsentCount()'), html.indexOf('function openEditor(id)'));
+    const fn = html.slice(html.indexOf('function syncConsentCount()'), html.indexOf('function openEditor('));
     expect(fn.length).toBeGreaterThan(300);
+    expect(html.indexOf('function openEditor(')).toBeGreaterThan(0);   // the end marker is there: -1 would read the whole page
     expect(fn).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML|\.style\b|cssText/);
   });
 });

@@ -592,7 +592,7 @@
 let api = null;
 
 // ── State ───────────────────────────────────────────────────
-const state = { views: [], providers: [], hooks: [], calendarTypes: [], editingId: null, prevTypeKey: '',
+const state = { views: [], providers: [], hooks: [], calendarTypes: [], editingId: null, copyOf: null, prevTypeKey: '',
   brands: [], brandsFailed: false, addresses: null,
   fieldDefs: null,     // leads L2c: { contact: [defs], case: [defs] }, or null when they could not be read
   // leads L3b: the counts. stats = { days, first_day, counting_since, byId: Map(view id → counts) } once
@@ -1068,6 +1068,10 @@ function renderList() {
       e.stopPropagation();
       window.open(publicUrl(v), '_blank');
     });
+    tr.querySelector('button[data-action=duplicate]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      openEditor(null, v);
+    });
     tr.querySelector('button[data-action=toggle]')?.addEventListener('click', e => {
       e.stopPropagation();
       toggleActive(v);
@@ -1093,6 +1097,7 @@ function listRow(v) {
         <button data-action="embed" title="Copy iframe embed snippet">Embed</button>
         <button data-action="link" title="Copy direct link">Link</button>
         <button data-action="test" title="Open in a new tab">Test</button>
+        <button data-action="duplicate" title="Start a new view filled in from this one">Duplicate</button>
         <button data-action="toggle" class="${v.active ? 'danger' : ''}">${v.active ? 'Deactivate' : 'Activate'}</button>
       </td>
     </tr>
@@ -1628,12 +1633,17 @@ function renderConsent(v) {
   syncConsentCount();
 }
 
-function openEditor(id) {
+/** id = edit that view; null = a new one, filled in from `copyOf` when given
+ *  (Duplicate): every field but the slug, which must be its own. Nothing is
+ *  stored until Save. */
+function openEditor(id, copyOf = null) {
   state.editingId = id;
-  const v = id ? state.views.find(x => x.id === id) : null;
+  state.copyOf = id ? null : copyOf;
+  const v = id ? state.views.find(x => x.id === id) : copyOf;
 
-  E('modal-title').textContent = v ? `Edit Booking View — ${v.slug}` : 'New Booking View';
-  E('f-slug').value     = v ? v.slug : '';
+  E('modal-title').textContent = id && v ? `Edit Booking View — ${v.slug}`
+    : v ? `New Booking View — copy of ${v.slug}` : 'New Booking View';
+  E('f-slug').value     = id && v ? v.slug : '';
   E('f-title').value    = v ? v.title : '';
   E('f-subtitle').value = v && v.subtitle ? v.subtitle : '';
   E('f-accent').value   = v && v.accent_color ? v.accent_color : '';
@@ -1645,10 +1655,10 @@ function openEditor(id) {
   E('f-share-image').value = v ? (v.share_image_url || '') : '';
   E('f-active').checked = v ? !!v.active : true;
   renderBrandSelect(v ? v.brand_id : null);
-  renderAddressNote(v);
+  renderAddressNote(id ? v : null);
   // This pane stays loaded all session and addresses are made elsewhere: ask again on
   // each open, and repaint if this view's editor is still the one showing.
-  if (v) loadAddresses().then(() => { if (state.editingId === id) renderAddressNote(v); });
+  if (id && v) loadAddresses().then(() => { if (state.editingId === id) renderAddressNote(v); });
 
   state.prevTypeKey = v ? (v.type_key || '') : '';
   renderTypeKeySelect(state.prevTypeKey);
@@ -1689,6 +1699,7 @@ function openEditor(id) {
 function closeEditor() {
   E('modal-backdrop').classList.remove('open');
   state.editingId = null;
+  state.copyOf = null;
 }
 
 function showErr(msg) {
@@ -1712,8 +1723,9 @@ function collectPayload() {
   const providerIds = [...E('f-providers').querySelectorAll('input:checked')]
     .map(cb => Number(cb.value));
   // Brands unloaded → no brand_id key at all: the PATCH is partial, so the
-  // view keeps its brand (a new view is the firm's by default).
-  const brand = state.brandsFailed ? {}
+  // view keeps its brand (a new view is the firm's by default). A duplicate is
+  // a new view that must say it: it takes its source's.
+  const brand = state.brandsFailed ? (state.copyOf ? { brand_id: state.copyOf.brand_id ?? null } : {})
     : { brand_id: E('f-brand').value ? Number(E('f-brand').value) : null };
   return {
     ...brand,

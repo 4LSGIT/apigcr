@@ -1874,6 +1874,7 @@ tests/bookingSlotsPerDayColumn.mysql.test.js
 tests/bookingSrcTag.hook.test.js
 tests/bookingSrcTag.mysql.test.js
 tests/bookingSrcTag.test.js
+tests/bookingViewDuplicate.test.js
 tests/bookingViewsHtmlCheck.test.js
 tests/brandPublicHost.test.js
 tests/brandedPage.test.js

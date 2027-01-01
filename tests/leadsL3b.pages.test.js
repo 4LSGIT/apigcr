@@ -255,7 +255,7 @@ describe('apart from the list', () => {
     expect(p.$$('button[data-action=sources]')).toHaveLength(0);
     expect(p.$('#stats-hint').textContent).toBe('Visits and bookings could not be loaded. The list is complete without them.');
     expect(p.$('tr[data-id="1"] .slug-cell').textContent).toBe('consult');
-    expect(p.$$('tr[data-id="1"] .actions-cell button').map((b) => b.textContent)).toEqual(['Embed', 'Link', 'Test', 'Deactivate']);
+    expect(p.$$('tr[data-id="1"] .actions-cell button').map((b) => b.textContent)).toEqual(['Embed', 'Link', 'Test', 'Duplicate', 'Deactivate']);
     await p.click(p.$('tr[data-id="1"] td'));
     expect(p.editorOpen()).toBe(true);
     expect(p.$('#f-slug').value).toBe('consult');

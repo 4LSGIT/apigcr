@@ -490,6 +490,13 @@ before this was installed.
   know who they are and the form comes pre-filled. Mint one from a contact with
   **Booking link**.
 
+### Duplicating a view
+
+**Duplicate**, on a view's row, opens the new-view form filled in with
+everything that view has. Only the slug is blank: type one and Save. Nothing is
+created until then, and the original is not touched. The copy has its own link,
+so friendlier addresses and existing embeds still open the original.
+
 ### Deleting a view doesn't delete it
 
 Booking views **soft-delete** (`active = 0`), unlike pages and redirects which
