@@ -109,7 +109,7 @@ const MAX_TOKENS_RETRY = 64000;        // the one retry after a max_tokens cut
 const HEARTBEAT_MS = 15000;
 const CALL_TIMEOUT_FLOOR_MS = 120000;   // every model call gets at least this, whatever is left of the turn budget
 const TEXT_MAX = 4000;                 // the user's message
-const MAX_CHAT_CHARS = 600000;         // S3c: the stored history's JSON length a chat may reach before it must be left (~150k tokens — a Sonnet / Opus context minus the prompt); 409 past it, before anything streams
+const MAX_CHAT_CHARS = 1500000;        // S3c: the stored history's JSON length a chat may reach before it must be left; 409 past it, before anything streams. Every model in MODELS has a 1M-token context; a tool-heavy chat measured ~0.38 tokens per character (chat 60, 2027-01-01), so this is ~590k tokens with the prompt, leaving ~400k for the turn. A model with a smaller context needs a smaller limit
 const PROMPT_KEY = 'casey_v2_turn';
 
 const BUDGET_NOTE = (calls, secs) =>

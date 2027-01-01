@@ -1078,4 +1078,12 @@ describe('S3c', () => {
     await expect(turn({ converse: model([]), text: 'never mind', chatId: 1 })).rejects.toMatchObject({ status: 409 });
     expect(await cards.getCard(db, 1, 6)).toMatchObject({ status: 'proposed', decline_note: null });
   });
+  test('the chat size limit fits the 1M-token context of the menu\'s models: a 625,507-character chat (chat 60, refused under the old 600,000) goes on', async () => {
+    await turn({ converse: model([reply([T('hi')])]), text: 'hello' });
+    mockStore.messages.get(1)[0].content.push(T('x'.repeat(625507)));
+    const { res } = await turn({ converse: model([reply([T('carrying on')])]), text: 'go ahead', chatId: 1 });
+    expect(res.final).toMatchObject({ text: 'carrying on' });
+    expect(res.final.chat_chars).toBeGreaterThan(625507);
+    expect(loop.MAX_CHAT_CHARS * 0.38).toBeLessThan(600000);   // ~0.38 tokens per character as measured: at least ~400k tokens stay free for the turn
+  });
 });

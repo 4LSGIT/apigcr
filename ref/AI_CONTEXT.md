@@ -5243,7 +5243,7 @@ later one holds.
   `scripts/caseyV2S3cMigrate.js`); an unresolvable reference fails the step
   before anything is sent. A client disconnect after the `chat` line calls
   `requestStop` (the turn ends after the round in flight). The history loads
-  before the stream; past `loop.MAX_CHAT_CHARS` (600k) the turn is a 409
+  before the stream; past `loop.MAX_CHAT_CHARS` (1.5M) the turn is a 409
   "start a new chat"; `final.chat_chars`. Prompt v2.3. Design §9 S3c.
 - **Casey v2 S4a — Casey Notes, the pitfalls document (11-23):** `casey_notes`
   (versions per `scope`: `global`, or a route family as `lib/routeFamilies.familyOf`

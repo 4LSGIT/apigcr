@@ -4484,8 +4484,10 @@ with the other two tabs".
   answers (hits only by design — reopen if a family note is being missed);
   a token estimate beside the character count.
 - **Casey v2 S3c follow-ups** (2026-11-23): a long chat is REFUSED past
-  `MAX_CHAT_CHARS` (start a new one); a summarise-and-continue (compaction
-  into a fresh chat seeded with a summary) is the next step if users hit it.
+  `MAX_CHAT_CHARS` (1.5M characters; start a new one); a summarise-and-continue
+  (compaction into a fresh chat seeded with a summary) is the next step if
+  users hit that. The refused message itself is only on the sender's screen:
+  the page clears the box on Send and nothing is stored.
   A reference resolves only a scalar; a step that needs a whole object from an
   earlier answer (an array of ids) still takes two cards.
 - **Casey v2 S3b follow-ups** (2026-11-23): S3c landed `$N.field`
