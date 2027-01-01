@@ -188,9 +188,9 @@
   Parent contract (A3):
     window.reloadTasks(offset?)   — refetch (entity tab re-entry, shell pushes)
     window.tasksSetFilter(obj)    — {assigned_to,status,source,q} then refetch
-  Plus a quiet refresh on visibilitychange→visible (caseWidget precedent),
-  and window.top.tasksBadgeRefresh?.() is poked after every mutation so the
-  shell's sidebar badge stays honest.
+  Plus a quiet refresh on visibilitychange→visible (caseWidget precedent) and
+  on any task write the sync bus announces (`task:*`). The shell's sidebar
+  badge hears the same messages itself.
 
   Status display is DERIVED client-side from task_due in FIRM time (B-2/B-3):
   the stored status is only rolled over by the 13:00-UTC digest sweep, so
@@ -314,6 +314,7 @@ const entityOk = LINK_TYPES.includes(linkType) && !!linkId;
 
 let limit  = parseInt(YcPager.getLimit('tasks', 100), 10) || 100;
 let offset = 0;
+let fetchSeq = 0;                // the newest list read; an older answer is dropped
 let taskRows = [];               // last-loaded list, for modals/bulk
 let taskParams = {};             // the query that loaded it, for Export
 const selected = new Set();      // bulk-selected task ids
@@ -322,7 +323,6 @@ const selected = new Set();      // bulk-selected task ids
 function api()      { return window.top.apiSend.apply(window.top, arguments); }
 function firm()     { try { return window.top.firmData || {}; } catch (_) { return {}; } }
 function meId()     { try { return window.top.user?.user || ''; } catch (_) { return ''; } }
-function pokeBadge(){ try { window.top.tasksBadgeRefresh?.(); } catch (_) { } }
 
 (function waitForShell() {
   try {
@@ -398,6 +398,10 @@ function init() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') fetchTasks(offset, true);
   });
+
+  // A task written anywhere (Casey, another tab, a case's Tasks tab): re-read
+  // this page of the list. Not under a bulk selection — the redraw drops it.
+  if (window.YC) YC.refetchOn(['task:*'], () => fetchTasks(offset, true), { busy: () => selected.size > 0 });
 
   E('tkMain').style.display = 'block';
   fetchTasks(0);
@@ -559,6 +563,7 @@ function renderTaskDescHtml(desc) {
 
 // ─── Fetch + render ─────────────────────────────────────────────────────────
 async function fetchTasks(off, quiet) {
+  const seq = ++fetchSeq;                 // an older answer never replaces a newer one
   // Filter count on the mobile Filters toggle (scripts.js ycFiltersSync): every
   // path that sets filters in code ends here, so this is the one sync point.
   if (typeof ycFiltersSync === 'function') ycFiltersSync(document.querySelector('.tk-filters'));
@@ -590,10 +595,12 @@ async function fetchTasks(off, quiet) {
 
   try {
     const data = await api('/api/tasks', 'GET', params);
+    if (seq !== fetchSeq) return;
     taskRows = data.data || [];
     taskParams = params;
     renderRows(data.total || 0);
   } catch (err) {
+    if (seq !== fetchSeq) return;
     Toast.fire({ icon: 'error', title: 'Error loading tasks', text: err.message });
   }
   E('tkSearchBtn').disabled = false;
@@ -759,7 +766,6 @@ async function rowAction(taskId, action, onDone) {
   try {
     const data = await api(endpoints[action], 'PATCH', payload);
     Toast.fire({ icon: data.status, title: data.title, text: data.message });
-    pokeBadge();
     fetchTasks(offset, true);
     if (onDone) onDone();
   } catch (err) {
@@ -834,7 +840,6 @@ async function bulkAction(kind) {
     try { Swal.update({ title: `${verb} ${done}/${ids.length}…` }); Swal.showLoading(); } catch (_) { }
   }
   Swal.close();
-  pokeBadge();
   clearSelection();
   await fetchTasks(offset, true);
 
@@ -1088,7 +1093,6 @@ function newTaskDialog(task) {
         try {
           const data = await api('/api/tasks', 'POST', payload);
           Toast.fire({ icon: data.status, title: data.title, text: data.message });
-          pokeBadge();
           fetchTasks(0, true);
         } catch (err) {
           Toast.fire({ icon: 'error', title: 'Error', text: err.message });
@@ -1134,7 +1138,6 @@ function newTaskDialog(task) {
           text: err.message
         });
       }
-      pokeBadge();
       fetchTasks(offset, true);
     }
   });

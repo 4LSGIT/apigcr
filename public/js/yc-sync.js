@@ -85,6 +85,9 @@
  *   'relations:contact:1001'  ← a contact's relation set (both ends of a
  *                               contact_relations row) — a refetch marker
  *   'roles:contact:1001'      ← a contact's role rows — a refetch marker
+ *   'task:12' 'triggerrule:5' 'bookingview:3' 'availhours:8' 'availblock:2'
+ *   'closeddays:firm'         ← rows behind a list page: refetch markers, read
+ *                               through YC.refetchOn
  *   'phone:6:3135550001'      ← T3: one phone line's conversation with one number
  *                               (the only event is a tag marker)
  *
@@ -159,6 +162,8 @@
 
   var CHANNEL = 'yc-sync';
   var LOG_MAX = 50;
+  var REFETCH_MS = 250;          // YC.refetchOn: quiet time before a list is read again
+  var REFETCH_RETRY_MS = 1000;   // …and how often a hidden or busy one is asked again
 
   /* addr -> field -> [handlers]. '*' is a legitimate key in the field map;
      'case:*' is a legitimate key in the addr map. Both are resolved at
@@ -441,6 +446,53 @@
         if (el.dataset && el.dataset.ycDirty === '1') return;
         var v = fields[field];
         el.value = v == null ? '' : v;
+      });
+    },
+
+    /**
+     * Keep a LIST current: call `reload` after any message on `addrs`.
+     *
+     * A message marks the list stale; the reload runs REFETCH_MS after the last
+     * one. It waits (asking again every REFETCH_RETRY_MS) while the page is
+     * off screen or `opts.busy()` is true, and a message that lands during a
+     * reload brings another: nothing is dropped, so a card that writes eight
+     * rows in a row ends on the eighth. There is no echo fence, by choice — a
+     * page's own write costs it one more GET of its list.
+     *
+     * `reload` is a GET. It MUST NOT write or emit (§3.6).
+     *
+     * @param {string[]} addrs        e.g. ['task:*']
+     * @param {function} reload       () => void | Promise
+     * @param {{busy?: function}} [opts]
+     */
+    refetchOn: function (addrs, reload, opts) {
+      var busy = opts && opts.busy;
+      var stale = false, running = false, timer = null;
+
+      function onScreen() {
+        if (document.hidden) return false;
+        var fe = null;
+        try { fe = window.frameElement; } catch (_) { /* cross-origin parent */ }
+        return !fe || fe.getBoundingClientRect().width > 0;
+      }
+      function arm(ms) { clearTimeout(timer); timer = setTimeout(flush, ms); }
+      function flush() {
+        if (!stale || running) return;
+        if (!onScreen() || (busy && busy())) { arm(REFETCH_RETRY_MS); return; }
+        stale = false;
+        running = true;
+        Promise.resolve().then(reload).catch(function (err) {
+          console.warn('[yc-sync] list reload failed:', err);
+        }).then(function () {
+          running = false;
+          if (stale) arm(REFETCH_MS);
+        });
+      }
+      addrs.forEach(function (addr) {
+        YC.on(addr, '*', function () {
+          stale = true;
+          if (!running) arm(REFETCH_MS);
+        });
       });
     },
 
@@ -1325,7 +1377,40 @@
        Follow-ups frame repaints its Flagged chip. Report a problem (no item)
        writes no follow-up row and is not here. */
     [/^\/api\/followups\/(\d+)\/(?:done|snooze|not-needed|reassign|task|restore|flag)$/, 'followup', followupGetter, ['POST']],
+
+    /* LIST PAGES (casey-bus, 2027-01-01). Writes Casey is asked for beside an
+       open Tasks / Trigger rules / Booking Views / Availability page. Markers:
+       every reader is a query view. The answers that name no row (PATCH and
+       DELETE answer `{status}`) are addressed from the URL. */
+    [/^\/api\/tasks$/, 'task', idGetter('task', function (r) { return r.task_id; }), ['POST']],
+    [/^\/api\/tasks\/(\d+)(?:\/(?:complete|delete|reopen|transfer))?$/, 'task', markerGetter, ['PATCH']],
+    [/^\/api\/triggers\/rules$/, 'triggerrule', idGetter('triggerrule', function (r) { return r.rule && r.rule.id; }), ['POST']],
+    [/^\/api\/triggers\/rules\/(\d+)$/, 'triggerrule', markerGetter, ['PUT', 'DELETE']],
+    [/^\/api\/booking-views$/, 'bookingview', idGetter('bookingview', function (r) { return r.id; }), ['POST']],
+    [/^\/api\/booking-views\/(\d+)$/, 'bookingview', markerGetter, ['PATCH', 'DELETE']],
+    [/^\/api\/user-availability$/, 'availhours', idGetter('availhours', function (r) { return r.id; }), ['POST']],
+    [/^\/api\/user-availability\/(\d+)$/, 'availhours', markerGetter, ['PATCH', 'DELETE']],
+    [/^\/api\/availability-blocks$/, 'availblock', idGetter('availblock', function (r) { return r.id; }), ['POST']],
+    [/^\/api\/availability-blocks\/(\d+)$/, 'availblock', markerGetter, ['PATCH', 'DELETE']],
+    // One list per firm: no id to name. /preview stores nothing and is not matched.
+    [/^\/api\/closed-days$/, 'closeddays', function () { return [{ addr: 'closeddays:firm', fields: { yc_refetch: 1 } }]; }, ['PUT']],
   ];
+
+  /**
+   * Collection-path create whose new id `pick` reads off the answer.
+   * Fails closed: no id, no message (the createGetter rule).
+   *
+   * @param   {string}   type
+   * @param   {function} pick (body) => id
+   * @returns {function(object): (Array|null)}
+   */
+  function idGetter(type, pick) {
+    return function (r) {
+      var id = r && typeof r === 'object' ? pick(r) : null;
+      if (id == null || id === '') return null;
+      return [{ addr: type + ':' + id, fields: { yc_refetch: 1 } }];
+    };
+  }
 
   /**
    * Follow-ups action writes. `{changed, item, changes, merged_into?}`

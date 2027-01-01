@@ -2360,11 +2360,13 @@ and the two marked LIVE BUG are worth landing whether or not A17 ever ships.)
   function returning `{success:false}` (12 sites in `esign.js`, `reports.js`,
   `system.js`) is stored as a success row with the failure inside
   `output_data`.
-- **No automation route is on the sync bus.** No workflow, execution, step,
-  sequence, enrollment or trigger route appears in `yc-sync.js` MATCHERS, so a
-  definition or enrollment write is silent to every other open frame including
-  a contact's Automations tab. A canonical automations/bus slice would close
-  it; the Casey plan deliberately adds no Casey-only emit.
+- **Most definition pages are not on the sync bus.** Trigger rules, booking
+  views, availability and tasks are (2027-01-01, `YC.refetchOn`). Workflows,
+  sequences, enrollments, scheduled jobs, hooks, ingest rules, landing pages,
+  redirects, campaigns, form templates, reports, e-sign templates and system
+  alerts are not in `yc-sync.js` MATCHERS, so a write by Casey or another tab is
+  silent to an open page, a contact's Automations tab included. Each needs a
+  matcher and one `YC.refetchOn` line in its page.
 
 ## From the Ask Casey arc — A20.0/A20.1 ingest reads (2026-10-26)
 
@@ -5021,7 +5023,7 @@ citation check" tool; a DB-held, versioned prompt belongs there.
      (reports and Casey's `sql.read`): adding them needs the per-tenant regrant
      (`scripts/reportGrantUserProvision.js`), so it goes with the next slice that runs one.
      The lines are not live: a task finished on the Tasks page shows as open on the message until it
-     is opened again (no task write is announced on the sync bus).
+     is opened again (task writes are announced as `task:<id>`; comms.html does not listen).
      Known limits of T1, left as they are:
      (a) "Already has" in the Task window is per message: a task made from an earlier message of the
      same conversation is not mentioned when the window is opened from a later one.

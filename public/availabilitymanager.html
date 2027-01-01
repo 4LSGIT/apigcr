@@ -6,6 +6,7 @@
 <title>Availability</title>
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
+<script src="/js/yc-sync.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <style>
   /* Palette matches bookingviewsmanager.html / redirects.html / pageManager.html —
@@ -481,7 +482,7 @@ async function loadProviders() {
 // 1. Weekly hours
 // ─────────────────────────────────────────────────────────────
 
-async function loadUA() {
+async function loadUA(quiet) {
   const uid = E('ua-provider').value;
   const region = E('ua-region');
   if (!uid) { region.innerHTML = ''; return; }
@@ -490,6 +491,7 @@ async function loadUA() {
     state.ua = data.rows || [];
     renderUA();
   } catch (err) {
+    if (quiet) return;                    // a background re-read that failed leaves the list as it is
     region.innerHTML = `<div class="inline-error">Failed to load hours: ${esc(err.message)}</div>`;
   }
 }
@@ -612,7 +614,7 @@ async function deleteUA(id) {
 // 2. Personal blocks
 // ─────────────────────────────────────────────────────────────
 
-async function loadAB() {
+async function loadAB(quiet) {
   const uid = E('ab-provider').value;
   const region = E('ab-region');
   if (!uid) { region.innerHTML = ''; return; }
@@ -622,6 +624,7 @@ async function loadAB() {
     state.ab = data.rows || [];
     renderAB();
   } catch (err) {
+    if (quiet) return;                    // a background re-read that failed leaves the list as it is
     region.innerHTML = `<div class="inline-error">Failed to load blocks: ${esc(err.message)}</div>`;
   }
 }
@@ -751,15 +754,20 @@ const last = () => addDays(fd.view.today, 364);
 const sunny = (r) => r.effect === 'closed' && !r.fixed && !!(r.eve || r.end);
 const mayEdit = () => !!(fd.view && fd.view.can_edit);
 
-async function loadFirm() {
-  E('fd-msg').innerHTML = '';
+async function loadFirm(quiet) {
+  const turn = fd.turn;
+  if (!quiet) E('fd-msg').innerHTML = '';
   try {
-    fd.saved = fd.view = await api('/api/closed-days', 'GET');
+    const v = await api('/api/closed-days', 'GET');
+    if (quiet && (turn !== fd.turn || fd.busy)) return;   // a change was begun here meanwhile
+    fd.saved = fd.view = v;
+    E('fd-msg').innerHTML = '';
     fd.cur = listOf(fd.saved);
     fd.problem = null;
     E('fd-body').hidden = false;
     drawFirm();
   } catch (err) {
+    if (quiet) return;
     E('fd-body').hidden = true;
     E('fd-msg').innerHTML = `<div class="inline-error">Failed to load the closed days: ${esc(err.message)}</div>`;
   }
@@ -1090,9 +1098,9 @@ function init() {
     unpick();
   });
 
-  E('ua-provider').addEventListener('change', loadUA);
-  E('ab-provider').addEventListener('change', loadAB);
-  E('ab-all').addEventListener('change', loadAB);
+  E('ua-provider').addEventListener('change', () => loadUA());
+  E('ab-provider').addEventListener('change', () => loadAB());
+  E('ab-all').addEventListener('change', () => loadAB());
   E('ua-new').addEventListener('click', () => openUAEditor(null));
   E('ab-new').addEventListener('click', () => openABEditor(null));
 
@@ -1102,6 +1110,15 @@ function init() {
     .catch(err => {
       E('ua-region').innerHTML = `<div class="inline-error">Failed to load providers: ${esc(err.message)}</div>`;
     });
+
+  // Written somewhere else (Casey, another tab): read that list again. The
+  // firm's days wait while this page holds changes that are not saved.
+  if (!window.YC) return;
+  YC.refetchOn(['availhours:*'], () => loadUA(true));
+  YC.refetchOn(['availblock:*'], () => loadAB(true));
+  YC.refetchOn(['closeddays:*'], () => loadFirm(true), {
+    busy: () => fd.busy || E('fd-backdrop').classList.contains('open') || !!(fd.saved && !same(fd.cur, listOf(fd.saved))),
+  });
 }
 
 (function waitForParent() {

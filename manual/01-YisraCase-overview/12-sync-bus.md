@@ -19,9 +19,10 @@ Core doctrine: **the bus carries values, not "something changed" pings** — a m
 - **API** (per frame that loads `yc-sync.js`):
   - `YC.emit(addr, changes, origin)` — accepts `{field:{from,to}}` (API `changes` shape) or plain `{field: value}`; normalizes to new-values; dispatches locally then broadcasts.
   - `YC.on(addr, field, fn)` — `field '*'` = any; `addr 'case:*'` = wildcard over one type (cannot cross types). Returns unsubscribe.
+  - `YC.refetchOn(addrs, reload, {busy})` — keeps a LIST page current: re-reads it after a message, waits while the page is off screen or `busy()`, and drops nothing (a message during a read brings another). No echo fence: a page's own write costs one more GET.
   - `YC.bindValue(addr, field, el)` — guarded input binding (skips focused / `ycDirty` elements).
   - `YC._log` — ring buffer of the last 50 messages, for debugging.
-- **Addresses:** `case:<id>` · `contact:<id>` · `appt:<id>` · `event:<id>` · `setting:<key>` · `document:<id>` (one `documents` row) · `doclink:<link_type>:<link_id>` (the set of documents on one case or contact) · `checklist:<link_type>:<link>` (the set of notes & lists on one record) · `form:<link_type>:<link_id>` (a record's form rows — drafts and adopted submissions) · `mail:<id>` (one stored email, `mail_messages.id`) · `comms:case:<case_id>` (a case's communications set) · `relations:contact:<id>` (a contact's relation set) · `roles:contact:<id>` (a contact's role rows).
+- **Addresses:** `case:<id>` · `contact:<id>` · `appt:<id>` · `event:<id>` · `setting:<key>` · `document:<id>` (one `documents` row) · `doclink:<link_type>:<link_id>` (the set of documents on one case or contact) · `checklist:<link_type>:<link>` (the set of notes & lists on one record) · `form:<link_type>:<link_id>` (a record's form rows — drafts and adopted submissions) · `mail:<id>` (one stored email, `mail_messages.id`) · `comms:case:<case_id>` (a case's communications set) · `relations:contact:<id>` (a contact's relation set) · `roles:contact:<id>` (a contact's role rows) · `task:<id>` · `triggerrule:<id>` · `bookingview:<id>` · `availhours:<id>` · `availblock:<id>` · `closeddays:firm` (rows behind a list page; markers only).
 - **Message:** `{addr, fields, origin, ts}`. `origin` is a trace string (`auto:PATCH /api/cases/AAAA`, `checklistView:saveBody`).
 
 ## How announcements happen — the sniff
@@ -53,6 +54,13 @@ Matched endpoints (read `MATCHERS` in yc-sync.js for the always-current list —
 | `/api/contact-relations` (POST) · `/api/contact-relations/:id` (PATCH, DELETE) | | `yc_refetch` to `relations:contact:<id>` for BOTH ends (from `relation`; the DELETE answers `contact_a_id` / `contact_b_id` for it) |
 | `/api/contacts/:id/roles` (POST) · `/api/contacts/:id/roles/:rowId` (PATCH, DELETE) | | `yc_refetch` to `roles:contact:<id>` from the URL; a DELETE answering `removed: 0` is silent |
 | `/api/mail/messages/:id/read` (POST, DELETE) · `/api/mail/messages/:id/case-link` (POST) | | real values to `mail:<id>` — `{unread}` from the read answer, `{log_id, case_id}` from the link answer — and, for a link, `yc_refetch` to `comms:case:<case_id>`. Fails closed on an answer for another id or without the value. The bulk POST `/api/mail/read` (a count, no ids), views, image senders and send are not matched; no log route (POST `/api/log`, PUT `/api/log/:id/about`) announces |
+| `/api/tasks` (POST) · `/api/tasks/:id` and its `/complete` `/delete` `/reopen` `/transfer` (PATCH) | | `yc_refetch` to `task:<id>` (the create's `task_id`) |
+| `/api/triggers/rules` (POST, `rule.id`) · `/api/triggers/rules/:id` (PUT, DELETE) | | `yc_refetch` to `triggerrule:<id>` |
+| `/api/booking-views` (POST, `id`) · `/api/booking-views/:id` (PATCH, DELETE) | | `yc_refetch` to `bookingview:<id>` |
+| `/api/user-availability` · `/api/availability-blocks` (POST, `id`) · each `/:id` (PATCH, DELETE) | | `yc_refetch` to `availhours:<id>` / `availblock:<id>` |
+| `/api/closed-days` | PUT | `yc_refetch` to `closeddays:firm`; `/preview` is silent |
+
+**Casey's cards** go through the same table. `casey.html` sends each step with `responseType: 'response'`, which skips the shell's sniff, so it calls `_sniff` itself with the path it SENT (a proposed path may hold a `$1.id` reference). A route with no matcher is therefore silent for Casey too: a page that should follow her needs a matcher and a listener.
 
 **`yc_refetch` is a reserved field**: "refetch this entity." It exists for the two shapes values can't express — an *absence* (a row left: transfers, relate removals) and a *response that carries no values* (appts/events). Handlers must never merge it into entity state. It is the only sanctioned invalidation on the bus.
 
@@ -77,6 +85,10 @@ Matched endpoints (read `MATCHERS` in yc-sync.js for the always-current list —
 | documents.html (the global Documents page and the per-case / per-contact Documents widget) | `document:*`; the scoped widget also `doclink:*` | `document:` values merge into a row on screen and repaint it with no GET (a status that moves the row out of the list, or a `yc_refetch`, re-queries); a `doclink:` marker for its own target — or, under Include related, any target in the last response's `related_targets` — refetches the list (debounced; skipped within 1.5 s of its own link write) |
 | pipelineBoard | `case:*` | full board refetch (query view — membership is server-computed), scroll preserved |
 | leads.html (the Leads tab) | `case:*` | full list refetch (query view), debounced, only while visible; coming back to a list older than two minutes reloads it too — a new submission is not a case write, so the bus cannot announce it |
+| tasks.html (the Tasks tab and a case's / contact's Tasks tab) | `task:*`, via `refetchOn` | re-reads its current page; waits while tasks are selected for a bulk action |
+| Shell Tasks badges | `task:*`, via `refetchOn` | recounts |
+| bookingviewsmanager.html · automation/triggers.html | `bookingview:*` · `triggerrule:*`, via `refetchOn` | re-reads the list; the record open in the editor is refilled when untouched, and warns that Save would replace the other change when it has unsaved edits |
+| availabilitymanager.html | `availhours:*`, `availblock:*`, `closeddays:*`, via `refetchOn` | re-reads that list; the firm's days wait while they hold unsaved changes |
 | calendar | `appt:*`, `event:*` | FullCalendar `refetchEvents()` |
 
 **Forms** (hand-built and template `render.html` alike) never subscribe — their parent pushes merged `entityData` into non-dirty `ycForm`s via `refresh()`. Snapshot/preview renders are structurally excluded (grandchildren, entity-load off, locked).
@@ -105,10 +117,10 @@ Matched endpoints (read `MATCHERS` in yc-sync.js for the always-current list —
 
 **New writer of a matched endpoint:** do nothing. **New endpoint:** add a matcher — getter returns a fields object (addressed from the URL capture) or an array of `{addr, fields}` (addressed from the response — creates, multi-target). Fail closed on shape surprises; if the response carries real column values, emit them; if not, `yc_refetch`. Note the method gate: GET is dropped globally (that's what makes refetch handlers loop-proof); a matcher's verb list gates the rest.
 
-**New reader:** load `/js/yc-sync.js`, `YC.on(...)`, then walk the fence checklist above — dirty guards for anything editable, an echo stamp if the page also writes, a visibility fence if the handler fetches, and **never emit from a handler** (§3.6 — the one absolute rule).
+**New reader:** a list page: load `/js/yc-sync.js` and call `YC.refetchOn(['type:*'], reload)`. Anything finer: `YC.on(...)`, then walk the fence checklist above — dirty guards for anything editable, an echo stamp if the page also writes, a visibility fence if the handler fetches, and **never emit from a handler** (§3.6 — the one absolute rule).
 
 ## Testing
 
-`tests/ycSync.test.js` (matchers, breaker, contract) · `caseUi/contactUi/pipelineBoardUi/calendarUi.sync.test.js`, `contactFormRoles.sync.test.js` (real pages booted in jsdom against the real bus) · `tests/contactTransferShapes.test.js` + merge producer pins (shape drift breaks at the producer) · `tests/helpers/bcPolyfill.js`.
+`tests/ycSync.test.js` (matchers, breaker, contract) · `caseUi/contactUi/pipelineBoardUi/calendarUi.sync.test.js`, `contactFormRoles.sync.test.js`, `listPages.sync.test.js` (real pages booted in jsdom against the real bus) · `tests/contactTransferShapes.test.js` + merge producer pins (shape drift breaks at the producer) · `tests/helpers/bcPolyfill.js`.
 
 Harness traps, all learned the hard way: jsdom boots at `visibilityState: 'prerender'` (`document.hidden === true` — set it explicitly or you silently test the off-screen path); `const`/`let` don't survive separate `window.eval`s (pages are evaluated as ONE concatenated eval to match browser multi-`<script>` scope); the BC polyfill must be injected **per jsdom window**, never on the Node global (Node 22 has a real BC that holds jest open); stub sniffs must defer by a macrotask (`setTimeout 0`) or the echo-fence ordering inverts and the test passes for the wrong reason; synchronous test blocks race timestamps that production separates by task boundaries.

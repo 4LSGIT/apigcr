@@ -6855,8 +6855,8 @@
     /**
      * Task badges (sidebar Tasks item + header "My Tasks" button): the
      * current user's overdue + due-today count. Refreshed at boot
-     * (loadUserContext) and poked by tasks.html after every task mutation
-     * via window.top.tasksBadgeRefresh — no polling loop.
+     * (loadUserContext) and after every task write the sync bus announces
+     * (`task:*`: the Tasks page, a case's Tasks tab, Casey) — no polling loop.
      *
      * O2: DERIVED from task_due in firm time, the same way the task list
      * derives its status pill — NOT counted from stored task_status, which
@@ -6891,6 +6891,7 @@
       } catch (_) { /* badge is decoration — never let it break the shell */ }
     }
     window.tasksBadgeRefresh = tasksBadgeRefresh;
+    if (window.YC) YC.refetchOn(['task:*'], tasksBadgeRefresh);
 
     /**
      * Sidebar Comms badge = INBOX unread over the boxes you can read (the

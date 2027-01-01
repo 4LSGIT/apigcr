@@ -10,6 +10,7 @@
 <script src="/automation/matchBuilder.js"></script>
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
+<script src="/js/yc-sync.js"></script>
 <script src="/automation/recordLink.js"></script>
 <style>
 /* ══════════════════════════════════════════════════════════════
@@ -295,6 +296,28 @@ function fmtTs(v) {
     rules = (data && data.rules) || [];
     rulesLoaded = true;
     renderRuleList();
+  }
+
+  /**
+   * A rule was written somewhere else (Casey, another tab): read the list again.
+   * The rule open in the editor is refilled when nothing was typed in it; one
+   * with unsaved changes is left alone and the user is told, because Save
+   * replaces the whole rule.
+   */
+  const ruleText = (id) => {
+    const r = rules.find(x => x.id === id);
+    if (!r) return null;
+    const { match_count, error_count, last_matched_at, last_error_at, updated_at, ...def } = r;   // a run moves these; they are not an edit
+    return JSON.stringify(def);
+  };
+  async function reloadFromBus() {
+    const id = editor && !editor.isNew ? editor.rule.id : null;
+    const before = ruleText(id);
+    await loadRules(true);
+    const now = ruleText(id);
+    if (!now || now === before || !editor || editor.rule.id !== id) return;
+    if (!editor.dirty) openEditor(rules.find(r => r.id === id));
+    else Toast.fire({ icon: 'warning', title: 'This rule was just changed somewhere else. Saving here replaces that change.', timer: 8000 });
   }
 
   // ════════════════════════════════════════════════════════════
@@ -1281,6 +1304,7 @@ function fmtTs(v) {
     tgReadyResolve();   // a failed load still releases a waiting deep link (it then finds no rule)
     updateTopbar();
     if (typeof window.onShow === 'function') window.onShow();
+    if (window.YC) YC.refetchOn(['triggerrule:*'], reloadFromBus);
   }
 
   (function waitForShell() {

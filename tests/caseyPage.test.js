@@ -1026,9 +1026,12 @@ test('S3c: a claim answered `unresolved` stops the run with a note (the step is 
     if (/cards\/80\/claim/.test(path) && body.step === 3) { card.steps[2].status = 'failed'; card.steps[2].result = { error: 'UNRESOLVED', ref: '$1.action_token', reason: '$1.action_token is a redacted value (a token or secret never flows into a later step)' }; return { status: 'success', outcome: 'unresolved', reason: card.steps[2].result.reason, step: card.steps[2] }; }
     return real(path, method, body, headers, opts);
   };
+  const sniffed = [];
+  p.w.__parent.YC = { _sniff: (m, e) => sniffed.push([m, e]) };
   p.E('text').value = 'go'; p.E('send').click(); await wait(250);
   const el = p.d.querySelector('.card');
   [...el.querySelectorAll('.actions button')].find((b) => b.textContent === 'Approve').click(); await wait(600);
+  expect(sniffed).toEqual([['POST', '/api/tasks'], ['PATCH', '/api/tasks/77']]);   // the bus gets the path that was SENT, never the $1 template no matcher knows
   expect(routeCalls).toEqual([['POST', '/api/tasks', '{"title":"Call","n":1}'], ['PATCH', '/api/tasks/77', '{"note":"T"}']]);   // step 2 went as RESOLVED; step 3 was never sent
   expect(p.calls.filter((c) => /cards\/80\/settle/.test(c.p)).map((c) => c.body.step)).toEqual([1, 2]);
   expect(el.querySelector('.state.err').textContent).toMatch(/^Step 3 could not be filled in: \$1\.action_token is a redacted value/);

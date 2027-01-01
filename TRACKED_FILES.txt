@@ -2682,6 +2682,7 @@ tests/likeEscapeSites.test.js
 tests/listColsModal.r1.test.js
 tests/listColumns.s3b.test.js
 tests/listCsvExport.test.js
+tests/listPages.sync.test.js
 tests/listSorting.mysql.test.js
 tests/listSorting.test.js
 tests/logCommDate.addLog.test.js

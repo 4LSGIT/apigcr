@@ -6,6 +6,7 @@
 <title>Booking Views</title>
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
+<script src="/js/yc-sync.js"></script>
 <style>
   /* Palette matches redirects.html / pageManager.html — staff feature pages share this. */
   *, *::before, *::after { box-sizing: border-box; }
@@ -986,7 +987,7 @@ function typeKeyLabel(key) {
 }
 
 // ── List ────────────────────────────────────────────────────
-async function loadViews() {
+async function loadViews(quiet) {
   const region = E('list-region');
   try {
     const data = await api('/api/booking-views', 'GET');
@@ -994,8 +995,26 @@ async function loadViews() {
     renderList();
     renderMintViewSelect();
   } catch (err) {
+    if (quiet) return;                    // a background re-read that failed leaves the list as it is
     region.innerHTML = `<div class="inline-error">Failed to load booking views: ${esc(err.message)}</div>`;
   }
+}
+
+/**
+ * A view was written somewhere else (Casey, another tab): read the list again.
+ * When that view is open in the editor, an untouched form is refilled; one with
+ * unsaved changes is left alone and says so, because Save sends every field.
+ */
+async function reloadFromBus() {
+  const id = state.editingId;
+  const rowText = () => JSON.stringify(state.views.find(x => x.id === id) || null);
+  const before = rowText();
+  await loadViews(true);
+  if (!id || state.editingId !== id || rowText() === before) return;
+  if (JSON.stringify(collectPayload()) === state.openedPayload) {
+    state.refilling = true;
+    try { openEditor(id); } finally { state.refilling = false; }
+  } else showErr('This booking view was just changed somewhere else. Saving here replaces that change; Cancel and reopen to see it.');
 }
 
 function renderList() {
@@ -1695,7 +1714,8 @@ function openEditor(id, copyOf = null) {
 
   hideErr();
   E('modal-backdrop').classList.add('open');
-  E('f-slug').focus();
+  state.openedPayload = JSON.stringify(collectPayload());   // what an untouched form sends (reloadFromBus)
+  if (!state.refilling) E('f-slug').focus();   // a refill must not pull the caret out of Casey's box
 }
 
 function closeEditor() {
@@ -2022,6 +2042,7 @@ function init() {
     .catch(() => {}) // reference data failures shouldn't block the list
     .then(loadViews);
   loadStats();       // apart from the list: it neither waits for it nor holds it up
+  if (window.YC) YC.refetchOn(['bookingview:*'], reloadFromBus, { busy: () => E('f-save').disabled });
 }
 
 (function waitForParent() {

@@ -470,8 +470,9 @@ async function runCard(el, card) {
         else { let text = ''; try { text = await res.text(); } catch (_) {} let result = null; try { result = text ? JSON.parse(text) : null; } catch (_) { result = text; } settle = { status: 'applied', http_status: res.status, result }; }
         // The sync bus (public/js/yc-sync.js): apiSend's 'response' path returns BEFORE the shell's own sniff, so a card's
         // write would be silent to the case or contact page beside this pane — announce it here, as the shell would have,
-        // with the route's WHOLE answer (the trim below is for the ledger only).
-        try { if (P.YC && typeof P.YC._sniff === 'function') P.YC._sniff(step.method, step.path, settle.result); } catch (_) {}
+        // with the route's WHOLE answer (the trim below is for the ledger only) and the path that was SENT: the proposed one
+        // can hold a $N.field reference, which no matcher knows.
+        try { if (P.YC && typeof P.YC._sniff === 'function') P.YC._sniff(step.method, sendPath, settle.result); } catch (_) {}
         settle.result = trimForLedger(settle.result);   // the ledger keeps 16 KB and the settle refuses 256 KB: shrink STRUCTURALLY, so the server's redaction still sees every key
         if (acknowledged) settle.acknowledged_optout = true;   // the ledger's body_sent gains the flag server-side; Casey is told the send was acknowledged
       } catch (err) {
