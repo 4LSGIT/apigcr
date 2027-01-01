@@ -392,7 +392,8 @@ of them booked, and where they came from.
 opened on, the time, and — only when the page's own address carries them —
 the `?src=` tag, `utm_source`, `utm_medium` and `utm_campaign`, whether the
 visitor arrived from a Google or a Facebook ad (the address carried a `gclid`
-or an `fbclid`), and the host name of the site the visitor came from (for a
+or an `fbclid`, or the `ad=google` / `ad=facebook` a landing page's link
+carries), and the host name of the site the visitor came from (for a
 page built into another website: that website).
 
 **What is never recorded:** the visitor's IP address, their browser, the full
@@ -453,7 +454,8 @@ today and the six days before it, from midnight in the firm's time zone.
 - **Tags and utm values are whatever the visitor's address said.** Anyone can
   open a booking page with an invented tag. Sources with bookings are listed
   first for that reason: a booking cannot be invented by the thousand.
-- **Only booking pages.** Visits to landing pages are not counted yet
+- **Only booking pages are shown here.** A landing page's visits are recorded
+  (chapter 6, "Every live page counts its visits") and have no screen yet
   (`ref/plans.md`, "From the leads arc — L3").
 
 If the counts cannot be loaded, the cells show a dash and the rest of Booking
@@ -1086,7 +1088,8 @@ nothing waits on and whose every failure is swallowed. `visitValues()` builds
 the body from a fixed list of names — `src` (the tag the page already
 resolved: `?src=`, else `<meta name="yc-book-src">`), `utm_source`,
 `utm_medium`, `utm_campaign`, `ad` (`google` when the query has `gclid`, else
-`facebook` when it has `fbclid`) and `ref` (`new URL(document.referrer)
+`facebook` when it has `fbclid`, else the query's own `ad` when it is one of
+those two words — what a landing page's link carries, `lib/pageBeacon.js`) and `ref` (`new URL(document.referrer)
 .hostname`). It reads no other parameter, so `c`, the click ids and the
 address itself cannot be sent. The answer's `v` is kept in the variable
 `visitToken` and used by nothing yet (a later slice sends it with the booking

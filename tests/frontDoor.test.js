@@ -1203,6 +1203,34 @@ describe('through the middleware chain (server.js order)', () => {
       expect(seenHeaders).toEqual([]);      // no handler ran
     });
 
+    // leads L3d: a landing page's own visit report. The page's script sends it with no key of any kind — only the
+    // front door's own headers ride it — and it must be answered on a client's own hostname and refused on a portal host.
+    test('POST /p/<slug>/visit through the front door on a client hostname: answered with no key, stored under that host and the visitor\'s address; a portal host answers 404', async () => {
+      const pageVisitService = require('../services/pageVisitService');
+      const stored = jest.spyOn(pageVisitService, 'recordVisit').mockResolvedValue('V'.repeat(22));
+      seedPublicHosts([...HOST_ROWS, { id: 9, hostname: 'go.client.example', role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: 7 }]);
+      try {
+        const post = (host, extra = {}) => call('svc-1.run.app', '/p/mypage/visit', {
+          method: 'POST', body: JSON.stringify({ src: 'ad-1' }),
+          headers: { 'content-type': 'application/json', 'x-original-host': host, [CIP]: '198.51.100.91', 'x-forwarded-for': '10.9.9.9', ...door, ...extra },
+        });
+        const r = await post('go.client.example');
+        expect([r.status, r.json, r.headers['cache-control']]).toEqual([200, { v: 'V'.repeat(22) }, 'no-store']);
+        expect(stored).toHaveBeenCalledTimes(1);
+        expect(stored.mock.calls[0][1]).toEqual({ kind: 'page', targetId: 1, host: 'go.client.example', body: { src: 'ad-1' }, ip: '198.51.100.91', userAgent: undefined });
+        // the firm's own public host, the same
+        expect((await post('4lsg.com')).status).toBe(200);
+        expect(stored.mock.calls[1][1]).toMatchObject({ kind: 'page', host: '4lsg.com' });
+        // a portal host serves the portal and nothing else
+        const portal = await post('portal.vmc.example');
+        expect([portal.status, portal.text]).toEqual([404, 'Not Found']);
+        expect(stored).toHaveBeenCalledTimes(2);
+        // not through the front door: enforce refuses it like any other path
+        refused(await call('go.client.example', '/p/mypage/visit', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }), 403, 'Forbidden');
+        expect(stored).toHaveBeenCalledTimes(2);
+      } finally { stored.mockRestore(); }
+    });
+
     test.each([
       ['POST', '/process-jobs', 'JOBS'], ['GET', '/process-jobs', 'JOBS'], ['POST', '/mailbox-ingest', 'MAILBOX'],
       ['POST', '/process-job/41', 'JOB'], ['POST', '/process-domain-event/42', 'DOMAINEVENT'],

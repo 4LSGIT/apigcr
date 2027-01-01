@@ -151,7 +151,7 @@ describe('lib/pageVisit — what a page may say about a visit', () => {
       src: 'site-a', utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'spring sale_2026', ref_host: 'www.example.com', ad: 'google',
     });
     expect(PV.cleanVisit({ ad: 'facebook' }).ad).toBe('facebook');
-    expect(PV.KINDS).toEqual(['booking']);
+    expect(PV.KINDS).toEqual(['booking', 'page']);   // 'page' since leads L3d
   });
 
   test('anything that is not an object is an empty report: six nulls, never a throw', () => {
@@ -384,7 +384,7 @@ describe('the client address and the user agent are stored nowhere', () => {
   });
 
   test('recordVisit refuses a kind it does not know and a target that is not a row id — a caller\'s bug, before any statement', async () => {
-    for (const bad of [{ kind: 'page', targetId: 7 }, { kind: ['booking'], targetId: 7 }, { kind: 'booking', targetId: 0 }, { kind: 'booking', targetId: '7' }, { kind: 'booking', targetId: [7] }, { kind: 'booking', targetId: 1.5 }]) {
+    for (const bad of [{ kind: 'video', targetId: 7 }, { kind: ['booking'], targetId: 7 }, { kind: ['page'], targetId: 7 }, { kind: 'booking', targetId: 0 }, { kind: 'booking', targetId: '7' }, { kind: 'booking', targetId: [7] }, { kind: 'booking', targetId: 1.5 }]) {
       await expect(svc.recordVisit(world.db, { ...bad, host: '', body: {}, ip: '203.0.113.9', userAgent: '' })).rejects.toThrow(/recordVisit/);
     }
     expect(world.sent).toEqual([]);

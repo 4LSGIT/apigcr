@@ -170,6 +170,45 @@ See **YisraForms → Part 15, External Forms** for the full picture.
 A page that isn't **Live** returns a 404 to the public, even though it's in the
 manager. Flip it to Live before sharing.
 
+### Every live page counts its visits
+
+A live page is sent out with one small script of ours added at its very top.
+You do not put it in the page and it is not in the HTML you edit; the manager's
+preview does not run it. It does two things.
+
+**It reports one visit each time the page is opened** — at `/p/<slug>`, at the
+page's own root address, or at any address you gave it, on whichever of the
+firm's names (or a client's own domain) served it. What is kept is what is kept
+for a booking page: which page, the host name it was opened on, the time, and —
+only when the page's own address carries them — the `?src=` tag, `utm_source`,
+`utm_medium`, `utm_campaign`, whether the visitor came from a Google or a
+Facebook ad (the address carried a `gclid` or an `fbclid`), and the host name of
+the site they came from. Never the visitor's IP address or browser, never a full
+address, never the ad's click id, never anything that says who the visitor is.
+A link preview or a robot that runs no script is not counted. The numbers are
+stored now; a screen that shows them per page is still to come.
+
+**It carries the page's source into a booking.** When a visitor arrives with a
+tag or utm values (an ad link such as `…/offer?src=fb-jan&utm_source=facebook`)
+the script adds those same values to the page's links and frames that lead to a
+booking page on the same site — `/book/<name>` and `/b/<name>`. So a visitor who
+clicks through books with that source, and the appointment's "Came from" shows
+it. An ad click travels as the word `ad=google` or `ad=facebook`, never the
+click id. A value the link already has is kept, a personal link's `c` is never
+touched, and a link to another site is left alone.
+
+- **A booking form at its own address** (say `/booknow`) cannot be told from any
+  other link, so mark it: `<a href="/booknow" data-yc-carry>Book now</a>`. The
+  same attribute works on an `<iframe>`.
+- **Write booking links without the host** (`/book/consult`, not
+  `https://4lsg.com/book/consult`), so the page works on every name it is
+  served on. A link that names another host is another site to the script.
+- **A page that is not counted:** one whose opening lines are malformed (a
+  comment or an `<html>` / `<head>` tag that never closes) is sent exactly as
+  stored, with no script. A page that sets its own
+  `Content-Security-Policy` in a `<meta>` tag and forbids inline scripts stops
+  the script in the browser: such a page is not counted and carries nothing.
+
 ### Built-in spam protection
 
 Each page has a hidden honeypot field and a per-visitor rate limit. Obvious bot

@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-31T17:47:51.326Z_  
-_957 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 376, PUT: 45, _ALL: 2_
+_Generated 2027-01-01T00:50:36.428Z_  
+_958 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 377, PUT: 45, _ALL: 2_
 
 ## Global middleware chain
 
@@ -1044,6 +1044,7 @@ _957 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 376, PUT: 45, _ALL:
 |--------|------|-------------|---------|
 | GET | `/p/:slug` | — | — |
 | POST | `/p/:slug` | — | — |
+| POST | `/p/:slug/visit` | — | — |
 
 ## /p,
 
@@ -1222,4 +1223,4 @@ _957 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 376, PUT: 45, _ALL:
 
 ---
 
-_957 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 376, PUT: 45, _ALL: 2_
+_958 routes total — DELETE: 75, GET: 398, PATCH: 61, POST: 377, PUT: 45, _ALL: 2_

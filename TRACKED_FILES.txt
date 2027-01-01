@@ -177,6 +177,7 @@ lib/multipartBody.js
 lib/noteLimits.js
 lib/operatorNotice.js
 lib/ownPassword.js
+lib/pageBeacon.js
 lib/pageBrand.js
 lib/pageVisit.js
 lib/parseName.js
@@ -2667,6 +2668,8 @@ tests/leadsL3c.booking.test.js
 tests/leadsL3c.migrate.test.js
 tests/leadsL3c.mysql.test.js
 tests/leadsL3c.pages.test.js
+tests/leadsL3d.mysql.test.js
+tests/leadsL3d.page.test.js
 tests/leadsService.mysql.test.js
 tests/leadsService.test.js
 tests/leadsUi.test.js

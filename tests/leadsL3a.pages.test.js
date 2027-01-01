@@ -308,7 +308,7 @@ describe('where the answer is kept', () => {
     expect(start).toBeGreaterThan(0);
     const body = RAW.slice(start, end);
     const read = [...body.matchAll(/qs\.(?:get|has)\('([^']+)'\)/g)].map((m) => m[1]).sort();
-    expect(read).toEqual(['fbclid', 'gclid', 'utm_campaign', 'utm_medium', 'utm_source']);
+    expect(read).toEqual(['ad', 'fbclid', 'gclid', 'utm_campaign', 'utm_medium', 'utm_source']);   // `ad`: the word a landing page's link carries (leads L3d)
     expect(body).not.toMatch(/location|\btoken\b|qs\.toString|qs\.entries|qs\.forEach|for \(|\.href|\.search/);
     expect(body.match(/document\.referrer/g)).toHaveLength(2);
     expect(body).toContain("new URL(document.referrer).hostname");

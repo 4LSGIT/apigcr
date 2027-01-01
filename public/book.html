@@ -414,7 +414,8 @@
   // firm can count visits to its booking pages and where they came from. It
   // sends a FIXED list of values and nothing else: the attribution tag, the
   // three utm_ values of this page's own address, 'google' / 'facebook' when
-  // that address carries a gclid / fbclid (never the id), and the HOST NAME
+  // that address carries a gclid / fbclid (never the id) or says ad=google /
+  // ad=facebook (what a landing page's link carries), and the HOST NAME
   // of the page the visitor came from. Never the contact token (?c=), never
   // this page's address or its query string. Nothing waits for it and nothing
   // is shown: a report that fails changes nothing on the page. The answer's
@@ -433,6 +434,8 @@
     put('utm_campaign', qs.get('utm_campaign'));
     if (qs.has('gclid')) out.ad = 'google';
     else if (qs.has('fbclid')) out.ad = 'facebook';
+    // a link from a landing page carries the word, never the id (lib/pageBeacon.js)
+    else { var adWord = qs.get('ad'); if (adWord === 'google' || adWord === 'facebook') out.ad = adWord; }
     try {
       if (document.referrer) put('ref', new URL(document.referrer).hostname);
     } catch (e) { /* not an address: no referrer is sent */ }

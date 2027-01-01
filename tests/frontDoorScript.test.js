@@ -6559,6 +6559,11 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
     test('landingAllowed: the two lines the copy holds stand in the source as copied; the last step is the dead end', () => {
       const allow = fnOf(src, 'function landingAllowed(req) {');
       expect(allow).toContain("if (p === '/api/manage-config')      return isRead;");
+      // a landing page's visit report (leads L3d): a POST and nothing else, tested BEFORE the /p/ line that would admit a read
+      expect(allow).toContain("if (PAGE_VISIT_RE.test(p))           return m === 'POST';");
+      expect(allow.indexOf('if (PAGE_VISIT_RE.test(p))')).toBeLessThan(allow.indexOf("if (p === '/p' || p === '/p/' || p.startsWith('/p/'))"));
+      expect(src).toContain('const PAGE_VISIT_RE = /^\\/p\\/[^/]+\\/visit$/;');
+      expect(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'front-door', 'stubCloudflareApi.js'), 'utf8')).toContain('const PAGE_VISIT_RE = /^\\/p\\/[^/]+\\/visit$/;');
       expect(allow).toContain("if (p === FRONT_DOOR_DIAG)           return (isRead || m === 'POST') && frontDoor.isFromFrontDoor(req);");
       expect(src).toContain("if (req.method === 'GET' || req.method === 'HEAD') return deadPage(res, { to });");
       expect(src).toContain("if (req.method === 'POST') return deadPage(res, { post: true, to });");
@@ -6589,6 +6594,13 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
       expect(a('GET', '/x', { deadUrl: '/relative' })).toMatchObject({ status: 404 });
       expect(a('DELETE', '/x')).toMatchObject({ status: 405, headers: { allow: 'GET, HEAD, POST', 'cache-control': 'no-store' } });
       expect(a('GET', '/api/manage-config?x=1')).toBe(null);
+      // the visit report of a landing page: the POST goes through, with no key and from anyone; nothing else at the path does
+      expect(a('POST', '/p/a-page/visit')).toBe(null);
+      expect(a('POST', '/p/a-page/visit', { fromFrontDoor: false })).toBe(null);
+      expect(a('GET', '/p/a-page/visit')).toMatchObject({ status: 404 });
+      expect(a('POST', '/p/a-page/visit/x')).toMatchObject({ status: 404 });
+      expect(a('POST', '/p/a-page')).toMatchObject({ status: 404 });
+      expect(S.portalHostAnswer('POST', '/p/a-page/visit')).toMatchObject({ status: 404, text: 'Not Found' });
       expect(a('POST', '/api/manage-config')).toMatchObject({ status: 404 });
       expect(a('GET', '/api/manage-config/x')).toMatchObject({ status: 404 });
       expect(a('GET', FD.DIAG)).toBe(null);
@@ -8035,6 +8047,7 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
   // One row for a request the allowlist serves: [the condition of its line, method, path, query (or '')].
   // EVERY line of the allowlist has at least one row, and every row's URL is covered by a route — or is EXEMPT below.
   const ROWS = [
+    ['PAGE_VISIT_RE.test(p)', 'POST', '/p/a-page/visit', ''],
     ["p === '/p' || p === '/p/' || p.startsWith('/p/')", 'GET', '/p', ''],
     ["p === '/p' || p === '/p/' || p.startsWith('/p/')", 'GET', '/p/', ''],
     ["p === '/p' || p === '/p/' || p.startsWith('/p/')", 'GET', '/p/a-page', '?utm_source=x'],
@@ -8102,6 +8115,7 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
   // `=`): a condition's own text does not move when the regex behind its name is WIDENED, and what it then serves may
   // be a path no route covers. The inline `/^\/r\/…/` is part of its condition's text, pinned with the lines.
   const NAMED = {
+    PAGE_VISIT_RE: String.raw`/^\/p\/[^/]+\/visit$/`,
     F_ROUTE_RE: String.raw`/^\/f\/[^/]+$/`,
     HOOK_FILE_RE: String.raw`/^\/forms\/hooks\/[a-zA-Z0-9_-]{1,80}\.js$/`,
     BOOK_ROUTE_RE: String.raw`/^\/(?:book|b)\/[^/]+$/`,
@@ -8156,8 +8170,8 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
   test('the allowlist\'s lines, pinned: a line added to or changed in routes/pageLanding.js landingAllowed fails here, and the message says what to do', () => {
     // the conditions as they stand — a text snapshot, so a NEW line (a new kind of public link) cannot land without its route
     expect(conditionsOf(LANDING_SRC)).toEqual([...new Set(ROWS.map((r) => r[0]))]);
-    expect(conditionsOf(LANDING_SRC)).toHaveLength(37);
-    expect(returnLinesOf(LANDING_SRC)).toHaveLength(38);
+    expect(conditionsOf(LANDING_SRC)).toHaveLength(38);
+    expect(returnLinesOf(LANDING_SRC)).toHaveLength(39);
     expect(drift(LANDING_SRC)).toEqual([]);
     // the guard bites — a line added to a copy of the source, with and without a route that would carry it
     const FAV = "  if (p === '/favicon.ico')            return isRead;";
@@ -8176,7 +8190,7 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
 
   test('the named regexes behind the lines, pinned: one WIDENED in routes/pageLanding.js fails here with the same "add the route or the exemption" message', () => {
     expect(namesOf(LANDING_SRC)).toEqual(Object.keys(NAMED));
-    expect(Object.keys(NAMED)).toHaveLength(25);
+    expect(Object.keys(NAMED)).toHaveLength(26);
     for (const n of Object.keys(NAMED)) expect([n, declOf(LANDING_SRC, n)]).toEqual([n, NAMED[n]]);
     // the pinned text is the regex the app runs, not a comment beside it
     const live = require('../routes/pageLanding');

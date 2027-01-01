@@ -95,18 +95,21 @@ function portalHostAnswer(method, rawUrl, { fromFrontDoor = true, publicHost = n
 // [src routes/pageLanding.js: deadPage — `Cache-Control: no-store`, then a 302 (303 for a POST) to the site when it is
 //  an http(s) URL, else 404 text "Not found"; landingAllowed — `/api/manage-config` for a read, the diagnostic path only
 //  for a request the front door sent; the host middleware's last step — 405 for any other method]. A copy of the DEAD
-//  END only: of the allowlist, the three lines `prove` asks are here and no other, so any other path is answered as dead
-//  whether or not the app would serve it. tests/frontDoorScript.test.js reads that file and fails when a copied line
+//  END only: of the allowlist, the three lines `prove` asks are here, and the line of a landing page's visit report
+//  (`PAGE_VISIT_RE`, a POST and nothing else — the page's own script sends it with no key), and no other, so any other
+//  path is answered as dead whether or not the app would serve it. tests/frontDoorScript.test.js reads that file and fails when a copied line
 //  no longer stands there.
 //  `canonical` = the primary of a host whose row has redirect_to_primary = 1 (a FIRM's `www`): the host middleware's
 //  step 1 answers a GET / HEAD there with a 302 to the same URL on that primary, `no-store`, AFTER it has taken the
 //  allowlist's decision and BEFORE it acts on it — so the allowlisted reads are redirected too, and a POST is not.
+const PAGE_VISIT_RE = /^\/p\/[^/]+\/visit$/;
 function landingHostAnswer(method, rawUrl, { fromFrontDoor = true, deadUrl = null, canonical = null } = {}) {
   const q = rawUrl.indexOf('?');
   const p = q >= 0 ? rawUrl.slice(0, q) : rawUrl;
   const isRead = method === 'GET' || method === 'HEAD';
   if (canonical && isRead) return { status: 302, text: '', headers: { 'cache-control': 'no-store', location: 'https://' + canonical + rawUrl } };
-  if (p === '/api/manage-config') { if (isRead) return null; }
+  if (PAGE_VISIT_RE.test(p)) { if (method === 'POST') return null; }
+  else if (p === '/api/manage-config') { if (isRead) return null; }
   else if (p === '/theme.css') { if (isRead) return null; }
   else if (p === FRONT_DOOR_DIAG) { if ((isRead || method === 'POST') && fromFrontDoor) return null; }
   if (!isRead && method !== 'POST') return { status: 405, text: 'Method Not Allowed', headers: { allow: 'GET, HEAD, POST', 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' } };
@@ -380,6 +383,8 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     }
     // ── the stand-in for the app itself (the origin URL is proven before it is stored) ──
     if (p === '/api/version') return { status: 200, body: { commit: appCommit }, raw: true };
+    // [src routes/pageLanding.js POST /p/:slug/visit + visitAnswer: ONE answer whatever the slug names — 200, no-store, { v: <22 characters> }; no key is read]
+    if (PAGE_VISIT_RE.test(p) && method === 'POST') return { status: 200, body: { v: 'A'.repeat(22) }, raw: true, headers: { 'cache-control': 'no-store' } };
     // [src routes/api.readonly.js frontDoorEcho + frontDoorSeen: the fields and where each comes from; the key gate answers 401 first]
     if (p === '/api/readonly/front-door' && app.on && headers['x-readonly-api-key'] === app.on.key && (method === 'GET' || method === 'POST')) {
       const a = app.on;

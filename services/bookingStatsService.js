@@ -45,7 +45,8 @@
 // inverse of the function that wrote it — never by string functions in SQL.
 //
 // EVERY RESULT IS BOUNDED. src, the utm values and the referring host come
-// from the visitor's own address bar (ad is one of two words, lib/pageVisit.js), so one visitor can make as many
+// from the visitor's own address bar (ad is one of two words, lib/pageVisit.js; the served host is a
+// header any client can set while front_door_mode is off), so one visitor can make as many
 // distinct values as the limiter lets through. Per view: at most SOURCE_FETCH
 // tags are read and SOURCE_ROWS listed, TOP_VALUES of each other value, the
 // remainder in one "other" number. The bookings by source are read up to
@@ -60,9 +61,12 @@ const DEFAULT_DAYS = 30;
 const KIND = 'booking';
 const SOURCE_FETCH = 50;            // tags read per view, by visits
 const SOURCE_ROWS = 10;             // tags listed per view
-const TOP_VALUES = 10;              // of each utm value, of the referring host and of the ad click, per view
+const TOP_VALUES = 10;              // of each utm value, of the referring host, of the ad click and of the served host, per view
 const BOOKING_SOURCE_ROWS = 2000;   // (view, appt_source) groups read
-const VALUE_DIMS = ['utm_source', 'utm_medium', 'utm_campaign', 'ref_host', 'ad'];
+// `host` is the host name the page was SERVED on (page_visits.host): the firm's
+// own names and a client's own domain attached as a hostname. NULL ("none") =
+// the request named no host that reads as one.
+const VALUE_DIMS = ['utm_source', 'utm_medium', 'utm_campaign', 'ref_host', 'ad', 'host'];
 
 // The one definition of ?days=. A request value is TEXT before it is anything
 // else: an array, an object or a number is not a string of digits.

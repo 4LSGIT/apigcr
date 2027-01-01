@@ -6,6 +6,11 @@
  *
  * PUBLIC (no auth):
  *   GET  /p/:slug   — serve a live page's stored HTML. Draft/missing → 404.
+ *   POST /p/:slug/visit — the page's own report of ONE visit (leads L3d):
+ *                     the script servePage adds to every served page
+ *                     (lib/pageBeacon.js) posts it. Stored by
+ *                     services/pageVisitService.js as kind 'page'. ALWAYS
+ *                     200 { v: <22 characters> } — see the route.
  *   POST /p/:slug   — accept a form submission, QUEUE it for the page's
  *                     YisraHook (the ack-first receiver's record + doorbell,
  *                     no HTTP self-call — see queueSubmission), then
@@ -74,6 +79,11 @@ const taskQueue = require('../lib/taskQueue');
 const publicHosts = require('../lib/publicHosts');
 const frontDoor = require('../lib/frontDoor');
 const tenantDb = require('../lib/tenantDb');
+const pageBeacon = require('../lib/pageBeacon');
+const pageVisitService = require('../services/pageVisitService');
+const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
+const { generateToken } = require('../lib/token');
+const { alert } = require('../lib/alerting');
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -175,11 +185,17 @@ async function brandDeadUrl(db, host, reqPath) {
   }
 }
 
+// THE one place a page's HTML leaves the app: GET /p/:slug, a root slug and an
+// address (servePin) all end here — only ever with a LIVE page (a draft is a
+// dead end on every path, and the Page Manager's preview reads the stored
+// HTML through the staff API, never through here). The page goes out with its
+// visit script added (lib/pageBeacon.js inject: the stored HTML itself when
+// its opening is not read, and never twice).
 function servePage(res, page) {
   res.status(200)
     .set('Content-Type', 'text/html; charset=utf-8')
     .set('Cache-Control', 'no-cache')
-    .send(page.html);
+    .send(pageBeacon.inject(page.html, page.slug));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -363,6 +379,83 @@ router.get('/p/:slug', async (req, res) => {
   }
 });
 
+// ─────────────────────────────────────────────────────────────
+// POST /p/:slug/visit — one visit to a landing page (leads L3d)
+//
+// The twin of POST /api/book/:slug/visit (routes/booking.js): the page's own
+// script reports once per load (lib/pageBeacon.js), and the visit is stored
+// as kind 'page' with the page's id — the host name it was served on, the
+// time, and where the visitor came from as the page's own address said it
+// (lib/pageVisit.js cleanVisit; never an address, a user agent, a full URL
+// or a click id).
+//
+// ONE ANSWER, always: 200 { v: <22 characters> }, no-store — a counted visit,
+// an unknown slug, a draft, a body that is too long, a limited client and a
+// failed write all read the same, so the route tells nobody which pages
+// exist. A failed write raises the one warning alert a day the booking
+// page's route raises (page_visit_write_failed).
+//
+// The slug is in the PATH because an address (acme.com/offer) does not say
+// which page it serves; the script is told its page's slug by the server. A
+// live page's slug is no secret: /p/<slug> serves it on every public host.
+// Three segments, so POST /p/:slug (the form submit) never sees it. Under
+// /p/ on purpose: a brand's host on someone else's site already routes that
+// prefix to the app (scripts/front-door/lib.js PUBLIC_ROUTE_PATHS).
+// req.params.slug is a string by construction; the body is judged value by
+// value in lib/pageVisit.js before anything reaches SQL.
+// ─────────────────────────────────────────────────────────────
+const VISIT_BODY_MAX = 2048;                          // what a report may announce (routes/booking.js)
+const visitLimited = makeLimiter(60 * 1000, 30);      // visit reports — their own bucket, the booking page's numbers
+
+/** The one answer of the visit route. `token` — the stored visit's; absent, a fresh one that names nothing. */
+function visitAnswer(res, token) {
+  return res.status(200).set('Cache-Control', 'no-store').json({ v: token || generateToken() });
+}
+
+router.post('/p/:slug/visit', async (req, res) => {
+  try {
+    if (visitLimited(getClientIp(req))) return visitAnswer(res);
+    const announced = Number(req.headers['content-length']);
+    if (announced > VISIT_BODY_MAX) return visitAnswer(res);
+    const slug = String(req.params.slug || '').toLowerCase();
+    if (!pageService.SLUG_RE.test(slug)) return visitAnswer(res);
+    const page = await pageService.getPageBySlug(req.db, slug);
+    if (!page || page.status !== 'live') return visitAnswer(res);
+    const targetId = Number(page.id);
+    if (!Number.isInteger(targetId) || targetId <= 0) return visitAnswer(res);
+    let token = null;
+    try {
+      token = await pageVisitService.recordVisit(req.db, {
+        kind: 'page',
+        targetId,
+        host: String(effectiveHost(req) || ''),
+        body: req.body,
+        ip: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+    } catch (err) {
+      // One row a day, however many visits fail and on whichever kind of page
+      // (the booking route's dedup_key): a warning, never a page.
+      const day = new Date().toISOString().slice(0, 10);
+      Promise.resolve(alert(req.db, {
+        source: 'app', kind: 'page_visit_write_failed', severity: 'warning',
+        group_key: 'page_visit_write_failed',
+        dedup_key: `page_visit_write_failed:${day}`,
+        title: 'Landing page visits are not being counted',
+        message:
+          `A visit to the landing page "${page.slug}" could not be stored (${err.code || ''} ${String(err.message).slice(0, 200)}). ` +
+          'The page is served as before; visits go uncounted until this is fixed. ' +
+          'If the tables page_visits / page_visit_salts do not exist: node scripts/leadsL3aMigrate.js. ' +
+          'One alert a day, however many visits fail.',
+      })).catch(() => {});
+    }
+    return visitAnswer(res, token);
+  } catch (err) {
+    console.error('[POST /p/:slug/visit]', err.message);
+    return visitAnswer(res);
+  }
+});
+
 router.post('/p/:slug', async (req, res) => {
   try {
     const page = await pageService.getPageBySlug(req.db, req.params.slug);
@@ -399,6 +492,7 @@ router.post('/p/:slug', async (req, res) => {
 //
 // ON A LANDING HOST only the public allowlist responds:
 //   /p, /p/:slug (GET/POST)      — landing pages (prefix form)
+//   /p/:slug/visit (POST)        — a landing page's visit report (leads L3d)
 //   /:slug (GET/HEAD/POST)       — landing pages at ROOT paths (the pretty
 //                                  URL: 4lsg.com/mypage). Allowlist wins on
 //                                  collision; slug shape = SLUG_RE, two
@@ -651,6 +745,7 @@ const BOOK_ROUTE_RE     = /^\/(?:book|b)\/[^/]+$/;                     // shell 
 const API_BOOK_GET_RE   = /^\/api\/book\/[^/]+\/(?:config|contact|slots|calendar\.ics)$/;
 const API_BOOK_POST_RE  = /^\/api\/book\/[^/]+$/;                     // the booking pipeline
 const API_BOOK_VISIT_RE = /^\/api\/book\/[^/]+\/visit$/;              // the page's visit report (leads L3a)
+const PAGE_VISIT_RE = /^\/p\/[^/]+\/visit$/;                           // a landing page's visit report (leads L3d)
 const FRONT_DOOR_DIAG   = '/api/readonly/front-door';
 const M_ROUTE_RE        = /^\/m(?:\/[^/]*)?$/;                        // /m, /m/, /m/:token
 const API_M_GET_RE      = /^\/api\/m\/[^/]+(?:\/(?:slots|calendar\.ics))?$/;
@@ -795,6 +890,10 @@ function landingAllowed(req) {
   const p = req.path;
   const m = req.method;
   const isRead = m === 'GET' || m === 'HEAD';
+  // A landing page's visit report (leads L3d, POST /p/:slug/visit below): the
+  // page's own POST, to the origin that served it. BEFORE the /p/ line, which
+  // would admit a read of it too: the path answers a POST and nothing else.
+  if (PAGE_VISIT_RE.test(p))           return m === 'POST';
   if (p === '/p' || p === '/p/' || p.startsWith('/p/')) return isRead || m === 'POST';
   if (F_ROUTE_RE.test(p))              return isRead;
   if (p === '/forms/render.html')      return isRead;

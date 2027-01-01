@@ -241,9 +241,9 @@ describe('GET /api/booking-views/stats — what is bound', () => {
     expect(paramsOf(db, 'bookings')).toEqual([SINCE]);
     expect(paramsOf(db, 'bookingSources')).toEqual([SINCE, 2000]);
     expect(paramsOf(db, 'dims')).toEqual([
-      'booking', SINCE, 51, 'booking', SINCE, 11, 'booking', SINCE, 11, 'booking', SINCE, 11, 'booking', SINCE, 11, 'booking', SINCE, 11,
+      'booking', SINCE, 51, 'booking', SINCE, 11, 'booking', SINCE, 11, 'booking', SINCE, 11, 'booking', SINCE, 11, 'booking', SINCE, 11, 'booking', SINCE, 11,
     ]);
-    expect(svc.VALUE_DIMS).toEqual(['utm_source', 'utm_medium', 'utm_campaign', 'ref_host', 'ad']);
+    expect(svc.VALUE_DIMS).toEqual(['utm_source', 'utm_medium', 'utm_campaign', 'ref_host', 'ad', 'host']);   // host: leads L3d
     expect(paramsOf(db, 'views')).toBeUndefined();
     expect([svc.SOURCE_FETCH, svc.SOURCE_ROWS, svc.TOP_VALUES, svc.BOOKING_SOURCE_ROWS]).toEqual([50, 10, 10, 2000]);
   });
@@ -279,6 +279,9 @@ describe('GET /api/booking-views/stats — the answer', () => {
         { dim: 'utm_medium', view_id: 1, val: null, n: 40 },
         { dim: 'ad', view_id: 1, val: 'google', n: 6 },
         { dim: 'ad', view_id: 1, val: null, n: 34 },
+        { dim: 'host', view_id: 1, val: 'go.client.example', n: 12 },
+        { dim: 'host', view_id: 1, val: 'firm.example', n: 27 },
+        { dim: 'host', view_id: 1, val: null, n: 1 },
         { dim: 'src', view_id: 2, val: 'site-a', n: 2 },
         { dim: 'src', view_id: 77, val: 'ghost', n: 9 },
       ],
@@ -317,18 +320,21 @@ describe('GET /api/booking-views/stats — the answer', () => {
           utm_campaign: { none: 0, top: [], other: 40 },
           ref_host: { none: 0, top: [{ value: 'a.example', visits: 3 }, { value: 'b.example', visits: 3 }], other: 34 },
           ad: { none: 34, top: [{ value: 'google', visits: 6 }], other: 0 },
+          host: { none: 1, top: [{ value: 'firm.example', visits: 27 }, { value: 'go.client.example', visits: 12 }], other: 0 },
         },
         {
           id: 2, slug: 'mediate', visits: 2, visitor_days: 2, bookings: 0,
           sources: { none: { visits: 0, bookings: 0 }, rows: [{ src: 'site-a', visits: 2, bookings: 0 }], other: { visits: 0, bookings: 0 } },
           utm_source: { none: 0, top: [], other: 2 }, utm_medium: { none: 0, top: [], other: 2 },
           utm_campaign: { none: 0, top: [], other: 2 }, ref_host: { none: 0, top: [], other: 2 }, ad: { none: 0, top: [], other: 2 },
+          host: { none: 0, top: [], other: 2 },
         },
         {
           id: 3, slug: 'old', visits: 0, visitor_days: 0, bookings: 1,
           sources: { none: { visits: 0, bookings: 1 }, rows: [], other: { visits: 0, bookings: 0 } },
           utm_source: { none: 0, top: [], other: 0 }, utm_medium: { none: 0, top: [], other: 0 },
           utm_campaign: { none: 0, top: [], other: 0 }, ref_host: { none: 0, top: [], other: 0 }, ad: { none: 0, top: [], other: 0 },
+          host: { none: 0, top: [], other: 0 },
         },
       ],
     });

@@ -1,7 +1,9 @@
 // services/pageVisitService.js
 //
 // One visit to a public page, counted (leads L3a). Written by
-// POST /api/book/:slug/visit (routes/booking.js) and by nothing else. Read by
+// POST /api/book/:slug/visit (routes/booking.js) for a booking page and by
+// POST /p/:slug/visit (routes/pageLanding.js, leads L3d) for a landing page,
+// and by nothing else. Read by
 // the staff view of the counts (leads L3b, services/bookingStatsService.js)
 // and, since leads L3c, by the booking POST: a booking whose page names its
 // visit stores a copy of it on the appointment (findBookingVisit, below) and
@@ -73,7 +75,7 @@ async function visitorDayHash(db, { ip, userAgent }) {
 
 // Store one visit. → the row's token.
 //   kind      one of lib/pageVisit.js KINDS (anything else throws — a caller's bug)
-//   targetId  the row visited (booking_views.id)
+//   targetId  the row visited (booking_views.id; pages.id for kind 'page')
 //   host      the host name the page was served on, or '' — kept only when it
 //             reads as a bare host name (in front-door mode off it is a header
 //             any client can set)

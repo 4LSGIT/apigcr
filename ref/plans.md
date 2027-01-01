@@ -5304,9 +5304,8 @@ appointment came from"). The rest:
     day: `CONVERT_TZ(visited_at, '+00:00', ?)` with the zone bound) is a chart or a table
     of its own; visitors per firm day would count a visitor twice across UTC midnight
     (`visitor_day_hash` is per UTC day) — say so on the screen or count by UTC day.
-  - **Landing pages.** Page Manager has no counts: a landing page's visits are not
-    recorded until L3d. When they are, the same service shape (`kind`, `target_id`) reads
-    them; a booking made after a landing page is L3c's link, not a second count.
+  - **Landing pages.** Page Manager has no counts (L3d-2, below). A landing page's visits
+    are recorded as `kind = 'page'`; `bookingStatsService` reads `kind = 'booking'` only.
   - **The share is a comparison, not a conversion rate.** Bookings and visits are counted
     apart, so it can pass 100% (bookings from before visits were counted, a blocked
     report, a visit before the window). L3c's link makes an exact "visits that booked"
@@ -5337,13 +5336,43 @@ appointment came from"). The rest:
     pins `attribution` to null after the spread; `intake`, `hook_event`,
     `hook_rescheduled_from` and `appt_view_id` are still settable by a staff body (since
     L2a and before). Pin them the same way, or pass a named list.
-  - **The column comments of `page_visits.appt_id`** still say it is unused until L3c; a
-    COMMENT-only migration when the table is next touched (L3d or L3e).
-- **L3d — landing pages and the embedding site.** `kind = 'page'` (`lib/pageVisit.js`
-  `KINDS`, `target_id` = `pages.id`) with its own report from the `/p/` page, on a path a
-  brand's host on someone else's site already routes (`/p/*`), and the embed's own context
-  (which page of the firm's site holds the booking box — today only its host, as
-  `ref_host`).
+  - **The column comments of `page_visits`.** `appt_id` still says it is unused until
+    L3c; `kind` and `target_id` name only a booking page, and the table's own comment only
+    the booking page's route, though a landing page's visit is stored there too
+    (`kind = 'page'`, `target_id` = `pages.id`). One COMMENT-only migration, per tenant.
+- **L3d-2 — a landing page's numbers, on a screen.** The visits are stored
+  (`kind = 'page'`, `target_id` = `pages.id`; `routes/pageLanding.js` `POST /p/:slug/visit`)
+  and the served host is a value of a booking view's counts (`host` in
+  `bookingStatsService` `VALUE_DIMS`); neither is shown. To build: a read for pages in the
+  shape of `bookingStatsService` (visits, visitor-days and the same value lists per page,
+  over the firm's window), its route beside the pages API, a Visits column and a Sources
+  dialog in Page Manager, and a "By host" list in both dialogs — which is where a page on a
+  client's own domain shows apart from the same page on the firm's. With its own survey.
+- **Left out of L3d-1.**
+  - **From a page's visit to the booking.** The carry puts the page's `src` / `utm_` /
+    `ad` on the booking link, so the booking page's own visit — and the appointment's
+    attribution — names the source. It does not name the PAGE: a `page_visits` row of kind
+    `page` and the booking visit that followed are two rows with nothing between them
+    (the same visitor-day hash on the same day, which is not a link). A `from` value on
+    the carried link (the page's visit token) stored on the booking visit would make
+    "visits to this page that booked" exact; it is a column, a comment and a line in
+    `cleanVisit`.
+  - **A booking address is not recognised by the script.** `/book/<slug>` and `/b/<slug>`
+    are; an address (`/booknow`) carries only when the author marks the link
+    `data-yc-carry`. The served page could be told its host's booking addresses
+    (`hostRouteService`'s cache holds them) at the price of listing them in every page.
+  - **A framed booking page and the rewrite.** The script changes a frame's address as the
+    frame is added to the document, before its first load can answer, so the framed page
+    loads once. That is the browser's behaviour, checked by reading and not by a test
+    (jsdom navigates no frame): prove it once in headless Chromium.
+  - **A page behind its own `<meta>` Content-Security-Policy** that forbids inline scripts
+    is not counted. Serving the script as a file would need a path on the landing
+    allowlist and a route on every brand host routed by path, before the deploy.
+  - **One alert for both kinds of page.** `page_visit_write_failed` is one row
+    a day for booking pages and landing pages together; its title is whichever failed
+    first.
+  - **The embedding site's page.** Which page of the firm's site holds a booking box is
+    still only its host (`ref_host`).
 - **L3e — retention and reports.** `page_visits` grows by one row per page load and nothing
   deletes: a purge by age (decide the age with Fred), run from a scheduled job.
   Then the two tables' place in `lib/reportSchema/manifest.js` (`page_visits` yes,

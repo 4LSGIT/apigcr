@@ -145,7 +145,7 @@ body. Governing migrations in `ref/migrations/`.*
   judge of what a page may say. Invariants: (1) **the privacy contract is the schema** —
   `page_visits` has no column for an IP, a user agent, a URL, a click id or a contact, the
   page reads a FIXED list of names from its own address (`src`, three `utm_`, `gclid` /
-  `fbclid` as a flag, the referrer's HOST) and never `c`; a new stored value is a column, a
+  `fbclid` as a flag or the word in `ad`, the referrer's HOST) and never `c`; a new stored value is a column, a
   comment and a line in `cleanVisit`, in one slice; (2) **one answer** — `200 { v }` for a
   counted visit, an unknown / inactive view, an oversize body, the limiter (30 / min / IP,
   its own bucket) and a failed write; only the first stores, and no caller can tell;
@@ -179,13 +179,14 @@ body. Governing migrations in `ref/migrations/`.*
   columns are UTC (`visited_at`, and `appt_create_date` = `NOW()` on a UTC session); a NULL
   boundary is refused (`BOOKING_STATS_NO_WINDOW`), never read as "no rows"; (5) **every
   visitor-typed value is cut by the engine** (`ROW_NUMBER()` per view: 50 tags, 10 of each
-  utm value / referring host / ad), with `none` and `other` so each list sums to the view's
+  utm value / referring host / ad / served host), with `none` and `other` so each list sums to the view's
   total — a new breakdown follows that shape; (6) a booking's tag comes from
   `lib/bookingSrc.js` `apptSourceTag` (the inverse of `composeApptSource`, which lives there
   too now), never from string functions in SQL; (7) the page reads the counts APART from
   the list (a failure is a dash in each cell) and writes every value with `textContent` —
-  `src`, utm values and `ref_host` are a visitor's own text. Landing pages are not counted
-  (L3d). Left: `ref/plans.md` "From the leads arc — L3".
+  `src`, utm values and `ref_host` are a visitor's own text. The answer's `host` list (the
+  host a visit was served on) is returned and not shown; a landing page's visits are stored
+  (next but one entry) and not read here. Left: `ref/plans.md` "From the leads arc — L3".
 - **An appointment keeps the visit it was booked on (12-29; leads L3c — manual 06 chapter 4
   "Where one appointment came from" / "The visit a booking was made on"):** `book.html`
   sends the visit's token as `visit`; `pageVisitService.findBookingVisit` (text + shape
@@ -210,6 +211,38 @@ body. Governing migrations in `ref/migrations/`.*
   payload carries `attribution`. Not in the report manifest (L3e). Migration:
   `scripts/leadsL3cMigrate.js` (one INSTANT `ADD COLUMN`, `--database` per tenant schema)
   runs BEFORE the backend deploys.
+- **A landing page counts its visits and carries its source into a booking (01-01; leads
+  L3d-1 — manual 06 chapter 6 "Every live page counts its visits"):** `servePage`
+  (`routes/pageLanding.js`, the ONE sender of a page's HTML: `/p/:slug`, a root slug, an
+  address) sends the stored HTML through `lib/pageBeacon.js` `inject`, which adds one inline
+  `<script data-yc-visit="<slug>">`; the script posts to `POST /p/:slug/visit` (same file →
+  `pageVisitService.recordVisit`, `kind` `page`, `target_id` = `pages.id`). No migration.
+  Invariants: (1) **the tag goes at the document's opening and nowhere else** — after the
+  doctype / `<html>` / `<head>` when they lead the document, found by a one-pass reader of
+  that opening only; an opening it cannot read exactly (unterminated comment or tag, odd
+  attribute syntax) means the page is served AS STORED, uncounted — never search the
+  document for `</body>` (a script's string holds one) and never guess; (2) inline, not a
+  file: a file is a new line of the landing allowlist AND a route on every path-routed
+  brand host before the deploy; the script text must never contain a closing script tag or
+  a comment opening (checked at load); (3) the script names its page by the slug the
+  server wrote (an address does not say which page it serves; a live slug is public) and
+  posts to `location.origin` — never a host name from the server, so it works on every
+  public host and under a `<base>`; (4) the route is the booking visit route's twin — ONE
+  answer `200 { v }` for a counted visit, an unknown / draft slug, an oversize body, the
+  limiter (30 / min / IP, its own bucket) and a failed write (the same
+  `page_visit_write_failed` row a day) — and reads no key; (5) its line in `landingAllowed`
+  (`PAGE_VISIT_RE`, POST only) stands BEFORE the `/p/` prefix line, is pinned with its
+  route in `tests/frontDoorScript.test.js`, and is copied into the front-door stand-in
+  (`scripts/front-door/stubCloudflareApi.js` `landingHostAnswer`); a portal host answers
+  it 404; (6) **the carry**: the page's own `src` / three `utm_` / the ad flag (as
+  `ad=google|facebook`, never a click id) are added to SAME-ORIGIN `<a href>` /
+  `<iframe src>` whose path is `/book/<slug>` or `/b/<slug>`, or that the author marked
+  `data-yc-carry`; a value the link has is kept, `c` is never read or written, the result
+  is written root-relative; `book.html` `visitValues` reads `ad` for this; (7) one report
+  per load whatever the page holds (`window.__ycVisit`): a copy pasted in from another
+  page's served source is inert. A booking view's counts are still `kind` `booking` only —
+  a page and a view can share an id. Left: `ref/plans.md` "From the leads arc — L3"
+  (L3d-2, the page's numbers on a screen).
 - **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
   proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
   like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`
