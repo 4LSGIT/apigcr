@@ -284,7 +284,8 @@ describe('the dialog', () => {
     expect(r(11, '4').textContent).toContain('Never filed — the firm blocks this file type');
     expect(box(r(11, '5')).disabled).toBe(true);
     expect(r(11, '5').textContent).toContain('Filed to Unsorted');
-    expect(r(12, '2').textContent).toContain('Already in this case (filed Nov 1)');
+    // listDate adds the year once the firm's calendar year is no longer the fixture's (2026): both are right
+    expect(r(12, '2').textContent).toMatch(/Already in this case \(filed Nov 1(, 2026)?\)/);
     expect(box(r(12, '2')).checked).toBe(false);
     const move = doc.querySelector('#fd-body .fd-msg[data-id="11"] .fd-move');
     expect(move.textContent).toBe('Move the 1 file already filed to Unsorted into this case');
